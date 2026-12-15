@@ -1708,11 +1708,11 @@ fn reading_with_code_actions(
                         code.wrap = wrap.get();
                         Document::new(vec![Block::CodeBlock(code)])
                     }
-                    ReadingKind::Plain => reading::plain_file_links(document.source()),
+                    ReadingKind::Plain => reading::file_links::plain_file_links(document.source()),
                     _ => {
                         let mut projected = document.prepared_markdown().document().clone();
                         if has_file_host {
-                            reading::link_files(&mut projected);
+                            reading::file_links::link_files(&mut projected);
                         }
                         if let Some((cell, streaming, allow_initial, owner)) = fade {
                             let is_streaming = streaming.get();

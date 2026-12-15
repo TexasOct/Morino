@@ -9,7 +9,6 @@ mod process;
 mod storage;
 mod stream;
 
-pub(crate) use agent_client_protocol as protocol;
 pub use agent_client_protocol::AcpAgentConfig;
 use agent_client_protocol::v1::schema::ToolCallStatus;
 pub use connection::{

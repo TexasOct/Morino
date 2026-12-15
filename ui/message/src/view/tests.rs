@@ -99,7 +99,7 @@ fn markdown_file_link_projection_preserves_native_reading_blocks() {
     );
     let original = prepared.document();
     let mut projected = original.clone();
-    reading::link_files(&mut projected);
+    reading::file_links::link_files(&mut projected);
     assert_eq!(projected.plain_text(), original.plain_text());
     assert_eq!(projected.blocks[0], original.blocks[0]);
     let Block::Heading {

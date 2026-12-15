@@ -17,7 +17,14 @@ use std::{
 };
 
 use octarium_api::{
-    BackendError, ErrorCode, ServiceId, WorkspaceKey, git::*, observe::resources::GitOverview,
+    BackendError, ErrorCode, ServiceId, WorkspaceKey,
+    git::{
+        GitBranchTopology, GitCommit, GitCommitChanges, GitCommitDiff, GitCommitFile,
+        GitCommitTarget, GitGraphFilter, GitGraphPage, GitGraphQuery, GitInitRequest, GitMutation,
+        GitObservation, GitOperation, GitOperationResult, GitPath, GitProbe, GitRepository,
+        GitRepositoryState, GitSnapshot, GitStatus, GitTool, GitUnusable,
+    },
+    observe::resources::GitOverview,
 };
 use octarium_sync::PoisonExt;
 

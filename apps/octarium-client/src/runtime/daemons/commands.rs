@@ -1,10 +1,10 @@
 //! Mailbox command routing between `Connection` and `DaemonPool`.
 
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use crate::{
     daemon::{ProfileDraft, ProfileId},
-    runtime::{Connection, PaneIntent, Worker, *},
+    runtime::{PaneIntent, Worker, connection::Connection},
 };
 
 pub(super) type DialReply = SyncSender<Result<(), String>>;

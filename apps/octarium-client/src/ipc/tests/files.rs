@@ -11,7 +11,6 @@ use octarium_wire::{
 use octarium_api::WorkspaceKey;
 use octarium_ui_files::{FileAccess, browser::DirectoryLane, editor::source::CapturedSource};
 
-#[path = "files/create_tests.rs"]
 mod create_tests;
 #[cfg(unix)]
 use crate::ipc::fixtures::ScriptedControl;

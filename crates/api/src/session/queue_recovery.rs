@@ -1,7 +1,11 @@
 //! Host-local, revocable custody of an exclusive recovery consumer.
 use std::sync::{Arc, Mutex};
 
-use crate::{BackendError, Command, CommandResult, RequestHandle};
+use crate::{
+    commands::{Command, CommandResult},
+    error::BackendError,
+    requests::RequestHandle,
+};
 
 /// One consumer incarnation, never accepted from a wire payload.
 #[derive(Clone, Debug, Default)]

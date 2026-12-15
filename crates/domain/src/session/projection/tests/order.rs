@@ -1,8 +1,12 @@
 //! Ordering-authority controls: observation order is not a fabricated TurnId.
-use super::{super::*, *};
+use serde_json::json;
+
 use crate::session::{
+    conversation::{HistoryApplyMode, MarkerKind, TimelineItem, TimelineMarker, TimelineSource},
+    event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::message_body_copies,
+    message::{ContentBlock, MessageRole, NormalizedMessage, message_body_copies},
+    projection::ConversationState,
 };
 
 fn message(role: MessageRole, id: &str, text: &str) -> NormalizedMessage {

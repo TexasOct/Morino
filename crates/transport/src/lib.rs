@@ -24,14 +24,16 @@ mod output;
 mod session;
 mod transport;
 
+/// PTY endpoint name for the shared framed-lane ownership contract.
+/// Authentication and PTY flow control belong to the connector and its driver,
+/// not to a second I/O representation.
+pub use lane::FrameLane as OutputLane;
 pub use lane::{DuplexTransport, FrameLane};
 pub use lanes::{
     MemoryTransport, TcpAcceptor, TcpTransport, UnixAcceptor, UnixTransport, connect_tcp,
     connect_unix, duplex,
 };
-pub use output::{
-    OutputConnector, OutputLane, OutputSignal, TcpOutputConnector, UnixOutputConnector,
-};
+pub use output::{OutputConnector, OutputSignal, TcpOutputConnector, UnixOutputConnector};
 pub use session::{
     HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
     connect_with_reply_timeout, prepare_accept,

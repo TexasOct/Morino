@@ -9,7 +9,9 @@ use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub use exchange::GitCancellation;
 use exchange::GitError;
-pub(crate) use exchange::{RemoteGitOperation, RemoteGitResult};
+use octarium_api::git::{
+    GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
+};
 
 #[derive(Clone)]
 pub struct RemoteGit {

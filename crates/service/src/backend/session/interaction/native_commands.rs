@@ -2,9 +2,12 @@
 //! original completion until the adapter reports the correlated outcome.
 use std::time::{Duration, Instant};
 
-use octarium_api::identity::RuntimeLease;
+use octarium_api::{
+    BackendError, CommandResult, ErrorCode, identity::RuntimeLease, requests::RetainedOutcome,
+};
 
-use crate::backend::*;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
+use crate::domain::SessionId;
 use crate::sessions::service::InspectionAttemptError;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 

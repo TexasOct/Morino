@@ -179,7 +179,7 @@ impl Connection {
     }
 
     /// Take the latest published snapshot.
-    pub fn take(&self) -> Option<crate::runtime::Snapshot> {
+    pub fn take(&self) -> Option<octarium_ui_workspace::snapshot::Snapshot> {
         self.0.take()
     }
 

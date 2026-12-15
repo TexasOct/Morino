@@ -722,11 +722,12 @@ pub(super) fn invalid(message: &str) -> BackendError {
 // JSON objects cannot represent compound identity keys. Encode typed key/value pairs
 // in stable order, and reject duplicate keys rather than silently taking the last row.
 mod entries {
-    use std::{cmp::Ordering, hash::Hash};
+    use std::{cmp::Ordering, collections::HashMap, hash::Hash};
 
-    use serde::{Deserializer, Serializer, de};
+    use octarium_api::{BackendId, WorkspaceKey};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-    use super::*;
+    use super::{ProjectKey, WindowId};
 
     pub(super) trait EntryKey {
         fn cmp_key(&self, other: &Self) -> Ordering;

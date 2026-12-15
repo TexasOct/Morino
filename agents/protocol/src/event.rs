@@ -6,7 +6,7 @@
 
 use octarium_domain::{SessionId, session::event::SessionEvent};
 
-use crate::Generation;
+use crate::{Generation, observation::AgentObservation};
 
 /// One thing that happened, in product vocabulary.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,8 +150,6 @@ pub enum AgentDiagnostic {
     /// A forward-compatibility notice from the implementation.
     Advisory { code: String, detail: String },
 }
-
-pub use crate::observation::{AgentObservation, ObservationOrigin};
 
 /// One event bound to the exact start and immutable producer identity.
 #[derive(Clone, Debug, PartialEq)]

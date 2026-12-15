@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
-use crate::{ServiceId, WorkspaceKey};
+use crate::identity::{ServiceId, WorkspaceKey};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]

@@ -4,7 +4,12 @@
 //! it. Scoped directories keep the confirmation in the workspace registry binding;
 //! an injected legacy host keeps it in memory so a later reader can reject a stale
 //! source.
-use super::*;
+use octarium_agent_protocol::{AgentCatalogError, AgentKey, NativeSessionIdentity};
+use octarium_api::{BackendError, ErrorCode};
+use octarium_domain::SessionId;
+use octarium_sync::PoisonExt;
+
+use super::AgentDirectory;
 
 impl AgentDirectory {
     pub fn native_identity(&self, id: &SessionId) -> Option<NativeSessionIdentity> {
@@ -104,7 +109,7 @@ impl AgentDirectory {
 #[cfg(test)]
 impl AgentDirectory {
     /// Test-only adoption entry point; production confirms only a started host.
-    pub(crate) fn confirm_native_for_test(
+    pub(super) fn confirm_native_for_test(
         &self,
         id: &SessionId,
         key: &AgentKey,

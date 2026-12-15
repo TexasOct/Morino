@@ -6,7 +6,7 @@ use octarium_api::{
 };
 
 use super::{preparation::hold_poll, *};
-use crate::backend::OUTCOME_CAPACITY;
+use crate::OUTCOME_CAPACITY;
 
 fn bounded(h: &Harness, key: &SessionKey, workspace: bool, deadline: Instant) -> Command {
     if workspace {

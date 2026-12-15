@@ -17,4 +17,5 @@ owners. No raw result or error formatting crosses this seam.
 
 ```sh
 cargo nextest run -p octarium-telemetry --lib
+cargo nextest run -p octarium-telemetry --test telemetry
 ```

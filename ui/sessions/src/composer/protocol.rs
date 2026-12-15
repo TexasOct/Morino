@@ -138,7 +138,9 @@ pub struct CompletionPolicy {
 }
 
 mod label {
-    use super::*;
+    use nsh_core::prelude::SharedString;
+    use serde::Deserialize;
+
     pub(super) fn serialize<S: serde::Serializer>(
         value: &SharedString,
         serializer: S,

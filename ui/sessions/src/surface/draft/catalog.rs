@@ -1,21 +1,25 @@
 //! Read the selected project's advertised settings through the workspace worker.
-use super::*;
-use crate::composer::view::{
-    ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch, composer_pill_picker,
-    settings_picker,
-};
-use crate::window::draft::agent_label;
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::*;
 use octarium_api::{
-    ServiceId,
-    commands::SessionInitialState,
-    snapshots::ProjectAgentSettings,
-    workspace::drafts::{WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget},
+    WorkspaceKey, commands::SessionInitialState, snapshots::ProjectAgentSettings,
+    workspace::drafts::WorkspaceDraftTarget,
 };
-use octarium_domain::workspace::ProjectId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{design::FeedbackLevel, style};
+use octarium_ui_surface::plugin::{HostBridge, HostCommand};
+
+use super::super::worker::SessionBinding;
+use crate::composer::view::{
+    ComposerPickerKind, ComposerPickerSearch, composer_pill_picker, settings_picker,
+};
+use crate::window::draft::{self, agent_label, thinking_levels};
+use choices::{SettingsRequest, agent_choices, model_choices, model_value, thinking_choices};
+
 mod checkout;
 mod choices;
 pub use checkout::{BranchQuery, DraftBranch};
-use choices::*;
 
 /// A single request. Polling consumes only its original receipt.
 pub struct SettingsQuery {

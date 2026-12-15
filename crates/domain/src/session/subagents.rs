@@ -233,7 +233,7 @@ pub struct ChildMessageEvidence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildHistorySource {
     pub path: std::path::PathBuf,
-    pub session: crate::SessionId,
+    pub session: super::identity::SessionId,
 }
 
 /// Original Pi JSONL records. Absence means unsupported; an empty entries array

@@ -1,7 +1,7 @@
 use octarium_domain::session::{
     activity::ActivityState,
     conversation::{HistoryApplyMode, HistoryEffect, TimelineItem, TimelineSource},
-    projection::*,
+    projection::ConversationState,
 };
 use octarium_pi::{
     history::entry::decode_history_batch,

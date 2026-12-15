@@ -3,7 +3,12 @@
 //! The lane fixes the backend and epoch, so a sequence identifies a pending
 //! request. Offsets start at zero; an empty fragment ends the page. There is no
 //! announced size or logical-object byte limit. Only frame size is bounded.
-use crate::{CHUNK_BYTES, ChannelId, CodecError, FrameKind, Limits, encode_payload};
+use crate::{
+    chunk::CHUNK_BYTES,
+    codec::{CodecError, encode_payload},
+    frame::{ChannelId, FrameKind},
+    limits::Limits,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HistoryData<'a> {

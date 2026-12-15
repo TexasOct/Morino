@@ -35,9 +35,6 @@ pub mod response;
 pub mod runtime;
 pub mod subagents;
 
-#[cfg(test)]
-mod tests;
-
 pub use approval::{AutoApproveMode, select_auto_approve_in, select_auto_approve_option};
 pub use capability::{
     AgentAvailability, AgentCapabilities, AgentUnavailable, Capability, UnavailableReason,
@@ -46,11 +43,11 @@ pub use catalog::{
     AgentCatalog, CapturedHistory, CapturedHistorySource, SavedHistory, SavedOpening, SavedSession,
     SavedSessionBinding,
 };
-pub use custody::{QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy};
+pub use custody::dispatch::QueueDispatchHold;
+pub use custody::gate::QueueDispatchGate;
+pub use custody::{QueueCustody, QueueDispatchPolicy};
 pub use error::{AgentCatalogError, AgentCommandError, AgentStartError, AgentStopOutcome};
-pub use event::{
-    AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ExitReason, ObservationOrigin,
-};
+pub use event::{AgentDiagnostic, AgentEnvelope, AgentEvent, ExitReason};
 pub use history::{
     HistoryContinuation, HistoryCursorScope, HistoryIndexLimits, HistoryOpenLimits, HistoryPage,
     HistoryPageError, HistoryPageLimits, HistoryPageSource, SavedHistoryWindow,
@@ -63,8 +60,9 @@ pub use launch::AgentLaunchRequest;
 pub use model::{
     AvailableModel, ModelCapabilities, ModelCatalog, ModelCatalogReader, ModelDefaults,
     ModelIdentity, RecordedSelection, Selection, SessionSelection, SessionSettingsFacts,
-    ThinkingLevel,
 };
+pub use observation::{AgentObservation, ObservationOrigin};
+pub use octarium_domain::session::model::ThinkingLevel;
 pub use profile::{
     AgentProfile, SessionRecoverySupport, SettingsDiscovery, ToolDisplayProfile, ToolMatcher,
     ToolRule, WorkspaceReservationInputPolicy,

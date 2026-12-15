@@ -2,7 +2,7 @@
 //! withdraws its unclaimed registration; only a validated guard may respond.
 use octarium_domain::session::permission::PermissionConsumerGuard;
 
-use crate::{BackendError, ErrorCode};
+use crate::error::{BackendError, ErrorCode};
 
 type PollConsumer =
     dyn FnMut() -> Result<Option<PermissionConsumerGuard>, BackendError> + Send + Sync;

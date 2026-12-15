@@ -1,13 +1,16 @@
 //! One owner-scoped full-overlay image viewer shared by transcript and draft attachments.
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
+use nsh_base::{button, dialog};
 use nsh_core::{
     TouchEvent, TouchPhase,
     element::{StyleRefinement, set_clipboard_image},
+    prelude::*,
 };
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use super::*;
+use super::{ImageLabels, NativeRaster, NativeStatus, load};
+use crate::image::{ImageRequest, Resolution};
 
 mod geometry;
 use geometry::Geometry;

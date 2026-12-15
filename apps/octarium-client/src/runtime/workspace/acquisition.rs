@@ -1,14 +1,24 @@
 //! Workspace acquisition, observation validation, and scope attachment/reveal flow.
 
+use std::{sync::Arc, time::Instant};
+
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_sync::PoisonExt;
+use octarium_ui_core::runtime::tasks;
 use octarium_ui_workspace::{
-    Acquisition, ObservationError,
+    Acquisition, Binding, ObservationError,
     prewarm::Claim,
     selection::{ObservedLease, SelectionRequest, retain_readings},
+    snapshot::Status,
 };
 
 use super::{opening, source_failure};
-use crate::runtime::*;
+use crate::{
+    ipc::{ClientControl, backend::RemoteWorkspace},
+    runtime::{
+        Observation, TaskOutcome, Worker, connection::ProvisionedWorkspace, failure::Failure,
+    },
+};
 
 impl Worker {
     pub(in crate::runtime) fn begin_select(

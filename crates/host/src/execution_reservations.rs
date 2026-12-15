@@ -593,4 +593,1333 @@ fn busy(held: &Record) -> BackendError {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use octarium_agent_protocol::RecordedSelection;
+    use octarium_api::BackendId;
+
+    use super::*;
+    use crate::RuntimeDependencies;
+    use crate::domain::workspace::WorkspaceId;
+    use crate::runtime::RuntimeCommandError;
+    use crate::runtime::RuntimeStatus;
+    use crate::runtime::RuntimeStopOutcome;
+    use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+
+    mod startup {
+        use std::{
+            sync::{
+                atomic::{AtomicBool, AtomicUsize, Ordering},
+                mpsc::{self, Receiver, Sender},
+            },
+            thread::{self, JoinHandle},
+            time::Duration,
+        };
+
+        use octarium_agent_protocol::RecordedSelection;
+        use octarium_api::BackendId;
+
+        use super::super::*;
+        use crate::RuntimeDependencies;
+        use crate::domain::workspace::WorkspaceId;
+        use crate::runtime::RuntimeCommandError;
+        use crate::runtime::RuntimeStatus;
+        use crate::runtime::RuntimeStopOutcome;
+        use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+
+        struct Fixture {
+            _dir: tempfile::TempDir,
+            project: PathBuf,
+            root: PathBuf,
+        }
+
+        impl Fixture {
+            fn new() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let project = dir.path().join("project");
+                let root = dir.path().join("history");
+                fs::create_dir(&project).unwrap();
+                fs::create_dir(&root).unwrap();
+                Self {
+                    _dir: dir,
+                    project: project.canonicalize().unwrap(),
+                    root: root.canonicalize().unwrap(),
+                }
+            }
+
+            fn owner(&self, id: &str) -> ReservationOwner {
+                let backend = BackendId::parse("r2a-boundary").unwrap();
+                ReservationOwner::new(
+                    ServiceId {
+                        backend: backend.clone(),
+                        epoch: 17,
+                    },
+                    SessionKey {
+                        workspace: WorkspaceKey {
+                            backend,
+                            workspace: WorkspaceId::parse("retained").unwrap(),
+                        },
+                        session: SessionId::new(id),
+                    },
+                )
+                .unwrap()
+            }
+
+            fn saved(&self, id: &str, version: u64) -> PathBuf {
+                let path = self.root.join(format!("{id}.jsonl"));
+                fs::write(
+                    &path,
+                    format!(
+                        "{}\n",
+                        serde_json::json!({"type":"session","version":version,"id":id,"cwd":self.project})
+                    ),
+                )
+                .unwrap();
+                path
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        enum Outcome {
+            Success,
+            Error,
+            Zero,
+            Panic,
+        }
+
+        struct Producer {
+            release: Option<Sender<()>>,
+            thread: Option<JoinHandle<()>>,
+        }
+
+        impl Producer {
+            fn join(&mut self) {
+                if let Some(release) = self.release.take() {
+                    let _ = release.send(());
+                }
+                if let Some(thread) = self.thread.take() {
+                    thread.join().unwrap();
+                }
+            }
+        }
+
+        impl Drop for Producer {
+            fn drop(&mut self) {
+                self.join();
+            }
+        }
+
+        struct Adapter {
+            outcome: Outcome,
+            producer: Option<Producer>,
+            live: Arc<AtomicBool>,
+            joined: Arc<AtomicUsize>,
+            drops: Arc<AtomicUsize>,
+            calls: usize,
+            commands: Vec<serde_json::Value>,
+            entered: Option<Sender<()>>,
+            unblock: Option<Receiver<()>>,
+            stopped: bool,
+        }
+
+        impl Adapter {
+            fn new(outcome: Outcome) -> Self {
+                Self {
+                    outcome,
+                    producer: None,
+                    live: Arc::new(AtomicBool::new(false)),
+                    joined: Arc::new(AtomicUsize::new(0)),
+                    drops: Arc::new(AtomicUsize::new(0)),
+                    calls: 0,
+                    commands: Vec::new(),
+                    entered: None,
+                    unblock: None,
+                    stopped: false,
+                }
+            }
+
+            fn cleanup(&mut self) {
+                if let Some(mut producer) = self.producer.take() {
+                    producer.join();
+                    self.joined.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        impl Drop for Adapter {
+            fn drop(&mut self) {
+                self.cleanup();
+                self.drops.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        impl RuntimeAdapter for Adapter {
+            fn status(&self, _: &SessionId) -> RuntimeStatus {
+                if self.stopped {
+                    RuntimeStatus::Stopping { generation: 17 }
+                } else if self.producer.is_some() {
+                    RuntimeStatus::Running { generation: 17 }
+                } else {
+                    RuntimeStatus::NotRunning
+                }
+            }
+
+            fn start(
+                &mut self,
+                request: octarium_agent_protocol::AgentLaunchRequest,
+            ) -> Result<
+                octarium_agent_protocol::AgentStartResult,
+                octarium_agent_protocol::AgentStartError,
+            > {
+                let native = crate::test_support::native_identity(&request);
+                let id = request.session;
+                let project = request.workspace.as_path();
+                let root = request
+                    .storage_root
+                    .as_deref()
+                    .expect("fixture storage authority");
+                let file = request
+                    .resume
+                    .as_ref()
+                    .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+                (|| -> anyhow::Result<u64> {
+                    self.calls += 1;
+                    assert!(root.is_dir());
+                    if let Some(file) = file {
+                        let header: serde_json::Value =
+                            serde_json::from_str(fs::read_to_string(file)?.trim())?;
+                        assert_eq!(header["id"], id.0);
+                        assert_eq!(header["cwd"], project.to_str().unwrap());
+                    }
+                    let (release, wait) = mpsc::channel();
+                    let (ready, started) = mpsc::channel();
+                    let live = Arc::clone(&self.live);
+                    let producer = thread::spawn(move || {
+                        live.store(true, Ordering::SeqCst);
+                        ready.send(()).unwrap();
+                        let _ = wait.recv();
+                        live.store(false, Ordering::SeqCst);
+                    });
+                    self.producer = Some(Producer {
+                        release: Some(release),
+                        thread: Some(producer),
+                    });
+                    started.recv_timeout(Duration::from_secs(2)).unwrap();
+                    if let Some(entered) = self.entered.take() {
+                        entered.send(()).unwrap();
+                    }
+                    if let Some(wait) = self.unblock.take() {
+                        let _ = wait.recv();
+                    }
+                    match self.outcome {
+                        Outcome::Success => Ok(17),
+                        Outcome::Error => {
+                            anyhow::bail!("original startup error after producer publication")
+                        }
+                        Outcome::Zero => Ok(0),
+                        Outcome::Panic => {
+                            panic!("controlled startup unwind after producer publication")
+                        }
+                    }
+                })()
+                .map(|generation| {
+                    octarium_agent_protocol::AgentStartResult::new(generation, native)
+                })
+                .map_err(|error| {
+                    octarium_agent_protocol::AgentStartError::Transport {
+                        detail: error.to_string(),
+                        phase: "unknown",
+                        reason: "unknown",
+                    }
+                })
+            }
+
+            fn send(
+                &mut self,
+                _: &SessionId,
+                command: octarium_agent_protocol::SessionIntent,
+            ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+                let command = crate::pi::agent::commands::encode_intent(command)?;
+
+                self.commands.push(command);
+                Ok(octarium_agent_protocol::Receipt::new(
+                    "original-retained-owner-receipt",
+                ))
+            }
+            fn extension_response_typed(
+                &mut self,
+                _: &SessionId,
+                _: octarium_agent_protocol::ExtensionReply,
+            ) -> Result<(), RuntimeCommandError> {
+                Ok(())
+            }
+            fn stop(&mut self, id: &SessionId, _: Duration) -> RuntimeStopOutcome {
+                self.stopped = true;
+                RuntimeStopOutcome::Stopped {
+                    session_id: id.clone(),
+                    generation: 17,
+                    code: Some(0),
+                }
+            }
+            fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+                let events: Vec<crate::pi::process::RuntimeEvent> = Vec::new();
+                events.into_iter().map(Into::into).collect()
+            }
+        }
+
+        fn policy() -> (RuntimeDependencies, Arc<AtomicUsize>) {
+            let count = Arc::new(AtomicUsize::new(0));
+            let called = Arc::clone(&count);
+            (
+                RuntimeDependencies::new(
+                    move || {
+                        called.fetch_add(1, Ordering::SeqCst);
+                        panic!("caller-owned startup must not construct a replacement adapter")
+                    },
+                    Arc::new(|_| panic!("startup must not read offline settings")),
+                ),
+                count,
+            )
+        }
+
+        fn retained_failure(outcome: Outcome, expected: ErrorCode) {
+            let f = Fixture::new();
+            let path = f.saved("original", 3);
+            let owner = f.owner("original");
+            let (deps, factories) = policy();
+            let authority = deps.execution_reservations();
+            let claim = authority
+                .admit(owner.clone(), &f.project, &f.root, Some(&path))
+                .unwrap();
+            let runtime = Arc::new(Mutex::new(Adapter::new(outcome)));
+            let live = Arc::clone(&runtime.lock().unwrap().live);
+            let drops = Arc::clone(&runtime.lock().unwrap().drops);
+            let worker_owner = Arc::clone(&runtime);
+            let worker_deps = deps.clone();
+            let worker_claim = claim.clone();
+            let worker_identity = owner.clone();
+            let result = thread::spawn(move || {
+                worker_deps.start_reserved_on(
+                    &worker_claim,
+                    &worker_identity,
+                    &mut *worker_owner.lock().unwrap(),
+                    &RecordedSelection::default(),
+                )
+            })
+            .join()
+            .unwrap();
+            assert_eq!(result.unwrap_err().code, expected);
+            assert_eq!(factories.load(Ordering::SeqCst), 0);
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            assert!(live.load(Ordering::SeqCst));
+            let mut retained = runtime
+                .lock()
+                .expect("caught callback unwind must not poison caller owner");
+            assert_eq!(
+                retained.status(owner.session()),
+                RuntimeStatus::Running { generation: 17 }
+            );
+            authority.verify(&claim, &owner, None).unwrap();
+            assert_eq!(
+                authority.verify(&claim, &owner, Some(17)).unwrap_err().code,
+                ErrorCode::StaleGeneration
+            );
+            assert_eq!(
+                deps.start_reserved_on(
+                    &claim,
+                    &owner,
+                    &mut *retained,
+                    &RecordedSelection::default()
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::Busy
+            );
+            assert_eq!(retained.calls, 1);
+            assert_eq!(
+                retained
+                    .send(
+                        owner.session(),
+                        octarium_agent_protocol::SessionIntent::ReadSelection
+                    )
+                    .map(|receipt| receipt.0)
+                    .unwrap(),
+                "original-retained-owner-receipt"
+            );
+            assert_eq!(retained.commands, [serde_json::json!({"type":"get_state"})]);
+            assert!(matches!(
+                retained.stop(owner.session(), Duration::from_millis(1)),
+                RuntimeStopOutcome::Stopped { generation: 17, .. }
+            ));
+            assert!(live.load(Ordering::SeqCst));
+            assert_eq!(
+                authority
+                    .admit(f.owner("original"), &f.project, &f.root, Some(&path))
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Busy
+            );
+            retained.cleanup();
+            assert!(!live.load(Ordering::SeqCst));
+            assert_eq!(retained.joined.load(Ordering::SeqCst), 1);
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                authority
+                    .admit(f.owner("unrelated"), &f.project, &f.root, None)
+                    .unwrap()
+                    .sequence()
+                    .get(),
+                2
+            );
+        }
+
+        #[test]
+        fn startup_error_retains_actual_adapter_and_producer_without_status_adoption() {
+            retained_failure(Outcome::Error, ErrorCode::WorkerFailed);
+        }
+
+        #[test]
+        fn zero_generation_retains_actual_adapter_and_producer() {
+            retained_failure(Outcome::Zero, ErrorCode::InvalidInput);
+        }
+
+        #[test]
+        fn startup_unwind_retains_actual_adapter_and_producer_without_poison() {
+            retained_failure(Outcome::Panic, ErrorCode::WorkerFailed);
+        }
+
+        struct StartupWorker {
+            release: Option<Sender<()>>,
+            thread: Option<JoinHandle<Result<u64, BackendError>>>,
+        }
+        impl StartupWorker {
+            fn finish(&mut self) -> Result<u64, BackendError> {
+                if let Some(release) = self.release.take() {
+                    let _ = release.send(());
+                }
+                self.thread.take().unwrap().join().unwrap()
+            }
+        }
+        impl Drop for StartupWorker {
+            fn drop(&mut self) {
+                if self.thread.is_some() {
+                    let _ = self.finish();
+                }
+            }
+        }
+
+        #[test]
+        fn blocked_effect_allows_holder_receipts_and_admission_but_refuses_same_attempt() {
+            let f = Fixture::new();
+            let (deps, factories) = policy();
+            let authority = deps.execution_reservations();
+            let holder = f.owner("holder");
+            let holder_path = f.saved("holder", 3);
+            let holder_claim = authority
+                .admit(holder.clone(), &f.project, &f.root, Some(&holder_path))
+                .unwrap();
+            let mut holder_runtime = Adapter::new(Outcome::Success);
+            assert_eq!(
+                deps.start_reserved_on(
+                    &holder_claim,
+                    &holder,
+                    &mut holder_runtime,
+                    &RecordedSelection::default()
+                )
+                .unwrap(),
+                17
+            );
+            let owner = f.owner("blocked");
+            let claim = authority
+                .admit(owner.clone(), &f.project, &f.root, None)
+                .unwrap();
+            let (entered, waiting) = mpsc::channel();
+            let (release, unblock) = mpsc::channel();
+            let mut adapter = Adapter::new(Outcome::Success);
+            adapter.entered = Some(entered);
+            adapter.unblock = Some(unblock);
+            let runtime = Arc::new(Mutex::new(adapter));
+            let worker_runtime = Arc::clone(&runtime);
+            let worker_deps = deps.clone();
+            let worker_claim = claim.clone();
+            let worker_owner = owner.clone();
+            let mut worker = StartupWorker {
+                release: Some(release),
+                thread: Some(thread::spawn(move || {
+                    worker_deps.start_reserved_on(
+                        &worker_claim,
+                        &worker_owner,
+                        &mut *worker_runtime.lock().unwrap(),
+                        &RecordedSelection::default(),
+                    )
+                })),
+            };
+            waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(
+                authority.0.try_lock().is_ok(),
+                "physical effect retained the shared authority lock"
+            );
+            authority.verify(&holder_claim, &holder, Some(17)).unwrap();
+            assert_eq!(
+                holder_runtime
+                    .send(
+                        holder.session(),
+                        crate::pi::agent::commands::intent_from_command(
+                            serde_json::json!({"type":"set_session_name","name":"continuing"})
+                        )
+                        .unwrap()
+                    )
+                    .map(|receipt| receipt.0)
+                    .unwrap(),
+                "original-retained-owner-receipt"
+            );
+            authority
+                .admit(f.owner("another-unsaved"), &f.project, &f.root, None)
+                .unwrap();
+            let saved_new = f.saved("new-saved", 3);
+            assert_eq!(
+                authority
+                    .admit(f.owner("new-saved"), &f.project, &f.root, Some(&saved_new))
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Busy
+            );
+            let other_root = f.project.join("permitted-history");
+            authority
+                .admit(f.owner("other-root"), &f.project, &other_root, None)
+                .unwrap();
+            assert!(!other_root.exists());
+            assert_eq!(
+                authority
+                    .with_start(&claim, &owner, |_, _, _| panic!(
+                        "second effect must never run"
+                    ))
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Busy
+            );
+            assert_eq!(factories.load(Ordering::SeqCst), 0);
+            assert_eq!(worker.finish().unwrap(), 17);
+            authority.verify(&claim, &owner, Some(17)).unwrap();
+            assert_eq!(runtime.lock().unwrap().calls, 1);
+            runtime.lock().unwrap().cleanup();
+            holder_runtime.cleanup();
+            assert_eq!(runtime.lock().unwrap().joined.load(Ordering::SeqCst), 1);
+            assert_eq!(holder_runtime.joined.load(Ordering::SeqCst), 1);
+        }
+
+        #[test]
+        fn changed_preflight_refuses_borrowed_start_before_factory_or_producer() {
+            let f = Fixture::new();
+            let path = f.saved("changed", 3);
+            let (deps, factories) = policy();
+            let authority = deps.execution_reservations();
+            let owner = f.owner("changed");
+            let claim = authority
+                .admit(owner.clone(), &f.project, &f.root, Some(&path))
+                .unwrap();
+            f.saved("changed", 2);
+            let mut runtime = Adapter::new(Outcome::Success);
+            assert_eq!(
+                deps.start_reserved_on(&claim, &owner, &mut runtime, &RecordedSelection::default())
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ChangedDuringOperation
+            );
+            assert_eq!(factories.load(Ordering::SeqCst), 0);
+            assert_eq!(runtime.calls, 0);
+            assert!(runtime.producer.is_none());
+            assert!(authority.0.lock().unwrap().claims[0].attempt.is_none());
+        }
+
+        #[test]
+        fn checked_attempt_exhaustion_and_wrong_owner_have_no_directory_or_start_effect() {
+            let f = Fixture::new();
+            let root = f.project.join("must-remain-missing");
+            let (deps, factories) = policy();
+            let authority = deps.execution_reservations();
+            let owner = f.owner("original");
+            let claim = authority
+                .admit(owner.clone(), &f.project, &root, None)
+                .unwrap();
+            let mut runtime = Adapter::new(Outcome::Success);
+            assert_eq!(
+                deps.start_reserved_on(
+                    &claim,
+                    &f.owner("wrong"),
+                    &mut runtime,
+                    &RecordedSelection::default()
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::StaleGeneration
+            );
+            authority.0.lock().unwrap().next_attempt = u64::MAX;
+            assert_eq!(
+                deps.start_reserved_on(&claim, &owner, &mut runtime, &RecordedSelection::default())
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Busy
+            );
+            assert!(!root.exists());
+            assert_eq!(factories.load(Ordering::SeqCst), 0);
+            assert_eq!(runtime.calls, 0);
+            assert!(runtime.producer.is_none());
+            authority.verify(&claim, &owner, None).unwrap();
+            assert!(authority.0.lock().unwrap().claims[0].attempt.is_none());
+        }
+
+        #[test]
+        fn finalization_rejects_changed_attempt_or_owner_without_generation_publication() {
+            for changed_owner in [false, true] {
+                let f = Fixture::new();
+                let authority = ExecutionReservations::default();
+                let owner = f.owner("original");
+                let claim = authority
+                    .admit(owner.clone(), &f.project, &f.root, None)
+                    .unwrap();
+                let result = authority.with_start(&claim, &owner, |_, _, _| {
+                    let mut state = authority.0.lock().unwrap();
+                    if changed_owner {
+                        state.claims[0].owner = f.owner("replacement");
+                    } else {
+                        state.claims[0].attempt = NonZeroU64::new(999);
+                    }
+                    Ok(17)
+                });
+                assert_eq!(result.unwrap_err().code, ErrorCode::StaleGeneration);
+                assert!(authority.0.lock().unwrap().claims[0].generation.is_none());
+            }
+        }
+
+        #[test]
+        fn compatibility_factory_panic_keeps_claim_and_authority_but_publishes_no_adapter() {
+            let f = Fixture::new();
+            let (deps, factories) = policy();
+            let authority = deps.execution_reservations();
+            let owner = f.owner("unpublished");
+            let claim = authority
+                .admit(owner.clone(), &f.project, &f.root, None)
+                .unwrap();
+            assert_eq!(
+                deps.start_reserved(&claim, &owner, &RecordedSelection::default())
+                    .err()
+                    .unwrap()
+                    .code,
+                ErrorCode::WorkerFailed
+            );
+            assert_eq!(factories.load(Ordering::SeqCst), 1);
+            authority.verify(&claim, &owner, None).unwrap();
+            authority
+                .admit(f.owner("independent"), &f.project, &f.root, None)
+                .unwrap();
+            assert_eq!(
+                deps.start_reserved(&claim, &owner, &RecordedSelection::default())
+                    .err()
+                    .unwrap()
+                    .code,
+                ErrorCode::Busy
+            );
+            assert_eq!(factories.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        projects: [PathBuf; 2],
+        root: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let projects = [dir.path().join("project-a"), dir.path().join("project-b")];
+            for project in &projects {
+                fs::create_dir(project).unwrap();
+            }
+            let root = dir.path().join("history");
+            fs::create_dir(&root).unwrap();
+            Self {
+                _dir: dir,
+                projects: projects.map(|path| path.canonicalize().unwrap()),
+                root: root.canonicalize().unwrap(),
+            }
+        }
+
+        fn file(&self, name: &str, id: &str, project: usize) -> PathBuf {
+            let file = self.root.join(name);
+            fs::write(&file, format!("{}\n", serde_json::json!({"type":"session","version":3,"id":id,"cwd":self.projects[project]}))).unwrap();
+            file
+        }
+    }
+
+    fn owner(index: usize, id: &str) -> ReservationOwner {
+        let backend = BackendId::parse("retained-test").unwrap();
+        ReservationOwner::new(
+            ServiceId {
+                backend: backend.clone(),
+                epoch: (index + 1) as u128,
+            },
+            SessionKey {
+                workspace: WorkspaceKey {
+                    backend,
+                    workspace: WorkspaceId::parse(format!("scope-{index}")).unwrap(),
+                },
+                session: SessionId::new(id),
+            },
+        )
+        .unwrap()
+    }
+
+    #[derive(Default)]
+    struct Trace {
+        starts: Vec<(SessionId, PathBuf, PathBuf, Option<PathBuf>)>,
+        commands: Vec<serde_json::Value>,
+    }
+
+    struct Adapter {
+        trace: Arc<Mutex<Trace>>,
+        marker: PathBuf,
+    }
+
+    impl RuntimeAdapter for Adapter {
+        fn status(&self, _: &SessionId) -> RuntimeStatus {
+            RuntimeStatus::Running { generation: 73 }
+        }
+        fn start(
+            &mut self,
+            request: octarium_agent_protocol::AgentLaunchRequest,
+        ) -> Result<
+            octarium_agent_protocol::AgentStartResult,
+            octarium_agent_protocol::AgentStartError,
+        > {
+            let native = crate::test_support::native_identity(&request);
+            let id = request.session;
+            let project = request.workspace.as_path();
+            let root = request
+                .storage_root
+                .as_deref()
+                .expect("fixture storage authority");
+            let file = request
+                .resume
+                .as_ref()
+                .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
+            (|| -> anyhow::Result<u64> {
+                if let Some(file) = file {
+                    let raw: serde_json::Value =
+                        serde_json::from_str(fs::read_to_string(file)?.trim())?;
+                    anyhow::ensure!(
+                        raw["id"].as_str() == Some(&id.0),
+                        "captured header identity changed"
+                    );
+                }
+                fs::write(&self.marker, "startup reached process boundary")?;
+                self.trace.lock().unwrap().starts.push((
+                    id,
+                    project.to_path_buf(),
+                    root.to_path_buf(),
+                    file.map(Path::to_path_buf),
+                ));
+                Ok(73)
+            })()
+            .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
+            .map_err(
+                |error| octarium_agent_protocol::AgentStartError::Transport {
+                    detail: error.to_string(),
+                    phase: "unknown",
+                    reason: "unknown",
+                },
+            )
+        }
+        fn send(
+            &mut self,
+            _: &SessionId,
+            command: octarium_agent_protocol::SessionIntent,
+        ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+            let command = crate::pi::agent::commands::encode_intent(command)?;
+
+            self.trace.lock().unwrap().commands.push(command);
+            Ok(octarium_agent_protocol::Receipt::new(
+                "actual-owned-receipt",
+            ))
+        }
+        fn extension_response_typed(
+            &mut self,
+            _: &SessionId,
+            _: octarium_agent_protocol::ExtensionReply,
+        ) -> Result<(), RuntimeCommandError> {
+            Ok(())
+        }
+        fn stop(&mut self, id: &SessionId, _: Duration) -> RuntimeStopOutcome {
+            RuntimeStopOutcome::Stopped {
+                session_id: id.clone(),
+                generation: 73,
+                code: Some(0),
+            }
+        }
+        fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+            let events: Vec<crate::pi::process::RuntimeEvent> = Vec::new();
+            events.into_iter().map(Into::into).collect()
+        }
+    }
+
+    fn policy(
+        f: &Fixture,
+    ) -> (
+        RuntimeDependencies,
+        Arc<AtomicUsize>,
+        Arc<Mutex<Trace>>,
+        PathBuf,
+    ) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let trace = Arc::new(Mutex::new(Trace::default()));
+        let marker = f._dir.path().join("process-effect");
+        let calls = Arc::clone(&count);
+        let runtime_trace = Arc::clone(&trace);
+        let runtime_marker = marker.clone();
+        (
+            RuntimeDependencies::new(
+                move || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Box::new(Adapter {
+                        trace: Arc::clone(&runtime_trace),
+                        marker: runtime_marker.clone(),
+                    })
+                },
+                Arc::new(|_| panic!("reservation admission must not call offline reader")),
+            ),
+            count,
+            trace,
+            marker,
+        )
+    }
+
+    #[test]
+    fn unique_unsaved_candidate_is_captured_through_the_existing_start_argument() {
+        let f = Fixture::new();
+        let file = f.file("original.jsonl", "s", 0);
+        let (deps, count, trace, marker) = policy(&f);
+        let authority = deps.execution_reservations();
+        let claim = authority
+            .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+            .unwrap();
+        assert!(!marker.exists());
+        let (mut runtime, generation) = deps
+            .start_reserved(&claim, &owner(0, "s"), &RecordedSelection::default())
+            .unwrap();
+        assert_eq!(generation, 73);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            trace.lock().unwrap().starts,
+            [(
+                SessionId::new("s"),
+                f.projects[0].clone(),
+                f.root.clone(),
+                Some(file)
+            )]
+        );
+        assert_eq!(
+            fs::read_to_string(marker).unwrap(),
+            "startup reached process boundary"
+        );
+        assert_eq!(
+            runtime
+                .send(
+                    &SessionId::new("s"),
+                    crate::pi::agent::commands::intent_from_command(
+                        serde_json::json!({"type":"prompt","message":"original"})
+                    )
+                    .unwrap()
+                )
+                .map(|receipt| receipt.0)
+                .unwrap(),
+            "actual-owned-receipt"
+        );
+        assert_eq!(trace.lock().unwrap().commands[0]["message"], "original");
+        authority
+            .verify(&claim, &owner(0, "s"), Some(generation))
+            .unwrap();
+    }
+
+    #[test]
+    fn dependencies_clones_share_authority_and_saved_conflicts_use_path_alone() {
+        let f = Fixture::new();
+        let first = f.file("first.jsonl", "same-header", 0);
+        let second = f.file("different-path.jsonl", "same-header", 0);
+        let (deps, count, _, marker) = policy(&f);
+        let authority = deps.execution_reservations();
+        let claim = authority
+            .admit(
+                owner(0, "same-header"),
+                &f.projects[0],
+                &f.root,
+                Some(&first),
+            )
+            .unwrap();
+        let shared = deps.clone().execution_reservations();
+        let refusal = shared
+            .admit(
+                owner(1, "same-header"),
+                &f.projects[0],
+                &f.root,
+                Some(&first),
+            )
+            .unwrap_err();
+        assert_eq!(refusal.code, ErrorCode::Busy);
+        assert_eq!(
+            refusal.resource,
+            Some(Box::new(ResourceKey::Workspace(
+                owner(0, "same-header").workspace().clone()
+            )))
+        );
+        shared
+            .admit(
+                owner(1, "same-header"),
+                &f.projects[0],
+                &f.root,
+                Some(&second),
+            )
+            .unwrap();
+        drop(claim);
+        assert_eq!(
+            shared
+                .admit(
+                    owner(2, "same-header"),
+                    &f.projects[0],
+                    &f.root,
+                    Some(&first)
+                )
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_and_root_symlink_aliases_cannot_create_a_second_owner() {
+        let f = Fixture::new();
+        let file = f.file("saved.jsonl", "s", 0);
+        let alias = f._dir.path().join("alias.jsonl");
+        std::os::unix::fs::symlink(&file, &alias).unwrap();
+        let root_alias = f._dir.path().join("history-alias");
+        std::os::unix::fs::symlink(&f.root, &root_alias).unwrap();
+        let authority = ExecutionReservations::default();
+        authority
+            .admit(owner(0, "s"), &f.projects[0], &f.root, Some(&file))
+            .unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(1, "s"), &f.projects[0], &root_alias, Some(&alias))
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        let unsaved = authority
+            .admit(owner(0, "new"), &f.projects[0], &f.root, None)
+            .unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(1, "new"), &f.projects[1], &root_alias, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        authority.verify(&unsaved, &owner(0, "new"), None).unwrap();
+    }
+
+    #[test]
+    fn changed_header_cannot_evade_held_path_through_unsaved_adoption() {
+        let f = Fixture::new();
+        let file = f.file("held.jsonl", "old", 0);
+        let (deps, count, _, marker) = policy(&f);
+        let authority = deps.execution_reservations();
+        let claim = authority
+            .admit(owner(0, "old"), &f.projects[0], &f.root, Some(&file))
+            .unwrap();
+        f.file("held.jsonl", "replacement", 1);
+        let refusal = authority
+            .admit(owner(1, "replacement"), &f.projects[1], &f.root, None)
+            .unwrap_err();
+        assert_eq!(refusal.code, ErrorCode::Busy);
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+        authority.verify(&claim, &owner(0, "old"), None).unwrap();
+        assert_eq!(
+            fs::read_to_string(file)
+                .unwrap()
+                .matches("replacement")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn configured_shared_root_filters_candidates_by_canonical_project() {
+        let f = Fixture::new();
+        f.file("other-project.jsonl", "s", 1);
+        let (deps, _, trace, _) = policy(&f);
+        let authority = deps.execution_reservations();
+        let claim = authority
+            .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+            .unwrap();
+        let (_runtime, _) = deps
+            .start_reserved(&claim, &owner(0, "s"), &RecordedSelection::default())
+            .unwrap();
+        assert_eq!(trace.lock().unwrap().starts[0].3, None);
+        assert_eq!(
+            authority
+                .admit(owner(1, "s"), &f.projects[1], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+    }
+
+    #[test]
+    fn ambiguous_and_malformed_candidates_refuse_before_effects() {
+        let f = Fixture::new();
+        f.file("one.jsonl", "s", 0);
+        let second = f.file("two.jsonl", "s", 0);
+        let (deps, count, _, marker) = policy(&f);
+        let authority = deps.execution_reservations();
+        assert_eq!(
+            authority
+                .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::Conflict
+        );
+        fs::remove_file(second).unwrap();
+        fs::write(f.root.join("broken.jsonl"), "not-json\n").unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::ReadFailed
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_candidates_and_dangling_root_ancestry_are_errors() {
+        let f = Fixture::new();
+        std::os::unix::fs::symlink(f.root.join("missing"), f.root.join("unreadable.jsonl"))
+            .unwrap();
+        let (deps, count, _, marker) = policy(&f);
+        let authority = deps.execution_reservations();
+        assert_eq!(
+            authority
+                .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::ReadFailed
+        );
+        let root = f._dir.path().join("dangling-root");
+        std::os::unix::fs::symlink(f._dir.path().join("absent"), &root).unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(0, "s"), &f.projects[0], &root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::ReadFailed
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+        assert!(!f._dir.path().join("absent").exists());
+    }
+
+    #[test]
+    fn missing_roots_and_eventual_leaves_use_validated_existing_ancestry() {
+        let f = Fixture::new();
+        let root = f._dir.path().canonicalize().unwrap().join("missing/nested");
+        let (deps, count, _, _) = policy(&f);
+        let authority = deps.execution_reservations();
+        let claim = authority
+            .admit(owner(0, "s"), &f.projects[0], &root, None)
+            .unwrap();
+        assert!(!root.exists());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        let (_runtime, generation) = deps
+            .start_reserved(&claim, &owner(0, "s"), &RecordedSelection::default())
+            .unwrap();
+        let leaf = root.join("eventual.jsonl");
+        assert_eq!(
+            authority
+                .bind_saved(&claim, &owner(0, "s"), generation, &leaf)
+                .unwrap(),
+            leaf
+        );
+        assert!(!leaf.exists());
+        assert!(root.is_dir());
+    }
+
+    #[test]
+    fn capacity_and_checked_sequence_exhaustion_leave_no_effects_or_new_claim() {
+        let f = Fixture::new();
+        let authority = ExecutionReservations::new(NonZeroUsize::new(1).unwrap());
+        let claim = authority
+            .admit(owner(0, "a"), &f.projects[0], &f.root, None)
+            .unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(1, "b"), &f.projects[1], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        authority.verify(&claim, &owner(0, "a"), None).unwrap();
+        let (deps, count, _, marker) = policy(&f);
+        let exhausted = deps.execution_reservations();
+        exhausted.0.lock().unwrap().next = u64::MAX;
+        assert_eq!(
+            exhausted
+                .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        assert!(exhausted.0.lock().unwrap().claims.is_empty());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn multiple_unsaved_barriers_narrow_atomically_and_do_not_suspend_existing_holders() {
+        let f = Fixture::new();
+        let saved = f.file("live.jsonl", "live", 0);
+        let other = f.file("other.jsonl", "other", 0);
+        let (deps, _, trace, _) = policy(&f);
+        let authority = deps.execution_reservations();
+        let live = authority
+            .admit(owner(0, "live"), &f.projects[0], &f.root, Some(&saved))
+            .unwrap();
+        let (mut runtime, generation) = deps
+            .start_reserved(&live, &owner(0, "live"), &RecordedSelection::default())
+            .unwrap();
+        let a = authority
+            .admit(owner(1, "a"), &f.projects[0], &f.root, None)
+            .unwrap();
+        let b = authority
+            .admit(owner(2, "b"), &f.projects[1], &f.root, None)
+            .unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(3, "other"), &f.projects[0], &f.root, Some(&other))
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        authority
+            .verify(&live, &owner(0, "live"), Some(generation))
+            .unwrap();
+        assert_eq!(
+            runtime
+                .send(
+                    &SessionId::new("live"),
+                    crate::pi::agent::commands::intent_from_command(
+                        serde_json::json!({"type":"set_session_name","name":"kept"})
+                    )
+                    .unwrap()
+                )
+                .map(|receipt| receipt.0)
+                .unwrap(),
+            "actual-owned-receipt"
+        );
+        assert_eq!(trace.lock().unwrap().commands[0]["name"], "kept");
+        authority
+            .with_start(&a, &owner(1, "a"), |_, _, _| Ok(11))
+            .unwrap();
+        authority
+            .with_start(&b, &owner(2, "b"), |_, _, _| Ok(12))
+            .unwrap();
+        let a_path = f.root.join("a-future.jsonl");
+        authority
+            .bind_saved(&a, &owner(1, "a"), 11, &a_path)
+            .unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(3, "other"), &f.projects[0], &f.root, Some(&other))
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        authority
+            .bind_saved(&b, &owner(2, "b"), 12, &f.root.join("b-future.jsonl"))
+            .unwrap();
+        authority
+            .admit(owner(3, "other"), &f.projects[0], &f.root, Some(&other))
+            .unwrap();
+        assert_eq!(
+            authority
+                .admit(owner(4, "a"), &f.projects[1], &f.root, None)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        assert_eq!(
+            authority
+                .bind_saved(&b, &owner(2, "b"), 12, &a_path)
+                .unwrap_err()
+                .code,
+            ErrorCode::ChangedDuringOperation
+        );
+    }
+
+    #[test]
+    fn wrong_owner_generation_and_foreign_token_cannot_mutate_claims() {
+        let f = Fixture::new();
+        let authority = ExecutionReservations::default();
+        let claim = authority
+            .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+            .unwrap();
+        authority
+            .with_start(&claim, &owner(0, "s"), |_, _, _| Ok(21))
+            .unwrap();
+        let path = f.root.join("future.jsonl");
+        assert_eq!(
+            authority
+                .bind_saved(&claim, &owner(1, "s"), 21, &path)
+                .unwrap_err()
+                .code,
+            ErrorCode::StaleGeneration
+        );
+        assert_eq!(
+            authority
+                .bind_saved(&claim, &owner(0, "s"), 22, &path)
+                .unwrap_err()
+                .code,
+            ErrorCode::StaleGeneration
+        );
+        assert_eq!(
+            ExecutionReservations::default()
+                .verify(&claim, &owner(0, "s"), Some(21))
+                .unwrap_err()
+                .code,
+            ErrorCode::StaleService
+        );
+        let forged = ExecutionClaim {
+            authority: Arc::clone(&authority.0),
+            sequence: NonZeroU64::new(claim.sequence().get() + 1).unwrap(),
+        };
+        assert_eq!(
+            authority
+                .bind_saved(&forged, &owner(0, "s"), 21, &path)
+                .unwrap_err()
+                .code,
+            ErrorCode::StaleGeneration
+        );
+        authority.verify(&claim, &owner(0, "s"), Some(21)).unwrap();
+        assert!(authority.0.lock().unwrap().claims[0].saved.is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn binding_conflict_retains_original_unsaved_barrier_and_header_checks() {
+        let f = Fixture::new();
+        let held_path = f.file("held.jsonl", "held", 0);
+        let authority = ExecutionReservations::default();
+        authority
+            .admit(owner(0, "held"), &f.projects[0], &f.root, Some(&held_path))
+            .unwrap();
+        let claim = authority
+            .admit(owner(1, "new"), &f.projects[0], &f.root, None)
+            .unwrap();
+        authority
+            .with_start(&claim, &owner(1, "new"), |_, _, _| Ok(31))
+            .unwrap();
+        f.file("held.jsonl", "new", 0);
+        assert_eq!(
+            authority
+                .bind_saved(&claim, &owner(1, "new"), 31, &held_path)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        assert!(authority.0.lock().unwrap().claims[1].saved.is_none());
+        let mismatch = f.file("mismatch.jsonl", "wrong", 0);
+        assert_eq!(
+            authority
+                .bind_saved(&claim, &owner(1, "new"), 31, &mismatch)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            authority
+                .bind_saved(
+                    &claim,
+                    &owner(1, "new"),
+                    31,
+                    &f.projects[0].join("outside.jsonl")
+                )
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+    }
+
+    #[test]
+    fn changed_preflight_and_failed_start_remain_owned_without_automatic_replay() {
+        let f = Fixture::new();
+        let file = f.file("candidate.jsonl", "s", 0);
+        let (deps, count, _, marker) = policy(&f);
+        let authority = deps.execution_reservations();
+        let claim = authority
+            .admit(owner(0, "s"), &f.projects[0], &f.root, None)
+            .unwrap();
+        fs::write(
+            &file,
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"session","version":2,"id":"s","cwd":f.projects[0]})
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            deps.start_reserved(&claim, &owner(0, "s"), &RecordedSelection::default())
+                .err()
+                .unwrap()
+                .code,
+            ErrorCode::ChangedDuringOperation
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+        f.file("candidate.jsonl", "s", 0);
+        assert_eq!(
+            authority
+                .with_start(&claim, &owner(0, "s"), |_, _, _| Err(error(
+                    ErrorCode::WorkerFailed,
+                    "injected startup failure"
+                )))
+                .unwrap_err()
+                .code,
+            ErrorCode::WorkerFailed
+        );
+        assert_eq!(
+            deps.start_reserved(&claim, &owner(0, "s"), &RecordedSelection::default())
+                .err()
+                .unwrap()
+                .code,
+            ErrorCode::Busy
+        );
+        assert_eq!(
+            authority
+                .admit(owner(1, "s"), &f.projects[0], &f.root, Some(&file))
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!marker.exists());
+    }
+}

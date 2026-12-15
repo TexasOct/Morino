@@ -353,7 +353,7 @@ fn reserved_dispatch_owner_barriers_do_not_need_the_runtime_mutex() {
                 &lease.session.session,
                 "other".into(),
                 false,
-                crate::resource::ComposerMode::FollowUp,
+                ComposerMode::FollowUp,
             ),
             _ => unreachable!(),
         }

@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
+use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography, weight};
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button},
@@ -12,7 +13,7 @@ use octarium_ui_kit::{
     surface::spinner,
 };
 
-use super::{copy::MessageId as T, panel::SettingsPanel};
+use super::panel::SettingsPanel;
 
 #[derive(Clone)]
 pub struct UpdateAction {

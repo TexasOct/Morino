@@ -1,9 +1,15 @@
 //! User attachment strip. Keying by section keeps surviving tiles mounted
 //! when prose or another occurrence is removed.
-use super::*;
+use nsh_core::prelude::*;
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::{
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+    viewport,
+};
+use octarium_ui_text::image;
 
-use octarium_i18n::message::UiValue;
-use octarium_ui_kit::viewport;
+use super::ViewCopy;
+use crate::rows::{Section, TranscriptRow};
 
 const INLINE_LIMIT: usize = 4;
 

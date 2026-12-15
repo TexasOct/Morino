@@ -11,7 +11,6 @@ use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration};
 use nsh_core::prelude::*;
 
 use super::nsh;
-use octarium_ui_kit::style::{ModernStyled, space, typography};
 
 pub use self::{
     actions::{
@@ -21,11 +20,7 @@ pub use self::{
     },
     render::terminal_body,
 };
-use super::{
-    COMPONENT, EVENT, FRAME_PROP, TerminalLeaf, next_request, observation,
-    page::{TerminalPageCopy, TerminalPageText, state_copy},
-    protocol,
-};
+use super::{TerminalLeaf, observation, protocol};
 use crate::controller::{TerminalReceipt, TerminalReceiptKind, TerminalState};
 
 #[derive(Clone)]

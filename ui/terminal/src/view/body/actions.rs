@@ -3,7 +3,15 @@
 //! These functions only read observation facts: they never start, close or
 //! replay an operation, and the shell keeps presentation authority.
 
-use super::*;
+use std::rc::Rc;
+
+use nsh_core::prelude::*;
+
+use super::observation;
+use crate::{
+    controller::TerminalState,
+    view::{TerminalLeaf, next_request, page::TerminalPageCopy},
+};
 
 /// Retained UI custody of one explicit process-close decision. Submission never
 /// means completion; an admitted error cannot prove the remote process survived.

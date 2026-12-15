@@ -3,12 +3,15 @@
 use octarium_domain::session::{
     event::SessionEvent,
     message::{ContentBlock, MessageDuration},
-    subagents::{observation::*, *},
+    subagents::{
+        ChildHistorySource, ChildMessageEvidence, ChildSessionHistory, InspectionMessage,
+        InspectionMessageKind,
+        observation::{ObservationInspectReply, ObservationStreamMessage, ObservationStreamPhase},
+    },
 };
 fn normalize_evidence(
     message: &octarium_domain::session::subagents::InspectionMessage,
 ) -> octarium_domain::session::message::NormalizedMessage {
-    use octarium_domain::session::subagents::InspectionMessageKind;
     if let Some(raw) = &message.raw_message {
         return crate::protocol::normalize_message(raw.clone());
     }

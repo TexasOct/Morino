@@ -1,8 +1,23 @@
 //! Projection owner for the push-only directory source. No filesystem IO here.
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+};
+
+use octarium_domain::settings::file_tree::FileTreePreferences;
 use octarium_domain::workspace::WorkspaceFileId;
+use octarium_sync::PoisonExt;
 use octarium_ui_core::store::{ClientStore, Patch, Selector};
 
-use super::*;
+use super::{
+    FileBrowser, FilesAction, FilesIntent, FilesScope, FilesTreeModel, FilesTreePath, FilesView,
+    TreeProjectionKey, apply_intent, combine_errors,
+};
 use crate::DirectoryReplica;
 
 type SaveDisclosure =

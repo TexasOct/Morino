@@ -2,7 +2,7 @@ use octarium_domain::session::{
     activity::ActivityState,
     conversation::ConversationPhase,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-    projection::{StreamingBlock, *},
+    projection::{ConversationState, StreamingBlock},
 };
 use octarium_pi::protocol::PiEvent;
 use serde_json::json;

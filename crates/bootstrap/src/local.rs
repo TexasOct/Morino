@@ -91,9 +91,9 @@ pub fn read_token(socket: &Path) -> std::io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::env;
+    use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
 
-    use super::*;
+    use super::{LocalPaths, read_token};
 
     #[test]
     fn socket_lives_directly_in_the_private_root() {

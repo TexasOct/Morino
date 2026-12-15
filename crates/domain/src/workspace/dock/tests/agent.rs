@@ -3,7 +3,8 @@ use super::super::{
     encode_panel_payload,
 };
 use crate::{
-    SessionId, session::subagents::observation::ObservationIdentity, workspace::AgentIdentity,
+    session::{identity::SessionId, subagents::observation::ObservationIdentity},
+    workspace::identity::AgentIdentity,
 };
 
 fn agent(run: &str) -> WorkspacePanelPayload {

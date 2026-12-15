@@ -21,7 +21,7 @@ use crate::{
         ActivityKind, ActivityState, ConversationPhase, MarkerKind, TimelineItem,
         session::message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
     },
-    transcript_input::{StoredRevision, TranscriptRead},
+    input::{StoredRevision, TranscriptRead},
 };
 
 #[cfg(test)]

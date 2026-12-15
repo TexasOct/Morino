@@ -3,7 +3,24 @@
 //! The body renders custody; it never owns process authority. PaneHeader and tab
 //! chrome belong to the shell.
 
-use super::{actions::*, *};
+use std::{rc::Rc, time::Duration};
+
+use nsh_core::prelude::*;
+use octarium_ui_kit::style::{ModernStyled, space, typography};
+
+use super::{
+    Observation,
+    actions::{terminal_actions, terminal_input_recovery},
+    observation, publish_composition,
+};
+use crate::{
+    controller::TerminalState,
+    view::{
+        COMPONENT, EVENT, FRAME_PROP, TerminalLeaf,
+        page::{TerminalPageCopy, TerminalPageText, state_copy},
+        protocol,
+    },
+};
 
 /// Header-free body: one persistent native grid, honest status, explicit input
 /// resume and the process-close decision. PaneHeader/tab chrome belongs to shell.

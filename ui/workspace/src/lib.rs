@@ -207,6 +207,3 @@ impl<W: WorkspaceLease> Binding<W> {
         Ok((self.lease, daemon))
     }
 }
-
-#[cfg(test)]
-mod tests;

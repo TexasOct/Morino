@@ -2,13 +2,20 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-use octarium_api::ServiceId;
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::settings::file_tree::FileTreePreferences;
 use octarium_ui_core::store::ClientStore;
 
-use super::DirectoryLane;
-use super::*;
+use super::{
+    DirectoryLane, Disclosure, FileBrowser, FilesAction, FilesIntent, FilesScope, FilesTreePath,
+    FilesView, TreeProjectionItem, TreeProjectionKey,
+};
 
 impl FileBrowser {
     pub fn register(
@@ -110,8 +117,7 @@ impl TreeCache {
         let nodes = count_tree_nodes(&tree);
         self.0.push_back((key, Arc::new(tree), nodes));
         let mut total_nodes: usize = self.0.iter().map(|(_, _, n)| *n).sum();
-        while (self.0.len() > max_workspaces || total_nodes > max_total_nodes) && self.0.len() > 1
-        {
+        while (self.0.len() > max_workspaces || total_nodes > max_total_nodes) && self.0.len() > 1 {
             if let Some((_, _, removed)) = self.0.pop_front() {
                 total_nodes = total_nodes.saturating_sub(removed);
             }

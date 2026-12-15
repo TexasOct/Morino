@@ -552,232 +552,229 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         assert!(disk_requests.try_recv().is_err()); // ACK retry never reimports
     }
-}
 
-#[cfg(test)]
-mod receipt_origin_tests {
-    use octarium_api::DraftScope;
-    use octarium_api::{SessionDraft, requests::RequestQueue};
-    use octarium_domain::{
-        ConversationDrafts,
-        session::{PromptFile, PromptImage},
-    };
+    mod receipt_origin_tests {
+        use octarium_api::DraftScope;
+        use octarium_api::{SessionDraft, requests::RequestQueue};
+        use octarium_domain::{
+            ConversationDrafts,
+            session::{PromptFile, PromptImage},
+        };
 
-    use crate::controller::SessionDraftStore;
+        use crate::controller::SessionDraftStore;
 
-    use super::{
-        tests::{DraftPort, custody},
-        *,
-    };
+        use super::super::*;
+        use super::{DraftPort, custody};
 
-    fn settle(composers: &mut Composers) {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            composers.tick();
-            if composers.is_settled() {
-                break;
+        fn settle(composers: &mut Composers) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                composers.tick();
+                if composers.is_settled() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "local store did not settle");
+                std::thread::sleep(Duration::from_millis(2));
             }
-            assert!(Instant::now() < deadline, "local store did not settle");
-            std::thread::sleep(Duration::from_millis(2));
         }
-    }
-    fn batch(text: &str) -> Vec<QueuePayload> {
-        vec![QueuePayload {
-            text: text.into(),
-            images: vec![
-                PromptImage {
-                    mime_type: "image/png".into(),
-                    data: "equal encoded bytes".into(),
-                    display_name: Some("same.png".into())
+        fn batch(text: &str) -> Vec<QueuePayload> {
+            vec![QueuePayload {
+                text: text.into(),
+                images: vec![
+                    PromptImage {
+                        mime_type: "image/png".into(),
+                        data: "equal encoded bytes".into(),
+                        display_name: Some("same.png".into())
+                    };
+                    2
+                ],
+                mode: octarium_api::commands::PromptMode::FollowUp,
+            }]
+        }
+        #[test]
+        fn direct_tail_then_same_key_late_flight_are_independent_durable_imports_across_reload() {
+            let (mut recoveries, key, receiver) = custody();
+            let directory = tempfile::tempdir().unwrap();
+            let store = SessionDraftStore::new(
+                directory.path(),
+                DraftScope::new(
+                    key.lease.service.backend.clone(),
+                    key.lease.session.workspace.workspace.clone(),
+                ),
+            );
+            let files = vec![
+                PromptFile {
+                    name: "same.txt".into(),
+                    text: "exact file 中文".into()
                 };
                 2
-            ],
-            mode: octarium_api::commands::PromptMode::FollowUp,
-        }]
-    }
-    #[test]
-    fn direct_tail_then_same_key_late_flight_are_independent_durable_imports_across_reload() {
-        let (mut recoveries, key, receiver) = custody();
-        let directory = tempfile::tempdir().unwrap();
-        let store = SessionDraftStore::new(
-            directory.path(),
-            DraftScope::new(
-                key.lease.service.backend.clone(),
-                key.lease.session.workspace.workspace.clone(),
-            ),
-        );
-        let files = vec![
-            PromptFile {
-                name: "same.txt".into(),
-                text: "exact file 中文".into()
+            ];
+            let drafts = ConversationDrafts {
+                prompt: "unsent".into(),
+                prompt_files: files.clone(),
+                ..Default::default()
             };
-            2
-        ];
-        let drafts = ConversationDrafts {
-            prompt: "unsent".into(),
-            prompt_files: files.clone(),
-            ..Default::default()
-        };
-        let first = store.commit(&key.lease.session, 0, drafts, vec![]).unwrap();
-        let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
-            &key.lease.session,
-        ));
-        let snapshots = HashMap::from([(key.lease.session.clone(), snapshot.clone())]);
-        let mut composers = Composers::without_persistence();
-        composers.insert_loaded_test_draft(
-            key.lease.session.clone(),
-            store.clone().start().unwrap(),
-            first,
-        );
-        assert!(composers.import_item_receipt(&key, &batch("tail"), &snapshot));
-        assert!(!composers.item_receipt_durable(&key));
-        settle(&mut composers);
-        let saved = store.load(&key.lease.session).unwrap();
-        assert_eq!(saved.drafts().prompt, "unsent\n\ntail");
-        assert_eq!(saved.receipt_imported(), std::slice::from_ref(&key));
-        assert!(saved.claimed_imported().is_empty());
-        drop(composers); // recreate worker/owner from the same durable document
-        let mut composers = Composers::without_persistence();
-        composers.insert_loaded_test_draft(
-            key.lease.session.clone(),
-            store.clone().start().unwrap(),
-            saved,
-        );
-        assert!(!composers.import_item_receipt(&key, &batch("tail"), &snapshot));
-        recoveries.discover_key(&key);
-        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-        let claim_request = receiver.try_recv().unwrap();
-        claim_request.completion.begin_execution().unwrap();
-        let claim = RequestId {
-            service: key.lease.service.clone(),
-            sequence: 99,
-        };
-        claim_request
-            .completion
-            .complete(Ok(CommandResult::QueueRecoveryClaimed {
-                request: claim_request.completion.id().clone(),
-                key: key.clone(),
-                claim: claim.clone(),
-                payloads: batch("late flight"),
-            }))
-            .unwrap();
-        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-        assert!(
-            receiver.try_recv().is_err(),
-            "import admission is not ACK authority"
-        );
-        assert!(!composers.recovery_durable(&key));
-        settle(&mut composers);
-        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-        let ack = receiver.try_recv().unwrap();
-        assert!(
-            matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: token } if actual == &key && token == &claim)
-        );
-        ack.completion.begin_execution().unwrap();
-        ack.completion
-            .complete(Ok(CommandResult::QueueRecoveryAcknowledged {
-                request: ack.completion.id().clone(),
-                key: key.clone(),
-                claim,
-            }))
-            .unwrap();
-        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-        assert!(receiver.try_recv().is_err());
-        let saved = store.load(&key.lease.session).unwrap();
-        assert_eq!(saved.drafts().prompt, "unsent\n\ntail\n\nlate flight");
-        assert_eq!(
-            saved.drafts().prompt_images.len(),
-            4,
-            "equal occurrences are independent"
-        );
-        assert_eq!(saved.drafts().prompt_files, files);
-        assert_eq!(saved.claimed_imported(), std::slice::from_ref(&key));
-        drop(composers);
-        let mut composers = Composers::without_persistence();
-        composers.insert_loaded_test_draft(
-            key.lease.session.clone(),
-            store.start().unwrap(),
-            saved.clone(),
-        );
-        assert!(!composers.import_item_receipt(&key, &batch("tail"), &snapshot));
-        assert!(!composers.import_recovery(&key, &batch("late flight"), &snapshot, true));
-        let mut other_lease = key.clone();
-        other_lease.lease.generation += 1;
-        assert!(!composers.recovery_durable(&other_lease));
-        assert!(!composers.item_receipt_durable(&other_lease));
-        assert!(composers.import_item_receipt(&other_lease, &batch("tail"), &snapshot));
-        settle(&mut composers);
-    }
-    #[test]
-    fn failed_persistence_never_authorizes_ack_and_legacy_proof_is_not_late_proof() {
-        for legacy in [false, true] {
-            let (mut recoveries, key, receiver) = custody();
-            let (disk, disk_requests) = RequestQueue::bounded(
-                key.lease.service.clone(),
-                std::num::NonZeroUsize::new(8).unwrap(),
-            );
-            let mut composers = Composers::without_persistence();
-            let document = SessionDraft::new(
-                1,
-                ConversationDrafts {
-                    prompt: "original".into(),
-                    ..Default::default()
-                },
-                if legacy { vec![key.clone()] } else { vec![] },
-            );
-            composers.insert_loaded_test_draft(
-                key.lease.session.clone(),
-                Arc::new(DraftPort { queue: disk }),
-                document,
-            );
+            let first = store.commit(&key.lease.session, 0, drafts, vec![]).unwrap();
             let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
                 &key.lease.session,
             ));
-            let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
+            let snapshots = HashMap::from([(key.lease.session.clone(), snapshot.clone())]);
+            let mut composers = Composers::without_persistence();
+            composers.insert_loaded_test_draft(
+                key.lease.session.clone(),
+                store.clone().start().unwrap(),
+                first,
+            );
+            assert!(composers.import_item_receipt(&key, &batch("tail"), &snapshot));
+            assert!(!composers.item_receipt_durable(&key));
+            settle(&mut composers);
+            let saved = store.load(&key.lease.session).unwrap();
+            assert_eq!(saved.drafts().prompt, "unsent\n\ntail");
+            assert_eq!(saved.receipt_imported(), std::slice::from_ref(&key));
+            assert!(saved.claimed_imported().is_empty());
+            drop(composers); // recreate worker/owner from the same durable document
+            let mut composers = Composers::without_persistence();
+            composers.insert_loaded_test_draft(
+                key.lease.session.clone(),
+                store.clone().start().unwrap(),
+                saved,
+            );
+            assert!(!composers.import_item_receipt(&key, &batch("tail"), &snapshot));
             recoveries.discover_key(&key);
             recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-            let request = receiver.try_recv().unwrap();
-            request.completion.begin_execution().unwrap();
-            request
+            let claim_request = receiver.try_recv().unwrap();
+            claim_request.completion.begin_execution().unwrap();
+            let claim = RequestId {
+                service: key.lease.service.clone(),
+                sequence: 99,
+            };
+            claim_request
                 .completion
                 .complete(Ok(CommandResult::QueueRecoveryClaimed {
-                    request: request.completion.id().clone(),
+                    request: claim_request.completion.id().clone(),
                     key: key.clone(),
-                    claim: RequestId {
-                        service: key.lease.service.clone(),
-                        sequence: 98,
-                    },
-                    payloads: batch("late"),
+                    claim: claim.clone(),
+                    payloads: batch("late flight"),
                 }))
                 .unwrap();
             recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-            composers.tick();
-            if legacy {
-                assert!(
-                    disk_requests.try_recv().is_err(),
-                    "ambiguous legacy proof must neither append nor commit"
+            assert!(
+                receiver.try_recv().is_err(),
+                "import admission is not ACK authority"
+            );
+            assert!(!composers.recovery_durable(&key));
+            settle(&mut composers);
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+            let ack = receiver.try_recv().unwrap();
+            assert!(
+                matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: token } if actual == &key && token == &claim)
+            );
+            ack.completion.begin_execution().unwrap();
+            ack.completion
+                .complete(Ok(CommandResult::QueueRecoveryAcknowledged {
+                    request: ack.completion.id().clone(),
+                    key: key.clone(),
+                    claim,
+                }))
+                .unwrap();
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+            assert!(receiver.try_recv().is_err());
+            let saved = store.load(&key.lease.session).unwrap();
+            assert_eq!(saved.drafts().prompt, "unsent\n\ntail\n\nlate flight");
+            assert_eq!(
+                saved.drafts().prompt_images.len(),
+                4,
+                "equal occurrences are independent"
+            );
+            assert_eq!(saved.drafts().prompt_files, files);
+            assert_eq!(saved.claimed_imported(), std::slice::from_ref(&key));
+            drop(composers);
+            let mut composers = Composers::without_persistence();
+            composers.insert_loaded_test_draft(
+                key.lease.session.clone(),
+                store.start().unwrap(),
+                saved.clone(),
+            );
+            assert!(!composers.import_item_receipt(&key, &batch("tail"), &snapshot));
+            assert!(!composers.import_recovery(&key, &batch("late flight"), &snapshot, true));
+            let mut other_lease = key.clone();
+            other_lease.lease.generation += 1;
+            assert!(!composers.recovery_durable(&other_lease));
+            assert!(!composers.item_receipt_durable(&other_lease));
+            assert!(composers.import_item_receipt(&other_lease, &batch("tail"), &snapshot));
+            settle(&mut composers);
+        }
+        #[test]
+        fn failed_persistence_never_authorizes_ack_and_legacy_proof_is_not_late_proof() {
+            for legacy in [false, true] {
+                let (mut recoveries, key, receiver) = custody();
+                let (disk, disk_requests) = RequestQueue::bounded(
+                    key.lease.service.clone(),
+                    std::num::NonZeroUsize::new(8).unwrap(),
                 );
-                assert!(composers.recovery_ambiguous(&key));
-            } else {
-                let request = disk_requests.try_recv().unwrap();
+                let mut composers = Composers::without_persistence();
+                let document = SessionDraft::new(
+                    1,
+                    ConversationDrafts {
+                        prompt: "original".into(),
+                        ..Default::default()
+                    },
+                    if legacy { vec![key.clone()] } else { vec![] },
+                );
+                composers.insert_loaded_test_draft(
+                    key.lease.session.clone(),
+                    Arc::new(DraftPort { queue: disk }),
+                    document,
+                );
+                let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
+                    &key.lease.session,
+                ));
+                let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
+                recoveries.discover_key(&key);
+                recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+                let request = receiver.try_recv().unwrap();
                 request.completion.begin_execution().unwrap();
                 request
                     .completion
-                    .complete(Err(octarium_api::BackendError::new(
-                        ErrorCode::WriteFailed,
-                        "disk refused",
-                    )))
+                    .complete(Ok(CommandResult::QueueRecoveryClaimed {
+                        request: request.completion.id().clone(),
+                        key: key.clone(),
+                        claim: RequestId {
+                            service: key.lease.service.clone(),
+                            sequence: 98,
+                        },
+                        payloads: batch("late"),
+                    }))
                     .unwrap();
-                composers.tick();
-            }
-            for _ in 0..3 {
                 recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+                composers.tick();
+                if legacy {
+                    assert!(
+                        disk_requests.try_recv().is_err(),
+                        "ambiguous legacy proof must neither append nor commit"
+                    );
+                    assert!(composers.recovery_ambiguous(&key));
+                } else {
+                    let request = disk_requests.try_recv().unwrap();
+                    request.completion.begin_execution().unwrap();
+                    request
+                        .completion
+                        .complete(Err(octarium_api::BackendError::new(
+                            ErrorCode::WriteFailed,
+                            "disk refused",
+                        )))
+                        .unwrap();
+                    composers.tick();
+                }
+                for _ in 0..3 {
+                    recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+                }
+                assert!(!composers.recovery_durable(&key));
+                assert!(
+                    receiver.try_recv().is_err(),
+                    "failed/ambiguous import must never ACK"
+                );
             }
-            assert!(!composers.recovery_durable(&key));
-            assert!(
-                receiver.try_recv().is_err(),
-                "failed/ambiguous import must never ACK"
-            );
         }
     }
 }

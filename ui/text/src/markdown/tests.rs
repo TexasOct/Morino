@@ -1,5 +1,6 @@
 //! Source-level semantic assertions, including native document preparation.
 use super::*;
+use crate::prose::has_markdown_structure;
 
 #[test]
 fn markdown_code_and_table_have_external_spacing() {

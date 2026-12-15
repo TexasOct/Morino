@@ -1,8 +1,12 @@
 //! Absolute, bounded usage observations, independent of transcript capacity.
-use octarium_domain::session::usage::{TokenUsage, UsageObservation, UsageSnapshot};
+use octarium_domain::session::{
+    event::SessionEvent,
+    usage::{TokenUsage, UsageObservation, UsageSnapshot},
+};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::*;
+use super::{Projection, token};
 
 fn count(value: &Value) -> Option<u64> {
     value.as_i64().and_then(|value| value.try_into().ok())

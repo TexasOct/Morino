@@ -38,9 +38,6 @@ mod services;
 #[cfg(test)]
 #[path = "../tests/support/test_support.rs"]
 mod test_support;
-#[cfg(test)]
-mod tests;
-
 pub use backend_host::{
     AdoptedSplit, HostBinding, HostError, HostRebindPhase, HostRebindPoll, HostTransition,
     LocalBackendHost, LocalBackendOwner, OwnerAdmissionToken, OwnerShutdownPoll,

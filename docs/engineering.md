@@ -9,6 +9,7 @@
 - `#[path]` 只用于测试专用模块（`tests/` 下的分组）。
 - 移动代码就是移动文件。不要为了保留旧路径写 shim；改完后同步 owner README 的入口说明。
 - 一个文件只承担一个模块职责。子模块超过一层时建目录，不建 `foo_bar_baz.rs`。
+- `use` / `pub use` 遵循最小导出：禁止 `pub use ...::*` / `pub(crate) use ...::*`；模块只显式导出其边界需要的项，crate 内调用方直接导入定义模块，不经过多层 re-export 桶。跨模块通配导入同样禁止；同一测试模块直接 `use super::*` 取被测父模块的私有项可保留。
 - `patches/` 只放两类东西：上游缺陷的最小修复，和为了让宿主实现上游已声明的能力而必须暴露的通用接缝。
   Octarium 自己的启动、菜单栏、退出策略等业务代码一律留在 `apps/`，不写进补丁。
 
@@ -157,8 +158,11 @@ python3 packaging/distribute.py --client-host gpui \
 | --- | --- | --- |
 | 服务级 | 根 `tests/`（workspace 成员 `octarium-service-tests`） | `python3 scripts/test_client_daemon.py` |
 | crate 级 | `<package>/tests/` | `cargo nextest run -p <package>` |
-| module 级 | `src/**` 的 `#[cfg(test)]` | `cargo nextest run -p <package> --lib` |
+| module 级 | 单文件 module 写实现文件内；复合 module 放 `<module>/tests.rs` 与可选 `<module>/tests/` | `cargo nextest run -p <package> --lib` |
 
+- 单文件 module 的测试直接写在实现文件内的 `#[cfg(test)] mod tests { ... }`，不再保留旁路 `foo/tests.rs`。
+- 多文件复合 module 的测试收敛在 module 同级的 `foo/tests.rs` 与 `foo/tests/`，根文件只声明 `#[cfg(test)] mod tests;`；不要在 module 根文件内联测试或保留散落的 `*_tests.rs`。`foo/tests.rs` 可以继续用 `mod <group>;` 组织 `foo/tests/` 下的分组文件，不写 `foo/tests/mod.rs`。
+- 单个 crate 的跨模块测试放 `<package>/tests/`；不要在 `src/` 保留 `src/tests.rs` 或 `src/tests/` 聚合器。需要私有访问的测试放回所属 module 的测试位置，禁止为迁移测试而放宽 `pub` / `pub(crate)` / `pub(super)`。
 - 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`apps/octarium-client/src/` 下的单测禁止出现 `OCTARIUM_TEST_DAEMON` 或 `LocalDaemon::start`（由架构测试守卫）。
 - 各 `ui/*` 插件 crate 自持自己的插件运行期与 surface 测试，可通过 `cargo test -p octarium-ui-<name> --lib` 独立运行，不依赖客户端装配或 daemon 二进制。
 - `apps/octarium-client` 的单测仅覆盖插件装配（`composition/plugins.rs`）、daemon 管理与多连接池、IPC/持久化/更新/壳层单测，以及耦合宿主源码的 GPUI 探针；不再承载具体 feature 插件内部行为测试或真实 daemon 进程测试。

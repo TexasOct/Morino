@@ -1,9 +1,10 @@
 //! Accent choices project the domain palette, never a second view-owned table.
 use nsh_core::prelude::*;
 use octarium_domain::settings::appearance::ThemePreset;
+use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
-use super::{copy::MessageId as T, panel::SettingsPanel};
+use super::panel::SettingsPanel;
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;

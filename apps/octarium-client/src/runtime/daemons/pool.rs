@@ -5,12 +5,15 @@ use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll, Waker},
+    time::Instant,
 };
 
 use octarium_api::{
     BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
     snapshots::RegistrySnapshot,
 };
+use octarium_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::reconnect::ReconnectState};
+use octarium_ui_workspace::snapshot::{self, Snapshot};
 
 use super::{
     commands::{Command, DialReply, ProfileChange},
@@ -19,12 +22,12 @@ use super::{
     secondary::{DialAdmission, PollReport, SecondaryDaemon, SecondaryDial},
 };
 use crate::{
-    LinkHealthSnapshot,
     daemon::{
         ProfileCatalog, ProfileEdit, ProfileEndpoint, ProfileError, ProfileId, ProfileRecord,
         ProfileStore,
     },
-    runtime::{ReconnectState, snapshot, *},
+    ipc::ClientControl,
+    runtime::{DAEMON_DISCONNECTED, workspace::backend::BackendOwner},
 };
 
 const MAX_OPEN_DAEMONS: usize = 8;

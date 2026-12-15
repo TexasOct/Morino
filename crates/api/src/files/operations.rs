@@ -4,7 +4,10 @@
 use octarium_domain::workspace::WorkspaceId;
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::{BackendError, BackendId, ErrorCode};
+use crate::{
+    error::{BackendError, ErrorCode},
+    identity::BackendId,
+};
 
 /// Observation of an original operation; none permits a replay.
 #[derive(Clone, Debug, Eq, PartialEq)]

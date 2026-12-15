@@ -8,7 +8,10 @@ use std::{
 
 use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits};
 
-use crate::{DuplexTransport, FrameLane, Transport, TransportError};
+use crate::{
+    lane::{DuplexTransport, FrameLane},
+    transport::{Transport, TransportError},
+};
 
 const READ_CHUNK_BYTES: usize = 8192;
 const RETAINED_READ_CAPACITY: usize = 256 * 1024;

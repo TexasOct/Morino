@@ -583,7 +583,11 @@ fn agent_change_triggers_follow_up_discovery_and_confirms_new_agent() {
 mod local_draft {
     use super::*;
     use nsh_core::prelude::effect;
-    use octarium_api::workspace::drafts::*;
+    use octarium_api::workspace::drafts::{
+        WorkspaceDraftAgent, WorkspaceDraftAttachment, WorkspaceDraftContent, WorkspaceDraftId,
+        WorkspaceDraftPayload, WorkspaceDraftPersistence, WorkspaceDraftProjectSelection,
+        WorkspaceDraftTarget, WorkspaceProvisioningId,
+    };
     use octarium_ui_core::store::WorkspaceDraftStore;
 
     thread_local! {
@@ -1173,7 +1177,11 @@ fn LocalDraftNavigation() -> impl IntoElement {
 #[tokio::test]
 async fn restored_pending_draft_without_content_target_recovers_project_and_inspect() {
     use crate::surface::{DraftCatalog, DraftHost, DraftOrigin, LocalDraft, SettingsQuery};
-    use octarium_api::workspace::drafts::*;
+    use octarium_api::workspace::drafts::{
+        WorkspaceDraftAgent, WorkspaceDraftContent, WorkspaceDraftId, WorkspaceDraftPayload,
+        WorkspaceDraftPersistence, WorkspaceDraftProjectSelection, WorkspaceDraftTarget,
+        WorkspaceProvisioningId,
+    };
     use octarium_ui_core::store::WorkspaceDraftStore;
 
     let root = tempfile::tempdir().unwrap();

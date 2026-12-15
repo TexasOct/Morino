@@ -1,4 +1,4 @@
-use super::*;
+use std::collections::HashMap;
 
 /// Terminal-agent runs owned by the worker. The map is the authoritative
 /// projection; terminal events only update entries already admitted here.

@@ -13,9 +13,10 @@ use std::{
 use image::ImageDecoder as _;
 
 pub(crate) mod native;
+pub use native::viewer::{ImageOverlayHost, mount_viewer};
 pub use native::{
-    ImageLabels, ImageOverlayHost, compact_preview, mount, mount_compact, mount_document_image,
-    mount_tab_image, mount_transcript_thumbnail, mount_viewer, mount_with_labels,
+    ImageLabels, compact_preview, mount, mount_compact, mount_document_image, mount_tab_image,
+    mount_transcript_thumbnail, mount_with_labels,
 };
 
 pub(crate) const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;

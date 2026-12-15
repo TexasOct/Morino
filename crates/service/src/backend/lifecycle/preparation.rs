@@ -6,15 +6,13 @@ use std::{
 
 use octarium_api::{
     BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey,
-    requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase},
+    requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase, RetainedOutcome},
 };
 use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
 
 use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
-use crate::backend::CommandCompletion;
-use crate::backend::LocalBackendWorker;
-use crate::backend::REQUEST_CAPACITY;
-use crate::backend::RetainedOutcome;
+use crate::REQUEST_CAPACITY;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 use crate::domain::SessionId;
 use crate::sessions::service::CaptureAttemptError;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;

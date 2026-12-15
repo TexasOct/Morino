@@ -1,5 +1,8 @@
 //! Decode dedicated widgets before they reach the generic extension shelf.
-use octarium_domain::session::subagents::*;
+use octarium_domain::session::subagents::{
+    ChildSessionHistory, MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, ObservationCompanion,
+    STATUS_KIND, SubagentCaps, SubagentEvent, SubagentNode, SubagentNodeKind, SubagentSnapshot,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 pub mod observation;

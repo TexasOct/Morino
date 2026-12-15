@@ -1,10 +1,18 @@
 //! Workspace hosts retained by the application, independently of feature views.
 
-use std::{collections::HashMap, num::NonZeroUsize, time::Instant};
+use std::{
+    collections::HashMap,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
 
-use octarium_api::{BackendError, BackendHandle, ErrorCode, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, BackendId, ErrorCode, WorkspaceKey};
 
-use super::*;
+use super::{AdoptedSplit, HostBinding, HostError, LocalBackendHost, RuntimeDependencies};
+use crate::persistence::{DraftStore, SplitStorePaths, UiMetadataStore, paths_for_metadata_store};
+use crate::workspaces::WorkspaceRegistryAdapter;
 
 mod provisioning;
 
@@ -109,7 +117,7 @@ impl LocalBackendOwner {
         capacity: NonZeroUsize,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
-        let adopted = activate_with_logger(
+        let adopted = super::activate_with_logger(
             &paths,
             metadata_store,
             draft_store,
@@ -122,7 +130,7 @@ impl LocalBackendOwner {
         )
         .map_err(|error| HostError::Backend(error.to_string()))?;
         Ok(Self {
-            owner: binding::allocate_owner()?,
+            owner: super::binding::allocate_owner()?,
             sequence: 0,
             paths,
             adopted,

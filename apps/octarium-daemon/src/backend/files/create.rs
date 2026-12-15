@@ -1,18 +1,26 @@
 //! Connection-owned live directory grants and accepted original create custody.
 //! The daemon wrappers authenticate acquisition and retain the removal fence;
 //! this owner bounds live grants and linearizes admission with scope withdrawal.
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use octarium_api::{
-    BackendError, ErrorCode, ServiceId,
+    BackendError, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
         FileOperationAuthority, FileOperationIntent, FileOperationKey, FileOperationRecord,
         FileOperationStatus,
     },
 };
-use octarium_store::{files::FileCreateGrant, persistence::FileOperationJournal};
+use octarium_store::{
+    files::{FileCreateGrant, WorkspaceService},
+    persistence::FileOperationJournal,
+};
+use octarium_sync::PoisonExt;
 
-use super::*;
+use super::{FileService, State, expire, next, owner_at};
 
 pub(crate) mod wire;
 

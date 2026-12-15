@@ -4,7 +4,7 @@ use std::{io::Write, sync::Arc, time::Duration};
 use base64::Engine as _;
 use image::ImageEncoder as _;
 use nsh_base::{
-    button, dialog,
+    button,
     text_view::{Image as DocumentImage, ImageLength},
     theme,
 };
@@ -15,8 +15,10 @@ use octarium_ui_kit::style::{
 
 use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
 
-mod viewer;
-pub use viewer::{ImageOverlayHost, mount_viewer};
+pub(super) mod viewer;
+#[cfg(test)]
+use viewer::ImageOverlayHost;
+use viewer::mount_viewer;
 
 pub(crate) struct NativeRaster {
     uri: SharedString,

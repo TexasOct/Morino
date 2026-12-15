@@ -14,7 +14,10 @@ use std::{
 
 use octarium_agent_protocol::RecordedSelection;
 use octarium_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceId;
+use octarium_domain::{
+    session::presentation::{CloseRequest, ComposerMode},
+    workspace::WorkspaceId,
+};
 
 use super::{
     ExecutionFeedback, ExecutionReady, RetiringStart, RoutedExecutionEvent, RuntimeService,

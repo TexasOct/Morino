@@ -1,5 +1,9 @@
 use super::{request, *};
-use crate::{Limits, decode_chunk, decode_payload, encode_chunk};
+use crate::{
+    chunk::codec::{decode_chunk, encode_chunk},
+    codec::decode_payload,
+    limits::Limits,
+};
 
 #[test]
 fn borrowed_fragments_roundtrip_binary_bytes_at_every_boundary() {

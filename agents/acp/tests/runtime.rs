@@ -11,7 +11,13 @@ use std::{
 #[path = "support/registration.rs"]
 mod agent;
 use agent_client_protocol::AcpAgentConfig;
-use octarium_agent_protocol::*;
+use octarium_agent_protocol::{
+    AgentCommandError, AgentDiagnostic, AgentEnvelope, AgentEvent, AgentKey, AgentLaunchRequest,
+    AgentResponse, AgentRuntimeHost, AgentStartError, AgentStatus, Capability, HistoryAnchor,
+    ModelIdentity, NativeSessionRef, PromptDelivery, Receipt, RecordedSelection, ResponsePayload,
+    SessionIntent, SessionOperation, SessionRecoverySupport, SessionSelection, SettingsDiscovery,
+    ThinkingLevel,
+};
 use octarium_domain::{
     ConversationState, SessionId,
     session::{activity::ActivityState, conversation::ConversationPhase},

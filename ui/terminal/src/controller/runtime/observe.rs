@@ -4,7 +4,27 @@
 //! attempts one close. No read is retried and no parser work runs on the UI
 //! thread.
 
-use super::*;
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
+use octarium_sync::PoisonExt;
+use tokio::sync::mpsc::{self, Sender, error::TrySendError};
+
+use super::{
+    EXITED_TURN, INPUT_QUEUE, READ_LIMIT, ReplySink, State, TURN, TerminalEvents, WRITE_LIMIT,
+    bounded, control::Input,
+};
+use crate::{
+    controller::operation::Completion,
+    controller::wait::Wait,
+    pty::{Pty, PtyStatus},
+};
 
 pub(super) struct Parts<'a> {
     pub(super) state: &'a Arc<State>,
@@ -12,7 +32,7 @@ pub(super) struct Parts<'a> {
     pub(super) term: &'a Arc<Mutex<Term<TerminalEvents>>>,
     pub(super) replies: &'a Arc<Mutex<Vec<u8>>>,
     pub(super) detached: &'a Arc<AtomicBool>,
-    pub(super) readiness: wait::Wait,
+    pub(super) readiness: Wait,
     pub(super) clear: mpsc::Receiver<Completion>,
     pub(super) receive: Option<mpsc::Receiver<Input>>,
     pub(super) writer: Option<Sender<Input>>,

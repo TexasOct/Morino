@@ -4,7 +4,10 @@ use super::{
 };
 use crate::domain::{
     ActivityState, ConversationPhase, DiagnosticOrigin,
-    session::projection::{PreviewBudget, PreviewUsage},
+    session::{
+        projection::{PreviewBudget, PreviewUsage},
+        provenance::BlockIdentity,
+    },
 };
 
 impl SessionResource {
@@ -463,7 +466,7 @@ impl SessionResource {
                     stream
                         .blocks
                         .iter()
-                        .map(|(index, block)| (*index, super::BlockIdentity::of(block)))
+                        .map(|(index, block)| (*index, BlockIdentity::of(block)))
                         .collect()
                 }))
             }

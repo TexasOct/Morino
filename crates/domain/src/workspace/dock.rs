@@ -3,8 +3,9 @@ use std::fmt;
 
 use serde_json::Value;
 
-use super::{BrowserTabId, BrowserUrl, WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
-use crate::SessionId;
+use super::browser::{BrowserTabId, BrowserUrl};
+use super::identity::{WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
+use crate::session::identity::SessionId;
 
 mod payload_wire;
 use payload_wire::{FuturePanelFieldsWire, PanelKindWire};

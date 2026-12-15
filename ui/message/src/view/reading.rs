@@ -60,5 +60,4 @@ pub(super) fn styles_in_context(compact: bool) -> TextViewStyles {
     styles
 }
 
-mod file_links;
-pub(super) use file_links::{link_files, plain_file_links};
+pub(in crate::view) mod file_links;

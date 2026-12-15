@@ -7,10 +7,12 @@ use std::{
 };
 
 use octarium_domain::{
-    SessionId,
+    session::identity::SessionId,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
 use serde::{Deserialize, Deserializer, Serialize, de};
+
+use crate::error::{BackendError, ErrorCode};
 
 /// Persisted once by backend storage; independent of endpoint and process address.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize)]
@@ -51,9 +53,9 @@ pub struct ServiceId {
 /// the event hub, so a lease issued by the execution owner validates against
 /// that backend. Distinct across rapid service lifetimes because it mixes a
 /// process-wide counter with the wall clock.
-pub fn allocate_service_id(backend_id: BackendId) -> Result<ServiceId, crate::BackendError> {
+pub fn allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    static PREFIX: OnceLock<Result<u64, crate::BackendError>> = OnceLock::new();
+    static PREFIX: OnceLock<Result<u64, BackendError>> = OnceLock::new();
     allocate_service_epoch(
         &COUNTER,
         &PREFIX,
@@ -69,26 +71,20 @@ pub fn allocate_service_id_or_panic(backend_id: BackendId) -> ServiceId {
     allocate_service_id(backend_id).expect("service id space is exhausted")
 }
 
-fn checked_service_prefix(now: SystemTime, pid: u32) -> Result<u64, crate::BackendError> {
+fn checked_service_prefix(now: SystemTime, pid: u32) -> Result<u64, BackendError> {
     let nanos = now
         .duration_since(UNIX_EPOCH)
         .map_err(|_| {
-            crate::BackendError::new(
-                crate::ErrorCode::Closed,
-                "service epoch clock precedes UNIX epoch",
-            )
+            BackendError::new(ErrorCode::Closed, "service epoch clock precedes UNIX epoch")
         })?
         .as_nanos();
     let nanos = u64::try_from(nanos).map_err(|_| {
-        crate::BackendError::new(
-            crate::ErrorCode::Closed,
-            "service epoch clock prefix exceeds u64",
-        )
+        BackendError::new(ErrorCode::Closed, "service epoch clock prefix exceeds u64")
     })?;
     let prefix = nanos ^ u64::from(pid);
     if prefix == 0 {
-        return Err(crate::BackendError::new(
-            crate::ErrorCode::Closed,
+        return Err(BackendError::new(
+            ErrorCode::Closed,
             "service epoch clock/process prefix is zero",
         ));
     }
@@ -99,11 +95,11 @@ fn checked_service_prefix(now: SystemTime, pid: u32) -> Result<u64, crate::Backe
 /// lifetimes probabilistically; within a process uniqueness is unconditional.
 fn allocate_service_epoch(
     counter: &AtomicU64,
-    prefix: &OnceLock<Result<u64, crate::BackendError>>,
+    prefix: &OnceLock<Result<u64, BackendError>>,
     now: impl FnOnce() -> SystemTime,
     pid: u32,
     backend_id: BackendId,
-) -> Result<ServiceId, crate::BackendError> {
+) -> Result<ServiceId, BackendError> {
     let prefix = prefix
         .get_or_init(|| checked_service_prefix(now(), pid))
         .clone()?;
@@ -116,11 +112,11 @@ fn allocate_epoch(
     counter: &AtomicU64,
     prefix: u64,
     backend: BackendId,
-) -> Result<ServiceId, crate::BackendError> {
+) -> Result<ServiceId, BackendError> {
     let mut current = counter.load(Ordering::SeqCst);
     loop {
         let next = current.checked_add(1).ok_or_else(|| {
-            crate::BackendError::new(crate::ErrorCode::Closed, "service epoch sequence exhausted")
+            BackendError::new(ErrorCode::Closed, "service epoch sequence exhausted")
         })?;
         match counter.compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(_) => {
@@ -235,28 +231,28 @@ pub struct PreparationToken {
 }
 
 impl ServiceId {
-    pub fn validate_request(&self, request: &RequestId) -> Result<(), crate::BackendError> {
+    pub fn validate_request(&self, request: &RequestId) -> Result<(), BackendError> {
         self.validate_service(&request.service)
     }
-    pub fn validate_workspace(&self, workspace: &WorkspaceKey) -> Result<(), crate::BackendError> {
+    pub fn validate_workspace(&self, workspace: &WorkspaceKey) -> Result<(), BackendError> {
         if self.backend != workspace.backend {
-            return Err(crate::BackendError::new(
-                crate::ErrorCode::WrongBackend,
+            return Err(BackendError::new(
+                ErrorCode::WrongBackend,
                 "resource belongs to another backend",
             ));
         }
         Ok(())
     }
-    pub fn validate_service(&self, service: &ServiceId) -> Result<(), crate::BackendError> {
+    pub fn validate_service(&self, service: &ServiceId) -> Result<(), BackendError> {
         if self.backend != service.backend {
-            return Err(crate::BackendError::new(
-                crate::ErrorCode::WrongBackend,
+            return Err(BackendError::new(
+                ErrorCode::WrongBackend,
                 "request belongs to another backend",
             ));
         }
         if self.epoch != service.epoch {
-            return Err(crate::BackendError::new(
-                crate::ErrorCode::StaleService,
+            return Err(BackendError::new(
+                ErrorCode::StaleService,
                 "request belongs to an earlier service lifetime",
             ));
         }
@@ -265,14 +261,14 @@ impl ServiceId {
 }
 impl RuntimeLease {
     /// Revalidate against the current owner before stop and again before acknowledging it.
-    pub fn validate_current(&self, current: &Self) -> Result<(), crate::BackendError> {
+    pub fn validate_current(&self, current: &Self) -> Result<(), BackendError> {
         current.service.validate_service(&self.service)?;
         current
             .service
             .validate_workspace(&self.session.workspace)?;
         if self.session != current.session || self.generation != current.generation {
-            return Err(crate::BackendError::new(
-                crate::ErrorCode::StaleGeneration,
+            return Err(BackendError::new(
+                ErrorCode::StaleGeneration,
                 "runtime identity or generation changed",
             ));
         }
@@ -285,7 +281,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
-    use crate::ErrorCode;
+    use crate::error::ErrorCode;
 
     #[test]
     fn service_prefix_checks_time_width_zero_and_fixed_boundaries() {
@@ -381,7 +377,7 @@ mod tests {
             allocate_epoch(&counter, 0, backend.clone())
                 .unwrap_err()
                 .code,
-            crate::ErrorCode::Closed
+            ErrorCode::Closed
         );
         assert_eq!(counter.load(Ordering::SeqCst), u64::MAX);
         assert!(allocate_epoch(&counter, 0, backend).is_err());

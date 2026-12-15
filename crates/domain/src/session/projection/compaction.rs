@@ -1,5 +1,12 @@
 //! Context compaction has one transcript owner from start through saved replay.
-use super::{super::conversation::CompactionItem, *};
+use serde_json::Value;
+
+use super::super::{
+    activity::{ActivityItem, ActivityKind, ActivityState},
+    conversation::{CompactionItem, ConversationPhase, TimelineItem, TimelineSource},
+    message::{MessageVisibility, NormalizedMessage},
+};
+use super::ConversationState;
 
 fn summary_matches(left: &NormalizedMessage, right: &NormalizedMessage) -> bool {
     match (&left.source_entry_id, &right.source_entry_id) {

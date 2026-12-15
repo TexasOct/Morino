@@ -2,10 +2,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use octarium_agent_protocol::{AvailableModel, SessionSelection};
+#[cfg(test)]
+use octarium_domain::session::message::MessageDelta;
 use octarium_domain::session::{
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage, PayloadCoverage},
+    message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
 };
 use serde_json::{Value, json};
 use streaming::streamable;
@@ -883,8 +885,7 @@ fn normalize(item: &Value) -> NormalizedMessage {
 mod hooks;
 mod hydration;
 mod invocation;
-mod notifications;
-pub(crate) use notifications::valid_thread_settings;
+pub(crate) mod notifications;
 mod observations;
 mod streaming;
 mod terminal;

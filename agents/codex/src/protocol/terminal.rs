@@ -1,7 +1,8 @@
 //! Exact command interactions are observations, never output or new calls.
-use octarium_domain::session::tool::ToolPresentation;
+use octarium_domain::session::{event::SessionEvent, tool::ToolPresentation};
+use serde_json::Value;
 
-use super::*;
+use super::{MAX_HISTORY, OBSERVED_COMMAND_PROCESS, OBSERVED_TERMINAL, Projection, token};
 
 impl Projection {
     pub(super) fn validate_terminal_observation(

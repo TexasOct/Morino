@@ -20,10 +20,3 @@ pub mod parsing;
 pub mod preview;
 pub mod registry;
 pub mod service;
-
-pub use registry::{
-    LanguageInfo, ResourceDiagnostic, ResourceKind, ResourceRegistry, ResourceStatus, ThemeInfo,
-};
-
-#[cfg(test)]
-mod tests;

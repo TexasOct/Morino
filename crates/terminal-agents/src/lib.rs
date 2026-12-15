@@ -19,8 +19,6 @@ mod codec;
 mod hooks;
 mod inbox;
 mod names;
-#[cfg(test)]
-mod node_tests;
 mod restore;
 mod shell;
 

@@ -1,4 +1,13 @@
-use octarium_api::workspace::{drafts::*, provisioning::WorkspaceReservationState};
+use octarium_api::workspace::{
+    drafts::{
+        ClientWindowId, WorkspaceDraft, WorkspaceDraftAcceptance, WorkspaceDraftAgent,
+        WorkspaceDraftContent, WorkspaceDraftExecution, WorkspaceDraftHandoff, WorkspaceDraftId,
+        WorkspaceDraftIntent, WorkspaceDraftPayload, WorkspaceDraftProposal,
+        WorkspaceDraftReservation, WorkspaceDraftSettings, WorkspaceDraftTarget,
+        WorkspaceProvisioningId,
+    },
+    provisioning::WorkspaceReservationState,
+};
 use octarium_domain::workspace::ProjectId;
 
 use super::*;

@@ -26,9 +26,8 @@ pub use remote::{
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
 };
 
-#[cfg(test)]
-#[path = "ipc/tests/files.rs"]
-mod file_tests;
 #[cfg(any(test, feature = "service-tests"))]
 #[path = "../tests/support/ipc_fixtures.rs"]
 pub(crate) mod fixtures;
+#[cfg(test)]
+mod tests;

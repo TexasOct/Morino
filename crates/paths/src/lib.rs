@@ -107,7 +107,12 @@ impl UserPaths {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::{
+        ffi::OsString,
+        path::{Path, PathBuf},
+    };
+
+    use super::UserPaths;
 
     #[test]
     fn defaults_share_one_home_not_platform_xdg_or_temporary_roots() {

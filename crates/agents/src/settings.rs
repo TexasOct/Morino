@@ -6,7 +6,7 @@ use octarium_agent_protocol::ModelCatalog;
 pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::SettingsSnapshot {
     use octarium_api::{
         commands::{ModelChoice, ThinkingChoice},
-        snapshots::*,
+        snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
     };
     let models = catalog
         .models

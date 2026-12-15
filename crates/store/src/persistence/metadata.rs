@@ -7,12 +7,3 @@
 pub(super) mod schema;
 pub(super) mod store;
 pub(super) mod validation;
-
-pub use self::{
-    schema::{METADATA_VERSION, UiStateV3},
-    store::{
-        MAX_METADATA_BYTES, RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore,
-        UiMetadataStore, WorkspaceMetadataLoad, WorkspaceRestoreLoad,
-    },
-    validation::{MetadataLoadError, MetadataValidationError},
-};

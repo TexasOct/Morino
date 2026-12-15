@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 
 use super::super::{
-    DecodedPanelPayload, MAX_PANEL_PAYLOAD_BYTES, PanelPayloadError, PanelPayloadWire,
-    WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
+    DecodedPanelPayload, MAX_PANEL_PAYLOAD_BYTES, PanelPayloadError, WorkspacePanelPayload,
+    decode_panel_payload, encode_panel_payload, payload_wire::PanelPayloadWire,
 };
 use crate::{
-    SessionId,
-    workspace::{WorkspaceFileId, WorkspaceTerminalId},
+    session::identity::SessionId,
+    workspace::identity::{WorkspaceFileId, WorkspaceTerminalId},
 };
 
 #[test]
@@ -200,7 +200,7 @@ fn panel_payload_size_limit_precedes_kind_and_object_checks() {
 
 #[test]
 fn managed_terminal_round_trips_intent_and_opaque_locator_without_changing_its_key() {
-    use crate::workspace::{TerminalAgentKind, TerminalAgentRestore};
+    use crate::workspace::terminal::{TerminalAgentKind, TerminalAgentRestore};
     let id = WorkspaceTerminalId::parse("managed-one").unwrap();
     for kind in [
         TerminalAgentKind::ClaudeCode,
@@ -283,12 +283,12 @@ fn terminal_payload_rejects_missing_invalid_identity_and_unexpected_fields() {
 
 #[test]
 fn a_raw_encoded_panel_round_trips_as_an_envelope_this_host_does_not_model() {
-    use crate::workspace::encode_panel_snapshot_raw;
+    use crate::workspace::layout::encode_panel_snapshot_raw;
 
     let raw = json!({"kind": "demo", "key": "demo-1", "body": {"title": "one"}});
     let snapshot = encode_panel_snapshot_raw("demo", raw.clone());
     assert_eq!(snapshot.panel_name, "demo");
-    let crate::workspace::PanelSnapshotInfo::Panel(value) = &snapshot.info else {
+    let crate::workspace::layout::PanelSnapshotInfo::Panel(value) = &snapshot.info else {
         panic!("a raw panel keeps its JSON payload");
     };
     assert_eq!(*value, raw);

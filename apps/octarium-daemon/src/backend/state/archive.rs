@@ -1,13 +1,21 @@
 //! Durable workspace archive transitions under the daemon admission fence.
-use octarium_api::{Query, QueryResult};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{BackendHandle, Query, QueryResult, WorkspaceKey};
+use octarium_host::OwnerShutdownPoll;
+use octarium_sync::PoisonExt;
 use octarium_wire::{
     catalog::WireRegistryVersion,
+    error::{WireBackendError, WireErrorCode},
     registry::{
         WireSetHostName, WireSetProjectArchived, WireSetWorkspaceArchived, WireWorkspaceArchives,
     },
 };
 
-use super::*;
+use super::{DaemonState, RETIREMENT_TIMEOUT, workspace_fenced};
 
 impl DaemonState {
     pub fn host_name(&self) -> Option<String> {

@@ -3,8 +3,10 @@ use octarium_domain::session::{
     event::SessionEvent,
     message::{ExtensionMethod, ExtensionRequest},
 };
+use serde_json::json;
 
-use super::super::*;
+use super::super::{EventRejection, RoutedEvent, SessionResource, resource};
+use crate::domain::{RuntimeState, SessionId};
 
 #[test]
 fn resolution_only_resumes_the_owned_waiting_resource() {

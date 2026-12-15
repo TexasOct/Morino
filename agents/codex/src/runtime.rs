@@ -9,7 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{intent::ExtensionAnswer, *};
+use octarium_agent_protocol::{
+    AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
+    AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
+    AvailableModel, ExtensionReply, Generation, ModelCapabilities, ModelCatalog, ModelDefaults,
+    NativeSessionIdentity, Receipt, ResponsePayload, SessionIntent, SessionOperation,
+    ThinkingLevel,
+    intent::ExtensionAnswer,
+    observation::{ObservationOrigin, ObservationProducer},
+};
 use octarium_domain::SessionId;
 use octarium_sync::PoisonExt;
 
@@ -240,7 +248,7 @@ struct Emitter {
     sink: Arc<Sink>,
     session: SessionId,
     generation: Generation,
-    producer: observation::ObservationProducer,
+    producer: ObservationProducer,
 }
 impl Emitter {
     fn event(&self, kind: AgentEvent) -> bool {
@@ -625,9 +633,7 @@ impl AgentRuntimeHost for CodexHost {
         let producer = self
             .identities
             .remove(&session)
-            .map(|context| {
-                observation::ObservationProducer::default().with_session_identity(&context)
-            })
+            .map(|context| ObservationProducer::default().with_session_identity(&context))
             .unwrap_or_default();
         let emitter = Emitter {
             sink: self.sink.clone(),

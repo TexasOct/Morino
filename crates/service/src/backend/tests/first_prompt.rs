@@ -361,7 +361,7 @@ fn first_prompt_pending_observers_survive_retention_pressure_and_share_one_start
     let first = admit_test_prompt(&mut h, &key, "one pending start");
     let version = h.worker.deferred_prompt_version(&key).unwrap();
     let mut observers = Vec::new();
-    for _ in 0..=super::super::OUTCOME_CAPACITY {
+    for _ in 0..=crate::OUTCOME_CAPACITY {
         observers.push(admit_test_prompt(&mut h, &key, "one pending start"));
     }
     assert!(matches!(first.try_poll().unwrap(), RequestPoll::Pending));

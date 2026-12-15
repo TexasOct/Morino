@@ -18,8 +18,8 @@ use crate::{
 
 mod resources;
 mod summary;
-pub use resources::*;
-pub use summary::*;
+pub use resources::{WireDirectory, WireDirectoryEntry, WireDirectoryPatch, WireGitOverview};
+pub use summary::{WireInventory, WireMemberSummary, WireWorkspaceChange, WireWorkspaceMembers};
 
 pub const OPERATION_OBSERVE_MEMBERS: &str = "observe.members";
 pub const OPERATION_OBSERVE_SESSION_DETAIL: &str = "observe.session_detail";

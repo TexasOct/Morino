@@ -1,10 +1,7 @@
 //! Shared identity validation for client-owned file and session draft storage.
 
-use crate::{
-    BackendId,
-    identity::{FileKey, SessionKey, WorkspaceKey},
-};
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use crate::identity::{BackendId, FileKey, SessionKey, WorkspaceKey};
+use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
 
 /// A draft adapter accepts only keys in its captured backend, workspace, and
 /// (when bound to file drafts) owning session.

@@ -1,15 +1,28 @@
 //! Read attachment batches off the UI thread and publish once to the originating draft.
-use super::*;
-use crate::{
-    composer::{protocol::AttachmentPaste, view::attachment_paste_sources},
-    controller::{AttachmentSource, MAX_COMPOSER_ATTACHMENTS, load_workspace_attachment},
-};
+use std::{cell::RefCell, rc::Rc};
+
 use nsh_core::{
     element::{blocking, pick_paths},
     file_dialog::OpenDialog,
+    prelude::*,
 };
-use octarium_api::workspace::drafts::{WorkspaceDraftContent, validate_content};
-use octarium_ui_kit::occlusion::Occlusion;
+use octarium_api::{
+    WorkspaceKey,
+    workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftContent, validate_content},
+};
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion};
+use octarium_ui_surface::plugin::{HostBridge, HostCommand};
+
+use super::super::worker::SessionBinding;
+use super::local;
+use crate::{
+    composer::{
+        protocol::AttachmentPaste,
+        view::{DraftAttachment, attachment_paste_sources},
+    },
+    controller::{AttachmentSource, MAX_COMPOSER_ATTACHMENTS, load_workspace_attachment},
+};
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
 pub(super) struct Actions {

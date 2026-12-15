@@ -68,5 +68,5 @@ ports. This switch does not enable access from other devices.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-daemon --bins
+cargo nextest run -p octarium-daemon
 ```

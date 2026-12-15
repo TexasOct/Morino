@@ -18,7 +18,7 @@ use octarium_wire::{
     catalog::{WireBootstrap, WireWorkspaceDefinition},
     error::WireBackendError,
     ids::WireWorkspaceKey,
-    lifecycle::{WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed},
+    lifecycle::{WireSubscribeReply, WireSubscriptionResource},
 };
 #[cfg(test)]
 use std::time::Instant;
@@ -32,6 +32,7 @@ pub use octarium_ui_core::ipc::outbound::{LinkHealth, LinkHealthSnapshot};
 use octarium_ui_core::ipc::outbound::{Outbound, WriteError};
 pub use octarium_ui_core::ipc::request::CALL_TIMEOUT;
 use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
+#[cfg(all(any(test, feature = "service-tests"), unix))]
 use octarium_ui_core::ipc::subscription::LocalSubscription;
 use octarium_ui_workspace::workspace::{SubscribeError, subscribe_workspace};
 pub use subscription::RemoteSubscription;

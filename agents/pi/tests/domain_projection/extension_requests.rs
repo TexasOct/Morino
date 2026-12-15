@@ -3,7 +3,7 @@ use std::time::Instant;
 use octarium_domain::session::{
     conversation::{ConversationPhase, DiagnosticOrigin, TimelineItem},
     message::{ExtensionNotificationLevel, ExtensionRequest},
-    projection::*,
+    projection::ConversationState,
 };
 use octarium_pi::protocol::{DecodedRecord, PiEvent, decode_record};
 use serde_json::json;

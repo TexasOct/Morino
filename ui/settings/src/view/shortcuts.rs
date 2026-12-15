@@ -9,6 +9,7 @@ use nsh_core::{
 use octarium_domain::settings::shortcuts::{
     Platform, Shortcut, ShortcutError, ShortcutOverride, ShortcutPatch, ShortcutPreferences,
 };
+use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     dialog::{self, DialogAction},
@@ -19,10 +20,7 @@ use octarium_ui_kit::{
     style::{self, ColorRole, ModernStyled, dimension, space},
 };
 
-use super::{
-    copy::{Copy as CopyHandle, MessageId as T},
-    panel::SettingsPanel,
-};
+use super::{copy::Copy as CopyHandle, panel::SettingsPanel};
 
 fn caption(action: Shortcut) -> T {
     match action {

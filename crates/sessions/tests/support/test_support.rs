@@ -37,7 +37,7 @@ pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
             .unwrap_or(0)
 }
 
-impl<A: crate::service::RuntimeAdapter + 'static> crate::service::RuntimeService<A> {
+impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> crate::service::RuntimeService<A> {
     /// The Pi-backed runtime a session test starts from.
     pub fn with_runtime(
         service: octarium_api::ServiceId,

@@ -1,4 +1,13 @@
-use super::*;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, ErrorCode, SessionReadState,
+    identity::{ResourceKey, ServiceId, SessionKey},
+    snapshots::SessionSnapshot,
+};
+
+use super::{session::settings::project_settings_controls, worker::LocalBackendWorker};
+use crate::domain::SessionId;
+use crate::sessions::resource::SessionResource;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn session_snapshot(

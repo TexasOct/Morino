@@ -166,7 +166,7 @@ fn hex_nibble(byte: u8) -> Result<u8, RemoteProfileError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{RemoteEndpoint, RemoteProfile, RemoteProfileError, ServerPin};
 
     #[test]
     fn endpoint_validation_rejects_empty_hosts_and_zero_ports() {

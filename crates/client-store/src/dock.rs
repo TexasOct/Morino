@@ -683,7 +683,7 @@ fn validate_node<F: Fn(&SessionId) -> bool>(
 }
 
 #[cfg(test)]
-mod open_panel_tests {
+mod tests {
     use super::*;
 
     #[test]

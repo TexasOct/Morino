@@ -9,8 +9,5 @@ mod settings;
 #[path = "../tests/support/test_support.rs"]
 pub mod test_support;
 
-#[cfg(test)]
-mod tests;
-
 pub use directory::AgentDirectory;
 pub use settings::settings_snapshot;

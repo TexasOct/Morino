@@ -1,9 +1,9 @@
 //! Forward a consuming original only through its already-retained workspace.
 
-use octarium_api::{ServiceId, identity::RuntimeLease};
+use octarium_api::{BackendError, ErrorCode, ServiceId, identity::RuntimeLease};
 use octarium_store::workspaces::WorkspaceDispatchWinner;
 
-use super::*;
+use super::{LocalBackendOwner, SlotState, WorkspaceAcquireToken};
 
 impl LocalBackendOwner {
     /// Forward one newly won dispatch to the exact already-attached service.

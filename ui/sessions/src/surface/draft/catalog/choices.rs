@@ -1,11 +1,20 @@
 //! Adapt the project settings catalog to choices owned by the local draft.
 
+use std::rc::Rc;
+
+use nsh_core::prelude::Signal;
 use octarium_api::{
+    ServiceId,
     commands::SettingsIntent,
     snapshots::{SettingAction, SettingChoice},
+    workspace::drafts::{WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget},
 };
+use octarium_domain::workspace::ProjectId;
+use octarium_i18n::message::MessageId;
 
-use super::*;
+use super::{Controls, Discovery, Locale, tr};
+use crate::composer::view::ComposerPickerOption;
+use crate::window::draft::{agent_label, selected_model, thinking_levels};
 
 pub(super) type SettingsRequest = (u64, ServiceId, ProjectId, Option<String>);
 
@@ -82,8 +91,6 @@ pub(super) fn agent_choices(
         })
         .collect()
 }
-
-pub(super) use crate::window::draft::{selected_model, thinking_levels};
 
 pub(super) fn model_value(
     discovery: &Discovery,

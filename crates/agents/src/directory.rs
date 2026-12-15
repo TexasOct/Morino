@@ -13,19 +13,25 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_agent_protocol::*;
+use octarium_agent_protocol::{
+    AgentAvailability, AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile,
+    AgentRegistration, AgentRegistry, AgentStartError, ModelCatalog, NativeSessionIdentity,
+    PreparedStart, RegistryError, StartPreparation,
+};
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::ProjectId};
 use octarium_store::workspaces::WorkspaceRegistryAdapter;
 use octarium_sync::PoisonExt;
-
-use crate::settings::settings_snapshot;
 
 mod binding;
 mod catalog;
 mod host;
 mod native;
 mod provisioning;
+#[cfg(test)]
+mod tests;
+
+use crate::settings::settings_snapshot;
 
 #[derive(Clone)]
 pub struct AgentDirectory {
@@ -241,14 +247,12 @@ impl AgentDirectory {
 #[cfg(test)]
 impl AgentDirectory {
     /// Bindings admitted before a durable commit, as seen by ownership tests.
-    pub(crate) fn routing_cache(&self) -> HashMap<SessionId, AgentKey> {
+    fn routing_cache(&self) -> HashMap<SessionId, AgentKey> {
         self.bindings.lock_or_recover().clone()
     }
 
     /// Confirmed native identities, as seen by adoption and reuse tests.
-    pub(crate) fn confirmed_native_bindings(
-        &self,
-    ) -> HashMap<SessionId, (AgentKey, NativeSessionIdentity)> {
+    fn confirmed_native_bindings(&self) -> HashMap<SessionId, (AgentKey, NativeSessionIdentity)> {
         self.native_bindings.lock_or_recover().clone()
     }
 }

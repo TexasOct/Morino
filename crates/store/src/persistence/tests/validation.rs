@@ -28,7 +28,7 @@ fn same_project_worksets_keep_independent_snapshots_and_closed_session_owners() 
         axis: 0,
     };
     state.update_snapshot(open_snapshot.clone()).unwrap();
-    open_snapshot.dock = crate::workspaces::dock::empty_dock_state();
+    open_snapshot.dock = octarium_client_store::dock::empty_dock_state();
     state.update_snapshot(open_snapshot).unwrap();
     assert_eq!(state.session_owner(&session), Some(&first));
     let mut second_snapshot = state.snapshots[&second].clone();

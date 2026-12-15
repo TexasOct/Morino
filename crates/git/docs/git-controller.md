@@ -208,7 +208,7 @@ so a failed follow-up read cannot hide the original successful write.
 
 Public behavior uses isolated real repositories under
 [`tests/git_controller.rs`](../tests/git_controller.rs), with parser-only controls
-in [`src/tests.rs`](../src/tests.rs). Run from the workspace root:
+in [`src/parse.rs`](../src/parse.rs). Run from the workspace root:
 
 ```sh
 cargo nextest run -p octarium-git

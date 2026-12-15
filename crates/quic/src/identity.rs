@@ -356,3 +356,60 @@ fn transport_config() -> quinn::TransportConfig {
     transport.send_window(128 * 1024 * 1024);
     transport
 }
+
+#[cfg(test)]
+mod tests {
+    use rustls::{
+        client::danger::ServerCertVerifier,
+        pki_types::{ServerName, UnixTime},
+    };
+
+    use super::{
+        ClientAuthority, PinnedServerVerifier, ServerIdentity, provider, spki_fingerprint,
+    };
+
+    #[test]
+    fn spki_pin_is_stable_and_distinguishes_server_keys() {
+        let first = ServerIdentity::generate("first").expect("first identity");
+        let second = ServerIdentity::generate("second").expect("second identity");
+        assert_eq!(
+            first.spki,
+            spki_fingerprint(&first.cert_chain[0]).expect("pin")
+        );
+        assert_ne!(first.spki, second.spki);
+        assert!(first.pin_hex().starts_with("sha256:"));
+        assert_eq!(first.pin_hex().len(), "sha256:".len() + 64);
+    }
+
+    #[test]
+    fn pinned_verifier_accepts_only_the_enrolled_spki() {
+        let first = ServerIdentity::generate("first").expect("first identity");
+        let second = ServerIdentity::generate("second").expect("second identity");
+        let verifier = PinnedServerVerifier::new(first.spki, provider());
+        let name = ServerName::try_from("octarium").expect("server name");
+
+        assert!(
+            verifier
+                .verify_server_cert(&first.cert_chain[0], &[], &name, &[], UnixTime::now(),)
+                .is_ok()
+        );
+        assert!(
+            verifier
+                .verify_server_cert(&second.cert_chain[0], &[], &name, &[], UnixTime::now(),)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn client_csr_requires_client_auth_eku() {
+        let authority = ClientAuthority::generate("client-ca").expect("client CA");
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("client key");
+        let params = rcgen::CertificateParams::new(Vec::new()).expect("client params");
+        let csr = params.serialize_request(&key).expect("client CSR");
+
+        assert!(
+            authority.issue(csr.der().as_ref()).is_err(),
+            "a CSR without clientAuth must not be signed"
+        );
+    }
+}

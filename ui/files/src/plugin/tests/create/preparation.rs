@@ -2,7 +2,10 @@
 use octarium_api::ErrorCode;
 
 use super::*;
-use crate::create::coordinator::{PreparationPhase, PreparationProgress, RootTicket};
+use crate::create::{
+    PreparationPhase,
+    coordinator::{PreparationProgress, RootTicket},
+};
 
 fn until(
     ticket: &RootTicket,

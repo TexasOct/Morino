@@ -3,8 +3,7 @@
 use nsh_core::{element::AdaptiveColor, prelude::*};
 use octarium_domain::settings::material::MaterialIntensity;
 
-use crate::design::surfaces::{Paint, palette};
-pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
+use crate::design::surfaces::{Paint, SurfaceMode, SurfaceRole, palette};
 
 pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
     palette(mode, SurfaceRole::Canvas, 0.0).fill[usize::from(dark)].alpha

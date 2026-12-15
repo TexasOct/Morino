@@ -21,11 +21,10 @@ mod git_overview;
 mod members;
 mod session_detail;
 mod subscription;
-mod task;
+pub(crate) mod task;
 
 #[cfg(test)]
 pub(crate) use subscription::{ResyncDelivery, poll_subscription, retry_resync, wait_for_resync};
-pub(crate) use task::STREAM_STEP_THREADS;
 
 /// Subscriptions one lane may hold before the daemon reports backpressure.
 const MAX_SUBSCRIPTIONS: usize = 32;

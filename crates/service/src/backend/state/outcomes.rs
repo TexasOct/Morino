@@ -1,4 +1,8 @@
-use super::*;
+use std::collections::{HashMap, VecDeque};
+
+use octarium_api::{identity::RequestId, requests::RetainedOutcome};
+
+use crate::OUTCOME_CAPACITY;
 
 /// Bounded retained request outcomes. Absent outcomes are reported as expired.
 pub(in crate::backend) struct OutcomesState {

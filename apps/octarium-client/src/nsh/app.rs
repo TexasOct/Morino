@@ -14,12 +14,12 @@ use super::{
     },
 };
 use crate::persistence::{layout::SurfaceLayoutStore, preferences::client_directory};
-use crate::runtime::Status;
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId as T};
 use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, typography,
 };
+use octarium_ui_workspace::snapshot::Status;
 
 use super::{
     hosts,
@@ -372,6 +372,7 @@ mod tests {
     use crate::nsh::{app_host::ClientLink, harness::Harness};
     use nsh_core::element::Root;
     use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_ui_workspace::snapshot::Snapshot;
 
     #[component]
     fn OfflineShell() -> impl IntoElement {
@@ -389,7 +390,7 @@ mod tests {
             |_, _| {
                 (
                     ClientLink {
-                        model: signal(crate::runtime::Snapshot::connecting(1)),
+                        model: signal(Snapshot::connecting(1)),
                         connection: None,
                     },
                     None,
@@ -428,7 +429,7 @@ mod tests {
     }
 
     thread_local! {
-        static TEST_SNAPSHOT: std::cell::RefCell<Option<crate::runtime::Snapshot>> =
+        static TEST_SNAPSHOT: std::cell::RefCell<Option<Snapshot>> =
             const { std::cell::RefCell::new(None) };
         static TEST_META: std::cell::RefCell<
             Option<(
@@ -451,7 +452,7 @@ mod tests {
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
         let snap = TEST_SNAPSHOT
             .with(|slot| slot.borrow_mut().take())
-            .unwrap_or_else(|| crate::runtime::Snapshot::connecting(1));
+            .unwrap_or_else(|| Snapshot::connecting(1));
         let meta = TEST_META.with(|slot| slot.borrow_mut().take());
         let git_state = Rc::new(octarium_ui_git::surface::GitState::detached_for_test());
         let host = AppHost::new(settings);
@@ -590,7 +591,7 @@ mod tests {
     }
 
     fn connected_fixture() -> (
-        crate::runtime::Snapshot,
+        Snapshot,
         octarium_api::ServiceId,
         octarium_domain::workspace::ProjectId,
         octarium_api::WorkspaceKey,
@@ -651,7 +652,7 @@ mod tests {
             },
         );
 
-        let mut snap = crate::runtime::Snapshot::connecting(1);
+        let mut snap = Snapshot::connecting(1);
         snap.connected = true;
         snap.status = Status::Observing;
         snap.registry_request = Some(1);
@@ -861,7 +862,7 @@ mod tests {
         let state = ShellState::new(copy, notifications, AppHost::new(settings), |_, _| {
             (
                 ClientLink {
-                    model: signal(crate::runtime::Snapshot::connecting(1)),
+                    model: signal(Snapshot::connecting(1)),
                     connection: None,
                 },
                 None,

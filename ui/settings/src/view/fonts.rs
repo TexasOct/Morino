@@ -7,12 +7,10 @@ use nsh_core::{
 use octarium_domain::settings::fonts::{
     FontPreferences, FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
 };
+use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, weight};
 
-use super::{
-    copy::{Copy, MessageId as T},
-    panel::SettingsPanel,
-};
+use super::{copy::Copy, panel::SettingsPanel};
 
 #[cfg(test)]
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {

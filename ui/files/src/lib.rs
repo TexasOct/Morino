@@ -32,4 +32,7 @@ pub use navigator::{
     },
     projection::{TreeProjectionItem, TreeProjectionKey, TreeProjectionKind},
 };
-pub use ports::*;
+pub use ports::{
+    DirectoryChanges, DirectoryReplica, DirectoryUpdate, DirectoryWatch, WorkspaceError,
+    WorkspaceNode, WorkspaceService,
+};

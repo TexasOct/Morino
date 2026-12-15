@@ -39,4 +39,5 @@ Behavior: [运行时与生命周期](../../docs/architecture/runtime.md).
 
 ```sh
 cargo nextest run -p octarium-daemon-manager --lib
+cargo nextest run -p octarium-daemon-manager --test management
 ```

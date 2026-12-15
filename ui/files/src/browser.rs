@@ -8,7 +8,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, SyncSender},
+        mpsc::SyncSender,
     },
     thread,
 };
@@ -117,6 +117,7 @@ impl FileBrowser {
         watch: Result<Option<Box<dyn DirectoryWatch>>, String>,
         preferences: FileTreePreferences,
     ) -> Result<Self, String> {
+        use std::sync::mpsc;
         let (commands, receiver) = mpsc::sync_channel(16);
         let latest = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));

@@ -363,7 +363,7 @@ pub(super) fn admit(
         OPERATION_COMMAND | octarium_wire::git::OPERATION_GIT_CANCEL => Writer::send_receipt,
         _ => Writer::send_result,
     };
-    let history = dispatch::is_history_query(&request);
+    let history = dispatch::session::is_history_query(&request);
     let verify_viewport =
         request.name.as_str() == octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE;
     let kind = if history {

@@ -2,8 +2,8 @@
 use super::*;
 use crate::{
     domain::ConversationPhase,
+    input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
-    transcript_input::{TranscriptRead, TranscriptRevision},
 };
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(

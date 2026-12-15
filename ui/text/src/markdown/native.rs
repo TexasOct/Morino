@@ -129,7 +129,7 @@ fn alert_paragraph(node: &Node, source: &str) -> Option<(Node, Node)> {
             // Use the parser Text's decoded-byte map, not a search for its
             // remaining value: escapes/entities and container prefixes need
             // not have the same width as the removed semantic marker line.
-            let pieces = references::mapped_text(
+            let pieces = references::flow::mapped_text(
                 source,
                 position.start.offset..position.end.offset,
                 &text.value,
@@ -451,7 +451,9 @@ fn prepare_input(
         let targets = html_literals::ReferenceTargets::from_definitions(definitions.clone());
         html_literals::parse(node, &context, &targets)
             .map(MappedBlock::Literal)
-            .or_else(|| references::parse(node, &context, definitions).map(MappedBlock::Reference))
+            .or_else(|| {
+                references::flow::parse(node, &context, definitions).map(MappedBlock::Reference)
+            })
     }
     fn collect(
         node: &Node,

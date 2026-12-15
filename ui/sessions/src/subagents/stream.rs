@@ -561,7 +561,7 @@ fn apply_execution(
 }
 
 #[cfg(test)]
-mod live_revision_tests {
+mod tests {
     use serde_json::json;
 
     use super::*;

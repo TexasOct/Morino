@@ -2,7 +2,11 @@ use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 
-use crate::event::{Level, valid_identifier};
+use crate::{
+    color::ColorChoice,
+    diagnostic::{DiagnosticOptions, DiagnosticScope},
+    event::{Level, is_valid_version, valid_identifier},
+};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -149,7 +153,7 @@ impl Default for BuildInfo {
 
 impl BuildInfo {
     pub fn new(version: &str) -> Result<Self, OptionsError> {
-        if !crate::event::is_valid_version(version) {
+        if !is_valid_version(version) {
             return Err(OptionsError::InvalidBuildInfo);
         }
         Ok(Self {
@@ -271,12 +275,12 @@ pub struct LoggingOptions {
     pub(crate) filter_text: Option<String>,
     pub(crate) directory: Option<PathBuf>,
     pub(crate) stderr: bool,
-    pub(crate) color: crate::ColorChoice,
+    pub(crate) color: ColorChoice,
     pub(crate) files: bool,
     pub(crate) retention: Option<Retention>,
     pub(crate) build: BuildInfo,
     pub(crate) process_role: ProcessRole,
-    pub(crate) diagnostic: Option<crate::DiagnosticOptions>,
+    pub(crate) diagnostic: Option<DiagnosticOptions>,
     pub(crate) invalid_options: u64,
 }
 
@@ -288,7 +292,7 @@ impl Default for LoggingOptions {
             filter_text: None,
             directory: None,
             stderr: true,
-            color: crate::ColorChoice::Auto,
+            color: ColorChoice::Auto,
             files: true,
             retention: None,
             build: BuildInfo::default(),
@@ -308,7 +312,7 @@ impl LoggingOptions {
         self
     }
     /// Stderr only; TTY is required. NO_COLOR and TERM=dumb disable all styling.
-    pub fn with_color(mut self, color: crate::ColorChoice) -> Self {
+    pub fn with_color(mut self, color: ColorChoice) -> Self {
         self.color = color;
         self
     }
@@ -328,7 +332,7 @@ impl LoggingOptions {
         self.process_role = process_role;
         self
     }
-    pub fn with_diagnostic(mut self, diagnostic: crate::DiagnosticOptions) -> Self {
+    pub fn with_diagnostic(mut self, diagnostic: DiagnosticOptions) -> Self {
         self.diagnostic = Some(diagnostic);
         self
     }
@@ -404,13 +408,13 @@ impl LoggingOptions {
                 let mut scopes = Vec::new();
                 for value in value.split(',') {
                     scopes.push(
-                        crate::DiagnosticScope::deserialize(StrDeserializer::<
-                            serde::de::value::Error,
-                        >::new(value))
+                        DiagnosticScope::deserialize(
+                            StrDeserializer::<serde::de::value::Error>::new(value),
+                        )
                         .ok()?,
                     );
                 }
-                let mut diagnostic = crate::DiagnosticOptions::new(&scopes).ok()?;
+                let mut diagnostic = DiagnosticOptions::new(&scopes).ok()?;
                 if let Some(level) = get("OCTARIUM_LOG_DIAGNOSTIC_LEVEL") {
                     let level = level.to_str().filter(|value| value.len() <= 5)?;
                     diagnostic = diagnostic.with_level(Level::parse(level)??).ok()?;
@@ -447,5 +451,115 @@ impl LoggingOptions {
             Profile::Daily => "warn,octarium=info",
             Profile::Development => "warn,octarium=debug",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, ffi::OsString, time::Duration};
+
+    use super::{Filter, LoggingOptions, Profile};
+    use crate::{diagnostic::DiagnosticScope, event::Level};
+
+    #[test]
+    fn profile_is_explicit_and_invalid_environment_is_not_echoed() {
+        let env: HashMap<_, _> = [
+            ("OCTARIUM_LOG_PROFILE", "development"),
+            ("OCTARIUM_LOG", "SECRET=[raw]"),
+            ("OCTARIUM_LOG_DIR", "relative/SECRET"),
+            ("OCTARIUM_LOG_STDERR", "SECRET"),
+        ]
+        .into_iter()
+        .collect();
+        let options = LoggingOptions::from_lookup(|key| env.get(key).map(OsString::from));
+        assert_eq!(options.profile, Profile::Development);
+        assert_eq!(options.invalid_options, 3);
+        assert_eq!(options.effective_filter_text(), "warn,octarium=debug");
+        assert!(options.directory.is_none());
+    }
+
+    #[test]
+    fn filters_are_bounded_target_levels_not_field_or_regex_expressions() {
+        let filter =
+            Filter::parse("off,octarium=info,octarium::runtime=debug,octarium::runtime::wire=off")
+                .unwrap();
+        assert!(filter.enabled("octarium::runtime", Level::Debug));
+        assert!(!filter.enabled("octarium::runtime::wire", Level::Error));
+        assert!(!filter.enabled("third_party", Level::Error));
+        for value in [
+            "",
+            "info,[span{key=value}]=trace",
+            "octarium=verbose",
+            "a==info",
+            "octarium=trace",
+        ] {
+            assert!(Filter::parse(value).is_err());
+        }
+        assert!(Filter::parse(&"a".repeat(2049)).is_err());
+    }
+
+    #[test]
+    fn environment_trace_is_timed_and_scope_values_are_finite() {
+        let env: HashMap<_, _> = [
+            ("OCTARIUM_LOG_DIAGNOSTIC", "wire"),
+            ("OCTARIUM_LOG_DIAGNOSTIC_LEVEL", "trace"),
+            ("OCTARIUM_LOG_DIAGNOSTIC_SECONDS", "120"),
+        ]
+        .into_iter()
+        .collect();
+        let options = LoggingOptions::from_lookup(|key| env.get(key).map(OsString::from));
+        let diagnostic = options.diagnostic.unwrap();
+        assert_eq!(diagnostic.level, Level::Trace);
+        assert_eq!(diagnostic.duration, Duration::from_secs(120));
+        assert_eq!(options.invalid_options, 0);
+    }
+
+    #[test]
+    fn serde_enum_parsing_keeps_existing_json_and_environment_spellings() {
+        let scopes = [
+            ("startup", DiagnosticScope::Startup, "startup"),
+            ("sessions", DiagnosticScope::Sessions, "sessions"),
+            ("wire", DiagnosticScope::Wire, "wire"),
+            ("workspace", DiagnosticScope::Workspace, "workspace"),
+            (
+                "files_terminal",
+                DiagnosticScope::FilesAndTerminal,
+                "files_and_terminal",
+            ),
+            (
+                "ui_performance",
+                DiagnosticScope::UiPerformance,
+                "ui_performance",
+            ),
+        ];
+        for (input, scope, json) in scopes {
+            let options = LoggingOptions::from_lookup(|key| {
+                (key == "OCTARIUM_LOG_DIAGNOSTIC").then(|| OsString::from(input))
+            });
+            assert_eq!(options.diagnostic.unwrap().scopes, vec![scope]);
+            assert_eq!(serde_json::to_value(scope).unwrap(), json);
+        }
+        for (input, level) in [
+            ("error", Level::Error),
+            ("warn", Level::Warn),
+            ("info", Level::Info),
+            ("debug", Level::Debug),
+            ("trace", Level::Trace),
+        ] {
+            assert_eq!(Level::parse(input), Some(Some(level)));
+            assert_eq!(
+                serde_json::to_value(level).unwrap(),
+                input.to_ascii_uppercase()
+            );
+        }
+        assert_eq!(Level::parse("off"), Some(None));
+        assert_eq!(Level::parse("INFO"), None);
+        for invalid in ["SECRET", "files_and_terminal", "wire\ntrace"] {
+            let options = LoggingOptions::from_lookup(|key| {
+                (key == "OCTARIUM_LOG_DIAGNOSTIC").then(|| OsString::from(invalid))
+            });
+            assert!(options.diagnostic.is_none());
+            assert_eq!(options.invalid_options, 1);
+        }
     }
 }

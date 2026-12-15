@@ -22,12 +22,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use self::file_drafts::{
-    FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
-    migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
-    prepare_client_draft_session_dir,
+    GenerationDraftStore, copy_workspace_drafts, migrate_workspace_file_drafts_to_session,
+    prepare_client_draft_dir, prepare_client_draft_session_dir,
 };
 use crate::base::atomic::write_atomic_with_names;
 use octarium_api::DraftScope;
+pub use octarium_api::files::FilesClientPersistence;
 use octarium_domain::files::MAX_EDITABLE_BYTES;
 
 const VERSION: u32 = 1;

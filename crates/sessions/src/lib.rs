@@ -27,7 +27,7 @@ pub mod service;
 mod test_support;
 
 pub use resource::{
-    BlockIdentity, CloseStateError, EventRejection, RoutedEvent, RuntimeAttachError, RuntimeLease,
+    CloseStateError, EventRejection, RoutedEvent, RuntimeAttachError, RuntimeLease,
     SessionResource, TranscriptRevision, WorkspaceSwitchCommit, WorkspaceSwitchError,
     WorkspaceSwitchPrepare,
     settings::{

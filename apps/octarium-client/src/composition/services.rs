@@ -8,8 +8,9 @@ use octarium_ui_workspace::draft::{
     draft_hosts, draft_origin, poll_branch_receipt, poll_settings_receipt,
     validate_created_workspace,
 };
+use octarium_ui_workspace::snapshot::Snapshot;
 
-use crate::runtime::{Connection, Snapshot};
+use crate::runtime::Connection;
 
 /// Register request adapters after the connection owns the workspace worker.
 pub(crate) fn install_connection_services(

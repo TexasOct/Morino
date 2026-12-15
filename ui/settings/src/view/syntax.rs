@@ -6,10 +6,11 @@ use std::{future::Future, path::PathBuf, pin::Pin, rc::Rc};
 use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::syntax::SyntaxThemePreferences;
+use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
-    copy::{Copy, MessageId as T},
+    copy::Copy,
     panel::{Feedback, SettingsPanel},
 };
 

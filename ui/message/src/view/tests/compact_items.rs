@@ -1126,8 +1126,8 @@ struct CanonicalNoticeProps {
 fn CanonicalNotice(props: CanonicalNoticeProps, _: Scope<NoEvent>) -> impl IntoElement {
     use crate::{
         domain::{ConversationPhase, TimelineItem, session::message::ExtensionNotificationLevel},
+        input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
-        transcript_input::{TranscriptRead, TranscriptRevision},
     };
     nsh_core::element::set_tokens(style::tokens());
     let level = match props.level {
@@ -1254,8 +1254,8 @@ fn canonical_ordinary_roles() -> Vec<TranscriptRow> {
             ConversationPhase, TimelineItem,
             session::message::{ContentBlock, NormalizedMessage},
         },
+        input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
-        transcript_input::{TranscriptRead, TranscriptRevision},
     };
     let tool = |id: &str| {
         TimelineItem::Message(NormalizedMessage::new(

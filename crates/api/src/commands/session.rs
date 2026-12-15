@@ -102,7 +102,7 @@ pub enum SettingsIntent {
 pub enum SessionOpenSource {
     /// Exact candidate returned by this workspace's successful discovery.
     /// Missing or changed staged provenance is rejected, never opened fresh.
-    Discovered(octarium_domain::SessionSummary),
+    Discovered(octarium_domain::session::catalog::SessionSummary),
     Pathless,
     SavedFile(PathBuf),
 }

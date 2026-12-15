@@ -14,8 +14,7 @@ use octarium_domain::session::subagents::{
     },
 };
 
-use crate::backend::CommandCompletion;
-use crate::backend::LocalBackendWorker;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 use crate::domain::SessionId;
 use crate::sessions::service::InspectionAttemptError;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;

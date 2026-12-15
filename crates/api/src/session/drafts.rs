@@ -1,7 +1,9 @@
 //! Client-local composer persistence. Never sent to Backend or a wire peer.
-use octarium_domain::ConversationDrafts;
+use octarium_domain::session::conversation::ConversationDrafts;
 
-use crate::{BackendError, QueueRecoveryKey, RequestHandle, SessionKey};
+use crate::{
+    commands::QueueRecoveryKey, error::BackendError, identity::SessionKey, requests::RequestHandle,
+};
 
 /// One atomic draft document. Import receipts survive clearing/sending payloads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,7 +66,7 @@ pub trait SessionDraftPersistence: Send + Sync {
     ) -> Result<RequestHandle<SessionDraft>, BackendError> {
         if !document.receipt_imported().is_empty() || !document.claimed_imported().is_empty() {
             return Err(BackendError::new(
-                crate::ErrorCode::Unsupported,
+                crate::error::ErrorCode::Unsupported,
                 "draft persistence does not support queue receipt imports",
             ));
         }

@@ -20,7 +20,7 @@ use alacritty_terminal::{
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
     term::Config,
-    vte::ansi::{Processor, Rgb},
+    vte::ansi::Rgb,
 };
 use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_sync::PoisonExt;
@@ -29,7 +29,7 @@ use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 use super::{TerminalScope, operation::Completion, wait};
 use crate::{
     palette::default_color,
-    pty::{Pty, PtyOpener, PtyStatus},
+    pty::{Pty, PtyOpener},
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize, TerminalStartError},
 };
 

@@ -70,4 +70,14 @@ pub fn native(_registry: &mut nsh_core::element::Registry) {}
 pub use daemon::default_socket_path;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use daemon::managed_profile_from_environment;
-pub use ipc::*;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub use ipc::connect_local_at;
+pub use ipc::{
+    BusinessConnection, BusinessConnector, CALL_TIMEOUT, ClientControl, Connection,
+    ConnectionError, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot, LocalDaemon,
+    MAX_SUBSCRIPTION_EVENTS, PermissionLease, PreparedRegistryCommand, PreparedWorkspaceExecution,
+    PreparedWorkspaceReservation, RegistryCommandObservation, RemoteBackend, RemoteClient,
+    RemoteError, RemoteSubscription, RemoteWorkspace, SubscriptionFrame,
+    WorkspaceExecutionOriginal, WorkspaceReservationOriginal, backend, hello, hello_for_socket,
+    remote,
+};

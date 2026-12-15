@@ -4,20 +4,17 @@
 //! `octarium-ui-runtime::feature::FeatureRuntime`. No toolkit objects or
 //! synchronous IO cross into the native UI.
 
-#[cfg(test)]
-use std::thread;
-
 use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        atomic::{AtomicBool, AtomicU64},
+        mpsc::Receiver,
     },
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendHandle, BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
+use octarium_api::{BackendHandle, ServiceId, SessionKey, WorkspaceKey};
 
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_core::runtime::reconnect::ReconnectState;
@@ -26,17 +23,20 @@ pub(crate) type WorkspaceHandle =
     octarium_ui_workspace::runtime::WorkspaceHandle<crate::ipc::RegistryCommandObservation>;
 pub(crate) type WorkspaceRuntime =
     octarium_ui_workspace::runtime::WorkspaceRuntime<crate::ipc::RegistryCommandObservation>;
-pub(crate) use octarium_ui_workspace::snapshot::{self, Latest, Snapshot, Status};
-use octarium_ui_workspace::{Binding, WorkspaceOwner};
+use octarium_ui_workspace::{
+    Binding, WorkspaceOwner,
+    snapshot::{Latest, Snapshot},
+};
 
-use crate::{ClientControl, RemoteWorkspace};
+use crate::RemoteWorkspace;
 
 mod connection;
+use connection::Action;
 pub(crate) use connection::Connection;
+#[cfg(any(test, feature = "service-tests"))]
+pub use connection::FeatureOwner;
 #[cfg(feature = "service-tests")]
-pub use connection::Feature;
-use connection::{Action, ProvisionedWorkspace};
-pub use connection::{ClientInstaller, FeatureOwner};
+pub use connection::{ClientInstaller, Feature};
 
 mod daemons;
 pub(crate) use daemons::ProfileChange;
@@ -47,7 +47,7 @@ mod lifecycle;
 use failure::Failure;
 mod projection;
 mod provisioning;
-use octarium_ui_core::runtime::tasks::{self, TaskRunner};
+use octarium_ui_core::runtime::tasks::TaskRunner;
 
 #[cfg(test)]
 use octarium_api::{BackendId, Command, CommandResult};

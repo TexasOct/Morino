@@ -7,9 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::FileOperationError;
 #[cfg(not(unix))]
 use super::snapshot::same_directory;
+use octarium_domain::files::FileOperationError;
 
 #[cfg(not(unix))]
 pub(super) struct PortableGuard {

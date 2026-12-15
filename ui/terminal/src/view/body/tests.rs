@@ -18,6 +18,7 @@ use crate::{
     controller::{TerminalController, TerminalScope},
     pty::{Pty, PtyOpen},
     runtime::TerminalSize,
+    view::page::TerminalPageCopy,
 };
 
 #[derive(Default)]

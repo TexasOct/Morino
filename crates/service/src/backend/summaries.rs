@@ -1,14 +1,20 @@
 //! Live evidence from retained owners. This hub has no session content, and a
 //! subscriber holds neither a runtime lease nor a permission consumer grant.
-use std::num::NonZeroU64;
+use std::{
+    collections::HashMap,
+    num::{NonZeroU64, NonZeroUsize},
+};
 
 use octarium_api::{
-    Wake,
+    BackendError, Wake,
+    events::EventHub,
+    identity::{ServiceId, SessionKey},
     observe::summary::{Attention, MemberSummary, ResidentChange, ResidentSubscription},
 };
 use octarium_domain::RuntimeState;
 
-use super::*;
+use crate::SUBSCRIPTION_CAPACITY;
+use crate::sessions::resource::SessionResource;
 
 pub(super) struct ResidentHub(EventHub<HashMap<SessionKey, MemberSummary>, ResidentChange>);
 

@@ -6,9 +6,7 @@ use nsh_core::element::SharedString;
 
 pub(super) mod flow;
 #[cfg(test)]
-#[path = "references/tests.rs"]
-pub(super) mod tests;
-pub(super) use flow::{ResolvedReference, mapped_text, parse, resolved_references};
+mod tests;
 
 fn canonical_label(label: &str) -> String {
     label

@@ -6,7 +6,9 @@ use super::{
     WorkspaceDraftProposal, WorkspaceDraftSettings, WorkspaceProvisioningId, invalid,
 };
 use crate::{
-    BackendError, BackendId, SessionKey, workspace::provisioning::WorkspaceReservationState,
+    error::BackendError,
+    identity::{BackendId, SessionKey, WorkspaceKey},
+    workspace::provisioning::WorkspaceReservationState,
 };
 
 /// Non-original fields of a fully correlated reservation reply. The producer
@@ -202,11 +204,11 @@ fn strict_destination<'de, D: serde::Deserializer<'de>>(
     #[serde(deny_unknown_fields)]
     struct Destination {
         workspace: Workspace,
-        session: octarium_domain::SessionId,
+        session: octarium_domain::session::identity::SessionId,
     }
     let value = Destination::deserialize(deserializer)?;
     Ok(SessionKey {
-        workspace: crate::WorkspaceKey {
+        workspace: WorkspaceKey {
             backend: value.workspace.backend,
             workspace: value.workspace.workspace,
         },

@@ -12,7 +12,7 @@ use octarium_api::{
 };
 
 use crate::backend::LocalBackendWorker;
-use crate::backend::WorkspaceReleasePreparation;
+use crate::backend::state::WorkspaceReleasePreparation;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {

@@ -1335,7 +1335,12 @@ mod metadata;
 mod patch;
 
 pub use metadata::WireSessionMetadata;
-pub use patch::*;
+pub use patch::{
+    WireFieldUpdate, WireOptionalSelectionUpdate, WireOptionalSessionSettingsUpdate,
+    WireSelectionUpdate, WireSessionFieldsUpdate, WireSessionSettingsUpdate, WireSessionUpdate,
+    WireSettingsControlsUpdate, WireSettingsFieldsUpdate, WireSettingsUpdate, WireStreamAppend,
+    WireStreamAppendKind, WireStreamDelta,
+};
 
 #[cfg(test)]
 mod tests;

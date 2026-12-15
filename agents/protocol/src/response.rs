@@ -2,7 +2,9 @@
 use octarium_domain::session::history::HistoryBatch;
 use serde_json::Value;
 
-use crate::{AvailableModel, SessionSelection, ThinkingLevel};
+use octarium_domain::session::model::ThinkingLevel;
+
+use crate::{AvailableModel, SessionSelection};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClearedQueue {

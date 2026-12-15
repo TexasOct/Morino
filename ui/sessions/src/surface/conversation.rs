@@ -469,7 +469,8 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                                 && Some(handoff.anchor.row.namespace()) == captured.2)
                                 .then_some(handoff.anchor)
                         });
-                    let handoff = preview_handoff.or_else(|| reading.take_dormant_anchor(&captured));
+                    let handoff =
+                        preview_handoff.or_else(|| reading.take_dormant_anchor(&captured));
                     shown.set(None);
                     view().flex_col().flex_1().min_h(px(0.0)).child(
                         transcript_with_handoff_autofill(

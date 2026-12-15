@@ -10,7 +10,14 @@ use std::{
     time::Duration,
 };
 
-use octarium_agent_protocol::*;
+use octarium_agent_protocol::{
+    AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
+    AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentProfile, AgentRegistration,
+    AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome,
+    AvailableModel, Capability, CapturedHistory, ExtensionReply, ModelCapabilities, ModelCatalog,
+    ModelDefaults, NativeSessionIdentity, NativeSessionRef, Receipt, SavedHistory, SavedOpening,
+    SavedSession, SessionIntent, SubagentAction, SubagentObserver, ThinkingLevel,
+};
 use octarium_api::{CommandResult, WorkspaceKey};
 use octarium_domain::{
     SessionId, SessionSummary,

@@ -10,8 +10,6 @@ use std::{
 
 use octarium_api::{ServiceId, WorkspaceKey};
 
-pub use crate::plugin::{GitHandle, GitPublication, install};
-
 use crate::{
     local_summary::{CompletedSweep, Scan, Sweep, WorkspaceLocation},
     overview::{

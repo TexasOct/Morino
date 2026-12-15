@@ -1,3 +1,4 @@
+mod modern_tests;
 use std::{cell::RefCell, collections::HashMap};
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};

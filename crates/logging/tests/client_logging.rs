@@ -2,9 +2,9 @@ use std::{fs, time::Duration};
 
 use octarium_logging::{
     DiagnosticOptions, DiagnosticScope, EmitOutcome, EventSource, EventSpec, FieldKind, FieldSpec,
-    IdentityKind, Level, LogContext, LoggingOptions, ProcessRole, Profile, start,
+    IdentityKind, Level, LogContext, LoggingOptions, ProcessRole, Profile, Retention, start,
 };
-use tracing_subscriber::prelude::*;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 static COMPLETE: EventSpec = EventSpec::new(
     "octarium::runtime",
@@ -256,4 +256,20 @@ fn file_start_failure_is_degraded_not_a_startup_crash() {
     assert!(guard.logger().directory().is_none());
     guard.shutdown(Duration::from_millis(500));
     assert_eq!(fs::read_to_string(file).unwrap(), "keep");
+}
+
+#[test]
+fn diagnostic_and_retention_bounds_cannot_be_bypassed_by_builders() {
+    assert!(DiagnosticOptions::new(&[]).is_err());
+    let diagnostic = DiagnosticOptions::new(&[DiagnosticScope::Wire]).unwrap();
+    assert!(diagnostic.clone().with_duration(Duration::ZERO).is_err());
+    assert!(
+        diagnostic
+            .clone()
+            .with_duration(Duration::from_secs(3601))
+            .is_err()
+    );
+    assert!(diagnostic.with_level(Level::Info).is_err());
+    assert!(Retention::new(1, 1, 1, Duration::ZERO).is_err());
+    assert!(Retention::new(u64::MAX, u64::MAX, u64::MAX, Duration::ZERO).is_err());
 }

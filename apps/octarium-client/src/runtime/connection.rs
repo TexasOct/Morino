@@ -8,9 +8,10 @@ use std::sync::{
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_workspace::WorkspaceOwner;
+use octarium_ui_workspace::{WorkspaceOwner, snapshot::Latest};
 
-use crate::{RemoteWorkspace, runtime::*};
+use super::{PaneIntent, WorkspaceHandle, workspace};
+use crate::ipc::backend::RemoteWorkspace;
 
 pub(in crate::runtime) enum Action {
     Connect(u64),

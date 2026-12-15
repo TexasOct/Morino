@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     domain::{ConversationPhase, DiagnosticOrigin, TimelineItem},
+    input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
-    transcript_input::{TranscriptRead, TranscriptRevision},
 };
 
 const HEADLINE: &str = "AbortError: The operation was aborted";

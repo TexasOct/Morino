@@ -1,7 +1,7 @@
 //! Client-local identities. None denotes a backend resource or live OS window.
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::{BackendError, ErrorCode};
+use crate::error::{BackendError, ErrorCode};
 
 macro_rules! local_identity {
     ($name:ident) => {

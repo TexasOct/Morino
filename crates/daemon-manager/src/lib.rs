@@ -9,8 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use local::{DeploymentLock, ensure_private_directory, validate_private_directory};
-pub use model::*;
+pub use model::{
+    ChangeIntent, ChangePlan, FailureKind, LocalLaunch, LocalProfile, ManagementError,
+    ManagementSnapshot, RuntimeState,
+};
+pub use octarium_paths::private::{
+    DeploymentLock, ensure_private_directory, validate_private_directory,
+};
 pub use supervisor::serve_local;
 
 /// The `octarium-daemon` that ships inside this installation.
@@ -213,6 +218,3 @@ impl<C: Connector> DaemonManager<C> {
 
 /// A lease is shared across control and workspace lanes, not across deployments.
 pub type ConnectionLease<C> = Arc<DaemonManager<C>>;
-
-#[cfg(test)]
-mod tests;

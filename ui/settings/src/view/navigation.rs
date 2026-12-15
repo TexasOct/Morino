@@ -1,5 +1,6 @@
 //! One retained Settings document, with a directory that reveals stable anchors.
 use nsh_core::{element::Composition, prelude::*};
+use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, labeled_button},
     input::{search_field_frame, search_inner_input},
@@ -10,10 +11,7 @@ use octarium_ui_kit::{
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
 
-use super::{
-    copy::{Copy, MessageId as T},
-    panel::SettingsPanel,
-};
+use super::{copy::Copy, panel::SettingsPanel};
 
 pub(super) mod document;
 use document::Section;

@@ -1,7 +1,12 @@
 //! Known control-plane facts are bounded source evidence, not chat messages.
-use octarium_domain::session::event::RetryInfo;
+use std::collections::VecDeque;
 
-use super::*;
+use octarium_domain::session::event::{RetryInfo, SessionEvent};
+use serde_json::{Value, json};
+
+use super::{
+    MAX_FRAME, MAX_HISTORY, MAX_PENDING_TOOL_PROGRESS, PendingToolProgress, Projection, token,
+};
 
 /// A known name is not proof of a valid fact. Unrecognized shapes stay Unknown
 /// evidence, including newer status variants; status never grants execution authority.

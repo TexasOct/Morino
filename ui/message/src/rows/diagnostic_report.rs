@@ -1,7 +1,16 @@
 //! Presentation-only folding of Node's fatal EventEmitter report. Stderr
 //! arrives as physical lines; canonical rows and operation counts stay intact.
-use super::*;
-use crate::domain::DiagnosticOrigin;
+use std::{sync::Arc, time::Instant};
+
+use octarium_ui_text::native::ReadingKind;
+
+use super::{ActivityVisual, SectionPresentation, TranscriptRow, native_row, user_visible};
+use crate::{
+    content::ContentKind,
+    domain::DiagnosticOrigin,
+    locale::SessionLocale,
+    presentation::{DisplayBody, DisplayRow, InformationKind, SectionKind},
+};
 
 pub(super) fn project_children(
     namespace: u64,

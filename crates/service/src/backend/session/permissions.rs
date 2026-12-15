@@ -2,11 +2,19 @@
 //! response. Pending permission facts live in SessionResource, not this ledger.
 use std::time::{Duration, Instant};
 
-use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionIntent};
-use octarium_api::{identity::RuntimeLease, requests::RequestPhase};
+use octarium_agent_protocol::{
+    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionIntent,
+};
+use octarium_api::{
+    BackendError, CommandResult, ErrorCode,
+    identity::RuntimeLease,
+    requests::{RequestPhase, RetainedOutcome},
+};
 use octarium_domain::session::permission::PermissionDecision;
 
-use crate::{backend::*, sessions::service::InspectionAttemptError};
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
+use crate::domain::SessionId;
+use crate::sessions::service::InspectionAttemptError;
 
 pub(in crate::backend) struct PendingDecision {
     lease: RuntimeLease,

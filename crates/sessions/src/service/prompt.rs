@@ -4,6 +4,7 @@ use std::sync::TryLockError;
 
 use octarium_agent_protocol::{PromptDelivery, SessionIntent};
 use octarium_api::identity::RuntimeLease;
+use octarium_domain::session::presentation::ComposerMode;
 
 use super::{
     ExecutionFeedback, MAX_START_RETRIES, PromptFailure, RetiringStart, RuntimeAdapter,
@@ -11,7 +12,6 @@ use super::{
 };
 use crate::{
     domain::SessionId,
-    resource::ComposerMode,
     runtime::{
         RuntimeStatus,
         host::{AcceptedPrompt, DeferredIntent, PromptReceipt},

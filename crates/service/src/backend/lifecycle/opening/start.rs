@@ -6,15 +6,13 @@
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     identity::{SessionKey, WorkspaceKey},
-    requests::RequestPhase,
+    requests::{RequestPhase, RetainedOutcome},
 };
 
 use super::{OpeningResult, Outcome, Pending, PreviewPending, RetainedOpening, session_error};
-use crate::backend::CommandCompletion;
-use crate::backend::LocalBackendWorker;
 use crate::backend::QueryCompletion;
-use crate::backend::RetainedOutcome;
 use crate::backend::history::pages::PageAnchor;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 use crate::sessions::SettingsFailureKind;
 use crate::sessions::SettingsStage;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;

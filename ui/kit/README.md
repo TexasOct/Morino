@@ -23,5 +23,5 @@ and cross-feature file-link contracts.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-ui-kit --lib
+cargo nextest run -p octarium-ui-kit
 ```

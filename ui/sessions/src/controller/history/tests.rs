@@ -998,7 +998,13 @@ fn window_byte_trimmers_preserve_min_keep_and_order() {
         sized_entry("p3", 1_000),
     ]);
     let one = estimate_entry_bytes(&entries[0]);
-    window::trim_absorb_bytes(&mut entries, &mut parked, 2, one * 3 + 64, estimate_entry_bytes);
+    window::trim_absorb_bytes(
+        &mut entries,
+        &mut parked,
+        2,
+        one * 3 + 64,
+        estimate_entry_bytes,
+    );
     let remaining_absorb: Vec<&str> = entries
         .iter()
         .chain(parked.iter())
@@ -1040,7 +1046,9 @@ fn window_byte_trimmers_preserve_min_keep_and_order() {
 
 #[test]
 fn history_pager_retain_two_tier_mru_eviction_sheds_projector_then_evicts_coldest() {
-    use octarium_domain::{ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode};
+    use octarium_domain::{
+        ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode,
+    };
 
     let (service, base_key) = identity();
     let make_session = |name: &str| {

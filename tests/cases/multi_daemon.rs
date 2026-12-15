@@ -29,7 +29,7 @@ fn wait_git(
     predicate: impl Fn(&octarium_ui_git::reader::GitView) -> bool,
 ) -> octarium_ui_git::reader::GitView {
     let git = connection
-        .feature::<octarium_ui_git::runtime::GitHandle>()
+        .feature::<octarium_ui_git::plugin::GitHandle>()
         .expect("git feature installed");
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -653,7 +653,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
     use octarium_ui_git::reader::{GitAction, GitIntent, GitView};
     let git = connection
-        .feature::<octarium_ui_git::runtime::GitHandle>()
+        .feature::<octarium_ui_git::plugin::GitHandle>()
         .unwrap();
     git.set_demand(select_req, observing_b.service);
     let ready = wait_git(&connection, |view| {

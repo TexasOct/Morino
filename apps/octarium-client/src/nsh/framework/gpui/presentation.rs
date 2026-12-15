@@ -12,7 +12,7 @@ pub(super) struct Clips(pub(super) Vec<Memo<Option<[f32; 5]>>>);
 
 /// Clip context is construction-local, not a new lifetime for retained bodies.
 /// Restore it on unwind too, so sibling slots never inherit each other's clips.
-pub(in crate::nsh) struct RestoreClips(Clips);
+pub(super) struct RestoreClips(Clips);
 impl Drop for RestoreClips {
     fn drop(&mut self) {
         provide_context(self.0.clone());
@@ -23,10 +23,10 @@ impl Drop for RestoreClips {
 /// scope, then enter it under their own retained owner (never a wrapper owner).
 #[cfg(test)]
 #[derive(Clone)]
-pub(in crate::nsh) struct CapturedClips(Clips);
+pub(super) struct CapturedClips(Clips);
 #[cfg(test)]
 impl CapturedClips {
-    pub(in crate::nsh) fn enter(&self) -> RestoreClips {
+    pub(super) fn enter(&self) -> RestoreClips {
         let restore = RestoreClips(use_context::<Clips>().unwrap_or_default());
         provide_context(self.0.clone());
         restore
@@ -34,7 +34,7 @@ impl CapturedClips {
 }
 
 #[cfg(test)]
-pub(in crate::nsh) fn capture_clips() -> Option<CapturedClips> {
+pub(super) fn capture_clips() -> Option<CapturedClips> {
     use_context::<Presentation>().map(|_| CapturedClips(use_context::<Clips>().unwrap_or_default()))
 }
 
@@ -107,7 +107,7 @@ impl nsh_core::element::Props for super::native::FocusGate {
     }
 }
 
-pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
+pub(super) fn install(focus_gate: super::native::FocusGate) {
     super::native::install_edit_menu();
     provide_context(FocusObserver(Rc::new(move |blocked| {
         focus_gate.set_blocked(blocked);

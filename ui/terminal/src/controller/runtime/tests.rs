@@ -1,5 +1,7 @@
 use super::*;
 
+use alacritty_terminal::vte::ansi::Processor;
+
 mod output;
 
 fn events() -> TerminalEvents {

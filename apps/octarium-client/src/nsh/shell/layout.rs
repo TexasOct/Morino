@@ -268,6 +268,7 @@ mod tests {
         frame::{FrameLayoutDocument, PaneSnapshot, SCHEMA_VERSION, TilingSnapshot},
         plugin::{PlacementHint, ResourceKey, SurfaceSlot},
     };
+    use octarium_ui_workspace::snapshot::Snapshot;
 
     use crate::nsh::{
         app::surface_shell,
@@ -327,7 +328,7 @@ mod tests {
                     snapshot.workspace_id = computed(move || selected_scope.get());
                     (
                         ClientLink {
-                            model: signal(crate::runtime::Snapshot::connecting(1)),
+                            model: signal(Snapshot::connecting(1)),
                             connection: None,
                         },
                         None,

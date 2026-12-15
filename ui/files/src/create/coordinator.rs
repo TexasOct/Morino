@@ -23,8 +23,6 @@ use super::exchange::{
     CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate,
 };
 
-#[cfg(test)]
-mod tests;
 #[cfg(any(test, feature = "test-support"))]
 use super::exchange::FileCreateOriginal;
 
@@ -537,7 +535,7 @@ const MAX_PREPARATIONS: usize = 8;
 const CAPTURE_LIFETIME: Duration = Duration::from_secs(25);
 const REVOCATION_POLL: Duration = Duration::from_millis(25);
 
-pub use crate::create::PreparationPhase;
+use crate::create::PreparationPhase;
 #[derive(Clone)]
 pub struct PreparationProgress {
     pub phase: PreparationPhase,
@@ -1084,5 +1082,1162 @@ fn check_deadline(deadline: Instant) -> Result<(), BackendError> {
             ErrorCode::StaleRevision,
             "captured directory expired; reopen explicitly, never recapture",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        },
+        time::{Duration, Instant},
+    };
+
+    use octarium_api::{
+        BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey,
+        files::operations::{FileCreateObservation, FileOperationId, FileOperationStatus},
+    };
+    use octarium_protocol::{OperationRequest, Outcome};
+    use octarium_wire::files::create::{
+        OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateRequest,
+    };
+
+    use super::*;
+    use crate::create::PreparedFileCreate;
+    use crate::create::test_requests::{
+        ScriptedRequests, authority, backend, capture_reply, original_reply, receipt, service,
+        workspace,
+    };
+
+    mod admission {
+        //! Final dispatch competes atomically with runtime revocation, without UI locks.
+        use super::*;
+
+        #[test]
+        fn preparation_refusal_panic_and_reservation_refusal_withdraw_unused_admission() {
+            let coordinator = Coordinator::default();
+            for panic in [false, true] {
+                let admission = Admission::default();
+                let ticket = coordinator
+                    .create_with(backend(), admission.clone(), move || {
+                        if panic {
+                            panic!("scripted preparation panic");
+                        }
+                        Err(BackendError::new(
+                            ErrorCode::InvalidInput,
+                            "scripted preparation refusal",
+                        ))
+                    })
+                    .unwrap();
+                let progress = finish(&ticket);
+                assert_eq!(
+                    progress.error.unwrap().code,
+                    if panic {
+                        ErrorCode::UnknownOutcome
+                    } else {
+                        ErrorCode::InvalidInput
+                    }
+                );
+                assert!(!admission.is_waiting());
+            }
+            let permit = coordinator.hold_execution_slot(backend()).unwrap();
+            let admission = Admission::default();
+            let error = coordinator
+                .create_with(backend(), admission.clone(), || {
+                    panic!("busy reservation must not prepare")
+                })
+                .err()
+                .unwrap();
+            assert_eq!(error.code, ErrorCode::Busy);
+            assert!(!admission.is_waiting());
+            drop(permit);
+        }
+
+        #[test]
+        fn revocation_after_preparation_never_executes_and_admission_first_keeps_original_custody()
+        {
+            for stop in [false, true] {
+                let executes = Arc::new(AtomicUsize::new(0));
+                let calls = executes.clone();
+                let peer = peer(move |request| {
+                    if request.name.as_str() != OPERATION_FILE_CREATE {
+                        return None;
+                    }
+                    let request: WireFileCreateRequest =
+                        serde_json::from_value(request.arguments.clone()).unwrap();
+                    Some(match request.action {
+                        WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                        WireFileCreateAction::Execute { intent, .. } => {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            original_reply(&receipt(intent.to_api().unwrap()))
+                        }
+                        _ => panic!("no implicit inspection"),
+                    })
+                });
+                let prepared = prepared(&peer);
+                let fence = AdmissionFence::default();
+                let admission = fence.admission().unwrap();
+                if stop {
+                    fence.close();
+                } else {
+                    fence.invalidate().unwrap();
+                }
+                assert_eq!(
+                    admission.admit_for_test().unwrap_err().code,
+                    ErrorCode::StaleRevision
+                );
+                drop(prepared);
+            }
+
+            let (entered, waiting) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            let released = Mutex::new(released);
+            let executes = Arc::new(AtomicUsize::new(0));
+            let calls = executes.clone();
+            let peer = peer(move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                    WireFileCreateAction::Execute { intent, .. } => {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        entered.send(()).unwrap();
+                        released.lock().unwrap().recv().unwrap();
+                        original_reply(&receipt(intent.to_api().unwrap()))
+                    }
+                    _ => panic!("no replay"),
+                })
+            });
+            let prepared = prepared(&peer);
+            let coordinator = Coordinator::default();
+            let fence = AdmissionFence::default();
+            let admission = fence.admission().unwrap();
+            let ticket = coordinator
+                .create_with(backend(), admission.clone(), move || Ok((prepared, None)))
+                .unwrap();
+            waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            fence.invalidate().unwrap();
+            fence.close();
+            assert!(!admission.withdraw());
+            release.send(()).unwrap();
+            let progress = finish(&ticket);
+            assert!(progress.error.is_none());
+            assert!(matches!(
+                progress.observation,
+                Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. })
+            ));
+            assert_eq!(executes.load(Ordering::SeqCst), 1);
+            drop((coordinator, ticket));
+        }
+    }
+
+    mod backends {
+        //! Concurrent authenticated lanes share the coordinator, not custody identity.
+        use super::*;
+
+        fn prepared_at(peer: &ScriptedRequests, backend: &BackendId) -> PreparedFileCreate {
+            peer.target(WorkspaceKey {
+                backend: backend.clone(),
+                workspace: workspace().workspace,
+            })
+            .capture_file_directory(
+                &ServiceId {
+                    backend: backend.clone(),
+                    epoch: 7,
+                },
+                "alias".into(),
+            )
+            .unwrap()
+            .prepare(FileOperationId::generate().unwrap(), "new.rs".into())
+            .unwrap()
+        }
+
+        #[test]
+        fn a_blocked_backend_does_not_block_or_mix_another_backend_original() {
+            let coordinator = Coordinator::default();
+            let a = BackendId::parse("daemon-a").unwrap();
+            let b = BackendId::parse("daemon-b").unwrap();
+            let (entered, waiting) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            let released = Mutex::new(released);
+            let calls_a = Arc::new(AtomicUsize::new(0));
+            let count_a = calls_a.clone();
+            let peer_a = ScriptedRequests::new(a.clone(), move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                    WireFileCreateAction::Execute { intent, .. } => {
+                        count_a.fetch_add(1, Ordering::SeqCst);
+                        let receipt = receipt(intent.to_api().unwrap());
+                        entered.send(receipt.intent.clone()).unwrap();
+                        released.lock().unwrap().recv().unwrap();
+                        original_reply(&receipt)
+                    }
+                    _ => panic!("unexpected A observation"),
+                })
+            });
+            let calls_b = Arc::new(AtomicUsize::new(0));
+            let count_b = calls_b.clone();
+            let peer_b = ScriptedRequests::new(b.clone(), move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                    WireFileCreateAction::Execute { intent, .. } => {
+                        count_b.fetch_add(1, Ordering::SeqCst);
+                        original_reply(&receipt(intent.to_api().unwrap()))
+                    }
+                    _ => panic!("unexpected B observation"),
+                })
+            });
+            let prepared = prepared_at(&peer_a, &a);
+            let ticket_a = coordinator
+                .create_with(a.clone(), Admission::default(), move || {
+                    Ok((prepared, None))
+                })
+                .unwrap();
+            let intent_a = waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(
+                matches!(coordinator.create_with(a.clone(), Admission::default(), || unreachable!()), Err(failure) if failure.code == ErrorCode::Busy)
+            );
+            let prepared = prepared_at(&peer_b, &b);
+            let original_b = prepared.original().intent().clone();
+            let ticket_b = coordinator
+                .create_with(b.clone(), Admission::default(), move || {
+                    Ok((prepared, None))
+                })
+                .unwrap();
+            let result_b = finish(&ticket_b);
+            assert!(result_b.error.is_none());
+            assert_eq!(result_b.original, Some(original_b));
+            assert!(
+                matches!(result_b.observation, Some(FileCreateObservation::Record { record }) if record.intent.key.backend == b)
+            );
+            assert!(!ticket_a.progress().finished);
+            release.send(()).unwrap();
+            let result_a = finish(&ticket_a);
+            assert!(result_a.error.is_none());
+            assert_eq!(result_a.original, Some(intent_a));
+            assert!(
+                matches!(result_a.observation, Some(FileCreateObservation::Record { record }) if record.intent.key.backend == a)
+            );
+            assert_eq!(calls_a.load(Ordering::SeqCst), 1);
+            assert_eq!(calls_b.load(Ordering::SeqCst), 1);
+        }
+
+        #[test]
+        fn an_inspection_on_a_foreign_backend_never_sends_the_original_key() {
+            let a = BackendId::parse("daemon-a").unwrap();
+            let b = BackendId::parse("daemon-b").unwrap();
+            let peer_a = ScriptedRequests::new(a.clone(), |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                let WireFileCreateAction::Capture { scope, .. } = request.action else {
+                    panic!("no Execute")
+                };
+                Some(capture_reply(scope))
+            });
+            let original = prepared_at(&peer_a, &a).original().intent().clone();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let seen = calls.clone();
+            let peer_b = ScriptedRequests::new(b, move |request| {
+                if request.name.as_str() == OPERATION_FILE_CREATE {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    panic!("foreign backend must not receive the original key");
+                }
+                None
+            });
+            let coordinator = Coordinator::default();
+            let requests_b = peer_b.requests.clone();
+            let ticket = coordinator
+                .inspect(original.clone(), move |original| {
+                    original.inspect_on(&requests_b)
+                })
+                .unwrap();
+            let progress = finish(&ticket);
+            assert!(
+                progress.error.is_none(),
+                "the incompatible backend produces an unavailable outcome"
+            );
+            assert_eq!(progress.original, Some(original));
+            assert!(matches!(
+                progress.observation,
+                Some(FileCreateObservation::Unknown { .. })
+            ));
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    mod preparation {
+        //! A name is chosen only after the actual root grant has been captured.
+        use super::*;
+
+        mod boundaries {
+            //! Bounded pre-name ownership, cancellation and original-only recovery.
+            use super::*;
+
+            #[test]
+            fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execute() {
+                let coordinator = Coordinator::default();
+                let mut peers = vec![];
+                let mut dirs = vec![];
+                let mut leases = vec![];
+                let mut tickets = vec![];
+                for index in 0..MAX_ACTIVE + 1 {
+                    let backend = BackendId::parse(format!("preparation-{index}")).unwrap();
+                    let peer = ScriptedRequests::new(backend.clone(), |request| {
+                        if request.name.as_str() != OPERATION_FILE_CREATE {
+                            return None;
+                        }
+                        let request: WireFileCreateRequest =
+                            serde_json::from_value(request.arguments.clone()).unwrap();
+                        let WireFileCreateAction::Capture {
+                            scope,
+                            parent_relative,
+                        } = request.action
+                        else {
+                            panic!("capacity / discovery never dispatches a create");
+                        };
+                        assert!(parent_relative.is_empty());
+                        Some(capture_reply(scope))
+                    });
+                    let key = WorkspaceKey {
+                        backend: backend.clone(),
+                        workspace: workspace().workspace,
+                    };
+                    let (dir, lease) = peer.acquired(key, Arc::new(AtomicUsize::new(0)));
+                    let expected = ServiceId {
+                        backend: backend.clone(),
+                        epoch: 7,
+                    };
+                    if index < MAX_ACTIVE {
+                        let ticket = coordinator
+                            .prepare_root(&dir, expected.clone(), Admission::default())
+                            .unwrap();
+                        ready(&ticket);
+                        tickets.push(ticket);
+                        let rejected = Admission::default();
+                        assert_eq!(
+                            coordinator
+                                .prepare_root(&dir, expected, rejected.clone())
+                                .err()
+                                .unwrap()
+                                .code,
+                            ErrorCode::Busy
+                        );
+                        assert!(
+                            !rejected.is_waiting(),
+                            "failed admission cannot leak runtime waiting capacity"
+                        );
+                        assert!(
+                            coordinator.hold_execution_slot(backend).is_ok(),
+                            "naming holds no execution permit"
+                        );
+                    } else {
+                        let rejected = Admission::default();
+                        assert_eq!(
+                            coordinator
+                                .prepare_root(&dir, expected.clone(), rejected.clone())
+                                .err()
+                                .unwrap()
+                                .code,
+                            ErrorCode::Busy
+                        );
+                        assert!(!rejected.is_waiting());
+                        tickets[0].withdraw();
+                        finished(&tickets[0]);
+                        let next = coordinator
+                            .prepare_root(&dir, expected, Admission::default())
+                            .unwrap();
+                        ready(&next);
+                        tickets.push(next);
+                    }
+                    peers.push(peer);
+                    dirs.push(dir);
+                    leases.push(lease);
+                }
+                for ticket in &tickets {
+                    ticket.withdraw();
+                    finished(ticket);
+                }
+                drop((dirs, leases, peers));
+            }
+
+            #[test]
+            fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
+                let coordinator = Coordinator::default();
+                let (entered, waiting) = mpsc::channel();
+                let (release, released) = mpsc::channel();
+                let released = Mutex::new(released);
+                let peer = peer(move |request| {
+                    if request.name.as_str() != OPERATION_FILE_CREATE {
+                        return None;
+                    }
+                    let request: WireFileCreateRequest =
+                        serde_json::from_value(request.arguments.clone()).unwrap();
+                    let WireFileCreateAction::Capture { scope, .. } = request.action else {
+                        panic!("withdrawn capture must not execute");
+                    };
+                    entered.send(()).unwrap();
+                    released.lock().unwrap().recv().unwrap();
+                    Some(capture_reply(scope))
+                });
+                let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+                let fence = AdmissionFence::default();
+                let ticket = coordinator
+                    .prepare_root(&dir, service(7), fence.admission().unwrap())
+                    .unwrap();
+                waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+                fence.close();
+                release.send(()).unwrap();
+                assert_eq!(
+                    finished(&ticket).error.unwrap().code,
+                    ErrorCode::StaleRevision
+                );
+                assert!(ticket.progress().authority.is_none());
+
+                // An abandoned ticket is not an implicit cancellation. Its slot expires on
+                // the worker; the last acquired Arc never gets dropped by the GUI observer.
+                drop((dir, _lease, peer));
+                let captures = Arc::new(AtomicUsize::new(0));
+                let executes = Arc::new(AtomicUsize::new(0));
+                let peer = counting_peer(captures.clone(), executes.clone());
+                let (dir, lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+                let weak = Arc::downgrade(&lease);
+                let ticket = coordinator
+                    .prepare_root_for(
+                        &dir,
+                        service(7),
+                        Admission::default(),
+                        Duration::from_millis(150),
+                    )
+                    .unwrap();
+                ready(&ticket);
+                drop((dir, lease, ticket, coordinator));
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while weak.upgrade().is_some() {
+                    assert!(
+                        Instant::now() < deadline,
+                        "worker must release an expired abandoned preparation"
+                    );
+                    std::thread::yield_now();
+                }
+                assert_eq!(captures.load(Ordering::SeqCst), 1);
+                assert_eq!(executes.load(Ordering::SeqCst), 0);
+            }
+
+            #[test]
+            fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing() {
+                let coordinator = Coordinator::default();
+                let (entered, waiting) = mpsc::channel();
+                let (release, released) = mpsc::channel();
+                let released = Mutex::new(released);
+                let captures = Arc::new(AtomicUsize::new(0));
+                let executes = Arc::new(AtomicUsize::new(0));
+                let count_captures = captures.clone();
+                let count_executes = executes.clone();
+                let peer = peer(move |request| {
+                    if request.name.as_str() != OPERATION_FILE_CREATE {
+                        return None;
+                    }
+                    let request: WireFileCreateRequest =
+                        serde_json::from_value(request.arguments.clone()).unwrap();
+                    Some(match request.action {
+                        WireFileCreateAction::Capture { scope, .. } => {
+                            count_captures.fetch_add(1, Ordering::SeqCst);
+                            capture_reply(scope)
+                        }
+                        WireFileCreateAction::Execute { intent, .. } => {
+                            count_executes.fetch_add(1, Ordering::SeqCst);
+                            let receipt = receipt(intent.to_api().unwrap());
+                            entered.send(receipt.clone()).unwrap();
+                            released.lock().unwrap().recv().unwrap();
+                            original_reply(&receipt)
+                        }
+                        _ => panic!("original lane never reconnects or replays"),
+                    })
+                });
+                let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+                let ticket = coordinator
+                    .prepare_root(&dir, service(7), Admission::default())
+                    .unwrap();
+                ready(&ticket);
+                ticket.confirm("original.rs".into()).unwrap();
+                let receipt = waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+                let execution = ticket.progress().execution.unwrap();
+                peer.disconnect("lost two-stage original reply");
+                release.send(()).unwrap();
+                let result = finish(&execution);
+                assert!(result.error.is_none());
+                assert!(matches!(
+                    result.observation,
+                    Some(FileCreateObservation::Unknown { .. })
+                ));
+                let original = result.original.unwrap();
+                assert_eq!(original, receipt.intent);
+                finished(&ticket);
+                drop((dir, _lease, ticket, peer));
+
+                let key = receipt.intent.key.clone();
+                let expected = key.clone();
+                let replacement = self::peer(move |request| {
+                    if request.name.as_str() != OPERATION_FILE_CREATE {
+                        return None;
+                    }
+                    let request: WireFileCreateRequest =
+                        serde_json::from_value(request.arguments.clone()).unwrap();
+                    let WireFileCreateAction::Inspect { key } = request.action else {
+                        panic!("only original Inspect after restart");
+                    };
+                    assert_eq!(key.to_api().unwrap(), expected);
+                    Some(original_reply(&receipt))
+                });
+                let replacement_requests = replacement.requests.clone();
+                let result = finish(
+                    &coordinator
+                        .inspect(original, move |original| {
+                            original.inspect_on(&replacement_requests)
+                        })
+                        .unwrap(),
+                );
+                assert!(result.error.is_none());
+                assert!(matches!(
+                    result.observation,
+                    Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. })
+                ));
+                assert_eq!(captures.load(Ordering::SeqCst), 1);
+                assert_eq!(executes.load(Ordering::SeqCst), 1);
+            }
+        }
+
+        fn until(
+            ticket: &PreparationTicket,
+            predicate: impl Fn(&PreparationProgress) -> bool,
+        ) -> PreparationProgress {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let progress = ticket.progress();
+                if predicate(&progress) {
+                    return progress;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "preparation stalled at {:?}",
+                    progress.phase
+                );
+                std::thread::yield_now();
+            }
+        }
+
+        fn ready(ticket: &PreparationTicket) -> PreparationProgress {
+            until(ticket, |progress| progress.phase == PreparationPhase::Ready)
+        }
+
+        fn finished(ticket: &PreparationTicket) -> PreparationProgress {
+            until(ticket, |progress| {
+                progress.phase == PreparationPhase::Finished
+            })
+        }
+
+        fn counting_peer(
+            captures: Arc<AtomicUsize>,
+            executes: Arc<AtomicUsize>,
+        ) -> ScriptedRequests {
+            peer(move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture {
+                        scope,
+                        parent_relative,
+                    } => {
+                        assert!(
+                            parent_relative.is_empty(),
+                            "compatibility root preparation remains explicit"
+                        );
+                        captures.fetch_add(1, Ordering::SeqCst);
+                        capture_reply(scope)
+                    }
+                    WireFileCreateAction::Execute { intent, grant, .. } => {
+                        assert_eq!(grant, 8, "confirmation must consume the original grant");
+                        executes.fetch_add(1, Ordering::SeqCst);
+                        original_reply(&receipt(intent.to_api().unwrap()))
+                    }
+                    _ => panic!("preparation never automatically inspects"),
+                })
+            })
+        }
+
+        #[test]
+        fn invalid_name_and_executor_busy_keep_the_original_root_capture() {
+            let coordinator = Coordinator::default();
+            let captures = Arc::new(AtomicUsize::new(0));
+            let executes = Arc::new(AtomicUsize::new(0));
+            let peer = counting_peer(captures.clone(), executes.clone());
+            let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+            let ticket = coordinator
+                .prepare_root(&dir, service(7), Admission::default())
+                .unwrap();
+            let initial = ready(&ticket);
+            assert_eq!(initial.authority, Some(authority()));
+            assert_eq!(captures.load(Ordering::SeqCst), 1);
+            assert_eq!(executes.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                ticket.confirm("x".repeat(256)).unwrap_err().code,
+                ErrorCode::InvalidInput
+            );
+            ticket.confirm("../escape".into()).unwrap();
+            let rejected = until(&ticket, |progress| {
+                progress.phase == PreparationPhase::Ready && progress.error.is_some()
+            });
+            assert_eq!(rejected.error.unwrap().code, ErrorCode::InvalidInput);
+            assert_eq!(rejected.authority, initial.authority);
+
+            let busy = coordinator.hold_execution_slot(backend()).unwrap();
+            ticket.confirm("chosen.rs".into()).unwrap();
+            let rejected = until(&ticket, |progress| {
+                progress.phase == PreparationPhase::Ready && progress.error.is_some()
+            });
+            assert_eq!(rejected.error.unwrap().code, ErrorCode::Busy);
+            assert_eq!(
+                rejected.ready_until, initial.ready_until,
+                "Busy never renews a grant"
+            );
+            drop(busy);
+            ticket.confirm("chosen.rs".into()).unwrap();
+            let progress = finished(&ticket);
+            assert!(progress.error.is_none());
+            let execution = finish(&progress.execution.unwrap());
+            assert!(execution.error.is_none());
+            let original = execution.original.unwrap();
+            assert_eq!(original.name, "chosen.rs");
+            assert_eq!(original.authority, authority());
+            assert_eq!(captures.load(Ordering::SeqCst), 1);
+            assert_eq!(executes.load(Ordering::SeqCst), 1);
+            assert!(ticket.confirm("second.rs".into()).is_err());
+        }
+
+        #[test]
+        fn expiry_and_withdrawal_do_not_recapture_or_execute() {
+            for expire in [false, true] {
+                let coordinator = Coordinator::default();
+                let captures = Arc::new(AtomicUsize::new(0));
+                let executes = Arc::new(AtomicUsize::new(0));
+                let peer = counting_peer(captures.clone(), executes.clone());
+                let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+                let ticket = coordinator
+                    .prepare_root_for(
+                        &dir,
+                        service(7),
+                        Admission::default(),
+                        if expire {
+                            Duration::from_millis(120)
+                        } else {
+                            Duration::from_secs(5)
+                        },
+                    )
+                    .unwrap();
+                ready(&ticket);
+                if !expire {
+                    assert!(ticket.withdraw());
+                }
+                let progress = finished(&ticket);
+                assert_eq!(progress.error.unwrap().code, ErrorCode::StaleRevision);
+                assert!(ticket.confirm("late.rs".into()).is_err());
+                assert_eq!(captures.load(Ordering::SeqCst), 1);
+                assert_eq!(executes.load(Ordering::SeqCst), 0);
+                // The fixed pool remains reusable; no stale backend reservation leaks.
+                let another = coordinator
+                    .prepare_root(&dir, service(7), Admission::default())
+                    .unwrap();
+                ready(&another);
+                another.withdraw();
+                finished(&another);
+            }
+        }
+
+        #[test]
+        fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
+            let coordinator = Coordinator::default();
+            let (entered, waiting) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            let released = Mutex::new(released);
+            let captures = Arc::new(AtomicUsize::new(0));
+            let count = captures.clone();
+            let peer = peer(move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture { scope, .. } => {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        entered.send(()).unwrap();
+                        released.lock().unwrap().recv().unwrap();
+                        capture_reply(scope)
+                    }
+                    _ => panic!("expired capture must never execute or inspect"),
+                })
+            });
+            let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+            let ticket = coordinator
+                .prepare_root_for(&dir, service(7), Admission::default(), Duration::ZERO)
+                .unwrap();
+            waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            release.send(()).unwrap();
+            let progress = finished(&ticket);
+            assert_eq!(progress.error.unwrap().code, ErrorCode::StaleRevision);
+            assert!(progress.authority.is_none());
+            assert!(progress.execution.is_none());
+            assert_eq!(captures.load(Ordering::SeqCst), 1);
+        }
+
+        #[test]
+        fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop() {
+            let coordinator = Coordinator::default();
+            let (entered, waiting) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            let released = Mutex::new(released);
+            let peer = peer(move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                    WireFileCreateAction::Execute { intent, .. } => {
+                        entered.send(intent.to_api().unwrap()).unwrap();
+                        released.lock().unwrap().recv().unwrap();
+                        original_reply(&receipt(intent.to_api().unwrap()))
+                    }
+                    _ => panic!("no implicit inspection"),
+                })
+            });
+            let (dir, lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+            let weak = Arc::downgrade(&lease);
+            let admission = Admission::default();
+            let ticket = coordinator
+                .prepare_root(&dir, service(7), admission.clone())
+                .unwrap();
+            ready(&ticket);
+            ticket.confirm("retained.rs".into()).unwrap();
+            let original = waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(!ticket.withdraw());
+            assert!(!admission.withdraw());
+            let execution = ticket.progress().execution.unwrap();
+            drop((dir, lease, ticket, coordinator));
+            assert!(weak.upgrade().is_some());
+            release.send(()).unwrap();
+            let progress = finish(&execution);
+            assert!(progress.error.is_none());
+            assert_eq!(progress.original.unwrap(), original);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while weak.upgrade().is_some() {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            assert!(matches!(
+                progress.observation,
+                Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. })
+            ));
+        }
+
+        #[test]
+        fn frozen_selected_parent_is_captured_once_before_name_only_confirmation() {
+            let coordinator = Coordinator::default();
+            let captures = Arc::new(AtomicUsize::new(0));
+            let executes = Arc::new(AtomicUsize::new(0));
+            let capture_count = captures.clone();
+            let execute_count = executes.clone();
+            let peer = peer(move |request| {
+                if request.name.as_str() != OPERATION_FILE_CREATE {
+                    return None;
+                }
+                let request: WireFileCreateRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                Some(match request.action {
+                    WireFileCreateAction::Capture {
+                        scope,
+                        parent_relative,
+                    } => {
+                        assert_eq!(parent_relative, "src/linked-folder");
+                        capture_count.fetch_add(1, Ordering::SeqCst);
+                        capture_reply(scope)
+                    }
+                    WireFileCreateAction::Execute { intent, grant, .. } => {
+                        assert_eq!(grant, 8);
+                        assert_eq!(intent.name, " untouched .rs ");
+                        execute_count.fetch_add(1, Ordering::SeqCst);
+                        original_reply(&receipt(intent.to_api().unwrap()))
+                    }
+                    _ => panic!("no automatic recovery or recapture"),
+                })
+            });
+            let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+            let ticket = coordinator
+                .prepare_directory(
+                    &dir,
+                    service(7),
+                    "src/linked-folder".into(),
+                    Admission::default(),
+                )
+                .unwrap();
+            ready(&ticket);
+            assert_eq!(captures.load(Ordering::SeqCst), 1);
+            assert_eq!(executes.load(Ordering::SeqCst), 0);
+            ticket.confirm(" untouched .rs ".into()).unwrap();
+            assert!(ticket.confirm("replacement".into()).is_err());
+            finished(&ticket);
+            assert_eq!(captures.load(Ordering::SeqCst), 1);
+            assert_eq!(executes.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn outcome_detail_is_nonempty_and_truncated_at_a_character_boundary() {
+        assert_eq!(bounded_detail("好".repeat(2000)).len(), 4095);
+        assert!(!bounded_detail(String::new()).is_empty());
+    }
+
+    #[test]
+    fn stop_and_navigation_first_refuse_final_admission_and_exhaustion_never_wraps() {
+        for stop in [false, true] {
+            let fence = AdmissionFence::default();
+            let admission = fence.admission().unwrap();
+            // Force the vulnerable interleaving: the per-request token CAS won,
+            // but the final shared fence CAS has not occurred yet.
+            admission
+                .state
+                .compare_exchange(WAITING, ADMITTED, Ordering::AcqRel, Ordering::Acquire)
+                .unwrap();
+            if stop {
+                fence.close();
+            } else {
+                fence.invalidate().unwrap();
+            }
+            let (original, generation) = admission.fence.as_ref().unwrap();
+            assert!(
+                original
+                    .0
+                    .compare_exchange(
+                        *generation,
+                        *generation,
+                        Ordering::AcqRel,
+                        Ordering::Acquire
+                    )
+                    .is_err()
+            );
+            let old = Admission {
+                state: Arc::new(AtomicU8::new(WAITING)),
+                fence: admission.fence.clone(),
+            };
+            assert_eq!(old.admit().unwrap_err().code, ErrorCode::StaleRevision);
+            assert_eq!(old.state.load(Ordering::Acquire), WITHDRAWN);
+            if stop {
+                assert_eq!(
+                    fence.admission().err().unwrap().code,
+                    ErrorCode::StaleRevision
+                );
+            } else {
+                fence.admission().unwrap().admit().unwrap();
+            }
+        }
+        let fence = AdmissionFence::default();
+        fence.0.store(u64::MAX - 1, Ordering::Release);
+        let last = fence.admission().unwrap();
+        fence.invalidate().unwrap();
+        assert!(last.admit().is_err());
+        assert!(fence.invalidate().is_err());
+        assert!(fence.admission().is_err());
+        assert_eq!(fence.0.load(Ordering::Acquire), u64::MAX);
+    }
+
+    fn peer(
+        operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
+    ) -> ScriptedRequests {
+        ScriptedRequests::new(backend(), operations)
+    }
+
+    fn prepared(peer: &ScriptedRequests) -> PreparedFileCreate {
+        peer.target(workspace())
+            .capture_file_directory(&service(7), "alias".into())
+            .unwrap()
+            .prepare(FileOperationId::generate().unwrap(), "new.rs".into())
+            .unwrap()
+    }
+
+    fn finish(ticket: &Ticket) -> Progress {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let progress = ticket.progress();
+            if progress.finished {
+                return progress;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "file-create executor did not finish"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    fn wait_idle(coordinator: &Coordinator) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if coordinator.is_idle() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "file-create owner did not release admission"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn withdrawal_before_dispatch_prevents_execute_and_consumption_cannot_be_reused() {
+        let coordinator = Coordinator::default();
+        let withdrawn = Admission::default();
+        assert!(withdrawn.withdraw());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        assert!(
+            coordinator
+                .create_with(backend(), withdrawn, move || {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    unreachable!()
+                })
+                .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let peer = peer(move |request| {
+            if request.name.as_str() != OPERATION_FILE_CREATE {
+                return None;
+            }
+            let request: WireFileCreateRequest =
+                serde_json::from_value(request.arguments.clone()).unwrap();
+            let WireFileCreateAction::Capture { scope, .. } = request.action else {
+                panic!("withdrawn original executed")
+            };
+            Some(capture_reply(scope))
+        });
+        let original = prepared(&peer);
+        let gate = Admission::default();
+        let admitted = gate.clone();
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let ticket = coordinator
+            .create_with(backend(), gate, move || {
+                entered.send(()).unwrap();
+                released.recv().unwrap();
+                Ok((original, None))
+            })
+            .unwrap();
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(admitted.withdraw());
+        release.send(()).unwrap();
+        assert_eq!(
+            finish(&ticket).error.unwrap().code,
+            ErrorCode::StaleRevision
+        );
+    }
+
+    #[test]
+    fn lost_reply_can_only_inspect_the_exact_in_memory_original() {
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let released = Mutex::new(released);
+        let executes = Arc::new(AtomicUsize::new(0));
+        let count = executes.clone();
+        let peer = peer(move |request| {
+            if request.name.as_str() != OPERATION_FILE_CREATE {
+                return None;
+            }
+            let request: WireFileCreateRequest =
+                serde_json::from_value(request.arguments.clone()).unwrap();
+            Some(match request.action {
+                WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                WireFileCreateAction::Execute { intent, .. } => {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let receipt = receipt(intent.to_api().unwrap());
+                    entered.send(receipt.clone()).unwrap();
+                    released.lock().unwrap().recv().unwrap();
+                    original_reply(&receipt)
+                }
+                _ => panic!("original lane must neither inspect nor replay"),
+            })
+        });
+        let prepared = prepared(&peer);
+        let coordinator = Coordinator::default();
+        let ticket = coordinator
+            .create_with(backend(), Admission::default(), move || {
+                Ok((prepared, None))
+            })
+            .unwrap();
+        let receipt = waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        peer.disconnect("lost original reply");
+        release.send(()).unwrap();
+        let progress = finish(&ticket);
+        assert!(
+            progress.error.is_none(),
+            "Unknown is a durably recorded observation, not a forged refusal"
+        );
+        let intent = progress.original.unwrap();
+        assert_eq!(intent, receipt.intent);
+        assert!(matches!(
+            progress.observation,
+            Some(FileCreateObservation::Unknown { .. })
+        ));
+        drop((ticket, peer));
+
+        let key = receipt.intent.key.clone();
+        let inspections = Arc::new(AtomicUsize::new(0));
+        let count = inspections.clone();
+        let replacement = self::peer(move |request| {
+            if request.name.as_str() != OPERATION_FILE_CREATE {
+                return None;
+            }
+            let request: WireFileCreateRequest =
+                serde_json::from_value(request.arguments.clone()).unwrap();
+            let WireFileCreateAction::Inspect { key: found } = request.action else {
+                panic!("restart can only Inspect")
+            };
+            assert_eq!(found.to_api().unwrap(), key);
+            count.fetch_add(1, Ordering::SeqCst);
+            Some(original_reply(&receipt))
+        });
+        for _ in 0..2 {
+            let requests = replacement.requests.clone();
+            let ticket = coordinator
+                .inspect(intent.clone(), move |original| {
+                    original.inspect_on(&requests)
+                })
+                .unwrap();
+            let progress = finish(&ticket);
+            assert!(progress.error.is_none());
+            assert!(matches!(
+                progress.observation,
+                Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. })
+            ));
+        }
+        assert_eq!(inspections.load(Ordering::SeqCst), 2);
+        assert_eq!(executes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn bounds_are_fail_closed_and_an_executor_panic_settles_without_leaking_admission() {
+        let coordinator = Coordinator::default();
+        let mut permits = vec![];
+        for index in 0..MAX_ACTIVE {
+            permits.push(
+                coordinator
+                    .hold_execution_slot(BackendId::parse(format!("b-{index}")).unwrap())
+                    .unwrap(),
+            );
+        }
+        assert!(
+            matches!(coordinator.hold_execution_slot(BackendId::parse("b-0").unwrap()), Err(failure) if failure.code == ErrorCode::Busy)
+        );
+        assert!(
+            matches!(coordinator.hold_execution_slot(BackendId::parse("ninth").unwrap()), Err(failure) if failure.code == ErrorCode::Busy)
+        );
+        drop(permits);
+        let ticket = coordinator
+            .create_with(
+                BackendId::parse("b-0").unwrap(),
+                Admission::default(),
+                || panic!("scripted executor loss"),
+            )
+            .unwrap();
+        let progress = finish(&ticket);
+        assert_eq!(progress.error.unwrap().code, ErrorCode::UnknownOutcome);
+        wait_idle(&coordinator);
+        drop(
+            coordinator
+                .hold_execution_slot(BackendId::parse("b-0").unwrap())
+                .unwrap(),
+        );
+    }
+
+    #[test]
+    fn admitted_creation_retains_the_acquired_workspace_and_outlives_ui_owners() {
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let released = Mutex::new(released);
+        let releases = Arc::new(AtomicUsize::new(0));
+        let peer = peer(move |request| {
+            if request.name.as_str() != OPERATION_FILE_CREATE {
+                return None;
+            }
+            let request: WireFileCreateRequest =
+                serde_json::from_value(request.arguments.clone()).unwrap();
+            Some(match request.action {
+                WireFileCreateAction::Capture { scope, .. } => capture_reply(scope),
+                WireFileCreateAction::Execute { intent, .. } => {
+                    entered.send(()).unwrap();
+                    released.lock().unwrap().recv().unwrap();
+                    original_reply(&receipt(intent.to_api().unwrap()))
+                }
+                _ => panic!("unexpected recovery"),
+            })
+        });
+        let (acquired, lease) = peer.acquired(workspace(), releases.clone());
+        let weak = Arc::downgrade(&lease);
+        let coordinator = Coordinator::default();
+        let admission = Admission::default();
+        let ticket = coordinator
+            .create(
+                acquired,
+                service(7),
+                "alias".into(),
+                "new.rs".into(),
+                admission.clone(),
+            )
+            .unwrap();
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            !admission.withdraw(),
+            "withdrawal cannot cancel accepted original custody"
+        );
+        drop((lease, coordinator));
+        assert!(
+            weak.upgrade().is_some(),
+            "acquired owner must survive the UI owner"
+        );
+        assert_eq!(releases.load(Ordering::SeqCst), 0);
+        release.send(()).unwrap();
+        let progress = finish(&ticket);
+        assert!(
+            matches!(progress.observation, Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. }))
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while weak.upgrade().is_some() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
     }
 }

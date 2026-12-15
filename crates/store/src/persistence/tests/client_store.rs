@@ -728,7 +728,7 @@ fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
         workspace::{ProjectMetadata, WorkspaceDefinition},
     };
 
-    use crate::workspaces::dock::WorkspaceSnapshot;
+    use octarium_client_store::dock::WorkspaceSnapshot;
 
     let project = ProjectId::from_persisted_path(&root.canonicalize().unwrap()).unwrap();
     let mut state = UiStateV3 {
@@ -761,7 +761,7 @@ fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
     let snapshot = WorkspaceSnapshot {
         workspace_id: workspace.clone(),
         workspace_root: root.canonicalize().unwrap(),
-        dock: crate::workspaces::dock::empty_dock_state(),
+        dock: octarium_client_store::dock::empty_dock_state(),
         desktop_layout: None,
         navigator_mode: Default::default(),
         navigator_width: 321.5,

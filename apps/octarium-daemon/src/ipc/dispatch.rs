@@ -32,14 +32,10 @@ mod grants;
 mod receipts;
 mod registry;
 mod retained;
-mod session;
+pub(crate) mod session;
 #[cfg(test)]
 mod tests;
 mod workspace;
-
-pub(crate) use session::{
-    EncodedQueryResult, QueryAdmission, admit_command, admit_query, is_history_query,
-};
 
 /// Longest a single client operation may run before the daemon reports a
 /// deadline. The operation stays retained by the backend; only the observation

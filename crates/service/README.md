@@ -36,5 +36,5 @@ single local owner behind `octarium_api::Backend`.
 ## Verify
 
 ```sh
-cargo test -p octarium-service --lib -- --test-threads=1
+cargo nextest run -p octarium-service --locked --offline
 ```

@@ -1,6 +1,13 @@
 //! End-to-end port proof through the real Owner and its shared ReservedRuntime.
 //! No native codec, JSON frame, provider or process is used by this fake.
-use octarium_agent_protocol::*;
+use octarium_agent_protocol::{
+    AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
+    AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentObservation,
+    AgentProfile, AgentRegistration, AgentRegistry, AgentResponse, AgentRuntimeHost,
+    AgentStartError, AgentStatus, AgentStopOutcome, AgentWake, Capability, CapturedHistory,
+    ExtensionReply, ModelCatalog, NativeSessionRef, Receipt, RecordedSelection, ResponsePayload,
+    SavedHistory, SavedOpening, SavedSession, SessionIntent, SessionSelection,
+};
 use octarium_domain::session::history::HistoryBatch;
 
 use super::*;

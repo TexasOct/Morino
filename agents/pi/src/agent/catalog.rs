@@ -484,4 +484,562 @@ impl From<crate::offline::OfflineSettings> for ModelCatalog {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn fixture(workspace: &Path, id: &str) -> Vec<u8> {
+        let records = [
+            serde_json::json!({"type":"session","version":3,"id":id,"cwd":workspace}),
+            serde_json::json!({"type":"model_change","id":"model","parentId":null,"provider":"router","modelId":"auto"}),
+            serde_json::json!({"type":"message","id":"reply","parentId":"model","message":{"role":"assistant","api":"physical-api","provider":"physical","model":"answer","content":[]}}),
+        ];
+        records
+            .into_iter()
+            .map(|v| format!("{v}\n"))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    #[test]
+    fn catalog_discovers_and_hydrates_with_exact_recorded_provenance_without_sdk() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("project");
+        let root = dir.path().join("explicit-storage");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("saved.jsonl");
+        let id = SessionId::new("saved");
+        let bytes = fixture(&workspace, &id.0);
+        std::fs::write(&path, &bytes).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let catalog = PiCatalog::with_model_reader(Arc::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(ModelCatalog::default())
+        }));
+        let sessions = catalog.saved_sessions(&workspace, &root).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].native, NativeSessionRef::file(&path));
+        let saved = catalog
+            .open_saved(&workspace, &id, &sessions[0].native)
+            .unwrap();
+        assert_eq!(
+            saved.history.selection.model,
+            Some(octarium_agent_protocol::ModelIdentity::new(
+                "physical", "answer"
+            ))
+        );
+        assert_eq!(
+            saved.history.selection.preceding_model_change,
+            Some(octarium_agent_protocol::ModelIdentity::new(
+                "router", "auto"
+            ))
+        );
+        assert!(saved.history.selection.has_messages);
+        assert!(saved.history.selection.thinking.is_none());
+        assert_eq!(saved.history.batch.leaf_id.as_deref(), Some("reply"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        catalog.model_catalog(&workspace).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn current_saved_open_keeps_exact_append_order_and_active_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path();
+        let path = workspace.join("saved.jsonl");
+        let native = NativeSessionRef::file(&path);
+        let id = SessionId::new("saved");
+        let catalog = PiCatalog::default();
+        let records = [
+            serde_json::json!({"type":"session","version":3,"id":"saved","cwd":workspace}),
+            serde_json::json!({"type":"model_change","id":"a","parentId":null,"provider":"p","modelId":"active"}),
+            serde_json::json!({"type":"model_change","id":"b","parentId":"a","provider":"p","modelId":"abandoned"}),
+            serde_json::json!({"type":"custom","id":"c","parentId":"a","customType":"opaque","data":{"value":"原始 🦀".repeat(8192)}}),
+            serde_json::json!({"type":"future","id":42,"payload":["retained"]}),
+        ];
+        // Blank/CRLF lines and a final record without a terminator. Its numeric
+        // ID is retained in raw JSON but cannot become the active leaf.
+        let bytes = format!(
+            "{}\r\n\r\n{}\r\n{}\r\n{}\r\n{}",
+            records[0], records[1], records[2], records[3], records[4]
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        let saved = catalog.open_saved(workspace, &id, &native).unwrap();
+        let captured = catalog
+            .read_captured(workspace, &id, &native, bytes.as_bytes())
+            .unwrap();
+        assert_eq!(saved.history.batch, captured.history.batch);
+        assert_eq!(saved.history.selection, captured.history.selection);
+        assert_eq!(saved.history.batch.leaf_id.as_deref(), Some("c"));
+        assert_eq!(saved.history.selection.model.unwrap().id, "active");
+        assert_eq!(
+            saved
+                .history
+                .batch
+                .entries
+                .iter()
+                .map(|entry| entry.meta.raw.clone())
+                .collect::<Vec<_>>(),
+            records[1..]
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+
+        // A malformed last line must refuse the open rather than return the valid prefix.
+        std::fs::write(&path, format!("{bytes}\r\n{{")).unwrap();
+        assert!(matches!(catalog.open_saved(workspace, &id, &native),
+            Err(AgentCatalogError::Corrupt { detail }) if detail == "Invalid Pi session record at line 7"));
+    }
+
+    #[test]
+    fn native_source_absence_requires_an_available_complete_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("project");
+        let root = dir.path().join("sessions");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let id = SessionId::new("saved");
+        let path = root.join("exact.jsonl");
+        let native = NativeSessionRef::file(&path);
+        let catalog = PiCatalog::default();
+        let original = fixture(&workspace, &id.0);
+        std::fs::write(&path, &original).unwrap();
+        assert!(catalog.open_saved(&workspace, &id, &native).is_ok());
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            catalog.open_saved(&workspace, &id, &native),
+            Err(AgentCatalogError::SourceMissing { .. })
+        ));
+        let offline = NativeSessionRef::file(root.join("unavailable").join("saved.jsonl"));
+        assert!(matches!(
+            catalog.open_saved(&workspace, &id, &offline),
+            Err(AgentCatalogError::Io { .. })
+        ));
+        std::fs::write(&path, b"corrupt").unwrap();
+        assert!(!matches!(
+            catalog.open_saved(&workspace, &id, &native),
+            Err(AgentCatalogError::SourceMissing { .. })
+        ));
+        std::fs::remove_file(&path).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("offline-source"), &path).unwrap();
+            assert!(matches!(
+                catalog.open_saved(&workspace, &id, &native),
+                Err(AgentCatalogError::Io { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn captured_catalog_uses_supplied_bytes_and_rejects_foreign_identity_workspace_and_legacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("project");
+        let foreign = dir.path().join("foreign");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&foreign).unwrap();
+        let path = dir.path().join("captured.jsonl");
+        let native = NativeSessionRef::file(&path);
+        let id = SessionId::new("captured");
+        let bytes = fixture(&workspace, &id.0);
+        std::fs::write(&path, b"replaced after capture").unwrap();
+        let catalog = PiCatalog::default();
+        let captured = catalog
+            .read_captured(&workspace, &id, &native, &bytes)
+            .unwrap();
+        assert_eq!(captured.recorded_workspace, workspace);
+        assert_eq!(captured.format_version, 3);
+        assert_eq!(captured.history.batch.leaf_id.as_deref(), Some("reply"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"replaced after capture");
+        assert!(matches!(
+            catalog.read_captured(&foreign, &id, &native, &bytes),
+            Err(AgentCatalogError::Denied { .. })
+        ));
+        assert!(matches!(
+            catalog.read_captured(&workspace, &SessionId::new("another"), &native, &bytes),
+            Err(AgentCatalogError::Corrupt { .. })
+        ));
+        let legacy =
+            serde_json::json!({"type":"session","id":id.0,"version":2,"cwd":workspace}).to_string();
+        assert_eq!(
+            catalog
+                .read_captured(&workspace, &id, &native, legacy.as_bytes())
+                .unwrap_err(),
+            AgentCatalogError::UnsupportedFormat {
+                detail: "read-only history requires version 3 or later".into()
+            }
+        );
+        assert_eq!(
+            catalog
+                .open_saved(&workspace, &id, &NativeSessionRef::opaque("foreign", "x"))
+                .unwrap_err(),
+            AgentCatalogError::Unsupported
+        );
+    }
+
+    #[test]
+    fn native_identity_requires_pi_file_and_no_external_authority_without_touching_disk() {
+        use octarium_agent_protocol::NativeSessionIdentity;
+        let dir = tempfile::tempdir().unwrap();
+        let future = dir.path().join("not-yet-created.jsonl");
+        let catalog = PiCatalog::default();
+        let valid = NativeSessionIdentity::new(
+            SessionId::new("pi-native"),
+            NativeSessionRef::file(&future),
+        );
+        catalog.validate_identity(&valid).unwrap();
+        for invalid in [
+            NativeSessionIdentity::new(
+                SessionId::new("pi-native"),
+                NativeSessionRef::opaque("foreign", "native"),
+            ),
+            valid.clone().with_authority(dir.path().to_path_buf()),
+            NativeSessionIdentity::new(SessionId::new(""), NativeSessionRef::file(&future)),
+            NativeSessionIdentity::new(
+                SessionId::new("bad\nidentity"),
+                NativeSessionRef::file(&future),
+            ),
+            NativeSessionIdentity::new(
+                SessionId::new("pi-native"),
+                NativeSessionRef::file("relative.jsonl"),
+            ),
+            NativeSessionIdentity::new(
+                SessionId::new("pi-native"),
+                NativeSessionRef::file(dir.path().join("../escape.jsonl")),
+            ),
+        ] {
+            assert!(catalog.validate_identity(&invalid).is_err());
+        }
+        assert!(!future.exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    mod child_history {
+        use serde_json::{Value, json};
+
+        use super::*;
+
+        fn child_bytes(workspace: &Path, records: &[Value]) -> Vec<u8> {
+            std::iter::once(json!({"type":"session","version":3,"id":"child","cwd":workspace}))
+                .chain(records.iter().cloned())
+                .map(|record| format!("{record}\n"))
+                .collect::<String>()
+                .into_bytes()
+        }
+
+        #[test]
+        fn captured_child_native_records_are_validated_before_lossy_hydration() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("child.jsonl");
+            let native = NativeSessionRef::file(&path);
+            let id = SessionId::new("child");
+            let catalog = PiCatalog::default();
+            let root = json!({"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"last good"}});
+            let candidate = json!({"type":"message","id":"candidate","parentId":"root","message":{"role":"user","content":"corrupt capture"}});
+            let mut cases = Vec::new();
+            for value in [
+                json!(123),
+                json!(true),
+                json!([]),
+                json!({}),
+                json!(""),
+                json!("x".repeat(257)),
+                json!("é".repeat(129)),
+            ] {
+                let mut entry = candidate.clone();
+                entry["parentId"] = value;
+                cases.push((entry, "invalid child parent ID"));
+            }
+            let mut missing_parent = candidate.clone();
+            missing_parent.as_object_mut().unwrap().remove("parentId");
+            cases.push((missing_parent, "invalid child parent ID"));
+            for value in [
+                json!(null),
+                json!(123),
+                json!(""),
+                json!("x".repeat(257)),
+                json!("é".repeat(129)),
+            ] {
+                let mut entry = candidate.clone();
+                entry["id"] = value;
+                cases.push((entry, "missing original child entry ID"));
+            }
+            let mut missing_id = candidate.clone();
+            missing_id.as_object_mut().unwrap().remove("id");
+            cases.push((missing_id, "missing original child entry ID"));
+            for value in [
+                json!(null),
+                json!(123),
+                json!(""),
+                json!("x".repeat(257)),
+                json!("é".repeat(129)),
+            ] {
+                let mut entry = candidate.clone();
+                entry["type"] = value;
+                cases.push((entry, "invalid child history entry type"));
+            }
+            let mut missing_type = candidate.clone();
+            missing_type.as_object_mut().unwrap().remove("type");
+            cases.push((missing_type, "invalid child history entry type"));
+            cases.push((
+                json!(["message", "candidate", "root"]),
+                "invalid child history entry type",
+            ));
+            let mut duplicate = candidate.clone();
+            duplicate["id"] = json!("root");
+            cases.push((duplicate, "duplicate child entry ID"));
+            // A later valid leaf cannot hide corrupt records on an abandoned branch.
+            let tail = json!({"type":"message","id":"tail","parentId":"root","message":{"role":"user","content":"active branch"}});
+            for (entry, expected) in cases {
+                for (active, boundary) in [
+                    (true, None),
+                    (false, None),
+                    (true, Some("root")),
+                    (false, Some("root")),
+                ] {
+                    let mut records = vec![root.clone(), entry.clone()];
+                    if !active {
+                        records.push(tail.clone());
+                    }
+                    std::fs::write(&path, child_bytes(dir.path(), &records)).unwrap();
+                    let captured = std::fs::read(&path).unwrap();
+                    let replacement = child_bytes(dir.path(), std::slice::from_ref(&root));
+                    std::fs::write(&path, &replacement).unwrap();
+                    // The former validator checked the inferred leaf bound before its
+                    // per-record identity checks; preserve that error precedence too.
+                    let expected = if active
+                        && boundary.is_none()
+                        && entry["id"]
+                            .as_str()
+                            .is_some_and(|id| id.encode_utf16().count() > 256)
+                    {
+                        "string exceeds protocol bound"
+                    } else {
+                        expected
+                    };
+                    assert_eq!(
+                        catalog.read_child_history(&id, &native, &captured, boundary),
+                        Err(AgentCatalogError::Corrupt {
+                            detail: expected.into()
+                        }),
+                        "invalid native entry must fail before generic coercion (active={active}, boundary={boundary:?}): {entry}"
+                    );
+                    assert_eq!(
+                        std::fs::read(&path).unwrap(),
+                        replacement,
+                        "decode must use captured bytes without writing/reopening the transcript"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn captured_child_accepts_complete_large_history_and_selects_exact_active_ancestry() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("large-child.jsonl");
+            let mut records = Vec::new();
+            for n in 0..3501usize {
+                records.push(json!({"type":"message","id":format!("m{n}"),"parentId":n.checked_sub(1).map(|p|format!("m{p}")),"message":{"role":"user","content":format!("exact child message {n}: {}", "x".repeat(64))}}));
+                if n == 1000 {
+                    records.push(json!({"type":"model_change","id":"abandoned","parentId":"m0","provider":"wrong-provider","modelId":"wrong-model"}));
+                }
+            }
+            // Unknown native entry kinds remain compatible when their identity is valid.
+            records.push(json!({"type":"future-child-entry","id":"tail","parentId":"m3500","future":{"retained":true}}));
+            std::fs::write(&path, child_bytes(dir.path(), &records)).unwrap();
+            let captured = std::fs::read(&path).unwrap();
+            assert!(captured.len() > octarium_domain::session::subagents::MAX_INSPECTION_BYTES);
+            std::fs::write(&path, b"replaced after capture\n").unwrap();
+            let batch = PiCatalog::default()
+                .read_child_history(
+                    &SessionId::new("child"),
+                    &NativeSessionRef::file(&path),
+                    &captured,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                batch.entries.len(),
+                3502,
+                "complete files have no wire-tail entry-count cap"
+            );
+            assert_eq!(batch.leaf_id.as_deref(), Some("tail"));
+            for (n, entry) in batch.entries[..3501].iter().enumerate() {
+                assert_eq!(entry.meta.id.as_deref(), Some(format!("m{n}").as_str()));
+                assert_eq!(
+                    entry.meta.parent_id,
+                    n.checked_sub(1).map(|p| format!("m{p}"))
+                );
+                assert_eq!(entry.meta.raw, records[n + usize::from(n > 1000)]);
+            }
+            assert!(
+                matches!(&batch.entries[3501].kind, octarium_domain::session::history::SessionEntryKind::Unknown { entry_type } if entry_type.as_deref() == Some("future-child-entry"))
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"replaced after capture\n");
+        }
+
+        #[test]
+        fn captured_child_keeps_existing_source_errors_and_identity_boundary_acceptance() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("child.jsonl");
+            let native = NativeSessionRef::file(&path);
+            let catalog = PiCatalog::default();
+            let id = SessionId::new("child");
+            let root_id = "é".repeat(128);
+            let tail_id = "t".repeat(256);
+            let records = [
+                json!({"type":"message","id":root_id,"parentId":null,"message":{"role":"user","content":"bounded root"}}),
+                json!({"type":"f".repeat(256),"id":tail_id,"parentId":root_id}),
+            ];
+            let batch = catalog
+                .read_child_history(&id, &native, &child_bytes(dir.path(), &records), None)
+                .unwrap();
+            assert_eq!(batch.entries.len(), 2);
+            assert_eq!(
+                batch.entries[1].meta.parent_id.as_deref(),
+                Some(root_id.as_str())
+            );
+            assert_eq!(batch.leaf_id.as_deref(), Some(tail_id.as_str()));
+            assert!(
+                catalog
+                    .read_child_history(&id, &native, &child_bytes(dir.path(), &[]), None)
+                    .unwrap()
+                    .entries
+                    .is_empty()
+            );
+            for (bytes, reason) in [
+                (
+                    child_bytes(
+                        dir.path(),
+                        &[json!({"type":"message","id":"self","parentId":"self"})],
+                    ),
+                    "Cyclic Pi session ancestry",
+                ),
+                (
+                    child_bytes(
+                        dir.path(),
+                        &[json!({"type":"message","id":"tail","parentId":"missing"})],
+                    ),
+                    "Missing Pi session ancestor",
+                ),
+                (
+                    format!(
+                        "{}\n",
+                        json!({"type":"session","version":3,"id":"foreign","cwd":dir.path()})
+                    )
+                    .into_bytes(),
+                    "Pi session header does not match",
+                ),
+                (
+                    format!("{}\n", json!({"type":"session","version":3,"id":"child"}))
+                        .into_bytes(),
+                    "Pi session header does not match",
+                ),
+                (
+                    format!(
+                        "{}\n",
+                        json!({"type":"session","version":2,"id":"child","cwd":dir.path()})
+                    )
+                    .into_bytes(),
+                    "Read-only saved-history snapshots require version 3 or later",
+                ),
+                (
+                    [child_bytes(dir.path(), &[]), b"broken JSON\n".to_vec()].concat(),
+                    "Invalid Pi session record at line 2",
+                ),
+            ] {
+                assert!(
+                    matches!(catalog.read_child_history(&id, &native, &bytes, None), Err(AgentCatalogError::Io { detail }) if detail.contains(reason)),
+                    "existing source error classification: {reason}"
+                );
+            }
+            assert_eq!(
+                catalog.read_child_history(
+                    &id,
+                    &NativeSessionRef::opaque("foreign", "child"),
+                    &child_bytes(dir.path(), &[]),
+                    None,
+                ),
+                Err(AgentCatalogError::Unsupported)
+            );
+            let oversized_leaf = child_bytes(
+                dir.path(),
+                &[json!({"type":"session","id":"x".repeat(257)})],
+            );
+            assert_eq!(
+                catalog.read_child_history(&id, &native, &oversized_leaf, None),
+                Err(AgentCatalogError::Corrupt {
+                    detail: "string exceeds protocol bound".into()
+                })
+            );
+        }
+
+        #[test]
+        fn captured_child_exact_boundary_is_independent_of_tail_and_rejects_broken_pinned_ancestry()
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let native = NativeSessionRef::file(dir.path().join("never-reopened.jsonl"));
+            let id = SessionId::new("child");
+            let catalog = PiCatalog::default();
+            let root = json!({"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"task"}});
+            let a = json!({"type":"message","id":"A","parentId":"root","message":{"role":"assistant","provider":"p","model":"A","content":"failed attempt A"}});
+            let b = json!({"type":"message","id":"B","parentId":"A","message":{"role":"assistant","provider":"p","model":"B","content":"resumed attempt B"}});
+            let bytes = child_bytes(dir.path(), &[root.clone(), a.clone(), b]);
+            let read = |leaf| {
+                catalog
+                    .read_child_history(&id, &native, &bytes, leaf)
+                    .unwrap()
+            };
+            let original = read(Some("A"));
+            assert_eq!(original.leaf_id.as_deref(), Some("A"));
+            assert_eq!(original.entries.len(), 2);
+            assert_eq!(original.entries[1].meta.raw, a);
+            assert_eq!(read(Some("B")).entries.len(), 3);
+            assert_eq!(read(None), read(Some("B")), "default follows current tail");
+            assert!(
+                matches!(catalog.read_child_history(&id, &native, &bytes, Some("missing")), Err(AgentCatalogError::Io { detail }) if detail.contains("Missing Pi session ancestor"))
+            );
+            for (entry, detail) in [
+                (
+                    json!({"type":"message","id":"pinned","parentId":123}),
+                    "invalid child parent ID",
+                ),
+                (
+                    json!({"type":"message","id":"root","parentId":null}),
+                    "duplicate child entry ID",
+                ),
+                (
+                    json!({"type":"message","id":"pinned","parentId":"missing"}),
+                    "Missing Pi session ancestor",
+                ),
+                (
+                    json!({"type":"message","id":"pinned","parentId":"pinned"}),
+                    "Cyclic Pi session ancestry",
+                ),
+            ] {
+                let leaf = entry["id"].as_str().unwrap();
+                let error = catalog
+                    .read_child_history(
+                        &id,
+                        &native,
+                        &child_bytes(dir.path(), &[root.clone(), entry.clone()]),
+                        Some(leaf),
+                    )
+                    .unwrap_err();
+                assert!(error.to_string().contains(detail), "{entry}: {error}");
+            }
+            assert_eq!(
+                catalog.read_child_history(
+                    &id,
+                    &NativeSessionRef::opaque("foreign", "child"),
+                    &bytes,
+                    Some("A")
+                ),
+                Err(AgentCatalogError::Unsupported)
+            );
+        }
+    }
+}

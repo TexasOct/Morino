@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
+use octarium_client_store::dock::WorkspaceSnapshot;
 use octarium_domain::{
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
 use serde::{Deserialize, Serialize};
-
-use crate::workspaces::dock::WorkspaceSnapshot;
 
 pub const METADATA_VERSION: u32 = 3;
 

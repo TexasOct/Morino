@@ -1,5 +1,11 @@
-use super::*;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::identity::WorkspaceKey;
+use octarium_domain::session::catalog::SessionCatalog;
+
 use crate::backend::session::reading::ReadingState;
+use crate::files::FileServiceAdapter;
+use crate::sessions::service::RuntimeService;
+use crate::workspaces::WorkspaceRegistryAdapter;
 
 /// Composed durable services and workspace scope. The runtime execution
 /// service, contained files and registry are adopted unchanged from

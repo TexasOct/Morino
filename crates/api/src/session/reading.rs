@@ -1,6 +1,6 @@
 //! Server-persisted session read positions projected to clients.
 
-use octarium_domain::SessionId;
+use octarium_domain::session::identity::SessionId;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::SessionKey;
@@ -60,7 +60,7 @@ mod tests {
     use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
-    use crate::{BackendId, WorkspaceKey};
+    use crate::identity::{BackendId, WorkspaceKey};
 
     fn key(entry_id: &str) -> MessageKey {
         MessageKey {

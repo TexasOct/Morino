@@ -27,4 +27,6 @@ Syntax resources, incremental parsing, the parser service and the NSH editor hig
 
 ```sh
 cargo nextest run -p octarium-ui-syntax --lib
+cargo nextest run -p octarium-ui-syntax --test bundled
+cargo nextest run -p octarium-ui-syntax --test resources
 ```

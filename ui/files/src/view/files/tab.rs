@@ -206,84 +206,172 @@ pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
 
-#[cfg(test)]
-mod naming_tests {
-    use super::rename_caret_end;
+    use nsh_core::element::reactive::Runtime;
+    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_i18n::I18n;
 
-    #[test]
-    fn the_caret_stops_before_a_files_extension() {
-        assert_eq!(rename_caret_end("main.rs", false), 4);
-        assert_eq!(rename_caret_end("main", false), 4);
-        assert_eq!(rename_caret_end(".env", false), 4);
-        assert_eq!(rename_caret_end("src", true), 3);
-    }
-}
+    use super::*;
 
-#[cfg(test)]
-mod draft_tests {
-    use super::RenameDraft;
-
-    #[test]
-    fn a_rename_draft_needs_a_changed_valid_name() {
-        assert!(
-            RenameDraft {
-                current: "a.rs",
-                candidate: "b.rs"
-            }
-            .confirmable()
+    fn fixture(label: Option<FileTabLabel>, connected: bool) -> FileTab<'static> {
+        // Leaked on purpose: the tab borrows its label and signal, as it does in
+        // the App; the guard still leaves the graph when this function returns.
+        let runtime: &'static Runtime = Box::leak(Box::new(Runtime::default()));
+        let _entered = runtime.enter();
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
         );
-        assert!(
-            !RenameDraft {
-                current: "a.rs",
-                candidate: "a.rs"
-            }
-            .confirmable()
-        );
-        assert!(
-            !RenameDraft {
-                current: "a.rs",
-                candidate: ""
-            }
-            .confirmable()
-        );
-        assert!(
-            RenameDraft {
-                current: "a.rs",
-                candidate: "dir/b.rs"
-            }
-            .shows_invalid()
-        );
-        assert!(
-            !RenameDraft {
-                current: "a.rs",
-                candidate: "a.rs"
-            }
-            .shows_invalid()
-        );
+        let file = Box::leak(Box::new(WorkspaceFileId::new("src/main.rs").unwrap()));
+        let label = label.unwrap_or_else(|| FileTabLabel {
+            name: "main.rs".into(),
+            directory: "src".into(),
+            dirty: false,
+        });
+        FileTab {
+            file,
+            label: Some(label),
+            connected,
+            copy: Some(copy.read_only()),
+        }
     }
 
     #[test]
-    fn host_state_wins_over_name_rules_in_the_status_line() {
-        use super::RenameStatus;
-        let draft = RenameDraft {
-            current: "a.rs",
-            candidate: "dir/b.rs",
-        };
-        assert_eq!(draft.status(true, Some("boom")), RenameStatus::Pending);
-        assert_eq!(
-            draft.status(false, Some("boom")),
-            RenameStatus::Failed("boom".into())
+    fn a_connected_file_asks_for_a_save_decision() {
+        let tab = fixture(None, true);
+        assert!(matches!(tab.close_kind(), CloseKind::Decide(_)));
+        assert_eq!(tab.title(), "main.rs");
+        assert_eq!(tab.close_title(), "main.rs");
+        assert!(!tab.dirty());
+    }
+
+    #[test]
+    fn an_unsaved_buffer_of_a_disconnected_lane_asks_to_confirm() {
+        let tab = fixture(
+            Some(FileTabLabel {
+                name: "main.rs".into(),
+                directory: "src".into(),
+                dirty: true,
+            }),
+            false,
         );
-        assert_eq!(draft.status(false, None), RenameStatus::Invalid);
+        let kind = tab.close_kind();
+        assert!(matches!(kind, CloseKind::Confirm(_)));
+        assert!(kind.prompt().unwrap().detail.is_some());
+        assert!(tab.dirty());
+    }
+
+    #[test]
+    fn a_clean_file_closes_directly() {
+        let tab = fixture(None, false);
+        assert_eq!(tab.close_kind(), CloseKind::Direct);
+    }
+
+    #[test]
+    fn rename_validation_uses_path_basename_not_the_display_label() {
+        let tab = fixture(
+            Some(FileTabLabel {
+                name: "display.rs".into(),
+                directory: "src".into(),
+                dirty: false,
+            }),
+            false,
+        );
+        let name = file_entry_name(tab.file);
+        assert_eq!(tab.title(), "display.rs");
+        assert_eq!(validate_entry_rename(&name, ""), Err(RenameError::Empty));
         assert_eq!(
-            RenameDraft {
+            validate_entry_rename(&name, "main.rs"),
+            Err(RenameError::Duplicate)
+        );
+        assert_eq!(
+            validate_entry_rename(&name, "a/b.rs"),
+            Err(RenameError::Invalid)
+        );
+        assert_eq!(
+            validate_entry_rename(&name, &"x".repeat(256)),
+            Err(RenameError::TooLong)
+        );
+        assert_eq!(validate_entry_rename(&name, "lib.rs"), Ok(()));
+    }
+
+    mod naming_tests {
+        use super::rename_caret_end;
+
+        #[test]
+        fn the_caret_stops_before_a_files_extension() {
+            assert_eq!(rename_caret_end("main.rs", false), 4);
+            assert_eq!(rename_caret_end("main", false), 4);
+            assert_eq!(rename_caret_end(".env", false), 4);
+            assert_eq!(rename_caret_end("src", true), 3);
+        }
+    }
+
+    mod draft_tests {
+        use super::RenameDraft;
+
+        #[test]
+        fn a_rename_draft_needs_a_changed_valid_name() {
+            assert!(
+                RenameDraft {
+                    current: "a.rs",
+                    candidate: "b.rs"
+                }
+                .confirmable()
+            );
+            assert!(
+                !RenameDraft {
+                    current: "a.rs",
+                    candidate: "a.rs"
+                }
+                .confirmable()
+            );
+            assert!(
+                !RenameDraft {
+                    current: "a.rs",
+                    candidate: ""
+                }
+                .confirmable()
+            );
+            assert!(
+                RenameDraft {
+                    current: "a.rs",
+                    candidate: "dir/b.rs"
+                }
+                .shows_invalid()
+            );
+            assert!(
+                !RenameDraft {
+                    current: "a.rs",
+                    candidate: "a.rs"
+                }
+                .shows_invalid()
+            );
+        }
+
+        #[test]
+        fn host_state_wins_over_name_rules_in_the_status_line() {
+            use super::RenameStatus;
+            let draft = RenameDraft {
                 current: "a.rs",
-                candidate: "b.rs"
-            }
-            .status(false, None),
-            RenameStatus::Idle
-        );
+                candidate: "dir/b.rs",
+            };
+            assert_eq!(draft.status(true, Some("boom")), RenameStatus::Pending);
+            assert_eq!(
+                draft.status(false, Some("boom")),
+                RenameStatus::Failed("boom".into())
+            );
+            assert_eq!(draft.status(false, None), RenameStatus::Invalid);
+            assert_eq!(
+                RenameDraft {
+                    current: "a.rs",
+                    candidate: "b.rs"
+                }
+                .status(false, None),
+                RenameStatus::Idle
+            );
+        }
     }
 }

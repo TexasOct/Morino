@@ -1,8 +1,13 @@
 //! Retained session, opening, editor and queue projections.
-use octarium_domain::{ConversationSnapshot, SessionSummary};
+use octarium_domain::session::{
+    catalog::{RuntimeState, SessionSummary},
+    conversation::TimelineItem,
+    projection::ConversationSnapshot,
+};
 
 use super::settings::SettingsSnapshot;
 use crate::{
+    error::BackendError,
     identity::{EditorTextVersion, ExtensionRequestVersion, QueueItemId, RuntimeLease, SessionKey},
     session::SessionReadState,
 };
@@ -11,7 +16,7 @@ use crate::{
 pub struct OpeningSnapshot {
     pub incarnation: u64,
     pub history_loading: bool,
-    pub history_error: Option<crate::BackendError>,
+    pub history_error: Option<BackendError>,
     pub source_revision: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +112,7 @@ pub struct SessionSnapshot {
     /// Service-persisted read position. This is not client-local progress.
     pub read_state: SessionReadState,
     pub settings: SettingsSnapshot,
-    pub runtime: octarium_domain::RuntimeState,
+    pub runtime: RuntimeState,
     pub queue: Vec<QueueItemSnapshot>,
     /// None is unobserved/remote-owned, not proof that a paused queue is running.
     pub queue_state: Option<octarium_domain::session::queue::QueueState>,
@@ -211,16 +216,15 @@ impl SessionSnapshot {
             .timeline
             .iter()
             .filter_map(|item| match item {
-                octarium_domain::TimelineItem::Message(message)
-                | octarium_domain::TimelineItem::HistoryMessage(message) => {
+                TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
                     message.source_entry_id.as_deref()
                 }
-                octarium_domain::TimelineItem::Compaction(item) => item.producer_id(),
-                octarium_domain::TimelineItem::Marker(marker) => marker
+                TimelineItem::Compaction(item) => item.producer_id(),
+                TimelineItem::Marker(marker) => marker
                     .id
                     .strip_suffix(":model")
                     .or_else(|| marker.id.strip_suffix(":thinking")),
-                octarium_domain::TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
+                TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
                 _ => None,
             })
             .collect();
@@ -276,9 +280,7 @@ impl SessionSnapshot {
         // A returned command whose process is still observed is live work.
         let mut tool_ids = std::collections::HashSet::new();
         for item in &body.timeline {
-            if let octarium_domain::TimelineItem::Message(message)
-            | octarium_domain::TimelineItem::HistoryMessage(message) = item
-            {
+            if let TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) = item {
                 tool_ids.extend(message.tool_call_id.as_deref());
                 for block in &message.blocks {
                     if let octarium_domain::session::message::ContentBlock::ToolCall {

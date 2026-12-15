@@ -2,7 +2,10 @@
 //! parents here are inferred from shared commit ancestry, not reflog guesses.
 use std::collections::HashMap;
 
-use octarium_api::{BackendError, git::*};
+use octarium_api::{
+    BackendError,
+    git::{GitBranch, GitBranchNode, GitBranchTopology, GitCommit},
+};
 
 use super::{GitController, Operation, parse, process};
 

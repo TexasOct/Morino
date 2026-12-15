@@ -7,7 +7,7 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
+use octarium_api::git::{GitCommitFile, GitCommitTarget};
 use octarium_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},

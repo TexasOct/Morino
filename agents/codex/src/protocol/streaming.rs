@@ -1,5 +1,11 @@
 //! Serializes native item previews into the product's single stream slot.
-use super::*;
+use octarium_domain::session::{
+    event::SessionEvent,
+    message::{ContentBlock, MessageDelta, NormalizedMessage},
+};
+use serde_json::{Value, json};
+
+use super::{MAX_FRAME, MAX_HISTORY, Projection, normalize, token};
 
 pub(super) fn streamable(item: &Value) -> bool {
     matches!(

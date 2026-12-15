@@ -6,13 +6,14 @@
 use std::sync::Arc;
 
 use octarium_api::{
-    BackendError, ErrorCode, QueryResult, identity::SessionKey, requests::RequestPhase,
+    BackendError, ErrorCode, QueryResult,
+    identity::SessionKey,
+    requests::{RequestPhase, RetainedOutcome},
 };
 
 use super::{OpeningResult, Outcome, PreviewPending, session_error};
 use crate::backend::LocalBackendWorker;
 use crate::backend::QueryCompletion;
-use crate::backend::RetainedOutcome;
 use crate::backend::history::pages::history_authority_cause;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 

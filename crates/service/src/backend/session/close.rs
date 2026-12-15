@@ -10,8 +10,9 @@ use octarium_api::{
     identity::{PreparationToken, RuntimeLease, SessionKey},
 };
 
+use crate::OUTCOME_CAPACITY;
 use crate::backend::LocalBackendWorker;
-use crate::backend::SessionClosePreparation;
+use crate::backend::state::SessionClosePreparation;
 use crate::domain::SessionId;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
@@ -222,7 +223,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .count();
         if self.state.lifecycle.session_closes.len() + self.state.lifecycle.workspace_releases.len()
             - reusable
-            >= crate::backend::OUTCOME_CAPACITY
+            >= OUTCOME_CAPACITY
         {
             return Err(BackendError::new(
                 ErrorCode::Busy,
@@ -235,7 +236,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn ensure_preparation_capacity(&mut self) -> Result<(), BackendError> {
         while self.state.lifecycle.session_closes.len()
             + self.state.lifecycle.workspace_releases.len()
-            >= crate::backend::OUTCOME_CAPACITY
+            >= OUTCOME_CAPACITY
         {
             let terminal = self
                 .state

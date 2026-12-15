@@ -2,7 +2,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::Level;
+use crate::{
+    event::Level,
+    identity::{IdentityKind, LogContext, OpaqueRef},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -148,7 +151,7 @@ impl ActiveDiagnostic {
 pub struct DiagnosticObservation {
     pub(crate) generation: u64,
     pub(crate) active: Option<DiagnosticStatus>,
-    pub(crate) operation: Option<crate::OpaqueRef>,
+    pub(crate) operation: Option<OpaqueRef>,
 }
 impl DiagnosticObservation {
     pub fn generation(&self) -> u64 {
@@ -157,19 +160,18 @@ impl DiagnosticObservation {
     pub fn active(&self) -> Option<&DiagnosticStatus> {
         self.active.as_ref()
     }
-    pub fn with_context(&self, context: crate::LogContext) -> crate::LogContext {
+    pub fn with_context(&self, context: LogContext) -> LogContext {
         match &self.operation {
-            Some(operation) => {
-                context.with_reference(crate::IdentityKind::Operation, operation.clone())
-            }
+            Some(operation) => context.with_reference(IdentityKind::Operation, operation.clone()),
             None => context,
         }
     }
-    pub fn context(&self) -> crate::LogContext {
+    pub fn context(&self) -> LogContext {
         match &self.operation {
-            Some(operation) => crate::LogContext::new()
-                .with_reference(crate::IdentityKind::Operation, operation.clone()),
-            None => crate::LogContext::new(),
+            Some(operation) => {
+                LogContext::new().with_reference(IdentityKind::Operation, operation.clone())
+            }
+            None => LogContext::new(),
         }
     }
 }

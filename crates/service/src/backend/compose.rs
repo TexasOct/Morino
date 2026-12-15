@@ -1,10 +1,32 @@
-use super::{
-    state::{
-        HistoryState, InteractionState, LifecycleState, OutcomesState, QueueState, ServicesState,
-        SessionsState, TerminalState,
-    },
-    *,
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+    sync::{Arc, Mutex, atomic::AtomicU64},
 };
+
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendSnapshot,
+    events::EventHub,
+    identity::EventCursor,
+    requests::{RequestQueue, RequestSequence},
+};
+use octarium_domain::session::catalog::SessionCatalog;
+
+use super::{
+    LocalBackend, LocalBackendConfig, LocalBackendWorker,
+    handle::{self, Inner, ServiceIdentity},
+    lifecycle, provisioning, queue, session,
+    state::{
+        BackendState, HistoryState, InteractionState, LifecycleState, OutcomesState, QueueState,
+        ServicesState, SessionsState, TerminalState,
+    },
+    summaries, terminal,
+};
+use crate::REQUEST_CAPACITY;
+use crate::files::FileServiceAdapter;
+use crate::sessions::service::RuntimeService;
+use crate::workspaces::WorkspaceRegistryAdapter;
 
 impl LocalBackend {
     /// Compose a backend over the delivered headless services.

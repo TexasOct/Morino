@@ -5,8 +5,9 @@ use std::rc::Rc;
 use nsh_core::prelude::{Signal, effect, signal};
 use octarium_ui_core::ipc::request::WorkspaceRequestLane;
 use octarium_ui_surface::plugin::{DaemonBridge, LinkFacts, RpcRouter, ServiceContainer};
+use octarium_ui_workspace::snapshot::Snapshot;
 
-use crate::runtime::{Connection, Snapshot};
+use crate::runtime::Connection;
 
 pub(crate) fn bridge(
     connection: &Rc<Connection>,

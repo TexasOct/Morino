@@ -1,5 +1,5 @@
 use super::{DraftMode, PromptImage};
-use crate::ConversationDrafts;
+use crate::session::conversation::ConversationDrafts;
 
 #[test]
 fn delivery_framing_preserves_raw_caption_escaped_files_and_duplicate_order() {

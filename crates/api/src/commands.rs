@@ -3,18 +3,34 @@ use std::{path::PathBuf, sync::Arc};
 
 use octarium_domain::{
     files::{FileFingerprint, LineEnding},
+    session::prompt::PromptImage,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition},
 };
 
-use crate::{files::SaveTarget, identity::*, session::MessageKey};
+use crate::{
+    error::BackendError,
+    files::SaveTarget,
+    identity::{
+        BackendId, ExtensionRequestVersion, FileKey, PreparationToken, QueueItemId, RequestId,
+        RuntimeLease, ServiceId, SessionKey, WorkspaceKey,
+    },
+    session::MessageKey,
+};
 
 mod queue;
 mod session;
 mod workspace;
 
-pub use queue::*;
-pub use session::*;
-pub use workspace::*;
+pub use queue::{
+    QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueueItemAction,
+    QueueItemDisposition, QueueItemReceipt, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot,
+    QueuedText,
+};
+pub use session::{
+    DeliveryReceipt, ExtensionAnswer, InitialModel, ModelChoice, PromptMode, SessionInitialState,
+    SessionOpenSource, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice,
+};
+pub use workspace::{CapturedRegistryAuthority, PreparedOpening, ReleasePreparation};
 
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -80,7 +96,7 @@ pub enum Command {
     PromptWithImages {
         session: SessionKey,
         text: String,
-        images: Vec<octarium_domain::session::PromptImage>,
+        images: Vec<PromptImage>,
         mode: PromptMode,
     },
     /// Persistent rename with one retained original outcome. Backend validates
@@ -270,8 +286,8 @@ pub enum CommandResult {
         operation: RequestId,
         lease: RuntimeLease,
         observed: QueueRecoveryKey,
-        abort: Option<Result<(), crate::BackendError>>,
-        error: Option<crate::BackendError>,
+        abort: Option<Result<(), BackendError>>,
+        error: Option<BackendError>,
     },
     QueueRecoveryClaimed {
         request: RequestId,

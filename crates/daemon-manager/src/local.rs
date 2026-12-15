@@ -13,9 +13,10 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{
+use crate::model::{
     FailureKind, LocalLaunch, LocalProfile, ManagementError, ManagementSnapshot, RuntimeState,
 };
+use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 
 /// Companion executables ship beside the client that runs them.
 pub(crate) const DAEMON: &str = "octarium-daemon";
@@ -34,11 +35,6 @@ pub(crate) fn companion(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-/// The owner-only deployment lock and private-directory policy the
-/// client's registration documents share (`octarium-paths`).
-pub use octarium_paths::private::{
-    DeploymentLock, ensure_private_directory, validate_file, validate_private_directory,
-};
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let file = OpenOptions::new()
         .read(true)
@@ -448,9 +444,6 @@ fn diagnostic_file(path: &Path) -> io::Result<File> {
     Ok(stderr)
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) fn read_binding(profile: &LocalProfile) -> Result<Option<String>, ManagementError> {
     match read_json(&profile.directory()?.join("backend.json")) {
         Ok(value) => Ok(Some(value)),
@@ -484,4 +477,202 @@ pub(crate) fn bind(profile: &LocalProfile, backend: &str) -> Result<(), Manageme
     // a different one means the endpoint now serves another store.
     write_json(&directory.join("backend.json"), &backend)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs::{self, OpenOptions},
+        io::Read as _,
+        os::unix::net::UnixListener,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        },
+        thread,
+        time::Duration,
+    };
+
+    use crate::{
+        Connector, DaemonManager,
+        model::{FailureKind, LocalLaunch, LocalProfile, ManagementError},
+        shutdown_local, stop_local,
+    };
+    use octarium_paths::private::DeploymentLock;
+
+    use super::{diagnostic_file, ensure, read_json};
+
+    struct Fake {
+        calls: AtomicUsize,
+        fail: Option<FailureKind>,
+    }
+    impl Connector for Fake {
+        type Connection = usize;
+        fn connect(&self, _: &std::path::Path) -> Result<(usize, String), ManagementError> {
+            let count = self.calls.fetch_add(1, Ordering::Relaxed);
+            if let Some(kind) = self.fail {
+                return Err(ManagementError::new(kind, "probe", "fixture refusal"));
+            }
+            Ok((
+                count,
+                if count == 0 {
+                    "backend-one"
+                } else {
+                    "backend-two"
+                }
+                .into(),
+            ))
+        }
+    }
+
+    #[test]
+    fn management_documents_refuse_fifos_without_waiting_for_a_writer() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("document.json");
+        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a valid, NUL-terminated path and mode has no pointers.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (sender, receiver) = mpsc::channel();
+        let reader_path = path.clone();
+        let reader = thread::spawn(move || {
+            let _ = sender.send(read_json::<String>(&reader_path));
+        });
+        let result = receiver.recv_timeout(Duration::from_millis(250));
+        // Unblock a broken blocking implementation before asserting, so even RED
+        // leaves no hung test process or detached reader.
+        if result.is_err() {
+            drop(
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                    .unwrap(),
+            );
+        }
+        reader.join().unwrap();
+        assert!(
+            result
+                .expect("FIFO open must not wait for a writer")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn diagnostic_files_are_validated_before_truncation() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("important");
+        fs::write(&original, b"preserve this content").unwrap();
+        let diagnostics = directory.path().join("supervisor-stderr.log");
+        fs::hard_link(&original, &diagnostics).unwrap();
+        assert!(diagnostic_file(&diagnostics).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"preserve this content");
+    }
+
+    #[test]
+    fn a_managed_deployment_persists_only_the_store_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let data = root.join("data");
+        let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+        let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+        let manager = DaemonManager::new(
+            profile.clone(),
+            Fake {
+                calls: AtomicUsize::new(0),
+                fail: None,
+            },
+        );
+        assert_eq!(manager.connect().unwrap(), 0);
+        let directory = profile.directory().unwrap();
+        assert!(directory.join("backend.json").is_file());
+        assert!(
+            !directory.join("deployment.json").exists(),
+            "no endpoint, executable or environment is written next to the user data"
+        );
+    }
+
+    #[test]
+    fn launching_drops_a_legacy_pin_before_spawning() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let data = root.join("data");
+        let profile = LocalProfile::managed(
+            root.join("daemon.sock"),
+            LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions")),
+        );
+        let directory = profile.directory().unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        let legacy = directory.join("deployment.json");
+        // What an earlier version wrote: absolute launch paths of another install.
+        fs::write(
+            &legacy,
+            br#"{"socket":"/elsewhere/daemon.sock","launch":{"daemon":"/old/daemon","supervisor":"/old/supervisor","data":"/old/data","sessions":"/old/sessions","environment":{"PATH":"/old/bin"}}}"#,
+        )
+        .unwrap();
+        let error = ensure(&profile).unwrap_err();
+        assert_eq!(error.kind(), FailureKind::Startup);
+        assert!(
+            error.detail().starts_with("/no/supervisor"),
+            "the recorded path is never reused: {}",
+            error.detail()
+        );
+        assert!(!legacy.exists(), "host-specific launch state is not kept");
+    }
+
+    #[test]
+    fn stop_local_asks_the_supervisor_and_refuses_attach_only_profiles() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let data = root.join("data");
+        let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+        let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+        let directory = profile.directory().unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        let listener = UnixListener::bind(directory.join("control.sock")).unwrap();
+
+        stop_local(&profile).unwrap();
+        // The request is written, not awaited: the caller quits right after it.
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        stream.read_to_string(&mut request).unwrap();
+        assert_eq!(request, "v1 stop");
+
+        let attach = LocalProfile::attach("/unused");
+        assert_eq!(
+            stop_local(&attach).unwrap_err().kind(),
+            FailureKind::Unsupported
+        );
+    }
+
+    #[test]
+    fn shutdown_local_answers_at_once_when_nothing_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let data = root.join("data");
+        let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+        let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+        fs::create_dir_all(profile.directory().unwrap()).unwrap();
+
+        // No supervisor holds the deployment, no worker listens: done, not waited on.
+        shutdown_local(&profile, Duration::from_millis(500)).unwrap();
+        // An attach-only profile owns no process, and that is not an error.
+        shutdown_local(&LocalProfile::attach("/unused"), Duration::from_millis(50)).unwrap();
+    }
+
+    #[test]
+    fn shutdown_local_reports_a_deployment_that_never_leaves() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let data = root.join("data");
+        let launch = LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions"));
+        let profile = LocalProfile::managed(root.join("daemon.sock"), launch);
+        let directory = profile.directory().unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        // A live supervisor: its deployment lock is held for as long as it runs.
+        let _running = DeploymentLock::acquire(&directory.join("supervisor.lock")).unwrap();
+
+        let error = shutdown_local(&profile, Duration::from_millis(150)).unwrap_err();
+        assert_eq!(error.kind(), FailureKind::InvalidState);
+    }
 }

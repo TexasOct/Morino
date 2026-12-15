@@ -10,7 +10,7 @@ use super::{
     admission::SyntaxAdmissionError,
     catalog::{CatalogRead, CatalogSnapshot},
 };
-use crate::ResourceStatus;
+use crate::registry::ResourceStatus;
 
 /// Unclaimed resource receipts: admission is refused past this instead of
 /// evicting a receipt.

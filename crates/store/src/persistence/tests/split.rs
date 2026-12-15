@@ -3,6 +3,7 @@
 use std::{fs, path::Path};
 
 use octarium_api::{BackendId, DraftScope};
+use octarium_client_store::dock::empty_dock_state;
 use octarium_domain::files::{DraftAdapterError, DraftSourceState, FileDraft};
 use octarium_domain::{
     SessionId,
@@ -12,13 +13,10 @@ use octarium_domain::{
 use tempfile::tempdir;
 
 use super::*;
-use crate::{
-    persistence::{
-        BackendStateV2, GenerationDraftStore, MigrationError, MigrationOutcome, MigrationRequest,
-        SplitStorePaths, load_activation, migrate, paths_for_metadata_store, plan_generation,
-        read_generation, valid_generation_name, valid_workspace_reference,
-    },
-    workspaces::dock::WorkspaceSnapshot,
+use crate::persistence::{
+    BackendStateV2, GenerationDraftStore, MigrationError, MigrationOutcome, MigrationRequest,
+    SplitStorePaths, load_activation, migrate, paths_for_metadata_store, plan_generation,
+    read_generation, valid_generation_name, valid_workspace_reference,
 };
 
 fn backend_id() -> BackendId {
@@ -67,7 +65,7 @@ fn rich_v3(root: &Path) -> (UiStateV3, WorkspaceId, ProjectId) {
     let snapshot = WorkspaceSnapshot {
         workspace_id: workspace.clone(),
         workspace_root: root.canonicalize().unwrap(),
-        dock: crate::workspaces::dock::empty_dock_state(),
+        dock: empty_dock_state(),
         desktop_layout: None,
         navigator_mode: Default::default(),
         navigator_width: 321.5,

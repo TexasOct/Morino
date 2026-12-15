@@ -12,14 +12,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionOperation};
+use octarium_agent_protocol::{
+    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionOperation,
+};
 use octarium_api::{
     BackendError, ErrorCode, identity::RuntimeLease,
     workspace::provisioning::WorkspaceDispatchArmed,
 };
 use octarium_store::workspaces::{WorkspaceDispatchWinner, WorkspaceNativeAckRecorder};
 
-use super::*;
+use super::{LocalBackend, LocalBackendWorker, lifecycle};
+use crate::domain::SessionId;
 use crate::sessions::{resource::RetainedOwner, service::ReservedPromptDispatch};
 
 const CAPACITY: usize = 64;

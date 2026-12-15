@@ -1,9 +1,10 @@
 //! Durable first-Send reservation facts, not execution or acceptance authority.
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_domain::{session::identity::SessionId, workspace::WorkspaceId};
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::{
-    BackendError, ErrorCode, SessionKey,
+    error::{BackendError, ErrorCode},
+    identity::SessionKey,
     workspace::drafts::{
         WorkspaceDraftAgent, WorkspaceDraftIntent, WorkspaceDraftPayload, WorkspaceDraftSettings,
         WorkspaceDraftTarget, validate_payload, validate_target,

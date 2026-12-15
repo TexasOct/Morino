@@ -3,7 +3,10 @@
 use std::{ops::Range, path::Path, sync::Arc};
 
 use super::acceptance::{AcceptedHighlight, SyntaxGeneration};
-use crate::{LanguageInfo, ResourceStatus, ThemeInfo, highlight::Highlight, registry::Snapshot};
+use crate::{
+    highlight::Highlight,
+    registry::{LanguageInfo, ResourceStatus, Snapshot, ThemeInfo},
+};
 
 /// The accepted resource catalogs and the exact snapshot that produced them. A
 /// clone is cheap and holds no lock; `None` until the worker accepted the

@@ -38,7 +38,7 @@ mod wait;
 use octarium_sync::PoisonExt;
 use operation::Completion;
 pub use operation::{AppliedResult, OperationId};
-use runtime::{CloseSettlement, Runtime, ScopedFactory};
+use runtime::Runtime;
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use self::lifecycle::ClosePending;

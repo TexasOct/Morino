@@ -29,5 +29,5 @@ project/session settings a lookup may use.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-agents --lib
+cargo nextest run -p octarium-agents --locked --offline
 ```

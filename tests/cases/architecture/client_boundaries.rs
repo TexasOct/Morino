@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::rust_layout::mask_test_items;
 use super::scanner::{
     client_root, code_only, is_test_module_file, masked_source, rust_files, source, tokens,
 };
@@ -61,7 +62,7 @@ fn composition_root_stays_nsh_widget_free() {
     let files = production_files("composition");
     assert!(!files.is_empty(), "src/composition must exist");
     for path in files {
-        let code = code_only(&source(&path));
+        let code = code_only(&mask_test_items(&source(&path)));
         assert!(
             !contains_module_reference(&code, &["crate", "nsh"]),
             "{} must not depend back on crate::nsh",
@@ -83,7 +84,7 @@ fn ipc_layer_does_not_depend_on_daemon_policy() {
     let files = production_files("ipc");
     assert!(!files.is_empty(), "src/ipc must exist");
     for path in files {
-        let code = code_only(&source(&path));
+        let code = code_only(&mask_test_items(&source(&path)));
         assert!(
             !contains_module_reference(&code, &["crate", "daemon"]),
             "{} must keep dial/management policy out of src/ipc",
@@ -97,7 +98,7 @@ fn persistence_layer_stays_below_ui_and_ipc() {
     let files = production_files("persistence");
     assert!(!files.is_empty(), "src/persistence must exist");
     for path in files {
-        let code = code_only(&source(&path));
+        let code = code_only(&mask_test_items(&source(&path)));
         for forbidden in ["nsh", "ipc", "daemon"] {
             assert!(
                 !contains_module_reference(&code, &["crate", forbidden]),
@@ -111,7 +112,7 @@ fn persistence_layer_stays_below_ui_and_ipc() {
 #[test]
 fn nsh_shell_hosts_and_projects_form_an_acyclic_dag() {
     for path in production_files("nsh/shell") {
-        let code = code_only(&source(&path));
+        let code = code_only(&mask_test_items(&source(&path)));
         for forbidden in ["sidebar", "hosts", "projects"] {
             assert!(
                 !contains_module_reference(&code, &["crate", "nsh", forbidden])
@@ -128,7 +129,7 @@ fn nsh_shell_hosts_and_projects_form_an_acyclic_dag() {
         ("nsh/projects", ["hosts", "sidebar"]),
     ] {
         for path in production_files(owner) {
-            let code = code_only(&source(&path));
+            let code = code_only(&mask_test_items(&source(&path)));
             for forbidden in forbidden_peers {
                 assert!(
                     !contains_module_reference(&code, &["crate", "nsh", forbidden])

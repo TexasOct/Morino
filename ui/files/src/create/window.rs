@@ -1,8 +1,14 @@
 //! Window registration for the mounted file-name flow.
-use octarium_api::WorkspaceKey;
+use std::rc::Rc;
 
-use super::*;
+use nsh_core::prelude::*;
+use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+
+use crate::TreeProjectionKey;
 use crate::browser::FilesView;
+use crate::browser::{FilesIntent, FilesScope};
+use crate::create::{CreateController, Naming, Preparation, coordinator};
+use crate::view::files::CreateTarget;
 
 /// One frame's creation facts, owned.
 ///

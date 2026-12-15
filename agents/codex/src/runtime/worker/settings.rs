@@ -1,6 +1,13 @@
 //! Live settings mutation: submission acknowledgement plus fresh native facts.
 //! No resume, hidden turn, or local requested-value success is permitted.
-use super::*;
+use octarium_agent_protocol::{
+    AgentEvent, AvailableModel, ResponsePayload, SessionIntent, SessionOperation,
+    SessionSettingsFacts, ThinkingLevel,
+};
+use serde_json::{Value, json};
+
+use super::{Pending, Worker, policy};
+use crate::protocol;
 
 fn effective(settings: &Value) -> Value {
     json!({

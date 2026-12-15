@@ -396,7 +396,7 @@ fn background_activity(streaming: bool) {
     );
     assert!(
         window
-            .feature::<octarium_ui_git::runtime::GitHandle>()
+            .feature::<octarium_ui_git::plugin::GitHandle>()
             .unwrap()
             .snapshot()
             .view

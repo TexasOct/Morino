@@ -24,6 +24,3 @@ pub use identity::{
 };
 pub use session::{QuicClientSession, QuicServerSession};
 pub use stream::QuicStream;
-
-#[cfg(test)]
-mod tests;

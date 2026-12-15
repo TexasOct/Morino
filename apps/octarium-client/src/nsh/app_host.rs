@@ -9,7 +9,7 @@ use crate::{
         daemon_bridge::bridge as daemon_bridge, plugins::install_plugins,
         services::install_connection_services,
     },
-    runtime::{Connection, Snapshot},
+    runtime::Connection,
 };
 use nsh_core::prelude::{Signal, batch, cleanup, computed, signal, spawn};
 use octarium_ui_core::runtime::{
@@ -20,6 +20,7 @@ use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
     plugin::{HostSnapshot, PluginRegistry, start_workers},
 };
+use octarium_ui_workspace::snapshot::Snapshot;
 use std::{
     rc::Rc,
     sync::{Arc, atomic::AtomicBool},

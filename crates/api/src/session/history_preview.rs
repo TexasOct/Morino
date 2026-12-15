@@ -3,7 +3,10 @@ use std::path::PathBuf;
 
 use octarium_domain::{
     files::FileFingerprint,
-    session::{history::HistoryBatch, subagents::observation::RetainedObservation},
+    session::{
+        history::HistoryBatch, projection::ConversationSnapshot,
+        subagents::observation::RetainedObservation,
+    },
 };
 
 use crate::{
@@ -40,7 +43,7 @@ pub struct SessionHistoryPreview {
     /// Pure history projection built on the read worker. This carries saved
     /// content and its separate observer provenance; it is not a canonical
     /// session observation or a runtime/settings confirmation.
-    pub conversation: Box<octarium_domain::ConversationSnapshot>,
+    pub conversation: Box<ConversationSnapshot>,
     pub recorded: RecordedHistorySelection,
     pub observation: Box<RetainedObservation>,
 }

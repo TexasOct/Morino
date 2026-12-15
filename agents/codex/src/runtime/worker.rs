@@ -12,7 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_agent_protocol::{intent::ExtensionAnswer, *};
+use octarium_agent_protocol::{
+    AgentDiagnostic, AgentEvent, AgentLaunchRequest, AgentStartError, ExtensionReply,
+    HistoryAnchor, NativeSessionIdentity, ResponsePayload, SessionIntent, SessionOperation,
+    ThinkingLevel, intent::ExtensionAnswer,
+};
 use octarium_domain::session::{event::SessionEvent, permission::PermissionConsumer};
 use octarium_sync::PoisonExt;
 use serde_json::{Value, json};
@@ -28,7 +32,7 @@ use tokio::{
 use super::{AsyncTaskHandle, COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
 use crate::{
     CodexConfig,
-    protocol::{self, Projection},
+    protocol::{self, Projection, notifications::valid_thread_settings},
     storage,
 };
 
@@ -1060,9 +1064,7 @@ impl Worker {
                     self.close_approval(false)?;
                 }
                 self.session_events(events)?;
-                if method == "thread/settings/updated"
-                    && protocol::valid_thread_settings(&frame["params"])
-                {
+                if method == "thread/settings/updated" && valid_thread_settings(&frame["params"]) {
                     self.observe_settings(&frame["params"])?;
                 }
             } else if !self.emitter.event(AgentEvent::Unknown {

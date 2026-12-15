@@ -2,7 +2,7 @@
 use std::{collections::VecDeque, sync::Condvar};
 
 use super::*;
-use crate::pty::PtyRead;
+use crate::pty::{PtyRead, PtyStatus};
 
 #[derive(Default)]
 struct Shared {

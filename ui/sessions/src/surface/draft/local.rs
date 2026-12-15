@@ -1,13 +1,24 @@
 //! One pre-workspace document per logical client window. Its save loop belongs
 //! to the host so leaving the page doesn't cancel an admitted edit.
-use super::*;
-use crate::composer::view::{ComposerPickerOption, PickerAction, draft_target_picker};
-use catalog::DraftOrigin;
-use octarium_api::workspace::drafts::{
-    WorkspaceDraftContent, WorkspaceDraftId, WorkspaceDraftPersistence,
-    WorkspaceDraftProjectSelection,
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::*;
+use octarium_api::{
+    WorkspaceKey,
+    workspace::drafts::{
+        WorkspaceDraftContent, WorkspaceDraftId, WorkspaceDraftPersistence,
+        WorkspaceDraftProjectSelection,
+    },
 };
+use octarium_i18n::message::MessageId;
 use octarium_ui_core::store::WorkspaceDraftStore;
+use octarium_ui_kit::style;
+use octarium_ui_surface::plugin::HostBridge;
+
+use super::catalog::{self, DraftOrigin};
+use crate::composer::view::{
+    ComposerPickerKind, ComposerPickerOption, DraftAttachment, PickerAction, draft_target_picker,
+};
 
 mod delivery;
 mod registration;

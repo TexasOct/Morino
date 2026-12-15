@@ -14,7 +14,7 @@ state machine and session cluster without owning either.
 | `backend_host/binding.rs` | backend binding and lifetime |
 | `backend_host/runtime_dependencies.rs` | injected agents, files, Git, telemetry |
 | `config.rs` | `StartupConfig` |
-| `execution_reservations/` | reservation bookkeeping |
+| `execution_reservations.rs` | reservation bookkeeping |
 | `lib.rs` | L4 daemon-facing facade and re-exports from `octarium-service` (`TerminalAgentAdmission`, `TerminalAgentReporter`, `SUBSCRIPTION_CAPACITY`, `desktop_capabilities`) |
 | `services.rs` | service composition entry |
 
@@ -30,5 +30,5 @@ state machine and session cluster without owning either.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-host --lib
+cargo nextest run -p octarium-host
 ```

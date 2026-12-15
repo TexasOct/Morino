@@ -15,13 +15,14 @@ use octarium_ui_workspace::{
         NameError, ProjectCapture, RegistryCapture, RenameTicket, WorkspaceCapture as Capture,
         queue_rename, validate_name,
     },
-    snapshot::WorkspaceRow,
+    snapshot::{self, Snapshot, WorkspaceRow},
 };
 
 use super::super::*;
 use crate::{
+    ClientControl,
     ipc::{RegistryCommandObservation, fixtures::ScriptedControl},
-    runtime::{Connection, Snapshot, Worker, WorkspaceHandle, WorkspaceRuntime},
+    runtime::{Connection, Worker, WorkspaceHandle, WorkspaceRuntime},
 };
 use octarium_ui_workspace::registry::rename::Outcome as RegistryCommandOutcome;
 use std::{

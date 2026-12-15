@@ -140,8 +140,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(&session.session)
             .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
-        let mut settings =
-            crate::backend::settings_snapshot(resource, &session, &self.inner.identity.service);
+        let mut settings = crate::backend::snapshot::settings_snapshot(
+            resource,
+            &session,
+            &self.inner.identity.service,
+        );
         self.decorate_agent_settings(&session.session, &mut settings);
         Ok(QueryResult::Settings(Box::new(settings)))
     }

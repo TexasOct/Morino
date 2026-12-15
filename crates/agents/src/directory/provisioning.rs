@@ -1,11 +1,21 @@
 //! Bounded evidence from explicit settings reads. Validation never initiates discovery.
+use std::{collections::HashMap, sync::Arc};
+
+use octarium_agent_protocol::{
+    AgentAvailability, ModelCatalog, ModelDefaults, ModelIdentity, SettingsDiscovery, ThinkingLevel,
+};
 use octarium_api::workspace::{
     drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftSettings},
     provisioning::WorkspaceReservationPreflight,
 };
-use octarium_domain::session::{PromptFile, prompt::prompt_delivery_text};
+use octarium_api::{BackendError, ErrorCode};
+use octarium_domain::{
+    session::{PromptFile, prompt::prompt_delivery_text},
+    workspace::ProjectId,
+};
+use octarium_sync::PoisonExt;
 
-use super::*;
+use super::AgentDirectory;
 
 const MAX_CACHED_PROJECT_AGENTS: usize = 64;
 const MAX_CACHED_MODELS: usize = 512;

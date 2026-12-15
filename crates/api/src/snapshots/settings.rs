@@ -2,6 +2,7 @@
 use super::controls::{SettingAction, SettingChoice, SettingsControls};
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
+    error::BackendError,
     identity::RuntimeLease,
 };
 
@@ -196,7 +197,7 @@ pub struct SettingsSnapshot {
     pub catalog_loaded: bool,
     pub catalog_error: Option<String>,
     pub pending: bool,
-    pub failure: Option<crate::BackendError>,
+    pub failure: Option<BackendError>,
 }
 
 impl SettingsSnapshot {

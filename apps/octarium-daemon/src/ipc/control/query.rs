@@ -15,7 +15,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use super::{serve::retain_outcome, tasks::run_blocking, writer::Writer};
 use crate::{
     backend::state::{DaemonState, OperationActivity},
-    ipc::{dispatch, dispatch::EncodedQueryResult, outcome},
+    ipc::{
+        dispatch::session::{self, EncodedQueryResult},
+        outcome,
+    },
 };
 
 pub(super) struct QueryJob {
@@ -64,7 +67,7 @@ impl QueryJob {
                 let started = Instant::now();
                 let mut stage = "decode";
                 let admission = catch_unwind(AssertUnwindSafe(|| {
-                    dispatch::admit_query(&self.state, self.origin, &mut self.request, &mut stage)
+                    session::admit_query(&self.state, self.origin, &mut self.request, &mut stage)
                 }));
                 (self, (slot, activity), started, stage, admission)
             })
@@ -73,7 +76,7 @@ impl QueryJob {
             return;
         };
 
-        use dispatch::QueryAdmission::{Pending, Ready};
+        use session::QueryAdmission::{Pending, Ready};
         let (backend_sequence, admitted, observed) = match admission {
             Ok(Ok(Pending(observation))) => {
                 let sequence = observation.sequence();

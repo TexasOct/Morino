@@ -15,7 +15,7 @@ per process, independent of any global subscriber.
 | `runtime/` | instance lifecycle, writer thread, shutdown receipt |
 | `storage.rs` | paired text/JSONL segments, ownership marker, segment cleanup |
 | `delivery.rs` | bounded delivery and drop accounting |
-| `record/` | record schema and encoding |
+| `record.rs` | record schema and encoding |
 | `identity.rs` / `scope.rs` | producer identity and log scope |
 | `advisory.rs` / `diagnostic.rs` / `color.rs` | advisory checks, diagnostics, TTY color |
 
@@ -32,4 +32,5 @@ per process, independent of any global subscriber.
 
 ```sh
 cargo nextest run -p octarium-logging --lib
+cargo nextest run -p octarium-logging --test client_logging
 ```

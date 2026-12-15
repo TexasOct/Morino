@@ -1,0 +1,112 @@
+//! Directory ownership and adoption invariants that inspect private test hooks.
+mod discovery_scope;
+
+use std::sync::Arc;
+
+use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+use octarium_domain::SessionId;
+
+use crate::AgentDirectory;
+use crate::test_support::{Trace, fixture, registry};
+
+#[test]
+fn injected_directory_preserves_native_uniqueness_and_stable_admission() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let directory =
+        AgentDirectory::new(registry(&trace, [&["shared"], &[]]), AgentKey::new("first")).unwrap();
+    let catalog = directory.composite_catalog();
+    let discovered_before_start = catalog.saved_sessions(&f.root, &f.root).unwrap();
+    let native = NativeSessionIdentity::new(
+        SessionId::new("shared"),
+        NativeSessionRef::opaque("first", "shared"),
+    );
+    let local = SessionId::new("local-before-admission");
+    directory
+        .confirm_native_for_test(&local, &AgentKey::new("first"), native.clone(), None)
+        .unwrap();
+    assert!(
+        directory
+            .confirm_native_for_test(
+                &SessionId::new("another-local"),
+                &AgentKey::new("first"),
+                native.clone(),
+                None
+            )
+            .is_err()
+    );
+    assert!(catalog.admit_sessions(discovered_before_start).is_err());
+    let accepted = catalog
+        .admit_sessions(catalog.saved_sessions(&f.root, &f.root).unwrap())
+        .unwrap();
+    assert_eq!(accepted[0].summary.id, local);
+    let before = directory.confirmed_native_bindings();
+    assert!(
+        catalog
+            .admit_sessions(vec![accepted[0].clone(), accepted[0].clone()])
+            .is_err()
+    );
+    assert_eq!(directory.confirmed_native_bindings(), before);
+    let mut changed = accepted[0].clone();
+    changed.native = NativeSessionRef::opaque("first", "changed-locator");
+    changed.binding.as_mut().unwrap().native.locator = changed.native.clone();
+    assert!(catalog.admit_sessions(vec![changed]).is_err());
+    assert_eq!(directory.confirmed_native_bindings(), before);
+    directory
+        .confirm_native_for_test(
+            &SessionId::new("second-agent-local"),
+            &AgentKey::new("second"),
+            native,
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
+fn duplicate_discovery_is_atomic_and_cannot_rebind_implicit_legacy_ownership() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let directory = AgentDirectory::new(
+        registry(&trace, [&["duplicate", "duplicate"], &[]]),
+        AgentKey::new("first"),
+    )
+    .unwrap()
+    .scoped(f.registry.clone(), f.workspace.clone());
+    assert!(
+        directory
+            .composite_catalog()
+            .saved_sessions(&f.root, &f.root)
+            .is_err()
+    );
+    assert!(directory.routing_cache().is_empty());
+    f.registry
+        .assign_session(&f.workspace.workspace, SessionId::new("legacy"))
+        .unwrap();
+    let directory =
+        AgentDirectory::new(registry(&trace, [&[], &["legacy"]]), AgentKey::new("first"))
+            .unwrap()
+            .scoped(f.registry.clone(), f.workspace.clone());
+    let candidates = directory
+        .composite_catalog()
+        .saved_sessions(&f.root, &f.root)
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_ne!(candidates[0].summary.id.0, "legacy");
+    assert_eq!(
+        candidates[0].binding.as_ref().unwrap().native.session_id.0,
+        "legacy"
+    );
+    assert_eq!(
+        directory.key(&SessionId::new("legacy")).unwrap().as_str(),
+        "first"
+    );
+    assert!(directory.routing_cache().is_empty());
+    let accepted = directory
+        .composite_catalog()
+        .admit_sessions(candidates)
+        .unwrap();
+    assert_eq!(
+        directory.key(&accepted[0].summary.id).unwrap().as_str(),
+        "second"
+    );
+}

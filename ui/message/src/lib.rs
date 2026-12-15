@@ -11,7 +11,6 @@ pub mod content;
 pub mod groups;
 pub mod input;
 pub mod locale;
-pub use input as transcript_input;
 pub mod navigation;
 pub mod presentation;
 pub mod rows;

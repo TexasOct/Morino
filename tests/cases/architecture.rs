@@ -10,6 +10,8 @@ use std::path::Path;
 mod business_boundary;
 #[path = "architecture/client_boundaries.rs"]
 mod client_boundaries;
+#[path = "architecture/rust_layout.rs"]
+mod rust_layout;
 #[path = "architecture/scanner.rs"]
 mod scanner;
 #[path = "architecture/workspace_graph.rs"]
@@ -18,11 +20,7 @@ mod workspace_graph;
 use scanner::{client_root, code_only, member_path, source, workspace_root};
 
 fn production_source(root: &Path) -> String {
-    source(root)
-        .split("#[cfg(test)]")
-        .next()
-        .unwrap_or_default()
-        .to_owned()
+    rust_layout::mask_test_items(&source(root))
 }
 
 #[test]
@@ -153,7 +151,7 @@ fn app_host_is_the_only_client_feature_catalog() {
         if file.ends_with("app_host.rs") || scanner::is_test_module_file(&file) {
             continue;
         }
-        let text = code_only(&source(&file));
+        let text = code_only(&rust_layout::mask_test_items(&source(&file)));
         assert!(
             !text.contains("PluginRegistry::new") || file.ends_with("app_host.rs"),
             "{} constructs a second plugin catalog",

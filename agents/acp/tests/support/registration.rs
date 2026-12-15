@@ -4,7 +4,10 @@ use std::sync::Arc;
 use agent_client_protocol::AcpAgentConfig;
 pub use octarium_acp::agent::KEY;
 use octarium_acp::agent::{AcpHost, Catalog, Product};
-use octarium_agent_protocol::*;
+use octarium_agent_protocol::{
+    AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
+    AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport, SettingsDiscovery,
+};
 pub const DISPLAY_NAME: &str = "ACP adapter fixture";
 pub const PRODUCT: Product = Product::new(
     KEY,

@@ -1,6 +1,6 @@
 //! Pure client presentation policy shared by toolkit adapters. Execution
 //! admission and receipts remain Backend-owned; these facts grant no authority.
-use octarium_domain::{RuntimeState, session::DraftMode};
+use octarium_domain::session::{catalog::RuntimeState, prompt::DraftMode};
 
 use crate::{commands::PromptMode, snapshots::InputCapabilities};
 

@@ -48,7 +48,11 @@ impl<'de> Deserialize<'de> for BoundedElapsedMs {
 }
 
 pub(crate) mod optional_elapsed_ms {
-    use super::*;
+    use std::time::Duration;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::BoundedElapsedMs;
 
     pub(crate) fn serialize<S: Serializer>(
         value: &Option<Duration>,
@@ -68,7 +72,11 @@ pub(crate) mod optional_elapsed_ms {
 }
 
 pub(crate) mod work_duration_variant {
-    use super::*;
+    use std::time::Duration;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::BoundedElapsedMs;
 
     #[derive(Serialize, Deserialize)]
     struct WorkDurationRepr {

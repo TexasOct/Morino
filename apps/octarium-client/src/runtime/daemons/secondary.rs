@@ -1,14 +1,20 @@
 //! Secondary daemon connection slot, async dial admission, and health poll state.
 
+use std::time::Instant;
+
 use tokio::task::JoinHandle;
 
 use octarium_api::{BackendId, ServiceId, snapshots::RegistrySnapshot};
+use octarium_ui_core::{
+    ipc::outbound::{LinkHealth, LinkHealthSnapshot},
+    runtime::reconnect::ReconnectState,
+};
+use octarium_ui_workspace::snapshot;
 
 use super::{commands::DialReply, registry_cache::CachedRegistry};
 use crate::{
-    LinkHealth, LinkHealthSnapshot,
     daemon::{ProfileEndpoint, ProfileError, ProfileRecord},
-    runtime::{ReconnectState, snapshot, *},
+    runtime::workspace::backend::BackendOwner,
 };
 
 pub(super) struct SecondaryDaemon {

@@ -2,32 +2,30 @@
 use std::sync::Arc;
 use std::{
     fs::{self},
-    io::{self, Read},
+    io,
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context as _, Result, anyhow};
 #[cfg(unix)]
 use atomic_write::unix_file;
-use octarium_domain::workspace::{
-    IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
-    WorkspaceRestoreResolver,
+use octarium_domain::{
+    files::FileOperationError,
+    workspace::{
+        IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
+        WorkspaceRestoreResolver,
+    },
 };
-use sha2::{Digest, Sha256};
-
 mod atomic_write;
 mod edit;
 mod image;
 mod mutate;
 mod read;
 mod snapshot;
-mod text;
 
 pub use image::FileImageSnapshotExt;
-pub(crate) use image::{FileImage, is_image_path};
 #[cfg(unix)]
 use snapshot::same_file;
-pub(crate) use text::encode_line_endings;
 #[cfg(unix)]
 mod live_create;
 #[cfg(unix)]
@@ -39,12 +37,6 @@ pub enum WorkspaceError {
     Missing,
     Unreadable(String),
 }
-
-#[cfg(test)]
-pub use octarium_domain::files::MAX_EDITABLE_LOGICAL_LINES;
-pub(crate) use octarium_domain::files::{
-    EditableText, FileFingerprint, FileOperationError, MAX_EDITABLE_BYTES, MAX_PREVIEW_BYTES,
-};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceNode {

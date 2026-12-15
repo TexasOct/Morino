@@ -1,4 +1,24 @@
-use super::*;
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+};
+
+use octarium_api::{
+    Backend, BackendError, BackendHandle, BackendSnapshot, Capabilities, Command, CommandResult,
+    ErrorCode, Query, QueryResult, SnapshotSubscription,
+    events::{BackendEvent, EventHub},
+    identity::{BackendId, RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey},
+    requests::RequestQueue,
+};
+
+use super::{
+    CommandRequest, OwnedQuery, QueryCompletion, QueryRequest, lifecycle, provisioning, queue,
+    session, summaries, terminal,
+};
+use crate::OUTCOME_CAPACITY;
+use crate::SUBSCRIPTION_CAPACITY;
+use crate::backend::queue::completion::CommandCompletion;
 
 /// Read-only identity shared with every clone of the handle.
 pub(crate) struct ServiceIdentity {

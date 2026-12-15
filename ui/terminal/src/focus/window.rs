@@ -231,7 +231,7 @@ where
 }
 
 #[cfg(test)]
-mod task_tests {
+mod tests {
     use octarium_api::{BackendId, WorkspaceKey};
     use octarium_domain::workspace::WorkspaceId;
     use octarium_ui_surface::frame::{FramePhase, Task, TaskCx, TaskPoll};

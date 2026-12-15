@@ -4,10 +4,6 @@ use nsh_core::prelude::*;
 
 use crate::{TextDocument, ansi};
 
-pub fn render(key: impl Into<String>, source: SharedString) -> AnyElement {
-    TextDocument::new(key, source).render_plain()
-}
-
 pub(crate) fn render_document(document: &TextDocument) -> AnyElement {
     let Some(projection) = document.terminal_projection() else {
         return text(document.source().clone())

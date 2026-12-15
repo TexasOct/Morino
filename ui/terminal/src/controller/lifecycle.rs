@@ -4,7 +4,20 @@
 //! with its outcome retained verbatim. Custody is released only after the owned
 //! runtime settles; no attempt is replayed.
 
-use super::*;
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
+
+use octarium_sync::PoisonExt;
+
+use super::{
+    CLOSE_GRACE, TerminalReceipt, TerminalReceiptKind, TerminalScope, TerminalState, Worker,
+    runtime::{CloseSettlement, ScopedFactory},
+};
+use crate::{
+    frame::TerminalFrame, pty::PtyOpener, runtime::TerminalRuntime, settlement::StartSettlement,
+};
 
 pub(super) struct ClosePending {
     pub(super) request: u64,

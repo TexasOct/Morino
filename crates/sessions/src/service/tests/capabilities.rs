@@ -5,7 +5,7 @@ use octarium_agent_protocol::{
 };
 
 use super::*;
-use crate::{resource::ComposerMode, runtime::host::AcceptedPrompt};
+use crate::runtime::host::AcceptedPrompt;
 
 struct MinimalProfile;
 impl AgentProfile for MinimalProfile {

@@ -10,8 +10,16 @@ use crate::{error::WireBackendError, ids::WireFileKey};
 mod access;
 pub mod create;
 mod tree_stream;
-pub use access::*;
-pub use tree_stream::*;
+pub use access::{
+    FILE_IMAGE_CHUNK_BYTES, MAX_FILE_WATCH_DIRECTORIES, OPERATION_FILE_ACCESS,
+    WireDirectoryChanges, WireFileAccess, WireFileFailure, WireFileNode, WireFileOperation,
+    WireFileReply, WireFileValue,
+};
+pub use tree_stream::{
+    FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM, MAX_FILES_DELTA_BASE_BYTES,
+    OPERATION_FILES_TREE, WireDirectoryChange, WireDirectoryInterest, WireFileDirectoryUpdate,
+    WireFilesTreeAction, WireFilesTreeRequest, file_delta_weight,
+};
 
 /// JSON numbers stop at `u64`; a nanosecond timestamp crosses as text so the
 /// full `u128` value survives.

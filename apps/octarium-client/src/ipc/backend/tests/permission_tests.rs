@@ -23,7 +23,7 @@ use octarium_wire::{
     },
 };
 
-use super::test_imports::*;
+use super::*;
 use crate::ipc::remote::{RemoteClient, RemoteError};
 
 pub(crate) fn request(lane: &mut UnixTransport, session: &Session) -> OperationRequest {

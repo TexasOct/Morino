@@ -23,7 +23,7 @@ use crate::{
         ActivityItem, ConversationPhase, TimelineItem,
         session::message::{ContentBlock, MessageRole, NormalizedMessage},
     },
-    transcript_input::{TranscriptRead, TranscriptRevision},
+    input::{TranscriptRead, TranscriptRevision},
 };
 
 thread_local! {

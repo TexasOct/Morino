@@ -9,9 +9,8 @@ use octarium_api::{
 };
 
 use super::{composer_for, feedback_error};
-use crate::backend::CommandCompletion;
-use crate::backend::LocalBackendWorker;
 use crate::backend::lifecycle::session_error;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 use crate::domain::SessionId;
 use crate::sessions::SettingsFailureKind;
 use crate::sessions::service::ExecutionFeedback;

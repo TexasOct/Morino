@@ -1,4 +1,7 @@
-use super::*;
+use std::collections::HashMap;
+
+use crate::backend::{session, subagents};
+use crate::domain::SessionId;
 
 /// Session interaction state: extensions, draft editor text, discovered
 /// commands and pending permission/command inspections.

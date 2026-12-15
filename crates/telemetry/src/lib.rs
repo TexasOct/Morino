@@ -961,12 +961,3 @@ pub static INVENTORY: &[&EventSpec] = &[
     &RUNTIME_BACKPRESSURE_EXCEEDED,
     &RUNTIME_OPERATION_UNKNOWN_OUTCOME,
 ];
-#[cfg(test)]
-mod inventory_tests {
-    #[test]
-    fn inventory_valid() {
-        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
-    }
-}
-#[cfg(test)]
-mod tests;

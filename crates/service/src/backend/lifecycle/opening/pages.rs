@@ -1,12 +1,14 @@
 //! Bounded native history jobs share original query completion/retirement custody.
 use std::sync::Arc;
 
-use octarium_api::{BackendError, ErrorCode, QueryResult, SessionKey, requests::RequestPhase};
+use octarium_api::{
+    BackendError, ErrorCode, QueryResult, SessionKey,
+    requests::{RequestPhase, RetainedOutcome},
+};
 
 use super::{OpeningResult, Outcome, PreviewPending};
 use crate::backend::LocalBackendWorker;
 use crate::backend::QueryCompletion;
-use crate::backend::RetainedOutcome;
 use crate::backend::history::pages::Fence;
 use crate::backend::history::pages::PageAnchor;
 use crate::backend::history::pages::history_authority_cause;

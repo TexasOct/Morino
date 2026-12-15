@@ -3,7 +3,9 @@
 //! Key names and IME composition ranges are AppKit facts: nothing here owns a
 //! view, an engine fact or a terminal protocol decision.
 
-use super::*;
+use objc2::runtime::AnyObject;
+use objc2_foundation::{NSAttributedString, NSRange, NSString};
+use octarium_ui_terminal::view::protocol;
 
 /// AppKit selection offsets are UTF-16 positions, not an input-size limit.
 /// An unspecified or out-of-date selection falls back inside the marked text.

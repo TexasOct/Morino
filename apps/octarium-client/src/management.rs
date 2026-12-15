@@ -8,7 +8,19 @@
 //! already names. Nothing here can start or stop a process.
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub use octarium_daemon_manager::*;
+pub use octarium_daemon_manager::{
+    Connector, DaemonManager, FailureKind, LocalLaunch, LocalProfile, ManagementError,
+    bundled_daemon, bundled_supervisor,
+};
+
+#[cfg(all(
+    not(any(target_os = "ios", target_os = "android")),
+    feature = "service-tests"
+))]
+pub use octarium_daemon_manager::ensure_private_directory;
+
+#[cfg(target_os = "macos")]
+pub use octarium_daemon_manager::shutdown_local;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use attach_only::{FailureKind, LocalProfile, ManagementError};

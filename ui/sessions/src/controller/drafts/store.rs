@@ -3,8 +3,8 @@
 use std::{fs, io::Read, path::PathBuf, sync::Arc};
 
 use octarium_api::{
-    BackendError, DraftScope, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
-    SessionDraftPersistence, SessionKey, workspace::drafts::WorkspaceDraftHandoff,
+    BackendError, DraftScope, ErrorCode, QueueRecoveryKey, SessionDraft, SessionDraftPersistence,
+    SessionKey, workspace::drafts::WorkspaceDraftHandoff,
 };
 use octarium_domain::{
     ConversationDrafts,

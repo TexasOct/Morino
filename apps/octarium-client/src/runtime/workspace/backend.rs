@@ -4,16 +4,20 @@
 //! `crate::daemon`; `BackendOwner` exposes the verified link separately from
 //! reading the initial workspace registry so callers control when directory
 //! state becomes ready.
+#[cfg(test)]
+use std::sync::Arc;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
-use octarium_api::observe::summary::WorkspaceActivity;
+use octarium_api::{ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity};
 
 use crate::{
     daemon::{DaemonLink, DaemonTarget},
-    runtime::*,
+    ipc::ClientControl,
+    runtime::failure::Failure,
 };
 
 pub(in crate::runtime) enum MemberUpdate {

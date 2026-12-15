@@ -243,15 +243,12 @@ static START_CANCELLED: octarium_logging::EventSpec = octarium_logging::EventSpe
 pub static INVENTORY: &[&octarium_logging::EventSpec] =
     &[&START_COMPLETED, &START_FAILED, &START_CANCELLED];
 #[cfg(test)]
-mod logging_tests {
+mod tests {
     #[test]
     fn inventory_valid() {
         octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
-}
 
-#[cfg(test)]
-mod capture_tests {
     #[test]
     fn cancelled_start_and_duplicate_completion_are_not_generic_errors() {
         let root = tempfile::tempdir().unwrap();

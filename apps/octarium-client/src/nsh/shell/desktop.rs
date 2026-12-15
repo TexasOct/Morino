@@ -25,14 +25,12 @@ use octarium_ui_surface::{
     frame::dialog::{self, Action},
     plugin::{GuardKind, GuardLease},
 };
+use octarium_ui_workspace::snapshot::{Snapshot, Status};
 
 use super::{ShellState, closing::WindowClosePrompt};
-use crate::{
-    nsh::{
-        app::Locale,
-        framework::{self, Host},
-    },
-    runtime::{Snapshot, Status},
+use crate::nsh::{
+    app::Locale,
+    framework::{self, Host},
 };
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);

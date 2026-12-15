@@ -484,7 +484,7 @@ fn exact_failed_workspace_authority_survives_real_preparation_pressure() {
         matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::PartialTeardown)
     );
     assert!(!h.worker.state.sessions.contains(&dormant.session));
-    for _ in 1..super::super::OUTCOME_CAPACITY {
+    for _ in 1..crate::OUTCOME_CAPACITY {
         let prepare = h
             .backend
             .command(Command::PrepareSessionClose {

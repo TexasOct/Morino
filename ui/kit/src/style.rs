@@ -19,11 +19,12 @@ pub use preset::{RoleColor, install_preset};
 pub use progress::progress_ring;
 pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
-    SurfaceMode, SurfaceRole, appkit_shell_fill, canvas_opacity, canvas_shadows,
-    current_canvas_opacity, install_canvas_opacity, install_surface_mode, popover_shadows,
-    surface_edge, surface_fill, vibrancy_active,
+    appkit_shell_fill, canvas_opacity, canvas_shadows, current_canvas_opacity,
+    install_canvas_opacity, install_surface_mode, popover_shadows, surface_edge, surface_fill,
+    vibrancy_active,
 };
 
+pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
 pub use crate::design::{
     ColorRole, TypeRole, dimension, material, motion, shape, space, state, surface, typography,
     weight,

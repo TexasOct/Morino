@@ -11,6 +11,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use octarium_client_store::dock::{ValidatedWorkspaceSnapshot, WorkspaceSnapshotAdapter};
 use octarium_domain::workspace::{
     ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
 };
@@ -19,7 +20,6 @@ use super::{
     schema::UiStateV3,
     validation::{MetadataLoadError, decode_metadata},
 };
-use crate::workspaces::dock::{ValidatedWorkspaceSnapshot, WorkspaceSnapshotAdapter};
 
 pub const MAX_METADATA_BYTES: usize = 1024 * 1024;
 

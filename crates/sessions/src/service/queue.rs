@@ -4,11 +4,11 @@ use std::{collections::HashMap, sync::TryLockError, time::Instant};
 
 use octarium_agent_protocol::{PromptDelivery, SessionIntent};
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
+use octarium_domain::session::presentation::ComposerMode;
 
 use super::{DetachedQueueReceipts, ProducerState, RuntimeAdapter, RuntimeService};
 use crate::{
     domain::SessionId,
-    resource::ComposerMode,
     runtime::{
         RuntimeCommandError, RuntimeStatus,
         host::{AcceptedPrompt, PendingCommand},

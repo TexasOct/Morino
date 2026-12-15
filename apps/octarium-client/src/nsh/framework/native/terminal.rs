@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use alacritty_terminal::term::{TermMode, cell::Flags};
+use alacritty_terminal::term::TermMode;
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
@@ -14,19 +14,17 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCursor, NSEvent,
-    NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask,
-    NSForegroundColorAttributeName, NSGraphicsContext, NSPasteboard, NSPasteboardTypeFileURL,
-    NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSResponder,
-    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSValidatedUserInterfaceItem, NSView,
+    NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask,
+    NSPasteboard, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSTrackingArea,
+    NSTrackingAreaOptions, NSValidatedUserInterfaceItem, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNotFound, NSObject,
-    NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString, NSURL,
+    NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNotFound, NSObject,
+    NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString,
 };
 use octarium_ui_terminal::view::{
     EVENT, FRAME_PROP, copy, paint,
-    protocol::{self, Button, Command, Event, Frame, MouseKind, Shape},
+    protocol::{self, Button, Command, Event, Frame, MouseKind},
 };
 
 use self::text::{composition_selection, named_key, native_string};

@@ -1,6 +1,17 @@
 use std::sync::Arc;
 
-use crate::{events::Wake, identity::ResourceKey, *};
+use crate::{
+    capabilities::Capabilities,
+    commands::{Command, CommandResult},
+    error::{BackendError, ErrorCode},
+    events::Wake,
+    identity::{RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey},
+    permission::{PermissionConsumerRequest, PermissionDecisionOwner},
+    queries::{Query, QueryResult},
+    requests::{Cancellation, RequestHandle},
+    session::{QueueRecoveryConsumer, QueueRecoveryOwner, SessionCloseOwner},
+    snapshots::{SessionDetailSubscription, SnapshotSubscription, ViewportSource},
+};
 
 pub type BackendHandle = Arc<dyn Backend>;
 /// Host-local history browsing custody. Never encoded in a wire request.
@@ -127,7 +138,7 @@ pub trait Backend: Send + Sync {
     fn permission_decision_command(
         &self,
         _command: Command,
-        _owner: crate::PermissionDecisionOwner,
+        _owner: PermissionDecisionOwner,
     ) -> Result<RequestHandle<CommandResult>, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
@@ -140,7 +151,7 @@ pub trait Backend: Send + Sync {
     fn queue_recovery_consumer(
         &self,
         _workspace: &WorkspaceKey,
-    ) -> Result<crate::QueueRecoveryConsumer, BackendError> {
+    ) -> Result<QueueRecoveryConsumer, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "queue recovery consumer unavailable",
@@ -151,7 +162,7 @@ pub trait Backend: Send + Sync {
     fn queue_recovery_command(
         &self,
         _command: Command,
-        _owner: crate::QueueRecoveryOwner,
+        _owner: QueueRecoveryOwner,
     ) -> Result<RequestHandle<CommandResult>, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
@@ -190,7 +201,7 @@ pub trait Backend: Send + Sync {
         _session: &SessionKey,
         _membership_epoch: u64,
         _wake: Option<Wake>,
-    ) -> Result<crate::snapshots::SessionDetailSubscription, BackendError> {
+    ) -> Result<SessionDetailSubscription, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "session detail unavailable",
@@ -204,7 +215,7 @@ pub trait Backend: Send + Sync {
         &self,
         _session: &SessionKey,
         _membership_epoch: u64,
-        _source: &crate::snapshots::ViewportSource,
+        _source: &ViewportSource,
         _validated: &mut dyn FnMut(),
     ) -> Result<bool, BackendError> {
         Ok(false)

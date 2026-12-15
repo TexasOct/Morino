@@ -20,9 +20,6 @@ pub mod protocol;
 mod retained;
 mod tab;
 
-#[cfg(test)]
-mod agent;
-
 pub mod copy;
 use crate::{
     controller::{TerminalController, TerminalScope},
@@ -183,22 +180,8 @@ impl TerminalLeaf {
 }
 
 #[cfg(test)]
-fn state_label(state: crate::controller::TerminalState, exit: Option<u32>) -> String {
-    use crate::controller::TerminalState;
-    match state {
-        TerminalState::Idle => "Not started".into(),
-        TerminalState::Launching => "Launching".into(),
-        TerminalState::Running => "Running".into(),
-        TerminalState::Exited => exit.map_or_else(
-            || "Exited".into(),
-            |code| format!("Exited with code {code}"),
-        ),
-        TerminalState::Closing => "Closing".into(),
-        TerminalState::CloseFailed => "Close not confirmed".into(),
-        TerminalState::Closed => "Closed".into(),
-        TerminalState::Failed => "Failed".into(),
-    }
-}
+mod tests;
+
 fn next_request(requests: &Cell<u64>) -> u64 {
     let next = requests.get().wrapping_add(1).max(1);
     requests.set(next);

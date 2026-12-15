@@ -4,7 +4,12 @@
 //! republishes only when something changed. Nothing here starts, closes or
 //! replays an operation.
 
-use super::*;
+use std::sync::{Arc, atomic::Ordering};
+
+use octarium_sync::PoisonExt;
+
+use super::{TerminalReceipt, TerminalState, TerminalView, Worker};
+use crate::{frame::TerminalFrame, runtime::TerminalRuntime};
 
 impl Worker {
     pub(super) fn adopt(&mut self) {

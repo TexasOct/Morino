@@ -1,11 +1,15 @@
-use super::{super::*, *};
-use crate::{
-    ActivityState, HistoryApplyMode, TimelineItem,
-    session::{
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-        message::MessageDelta,
-        usage::{TokenUsage, UsageObservation, UsageSnapshot},
-    },
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::session::{
+    activity::ActivityState,
+    conversation::{HistoryApplyMode, TimelineItem},
+    event::SessionEvent,
+    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    projection::{ConversationSnapshot, ConversationState, stream_blocks::StreamingBlock},
+    usage::{TokenUsage, UsageObservation, UsageSnapshot},
 };
 
 fn entry(text: &str) -> SessionEntry {

@@ -49,8 +49,8 @@ fn unproven_user_and_assistant_payloads_remain_inspectable() {
 
     use crate::{
         domain::{ConversationPhase, TimelineItem},
+        input::{TranscriptRead, TranscriptRevision},
         presentation::{DisplayBody, Presentation},
-        transcript_input::{TranscriptRead, TranscriptRevision},
     };
     for role in [MessageRole::User, MessageRole::Assistant] {
         let raw = json!({"differentAgent":{"future":[1,2]}});

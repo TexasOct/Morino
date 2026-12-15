@@ -3,7 +3,20 @@
 //! A captured catalog freezes the owner and the workspace registry epoch at
 //! creation time, so history paging and saved-source admission can reject a source
 //! that no longer matches the captured session ownership.
-use super::*;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use octarium_agent_protocol::{
+    AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, CapturedHistory, ModelCatalog,
+    NativeSessionIdentity, NativeSessionRef, SavedOpening, SavedSession, SavedSessionBinding,
+};
+use octarium_api::ErrorCode;
+use octarium_domain::{SessionId, workspace::ProjectId};
+use octarium_sync::PoisonExt;
+
+use super::AgentDirectory;
 
 impl AgentDirectory {
     pub fn bound_catalog(

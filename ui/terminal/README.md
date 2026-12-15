@@ -140,10 +140,10 @@ cargo nextest run -p octarium-ui-terminal --lib
 ### Display replays
 
 ```sh
-cargo nextest run -p octarium-ui-terminal --lib view::emulator::replay::
+cargo nextest run -p octarium-ui-terminal --lib view::emulator::tests::replay::
 ```
 
-[`src/view/emulator/replay.rs`](src/view/emulator/replay.rs) feeds bytes into
+[`src/view/emulator.rs`](src/view/emulator.rs) feeds bytes into
 the emulator used by the default NSH grid and checks the rows and cursor it
 returns to the renderer. Each case runs with whole writes and one-byte reads
 to catch split UTF-8 and escape sequences. These tests do not open a window,

@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use octarium_api::{
     error::{BackendError, ErrorCode},
-    git::*,
+    git::{
+        GitBranch, GitChange, GitCommit, GitLineStats, GitPath, GitPathStatus, GitRemote,
+        GitStatus, GitSubmoduleStatus, GitWorktree,
+    },
 };
 
 use super::process::{native_path, text};
@@ -314,7 +317,7 @@ pub(super) fn line_path(bytes: &[u8]) -> Result<PathBuf, BackendError> {
 /// (`added\tremoved\t\0old\0new\0`) is keyed on its new path.
 pub(super) fn numstat(
     bytes: &[u8],
-) -> Result<std::collections::HashMap<Vec<u8>, octarium_api::git::GitLineStats>, BackendError> {
+) -> Result<std::collections::HashMap<Vec<u8>, GitLineStats>, BackendError> {
     let mut result = std::collections::HashMap::new();
     let mut records = bytes.split(|byte| *byte == 0).filter(|r| !r.is_empty());
     // A trailing empty record is the terminator; rename paths follow as records.
@@ -336,8 +339,49 @@ pub(super) fn numstat(
     for (added, removed, name) in pending {
         let number = |v: &[u8]| text(v).ok().and_then(|v| v.parse::<u64>().ok());
         if let (Some(added), Some(removed)) = (number(&added), number(&removed)) {
-            result.insert(name, octarium_api::git::GitLineStats { added, removed });
+            result.insert(name, GitLineStats { added, removed });
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use octarium_api::error::ErrorCode;
+
+    #[test]
+    fn log_preserves_delimiters_subject_and_empty_history() {
+        assert!(super::log(b"").unwrap().is_empty());
+        let oid = "a".repeat(40);
+        let parent = "b".repeat(40);
+        let bytes = format!("{oid}\0{parent}\x001700000000\0Author 雪\0subject with\\ttab\0");
+        let log = super::log(bytes.as_bytes()).unwrap();
+        assert_eq!(log[0].oid, oid);
+        assert_eq!(log[0].parents, vec![parent]);
+        assert_eq!(log[0].committed_at, 1700000000);
+        assert_eq!(log[0].author, "Author 雪");
+        assert_eq!(log[0].subject, "subject with\\ttab");
+        assert!(super::log(b"short\0").is_err());
+    }
+
+    #[test]
+    fn malformed_output_and_raw_paths_are_handled_explicitly() {
+        for bytes in [
+            b"# branch.head main\0".as_slice(),
+            b"# branch.oid (initial)\0# branch.head main",
+            b"? ../outside\0",
+        ] {
+            assert_eq!(
+                super::status(bytes).unwrap_err().code,
+                ErrorCode::Unsupported
+            );
+        }
+        assert!(super::worktrees(b"worktree /tmp/x\0HEAD abc\0").is_err());
+        let parsed =
+            super::status(b"# branch.oid (initial)\0# branch.head main\0? bad-\xff\0").unwrap();
+        assert_eq!(parsed.paths[0].path.as_bytes(), b"bad-\xff");
+        let parsed = super::status(b"# branch.oid (initial)\0# branch.head main\x001 .M SCMU 160000 160000 160000 a b module\0").unwrap();
+        let sub = parsed.paths[0].submodule.as_ref().unwrap();
+        assert!(sub.commit_changed && sub.tracked_changes && sub.untracked_changes);
+    }
 }

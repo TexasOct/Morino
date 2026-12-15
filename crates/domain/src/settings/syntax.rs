@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::workspace::WorkspaceFileId;
+use crate::workspace::{ProjectId, WorkspaceFileId};
 
 /// Unknown but well-formed IDs survive resource removal and later reimport.
 pub fn valid_resource_id(value: &str) -> bool {
@@ -72,9 +72,7 @@ impl FileLanguageOverrides {
 }
 
 fn valid_file_key(file: &WorkspaceFileId) -> bool {
-    if file.as_path().is_absolute()
-        && crate::workspace::ProjectId::from_persisted_path(file.as_path()).is_err()
-    {
+    if file.as_path().is_absolute() && ProjectId::from_persisted_path(file.as_path()).is_err() {
         return false;
     }
     file.as_path().to_str().is_some_and(|path| {
@@ -113,4 +111,48 @@ impl<'de> Deserialize<'de> for FileLanguageOverrides {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_keys_are_exact_and_invalid_input_is_rejected() {
+        for input in [
+            r#"{"./src.rs":"source.rust"}"#,
+            r#"{"a//b":"source.rust"}"#,
+            r#"{"../src.rs":"source.rust"}"#,
+            r#"{"src.rs":"source.rust","src.rs":"text.plain"}"#,
+            r#"{"src.rs":""}"#,
+        ] {
+            assert!(serde_json::from_str::<FileLanguageOverrides>(input).is_err());
+        }
+        let input = r#"{"源.rs":"source.rust","removed.file":"user:unknown"}"#;
+        let decoded: FileLanguageOverrides = serde_json::from_str(input).unwrap();
+        assert_eq!(
+            serde_json::from_str::<FileLanguageOverrides>(
+                &serde_json::to_string(&decoded).unwrap()
+            )
+            .unwrap(),
+            decoded
+        );
+        let external =
+            WorkspaceFileId::from_absolute_path(std::env::temp_dir().join("external.rs")).unwrap();
+        let mut overrides = FileLanguageOverrides::default();
+        overrides
+            .set(external.clone(), Some("source.rust".into()))
+            .unwrap();
+        let restored: FileLanguageOverrides =
+            serde_json::from_str(&serde_json::to_string(&overrides).unwrap()).unwrap();
+        assert_eq!(restored.get(&external), Some("source.rust"));
+    }
+
+    #[test]
+    fn theme_patches_preserve_the_other_appearance() {
+        let mut preferences = SyntaxThemePreferences::default();
+        SyntaxThemePatch::Light(Some("builtin:InspiredGitHub".into())).apply_to(&mut preferences);
+        SyntaxThemePatch::Dark(Some("user:dark.tmTheme".into())).apply_to(&mut preferences);
+        SyntaxThemePatch::Light(None).apply_to(&mut preferences);
+        assert_eq!(preferences.light, None);
+        assert_eq!(preferences.dark.as_deref(), Some("user:dark.tmTheme"));
+        assert!(preferences.is_valid());
+    }
+}

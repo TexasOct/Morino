@@ -1,9 +1,12 @@
 //! Off-thread captured-source validation; no canonical session registration.
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use octarium_api::{RecordedHistorySelection, SessionHistoryPreview, SessionHistoryPreviewSource};
+use octarium_api::{
+    BackendError, ErrorCode, QueryResult, RecordedHistorySelection, SessionHistoryPreview,
+    SessionHistoryPreviewSource, identity::SessionKey,
+};
 
-use crate::{backend::*, sessions::service::HistoryPreviewPolicy};
+use crate::sessions::service::HistoryPreviewPolicy;
 
 /// Caller must run this on the accounted opening executor after scope admission.
 pub(in crate::backend) fn read_preview(

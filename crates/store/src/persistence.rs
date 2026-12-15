@@ -7,7 +7,14 @@ mod split_store;
 mod state;
 
 pub use octarium_client_store::{
-    PrivateBlobStore, SPLIT_STORE_WRITE_LOCK, base,
+    CLIENT_STATE_VERSION, CapturedClientWorkspaceRemoval, ClientBackendState, ClientFlushReceipt,
+    ClientNavigation, ClientPreferenceCoordinator, ClientPreferenceError,
+    ClientPreferenceFinalization, ClientPreferenceFinalizeOutcome, ClientPreferenceStore,
+    ClientPreferences, ClientRemovalFailure, ClientRemovalReceipt, ClientStateError,
+    ClientStateUpdate, ClientStateV4, ClientWorkspaceRemoval, DEFAULT_PERSISTENCE_DEBOUNCE,
+    DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT, FileLanguagePatch, PersistenceEvent,
+    PersistenceFinalization, PersistenceFinalizeOutcome, PrivateBlobStore, SPLIT_STORE_WRITE_LOCK,
+    SplitStorePaths, base,
     drafts::{
         self, DraftStore, FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
         migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
@@ -21,6 +28,7 @@ pub use octarium_client_store::{
         BACKEND_STATE_FILE_NAME, BACKEND_STATE_V6_BACKUP_FILE_NAME, CLIENT_DRAFTS_DIR_NAME,
         CLIENT_STATE_FILE_NAME, GENERATIONS_DIR_NAME, hex_digest, valid_generation_name,
     },
+    valid_workspace_reference, write_client_state_atomic,
 };
 
 pub use file_operations::{FileOperationJournal, FileOperationLease};
@@ -29,25 +37,18 @@ pub use history_cache::{
     MAX_CACHE_FILE_BYTES, MAX_CACHE_FILES, RUNTIME_HISTORY_CACHE_DIR_NAME,
 };
 pub use metadata::{
-    MAX_METADATA_BYTES, METADATA_VERSION, MetadataLoadError, MetadataValidationError,
-    RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore, UiMetadataStore, UiStateV3,
-    WorkspaceMetadataLoad, WorkspaceRestoreLoad,
+    schema::{METADATA_VERSION, UiStateV3},
+    store::{
+        MAX_METADATA_BYTES, RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore,
+        UiMetadataStore, WorkspaceMetadataLoad, WorkspaceRestoreLoad,
+    },
+    validation::{MetadataLoadError, MetadataValidationError},
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use preferences::PairedCoordinatorExt;
-pub use preferences::{
-    CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceError, ClientPreferenceStore,
-    ClientPreferences, ClientRemovalFailure, ClientStateUpdate, ClientWorkspaceRemoval,
-    FileLanguagePatch, file_language_patch, open_paired_client_store, write_client_state_atomic,
-};
+pub use preferences::{file_language_patch, open_paired_client_store};
 pub use split_store::{
-    activation::SplitStorePaths,
-    coordinator::{
-        ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
-        ClientRemovalReceipt, DEFAULT_PERSISTENCE_DEBOUNCE, DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT,
-        PersistenceCoordinator, PersistenceEvent, PersistenceFinalizeOutcome,
-    },
-    finalization::{ClientPreferenceFinalization, PersistenceFinalization},
+    coordinator::PersistenceCoordinator,
     migration::{
         BackendShardMigrationOutcome, MigrationError, MigrationOutcome, MigrationRequest,
         PublishedGeneration, client_view_from_published, load_activation, migrate,
@@ -56,16 +57,14 @@ pub use split_store::{
         write_generation_backend_state,
     },
 };
-pub use state::{
+pub use state::backend_state::{
     AcceptedWorkspaceUserText, BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION,
     BACKEND_REGISTRY_SHARD_VERSION, BACKEND_STATE_VERSION, BackendRegistryShardV1,
     BackendStateError, BackendStateShards, BackendStateV2, BackendStateV3, BackendStateV4,
-    BackendStateV5, BackendStateV6, BackendStateV7, CLIENT_STATE_VERSION, ClientBackendState,
-    ClientStateError, ClientStateV4, SessionBinding, SessionBindingsShardV1,
+    BackendStateV5, BackendStateV6, BackendStateV7, SessionBinding, SessionBindingsShardV1,
     WorkspaceAutoNameOutcome, WorkspaceNamingShardV1, WorkspaceUserTextCandidate,
     backend_state_from_shards, decode_backend_state, decode_bindings_shard, decode_naming_shard,
-    decode_registry_shard, shards_from_backend_state, valid_workspace_reference,
-    workspace_user_text_candidate,
+    decode_registry_shard, shards_from_backend_state, workspace_user_text_candidate,
 };
 
 #[cfg(test)]

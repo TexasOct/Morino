@@ -153,7 +153,9 @@ fn utf8(value: OsString) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::{ffi::OsString, path::PathBuf};
+
+    use super::{PROBE_LIMIT, extend_unique, last_path_line, utf8};
 
     #[test]
     fn only_a_path_shaped_line_is_accepted() {

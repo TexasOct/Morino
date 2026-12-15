@@ -1,4 +1,7 @@
-use octarium_api::{ErrorCode, git::*};
+use octarium_api::{
+    ErrorCode,
+    git::{GitChange, GitCommitTarget, GitDiffContent, GitLineStats},
+};
 use octarium_git::GitCancellation;
 
 use super::support::{Repository, git, path};

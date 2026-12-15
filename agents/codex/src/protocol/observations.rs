@@ -1,7 +1,11 @@
 //! Native non-chat observations with explicit identities and bounded payloads.
-use octarium_domain::session::plan::{PlanStep, PlanStepStatus, SessionPlan};
+use octarium_domain::session::{
+    event::SessionEvent,
+    plan::{PlanStep, PlanStepStatus, SessionPlan},
+};
+use serde_json::{Value, json};
 
-use super::*;
+use super::{Projection, token};
 
 impl Projection {
     pub(super) fn plan_notification(&mut self, params: &Value) -> Option<SessionEvent> {

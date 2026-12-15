@@ -23,6 +23,8 @@ use crate::{
     logging::subscription::SubscriptionLog,
 };
 
+mod logging;
+
 /// The source wake an observation parks on, shared with the hub listener.
 fn source_wake() -> (Arc<Notify>, Wake) {
     let notify = Arc::new(Notify::new());

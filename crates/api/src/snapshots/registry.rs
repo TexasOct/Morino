@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 
 use octarium_domain::{
-    SessionSummary,
+    session::catalog::SessionSummary,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNaming},
 };
 

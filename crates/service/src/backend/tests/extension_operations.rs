@@ -341,7 +341,7 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
     h.worker.inner.run_once();
     assert_eq!(extension_error(&cancelled), ErrorCode::Cancelled);
     let slow = h.backend.snapshot_subscribe(Vec::new(), None).unwrap();
-    for _ in 0..=super::super::SUBSCRIPTION_CAPACITY {
+    for _ in 0..=crate::SUBSCRIPTION_CAPACITY {
         h.worker.publish_session(&key.session).unwrap();
     }
     assert!(matches!(

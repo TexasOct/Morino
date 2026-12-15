@@ -4,16 +4,19 @@ use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroUsize,
     path::PathBuf,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use octarium_api::{
+    BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
+    SessionDraftPersistence, SessionKey,
     identity::allocate_service_id,
     requests::{AdmittedRequest, RequestQueue, RequestReceiver},
 };
+use octarium_domain::ConversationDrafts;
 use tokio::{runtime::Handle, sync::Semaphore};
 
-use super::*;
+use super::{Operation, SessionDraftStore, storage};
 
 const PORT_LIMIT: usize = 64;
 const PENDING_LIMIT: usize = 256;

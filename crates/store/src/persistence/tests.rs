@@ -12,6 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_client_store::dock::{
+    NavigatorMode, PanelSnapshot, PanelSnapshotInfo, TAB_PANEL_NAME, WorkspaceSnapshot,
+    WorkspaceSnapshotAdapter, encode_panel_snapshot,
+};
 use octarium_domain::{
     SessionId,
     settings::appearance::{AppearancePreference, ThemePreset},
@@ -26,13 +30,7 @@ use super::{
     metadata::validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_WORKSPACES},
     *,
 };
-use crate::workspaces::{
-    dock::{
-        NavigatorMode, PanelSnapshot, PanelSnapshotInfo, TAB_PANEL_NAME, WorkspaceSnapshot,
-        WorkspaceSnapshotAdapter, encode_panel_snapshot,
-    },
-    registry::ProjectIdExt as _,
-};
+use crate::workspaces::registry::ProjectIdExt as _;
 
 #[derive(Debug)]
 struct FakeResolver {

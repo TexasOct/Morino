@@ -10,13 +10,12 @@ use octarium_api::{
     QueuedText,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload},
     identity::{QueueItemId, RequestId, RuntimeLease, SessionKey},
-    requests::RequestPhase,
+    requests::{RequestPhase, RetainedOutcome},
 };
 use octarium_domain::session::DraftMode;
 
-use crate::backend::CommandCompletion;
 use crate::backend::LocalBackendWorker;
-use crate::backend::RetainedOutcome;
+use crate::backend::queue::completion::CommandCompletion;
 use crate::domain::SessionId;
 use crate::sessions::runtime::host::AcceptedPrompt;
 use crate::sessions::runtime::host::PendingCommand;
@@ -25,9 +24,6 @@ use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 use octarium_domain::session::presentation::ClosePhase;
 
 pub(in crate::backend) const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[cfg(test)]
-mod tests;
 
 pub(in crate::backend) struct PendingQueueControl {
     lease: RuntimeLease,
@@ -1825,5 +1821,74 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .remove(&expired);
             self.state.retain(expired, RetainedOutcome::Expired);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Original UI inventory assertions now exercise the canonical matcher.
+    use octarium_domain::session::{DraftMode, PromptImage};
+
+    use crate::sessions::AcceptedPrompt;
+
+    // Adapt the original payload-return fixture to the production predicate. No
+    // second inventory validation algorithm lives in the test adapter.
+    fn returned_payloads(
+        ledger: &[AcceptedPrompt],
+        steering: &[String],
+        follow: &[String],
+    ) -> Option<Vec<AcceptedPrompt>> {
+        let queued = ledger.iter().filter(|p| p.queued);
+        super::inventory_matches_payloads(queued, steering, follow).then(|| {
+            [DraftMode::Steer, DraftMode::FollowUp]
+                .into_iter()
+                .flat_map(|slot| ledger.iter().filter(move |p| p.queued && p.slot == slot))
+                .cloned()
+                .collect()
+        })
+    }
+
+    #[test]
+    fn duplicate_captions_keep_request_and_image_identity() {
+        let a = AcceptedPrompt {
+            request_id: "a".into(),
+            text: " same \n".into(),
+            images: vec![PromptImage {
+                mime_type: "image/png".into(),
+                data: "YWJj".into(),
+                display_name: None,
+            }],
+            slot: DraftMode::FollowUp,
+            queued: true,
+        };
+        let b = AcceptedPrompt {
+            request_id: "b".into(),
+            images: vec![],
+            ..a.clone()
+        };
+        let ps = returned_payloads(
+            &[a.clone(), b.clone()],
+            &[],
+            &["same".into(), "same".into()],
+        )
+        .unwrap();
+        assert_eq!(ps, vec![a, b.clone()]);
+        let ps = returned_payloads(std::slice::from_ref(&b), &[], &["same".into()]).unwrap();
+        assert_eq!(ps, vec![b]);
+        assert!(!ps.iter().any(|p| p.request_id == "a"));
+    }
+
+    #[test]
+    fn foreign_or_incomplete_return_cannot_authorize_item_mutation() {
+        assert!(returned_payloads(&[], &["foreign".into()], &[]).is_none());
+        let p = AcceptedPrompt {
+            request_id: "a".into(),
+            text: "exact".into(),
+            images: vec![],
+            slot: DraftMode::Steer,
+            queued: true,
+        };
+        assert!(returned_payloads(std::slice::from_ref(&p), &[], &[]).is_none());
+        assert!(returned_payloads(&[p], &["different".into()], &[]).is_none());
     }
 }

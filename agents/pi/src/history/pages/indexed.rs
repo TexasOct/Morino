@@ -1,12 +1,24 @@
 //! In-memory offsets and ancestry of one pinned Pi saved source. Building the
 //! index scans the file once; only subsequent window reads normalize entries.
-use std::{collections::HashMap, io::ErrorKind, sync::Arc};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use octarium_agent_protocol::HistoryIndexLimits;
-use octarium_domain::session::history::{CanonicalEntryKind, HistoryBatch, SessionEntry};
+use octarium_agent_protocol::{HistoryIndexLimits, HistoryPageLimits};
+use octarium_domain::session::history::{
+    CanonicalEntryKind, HistoryBatch, HistoryPageContinuity, SessionEntry,
+};
 use serde_json::Value;
 
-use super::{super::saved::RecordedSelection, *};
+use super::{
+    HEADER_LIMIT, HistoryPage, OlderCursor, PAGE_SOURCE_BYTES, PageError, SavedHistoryPages, Stamp,
+    decode_certified_entry,
+};
+use crate::domain::SessionId;
+use crate::history::saved::RecordedSelection;
 
 mod metadata;
 use metadata::{OpeningFacts, SelectionFact};

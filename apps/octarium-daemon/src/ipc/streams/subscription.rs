@@ -51,8 +51,6 @@ mod patch;
 mod resync;
 
 #[cfg(test)]
-mod logging_tests;
-#[cfg(test)]
 mod tests;
 
 pub(super) fn subscribe(

@@ -1,4 +1,7 @@
+use alacritty_terminal::term::TermMode;
+
 use super::*;
+use crate::view::protocol::Button;
 
 fn queued_worker() -> (Worker, mpsc::Receiver<Admitted>) {
     let (sender, receiver) = mpsc::channel(COMMAND_QUEUE);

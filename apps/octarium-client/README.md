@@ -20,7 +20,7 @@ crate; its graph excludes the backend execution crates.
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
-| `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection/`) over [`octarium-ui-core`](../../ui/core/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
+| `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection.rs`) over [`octarium-ui-core`](../../ui/core/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
 | [`nsh/`](src/nsh/README.md) | NSH `ShellState` & chrome (`shell/`), sidebar (`sidebar/`), hosts (`hosts/`), projects (`projects/`), platform framework (`framework/`), `AppHost` lifecycle binding, and headless harness |
@@ -95,7 +95,7 @@ current release system before including CEF automatically.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-client --lib
+cargo nextest run -p octarium-client --locked --offline
 cargo check -p octarium-client --all-targets
 cargo check -p octarium-client --target aarch64-apple-ios-sim
 python3 packaging/ios_sim_package.py    # build, sign, install and launch on the iPhone simulator
@@ -107,4 +107,4 @@ Tests that start a real daemon or exercise cross-crate AppKit application behavi
 python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-service-tests
 ```
 
-`cargo nextest run -p octarium-client --lib` runs standalone without spawning a daemon binary (plugin assembly, daemon management/pool, IPC, persistence, updates, and shell unit tests).
+`cargo nextest run -p octarium-client` runs the module tests standalone without spawning a daemon binary (plugin assembly, daemon management/pool, IPC, persistence, updates, and shell unit tests).

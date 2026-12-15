@@ -1,12 +1,10 @@
 use serde_json::json;
 
-use crate::{
-    HistoryApplyMode,
-    session::{
-        history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-        message::{ContentBlock, MessageRole, NormalizedMessage},
-        projection::{ConversationSnapshot, ConversationState},
-    },
+use crate::session::{
+    conversation::HistoryApplyMode,
+    history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    message::{ContentBlock, MessageRole, NormalizedMessage},
+    projection::{ConversationSnapshot, ConversationState},
 };
 
 fn message_entry(id: &str, parent: Option<&str>) -> SessionEntry {

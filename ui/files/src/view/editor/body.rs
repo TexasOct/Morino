@@ -1,5 +1,16 @@
 //! PaneHeader-free file content; retained native input custody stays in `editor`.
-use super::*;
+use std::{rc::Rc, time::Duration};
+
+use nsh_core::prelude::*;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_syntax::service::SyntaxService;
+
+use super::{
+    CompositionPin, Current, DocumentLineJump, DocumentView, Editor, EditorAction, EditorIntent,
+    EditorView, Presentation, PreviewKind, Surface, document_surface, follow_syntax,
+    image_mime_for_path, preview_for, retained_document_surface,
+};
 
 /// Presentation only. The canonical workspace/file identity remains in the actor.
 #[derive(Clone, PartialEq, Eq, Debug)]

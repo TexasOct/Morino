@@ -1,4 +1,8 @@
-use super::*;
+use std::collections::HashMap;
+
+use crate::backend::{session, subagents};
+use crate::domain::SessionId;
+use crate::sessions::resource::SessionResource;
 
 /// Live session resources and their in-flight phase facts. All entries are
 /// keyed by session; opening, prompts and runtime intents exist only while a

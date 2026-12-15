@@ -435,10 +435,15 @@ fn choice_button(
     .child(text(label).min_w(px(0.0)).modern_type(typography::UI))
 }
 
-#[test]
-fn long_commands_fold_instead_of_scrolling() {
-    assert!(!folds("git status"));
-    assert!(!folds(&"y".repeat(72)));
-    assert!(folds(&"y".repeat(73)));
-    assert!(folds("git status -u &&\necho done"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_commands_fold_instead_of_scrolling() {
+        assert!(!folds("git status"));
+        assert!(!folds(&"y".repeat(72)));
+        assert!(folds(&"y".repeat(73)));
+        assert!(folds("git status -u &&\necho done"));
+    }
 }

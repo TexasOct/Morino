@@ -14,7 +14,7 @@ use octarium_api::{
 };
 
 use crate::{
-    backend::{CommandCompletion, QueryCompletion},
+    backend::{QueryCompletion, queue::completion::CommandCompletion},
     domain::SessionId,
 };
 pub(in crate::backend) struct OpeningState {

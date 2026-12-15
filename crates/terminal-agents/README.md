@@ -17,9 +17,9 @@ of native TUI signals without managed resume. See the
 | `hooks.rs` | hook helper entry, invoked by the daemon executable |
 | `shell.rs` | invocation-scoped observation for ordinary interactive shells |
 | `restore.rs` | restore/resume plans and cancellable preparation |
-| `inbox/` | observation inbox and drain |
+| `inbox.rs` | observation inbox and drain |
 | `codec.rs` | helper wire format |
-| `names/` | native session naming lookup |
+| `names.rs` | native session naming lookup |
 
 ## Boundaries
 
@@ -33,8 +33,8 @@ of native TUI signals without managed resume. See the
 
 ## Verify
 
-The [observation scenarios](src/hooks/observation_scenarios.rs) replay a CLI's
-native hook payloads through the production socket receiver. Implement
+The [observation scenarios](src/hooks.rs) replay a CLI's native hook payloads
+through the production socket receiver. Implement
 `ObservationScenario` with a profile kind and ordered `Step`s. Each step names
 an action, supplies the native payload, and states the exact observations to
 expect (`[]` means ignore it). `HookLifecycle` shares the session contract across
@@ -48,9 +48,15 @@ Run just this suite with:
 cargo nextest run -p octarium-terminal-agents --lib --locked --offline -E 'test(observation_scenarios)'
 ```
 
-Run all crate tests with:
+Run all crate tests (Rust unit and integration tests, including the Node
+observer wrapper) with:
 
 ```sh
-cargo nextest run -p octarium-terminal-agents --lib
+cargo nextest run -p octarium-terminal-agents --locked --offline
+```
+
+Run only the Node observer suite directly with:
+
+```sh
 node --test crates/terminal-agents/tests/node/observers.test.mjs
 ```

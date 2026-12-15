@@ -1,5 +1,8 @@
 //! Captured launch policy and independently returned native authority.
-use super::*;
+use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
+use serde_json::{Value, json};
+
+use super::Worker;
 
 impl Worker {
     pub(super) fn thread_policy_params(&self) -> Value {
@@ -47,8 +50,6 @@ impl Worker {
         Ok(())
     }
 }
-
-use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
 
 pub(super) const MODE: &str = "permissionMode";
 

@@ -7,7 +7,10 @@ use octarium_domain::workspace::{
     encode_panel_snapshot,
 };
 
-use crate::store::*;
+use crate::store::{
+    LayoutRecord, PaneId, PaneTree, SplitAxis, SplitId, Tab, TabContent, TabId, Versioned,
+    WorkspaceLayout,
+};
 
 fn pane(id: u32) -> PaneId {
     PaneId(NonZeroU64::new(u64::from(id) + 1).unwrap())

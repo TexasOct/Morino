@@ -1,5 +1,8 @@
 use std::{collections::HashSet, fmt};
 
+use octarium_client_store::dock::{
+    RestoredTabDescriptor, WorkspaceSnapshot, WorkspaceSnapshotAdapter,
+};
 use octarium_domain::{
     SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceTabKey},
@@ -7,7 +10,6 @@ use octarium_domain::{
 use serde_json::Value;
 
 use super::schema::{METADATA_VERSION, UiStateV3};
-use crate::workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter};
 
 pub(in crate::persistence) const MAX_PROJECTS: usize = 16;
 pub(in crate::persistence) const MAX_WORKSPACES: usize = 16;
@@ -195,9 +197,8 @@ impl UiStateV3 {
             let tabs = WorkspaceSnapshotAdapter::validate_structure(snapshot)
                 .map_err(|error| MetadataValidationError::InvalidWorkspace(error.to_string()))?;
             for tab in tabs {
-                if let crate::workspaces::dock::RestoredTabDescriptor::Available(
-                    WorkspaceTabKey::Session { session_id },
-                ) = tab
+                if let RestoredTabDescriptor::Available(WorkspaceTabKey::Session { session_id }) =
+                    tab
                     && !definition.session_ids.contains(&session_id)
                 {
                     return Err(MetadataValidationError::ForeignSessionTab);
@@ -373,7 +374,7 @@ impl UiStateV3 {
         }
         let tabs = WorkspaceSnapshotAdapter::validate_structure(&snapshot)
             .map_err(|err| MetadataValidationError::InvalidWorkspace(err.to_string()))?;
-        if tabs.iter().any(|tab| matches!(tab, crate::workspaces::dock::RestoredTabDescriptor::Available(WorkspaceTabKey::Session { session_id }) if !definition.session_ids.contains(session_id))) { return Err(MetadataValidationError::ForeignSessionTab); }
+        if tabs.iter().any(|tab| matches!(tab, RestoredTabDescriptor::Available(WorkspaceTabKey::Session { session_id }) if !definition.session_ids.contains(session_id))) { return Err(MetadataValidationError::ForeignSessionTab); }
         self.snapshots
             .insert(snapshot.workspace_id.clone(), snapshot);
         Ok(())

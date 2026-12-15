@@ -1,10 +1,14 @@
 //! Single-owner, two-phase navigation. Preparing a buffer never activates it.
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
+use std::sync::{Arc, Mutex};
+
+use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
 use octarium_ui_surface::frame::LeafId;
 
-use super::*;
+use super::{Editor, EditorAction, EditorIntent, EditorView};
+use crate::browser::FilesScope;
 
 /// Window selection captured when the editor open was prepared.
 ///

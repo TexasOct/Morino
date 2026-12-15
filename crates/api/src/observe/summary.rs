@@ -4,7 +4,7 @@ use std::{collections::HashSet, num::NonZeroU64};
 use serde::{Deserialize, Serialize};
 
 use super::ObservationError;
-use crate::{BackendId, SessionKey, WorkspaceKey, identity::is_durable_session_id};
+use crate::identity::{BackendId, SessionKey, WorkspaceKey, is_durable_session_id};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

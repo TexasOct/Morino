@@ -1,7 +1,16 @@
 use octarium_domain::files::FileFingerprint;
 use octarium_domain::workspace::WorkspaceFileId;
 
-use crate::{commands::ReleasePreparation, files::*, identity::*, snapshots::*};
+use crate::{
+    commands::ReleasePreparation,
+    files::{DirectoryEntry, EditableText, Preview},
+    identity::{FileKey, PreparationToken, RequestId, SessionKey, WorkspaceKey},
+    session::MessageKey,
+    snapshots::{
+        AgentOption, ProjectAgentSettings, RegistrySnapshot, ReleaseProgress, SessionRecord,
+        SessionSnapshot, SettingsSnapshot,
+    },
+};
 
 #[derive(Clone, Debug)]
 pub enum Query {
@@ -32,7 +41,7 @@ pub enum Query {
     },
     /// Retrieve a bounded page containing this exact committed message, never a tail fallback.
     SessionHistoryAround {
-        target: crate::MessageKey,
+        target: MessageKey,
     },
     /// Bounded read-only native source view; None opens a frozen tail.
     /// `anchor` (a native entry id, tail only) starts the tail strictly before

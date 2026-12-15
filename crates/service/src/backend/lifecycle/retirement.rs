@@ -1,7 +1,19 @@
 //! Atomic admission fence and bounded terminal outcome handoff.
-use octarium_api::requests::RequestPhase;
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+    sync::Arc,
+};
 
-use crate::backend::*;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, ErrorCode, Query, QueryResult,
+    identity::{RequestId, ServiceId},
+    requests::{RequestPhase, RequestQueue, RequestReceiver, RequestSequence, RetainedOutcome},
+};
+
+use crate::OUTCOME_CAPACITY;
+use crate::backend::{LocalBackend, LocalBackendWorker, QueryRequest};
 
 pub(in crate::backend) fn closed() -> BackendError {
     BackendError::new(ErrorCode::Closed, "backend admission is retired")

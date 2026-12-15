@@ -50,10 +50,10 @@ pub use admission::RuntimePreviewAdmissionError;
 pub use commands::command_name;
 use octarium_agent_protocol::AgentResponse as RpcResponse;
 use octarium_domain::session::event::SessionEvent;
-pub(crate) use octarium_domain::session::presentation::{
+use octarium_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
-pub use provenance::{BlockIdentity, TranscriptRevision};
+pub use provenance::TranscriptRevision;
 
 /// Permission token for the runtime generation currently owned by a resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,7 +374,5 @@ pub struct SessionResource {
     stop_grace: Duration,
 }
 
-#[cfg(test)]
-mod test_support;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 use octarium_domain::session::{
     conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
-    projection::*,
+    projection::ConversationState,
 };
 use octarium_pi::{
     history::entry::decode_history_batch,

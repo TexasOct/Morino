@@ -1,8 +1,7 @@
-use octarium_domain::{SessionId, workspace::WorkspaceRestoreResolver};
-
-use super::dock::{
+use octarium_client_store::dock::{
     ValidatedWorkspaceSnapshot, WorkspaceRestoreError, WorkspaceSnapshot, WorkspaceSnapshotAdapter,
 };
+use octarium_domain::{SessionId, workspace::WorkspaceRestoreResolver};
 
 /// Validate the entire stored layout before handing its descriptors to a UI mount.
 pub fn validate_restore(

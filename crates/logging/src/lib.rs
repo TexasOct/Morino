@@ -59,6 +59,3 @@ pub use runtime::{
 pub use scope::{LogScope, OperationOrigin, ScopedFuture};
 #[doc(hidden)]
 pub use scope::{emit_checked, emit_scoped};
-
-#[cfg(test)]
-mod tests;

@@ -6,8 +6,9 @@ use octarium_api::{
     BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
     snapshots::RegistrySnapshot,
 };
+use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
 
-use crate::runtime::{snapshot, snapshot::MemberFeedState, workspace::backend::MemberUpdate, *};
+use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate};
 
 #[derive(Default)]
 pub(super) struct CachedRegistry {

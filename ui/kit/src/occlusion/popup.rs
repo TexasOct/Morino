@@ -1,7 +1,12 @@
 //! A popup's exact mounted lease and committed lifecycle, not a focus owner.
-use std::cell::RefCell;
+use std::{cell::RefCell, rc::Rc};
 
-use super::*;
+use nsh_core::{
+    element::ParentElement,
+    prelude::{Bounds, IntoElement, Points, Signal, cleanup, signal, untracked, use_context, when},
+};
+
+use super::{CoverageObserver, KeyboardRelease, Lease, Occlusion, nothing_else_covers};
 
 #[derive(Clone)]
 pub struct Popup(Rc<PopupState>);

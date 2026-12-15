@@ -214,7 +214,7 @@ pub(in crate::nsh) fn create(
 mod tests {
     use octarium_api::ServiceId;
 
-    use crate::runtime::Snapshot;
+    use octarium_ui_workspace::snapshot::Snapshot;
 
     #[test]
     fn registration_requires_a_verified_local_registry() {

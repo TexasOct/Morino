@@ -1,5 +1,7 @@
 //! Process-local native acceptance custody. No restart-durable ACK journal.
-use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionOperation};
+use octarium_agent_protocol::{
+    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionOperation,
+};
 use octarium_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, SessionKey},
@@ -9,7 +11,9 @@ use octarium_store::persistence::{
     workspace_user_text_candidate,
 };
 
-use crate::{backend::*, sessions::resource::RetainedOwner};
+use crate::REQUEST_CAPACITY;
+use crate::backend::LocalBackendWorker;
+use crate::sessions::resource::RetainedOwner;
 
 pub(in crate::backend) struct PromptNamingCandidate {
     accepted: AcceptedWorkspaceUserText,

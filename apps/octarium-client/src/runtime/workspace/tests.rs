@@ -1,5 +1,21 @@
 //! Display metadata follows admitted controls, never workspace mutation authority.
-use super::*;
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
+
+use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use octarium_sync::PoisonExt;
+use octarium_ui_workspace::{
+    selection::{ObservedLease, SelectionRequest},
+    snapshot::Status,
+};
+
+use crate::{
+    ipc::backend::RemoteWorkspace,
+    runtime::{Observation, TaskOutcome},
+};
+
 use crate::ipc::fixtures::ScriptedControl;
 
 fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey, ScriptedControl) {

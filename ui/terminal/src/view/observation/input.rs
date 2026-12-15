@@ -5,7 +5,15 @@
 //! module itself produced may merge, and every write is bounded before it is
 //! handed to the controller.
 
-use super::*;
+use alacritty_terminal::term::TermMode;
+
+use super::{Admission, TURN};
+use crate::{
+    controller::{AppliedResult, OperationId, TerminalController},
+    input::{Button as PointerButton, Cell as PointerCell, Key, Modifiers, MouseReport},
+    runtime::TerminalSize,
+    view::protocol::{self, Button, Command, Event},
+};
 
 /// One write is split at this size so a large paste still observes frames.
 const WRITE_LIMIT: usize = 16 << 10;

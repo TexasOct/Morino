@@ -3,11 +3,17 @@
 //! Each agent key gets one lazily built host. The multiplexer forwards lifecycle,
 //! commands and custody/subagent events, and records the native identity reported
 //! by `start` so a reader can fence on it.
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
-use octarium_agent_protocol::{AccountedPollBatch, BoundedPollBatch};
+use octarium_agent_protocol::{
+    AccountedPoll, AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentKey,
+    AgentLaunchRequest, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
+    AgentStopOutcome, AgentWake, BoundedPoll, BoundedPollBatch, Capability, ExtensionReply,
+    PreparedStart, QueueCustody, Receipt, SessionIntent, SubagentAction, SubagentObserver,
+};
+use octarium_domain::SessionId;
 
-use super::*;
+use super::AgentDirectory;
 
 mod retirement;
 use retirement::{FailedStart, MAX_FAILED_STARTS};

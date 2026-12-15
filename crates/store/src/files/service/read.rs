@@ -8,14 +8,14 @@ use std::{
 };
 
 use anyhow::Result;
+use octarium_domain::files::{FileFingerprint, FileOperationError, MAX_PREVIEW_BYTES};
 
 #[cfg(unix)]
 use super::atomic_write::unix_file;
 #[cfg(not(unix))]
 use super::snapshot::same_directory;
 use super::{
-    FileFingerprint, FileOperationError, MAX_PREVIEW_BYTES, PreviewState, WorkspaceError,
-    WorkspaceNode, WorkspaceService, map_io_error,
+    PreviewState, WorkspaceError, WorkspaceNode, WorkspaceService, map_io_error,
     snapshot::{fingerprint, same_file, same_snapshot},
 };
 

@@ -618,7 +618,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
     let (adapter, paths) = open(dir.path(), "gen-membership");
     let definition = register_project_with_workspace(&adapter, root.clone(), "Project", None);
     let mut snapshot =
-        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(definition.id.clone(), &root);
+        octarium_client_store::dock::WorkspaceSnapshot::for_workspace(definition.id.clone(), &root);
     // Use a real coordinator/store membership patch, while the adapter retains
     // the registry snapshot from before this dormant session was admitted.
     let session = SessionId::new("retained-dormant");

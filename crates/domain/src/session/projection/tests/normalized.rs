@@ -1,13 +1,13 @@
 //! Native-shaped raw data never supplies missing normalized projection facts.
 use serde_json::json;
 
-use super::super::*;
 use crate::session::{
+    activity::{ActivityItem, ActivityKind, ActivityState},
     conversation::{HistoryApplyMode, TimelineItem},
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, HistoryReconciliation, MessageDelta, MessageRole, NormalizedMessage},
-    projection::ConversationState,
+    projection::{ConversationSnapshot, ConversationState, stream_blocks::StreamingBlock},
 };
 
 #[test]

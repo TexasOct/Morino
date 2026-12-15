@@ -1,7 +1,6 @@
 //! Physical save evidence and retained adoption are different facts.
+use octarium_domain::files::FileOperationError;
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
-
-use super::service::FileOperationError;
 const FIELDS: &[FieldSpec] = &[
     FieldSpec::new("file_ref", FieldKind::Reference),
     FieldSpec::new("write_generation", FieldKind::Unsigned),

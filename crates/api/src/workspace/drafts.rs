@@ -3,13 +3,15 @@ use std::{future::Future, pin::Pin};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_domain::{
-    SessionId,
-    session::PromptImage,
+    session::{identity::SessionId, prompt::PromptImage},
     workspace::{ProjectId, TerminalAgentKind, WorkspaceId},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{BackendError, BackendId, ErrorCode};
+use crate::{
+    error::{BackendError, ErrorCode},
+    identity::BackendId,
+};
 
 mod execution;
 mod identity;
@@ -63,7 +65,7 @@ impl WorkspaceDraftPayload {
 
     /// Prepare an ordinary first message without reopening any imported paths.
     pub fn into_first_prompt(self) -> Result<(String, Vec<PromptImage>), BackendError> {
-        use octarium_domain::session::{PromptFile, prompt::prompt_delivery_text};
+        use octarium_domain::session::prompt::{PromptFile, prompt_delivery_text};
 
         validate_payload(&self)?;
         if self.is_empty() {
@@ -108,7 +110,7 @@ impl WorkspaceDraftPayload {
 }
 
 #[cfg(test)]
-mod first_prompt_tests;
+mod tests;
 
 fn decode_draft_image(
     mime_type: &str,

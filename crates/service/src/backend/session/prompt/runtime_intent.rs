@@ -1,8 +1,17 @@
 //! Original observers and saved-open requests for process attachment.
-use octarium_api::identity::RuntimeLease;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode,
+    events::BackendEvent,
+    identity::{RequestId, RuntimeLease, ServiceId, SessionKey},
+    requests::RetainedOutcome,
+};
 
 use super::super::feedback_error;
-use crate::{backend::*, sessions::service::ExecutionFeedback};
+use crate::REQUEST_CAPACITY;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
+use crate::domain::SessionId;
+use crate::sessions::service::ExecutionFeedback;
 
 pub(in crate::backend) struct PendingRuntimeIntent {
     key: SessionKey,

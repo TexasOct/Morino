@@ -701,14 +701,14 @@ impl super::worker::TerminalBackend for RestoreBackend {
     }
 }
 
+type RestoreCase = (
+    WorkspaceKey,
+    octarium_api::ServiceId,
+    Rc<RefCell<Vec<(u64, u64, WorkspaceKey)>>>,
+);
+
 thread_local! {
-    static RESTORE_CASE: RefCell<
-        Option<(
-            WorkspaceKey,
-            octarium_api::ServiceId,
-            Rc<RefCell<Vec<(u64, u64, WorkspaceKey)>>>,
-        )>,
-    > = const { RefCell::new(None) };
+    static RESTORE_CASE: RefCell<Option<RestoreCase>> = const { RefCell::new(None) };
 }
 
 #[component]

@@ -1,7 +1,9 @@
 use serde_json::json;
 
 use super::*;
-use crate::{ConversationPhase, ConversationState, session::event::SessionEvent};
+use crate::session::{
+    conversation::ConversationPhase, event::SessionEvent, projection::ConversationState,
+};
 
 fn snapshot(runs: serde_json::Value) -> SubagentSnapshot {
     serde_json::from_value(json!({

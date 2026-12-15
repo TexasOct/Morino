@@ -4,7 +4,19 @@
 //! and formatted replies share one bounded FIFO, and a saturated queue rejects
 //! input instead of blocking the caller.
 
-use super::*;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use alacritty_terminal::Term;
+use octarium_sync::PoisonExt;
+use tokio::sync::mpsc::{self, Sender, error::TrySendError};
+
+use super::{State, TURN, TerminalEvents, WRITE_LIMIT};
+use crate::{
+    controller::operation::Completion, controller::wait::Wake, pty::Pty, runtime::TerminalSize,
+};
 
 pub(super) enum Input {
     Write(Vec<u8>, Option<Completion>),
@@ -28,7 +40,7 @@ pub(super) async fn control_worker(
     state: Arc<State>,
     term: Arc<Mutex<Term<TerminalEvents>>>,
     detached: Arc<AtomicBool>,
-    wake: wait::Wake,
+    wake: Wake,
 ) {
     loop {
         if detached.load(Ordering::Acquire) {
@@ -105,7 +117,7 @@ pub(super) async fn control_worker(
 #[derive(Clone)]
 pub(super) struct InputSender {
     pub(super) queue: Sender<Input>,
-    pub(super) wake: wait::Wake,
+    pub(super) wake: Wake,
 }
 
 impl InputSender {

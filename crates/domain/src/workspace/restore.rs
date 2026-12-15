@@ -1,6 +1,6 @@
 use std::{fmt, path::Path};
 
-use super::{IdentityError, WorkspaceFileId, WorkspaceId};
+use super::identity::{IdentityError, WorkspaceFileId, WorkspaceId};
 
 /// Restore-time classification of one stored workspace-relative path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

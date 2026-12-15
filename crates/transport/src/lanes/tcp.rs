@@ -11,7 +11,7 @@ use std::{
 };
 
 use super::stream::StreamTransport;
-use crate::TransportError;
+use crate::transport::TransportError;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -89,10 +89,12 @@ pub fn connect(host: &str, port: u16) -> Result<TcpTransport, TransportError> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
 
-    use super::*;
-    use crate::{DuplexTransport, Transport};
+    use super::{TcpAcceptor, connect};
+    use crate::{lane::DuplexTransport, transport::Transport};
 
     #[test]
     fn tcp_acceptor_and_client_move_frames_and_split_lanes() {

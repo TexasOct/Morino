@@ -3,7 +3,17 @@
 //! The view only reports what the user did: every command leaves through
 //! `State::emit`, and terminal protocol encoding stays on the engine side.
 
-use super::*;
+use alacritty_terminal::term::TermMode;
+use objc2::{AnyThread, DefinedClass, rc::Retained};
+use objc2_app_kit::{
+    NSBitmapImageFileType, NSBitmapImageRep, NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard,
+    NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSView,
+};
+use objc2_foundation::{NSData, NSDictionary, NSPoint, NSURL};
+use octarium_ui_terminal::view::protocol::{self, Button, Command, MouseKind};
+
+use super::Grid;
 
 impl Grid {
     /// Explicit file links are app navigation; bare paths require Command.

@@ -5,9 +5,30 @@
 //! fact it touches belongs to the retained `Worker` in `super`: no process, PTY,
 //! emulator or AppKit surface is owned here.
 
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+use alacritty_terminal::term::TermMode;
+use octarium_sync::PoisonExt;
+use tokio::sync::mpsc;
+
 use super::{
-    input::{Operations, apply},
-    *,
+    Admission, Admitted, CUSTODY_NOTICE_DELAY, Meta, Output, Status, TURN,
+    input::{Operations, apply, payload_bytes},
+};
+use crate::{
+    controller::{
+        OperationId, PointerClaimError, TerminalController, TerminalReceipt, TerminalState,
+    },
+    view::{
+        mailbox::Mailbox,
+        protocol::{self, Command, Frame, GeometryState},
+    },
 };
 
 /// The owned half of one worker: state shared with the handle plus this thread's

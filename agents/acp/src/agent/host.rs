@@ -2,16 +2,22 @@
 //! process/conversation and remains retained through terminal custody drain.
 use std::{any::Any, collections::HashMap, time::Duration};
 
-use octarium_agent_protocol::*;
+use octarium_agent_protocol::{
+    AgentCommandError, AgentEnvelope, AgentLaunchRequest, AgentRuntimeHost, AgentStartError,
+    AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake, ExtensionReply, PreparedStart,
+    QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt,
+    SessionIntent, StartPreparation,
+};
 use octarium_domain::{SessionId, session::permission::PermissionConsumer};
 use octarium_logging::LogContext;
+
+use agent_client_protocol::AcpAgentConfig;
 
 use super::{
     Product,
     catalog::Catalog,
     runtime::{PreparedAcp, SessionHost},
 };
-use crate::protocol::AcpAgentConfig;
 
 pub struct AcpHost {
     config: AcpAgentConfig,

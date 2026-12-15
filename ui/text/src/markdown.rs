@@ -4,7 +4,7 @@ use ::markdown::mdast::Node;
 mod anchors;
 mod html_literals;
 mod image_targets;
-mod native;
+pub(crate) mod native;
 mod reading;
 mod references;
 mod streaming;
@@ -14,13 +14,10 @@ pub use image_targets::{
     ImageLoadFuture, ImageLoadSink, ImageScopeFn, ImageSourceHost, decode_data_image_uri,
     is_external_image_url,
 };
-pub(crate) use native::activate_target;
 pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};
 pub use reading::{file_reading_styles, reading_styles};
 pub use streaming::{StreamingMarkdown, StreamingStats};
 pub use updates::{DocumentUpdates, Update};
-
-pub use crate::prose::has_markdown_structure;
 
 type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
 

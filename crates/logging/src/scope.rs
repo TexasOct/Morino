@@ -6,7 +6,11 @@ use std::{
     task::{Context, Poll},
 };
 
-use crate::{EmitOutcome, EventFields, EventSpec, Level, LogContext, Logger};
+use crate::{
+    event::{EventFields, EventSpec, Level},
+    identity::LogContext,
+    runtime::{EmitOutcome, Logger},
+};
 
 thread_local! {
     static CURRENT: RefCell<Option<LogScope>> = const { RefCell::new(None) };

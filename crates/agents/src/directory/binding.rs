@@ -3,7 +3,14 @@
 //! A candidate is resolved and validated against the registry before ownership
 //! changes. The durable commit lives in the workspace registry; an unscoped
 //! directory only caches the routing decision in memory after that commit.
-use super::*;
+use std::sync::Arc;
+
+use octarium_agent_protocol::{AgentCatalog, AgentKey};
+use octarium_api::{BackendError, ErrorCode};
+use octarium_domain::SessionId;
+use octarium_sync::PoisonExt;
+
+use super::AgentDirectory;
 
 impl AgentDirectory {
     pub fn bind(&self, id: &SessionId) -> Result<AgentKey, BackendError> {

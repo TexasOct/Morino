@@ -5,7 +5,7 @@ use std::{sync::mpsc, time::Duration};
 use octarium_wire::catalog::{OPERATION_COMMAND, WireCommandResult};
 use serde_json::json;
 
-use crate::ipc::backend::permission_tests::{pair, reply, request};
+use super::permission_tests::{pair, reply, request};
 
 #[test]
 fn held_original_receipt_allows_another_command_to_complete_on_the_same_socket() {

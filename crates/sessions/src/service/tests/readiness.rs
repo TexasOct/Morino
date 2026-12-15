@@ -18,7 +18,7 @@ fn exhausted_start_token_refuses_before_runtime_and_preserves_unsent_payload() {
         "  original unsent\n".into(),
         vec![image],
         true,
-        crate::resource::ComposerMode::FollowUp,
+        ComposerMode::FollowUp,
     );
     let original = h.service.deferred_prompt(&id).unwrap();
     h.service.next_start_token = u64::MAX;

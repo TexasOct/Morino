@@ -7,7 +7,13 @@ use std::{
 };
 
 use anyhow::Result;
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    files::{
+        EditableText, FileFingerprint, FileOperationError, MAX_EDITABLE_BYTES, is_image_path,
+        text::{validate_editable_bytes, validate_text_for_save},
+    },
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 
 #[cfg(unix)]
 use super::atomic_write::unix_file;
@@ -18,12 +24,10 @@ use super::atomic_write::{
 #[cfg(not(unix))]
 use super::snapshot::same_directory;
 use super::{
-    EditableText, FileFingerprint, FileOperationError, MAX_EDITABLE_BYTES, WorkspaceService,
+    WorkspaceService,
     atomic_write::{map_file_write_error, map_file_write_open_error},
-    is_image_path,
     read::map_file_read_error,
     snapshot::{fingerprint, missing_fingerprint, same_file, same_snapshot},
-    text::{validate_editable_bytes, validate_text_for_save},
 };
 
 impl WorkspaceService {

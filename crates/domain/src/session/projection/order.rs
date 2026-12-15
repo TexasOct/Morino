@@ -1,5 +1,17 @@
 //! Local display chronology. Canonical history and execution authority stay separate.
-use super::*;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde_json::Value;
+
+use super::{
+    ConversationSnapshot, ConversationState, StreamingMessage, stream_blocks::StreamingBlock,
+};
+use crate::session::{
+    activity::ActivityState,
+    conversation::TimelineItem,
+    history::EntryMeta,
+    message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
+};
 
 fn same_preview_producer(left: &NormalizedMessage, right: &NormalizedMessage) -> bool {
     left.producer_message_id

@@ -56,4 +56,5 @@ Business view: [Agent](../../docs/business/agents.md).
 
 ```sh
 cargo nextest run -p octarium-agent-protocol --lib
+cargo nextest run -p octarium-agent-protocol --test contracts
 ```

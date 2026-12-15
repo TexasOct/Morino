@@ -1,4 +1,7 @@
-use std::sync::mpsc;
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use octarium_api::{
     BackendId,
@@ -6,6 +9,7 @@ use octarium_api::{
 };
 use octarium_domain::workspace::WorkspaceId;
 
+use super::super::RESOURCE_IDLE;
 use super::*;
 
 struct Fixture {

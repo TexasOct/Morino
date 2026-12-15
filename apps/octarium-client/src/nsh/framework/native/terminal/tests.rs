@@ -1,3 +1,10 @@
+use alacritty_terminal::term::cell::Flags;
+use objc2_app_kit::{
+    NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSGraphicsContext,
+};
+use octarium_ui_terminal::view::protocol::Shape;
+
 use super::{
     draw::{PaintResources, adaptive},
     *,

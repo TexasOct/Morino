@@ -2,7 +2,13 @@
 //! helpers are used. Private temporary copies are removed when the job returns.
 use std::{fs, path::Path};
 
-use octarium_api::{BackendError, ErrorCode, git::*};
+use octarium_api::{
+    BackendError, ErrorCode,
+    git::{
+        GitChange, GitCommitChanges, GitCommitDiff, GitCommitFile, GitCommitTarget, GitDiffContent,
+        GitObservation, GitPath,
+    },
+};
 
 use super::{
     GitController,

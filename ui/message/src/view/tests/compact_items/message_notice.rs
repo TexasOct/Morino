@@ -7,8 +7,8 @@ use crate::{
             ContentBlock, MessageNotice, MessageNoticeFact, MessageNoticeKind, NormalizedMessage,
         },
     },
+    input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
-    transcript_input::{TranscriptRead, TranscriptRevision},
 };
 
 fn project(message: NormalizedMessage) -> Vec<TranscriptRow> {

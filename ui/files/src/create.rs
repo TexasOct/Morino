@@ -2,7 +2,7 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use nsh_core::prelude::*;
-use octarium_api::{BackendError, ErrorCode, ServiceId};
+use octarium_api::{BackendError, ErrorCode, ServiceId, files::operations::FileCreateKind};
 use octarium_ui_kit::style::ColorRole;
 
 use crate::{
@@ -10,20 +10,20 @@ use crate::{
     browser::{FilesIntent, FilesScope},
     view::{
         FileCopy,
-        files::{CreateTarget, FileCreateKind, form::CreateFields},
+        files::{CreateTarget, form::CreateFields},
         new_file::{RefreshCreatedDirectory, can_edit, create_feedback, create_status},
     },
 };
 
 pub mod coordinator;
 mod exchange;
-mod receipts;
+pub(crate) mod receipts;
 pub use exchange::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
     PreparedFileCreate,
 };
 use receipts::Progress;
-pub(crate) use receipts::Settlement;
+use receipts::Settlement;
 #[cfg(test)]
 #[path = "../tests/support/create_requests.rs"]
 pub(crate) mod test_requests;

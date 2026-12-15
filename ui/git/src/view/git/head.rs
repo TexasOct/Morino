@@ -2,10 +2,12 @@
 //! Pure projections of facts the reader already observed; nothing here reads Git.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use nsh_core::prelude::*;
 use octarium_api::git::GitHead;
 use octarium_i18n::format::SystemTimeZone;
+use octarium_i18n::message::MessageId;
 
-use super::*;
+use super::{GitCopy, GitView, tr};
 
 const SHORT_OID: usize = 8;
 

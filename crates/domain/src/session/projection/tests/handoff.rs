@@ -1,10 +1,11 @@
-use super::{super::*, *};
-use crate::{
-    HistoryApplyMode, TimelineItem,
-    session::{
-        history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-        message::{HistoryReconciliation, MessageDelta},
-    },
+use serde_json::json;
+
+use crate::session::{
+    conversation::{HistoryApplyMode, TimelineItem},
+    event::SessionEvent,
+    history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    message::{ContentBlock, HistoryReconciliation, MessageDelta, MessageRole, NormalizedMessage},
+    projection::ConversationState,
 };
 
 fn metadata_message(

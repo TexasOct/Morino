@@ -1,7 +1,11 @@
 use std::{borrow::Cow, fs};
 
 use octarium_domain::{
-    files::{LineEnding, text::logical_line_count},
+    files::{
+        FileFingerprint, FileOperationError, LineEnding, MAX_EDITABLE_BYTES,
+        MAX_EDITABLE_LOGICAL_LINES, MAX_PREVIEW_BYTES,
+        text::{encode_line_endings, logical_line_count},
+    },
     workspace::{
         RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
         WorkspaceRestoreResolver,
@@ -10,14 +14,12 @@ use octarium_domain::{
 use tempfile::tempdir;
 
 use super::{
-    FileOperationError, MAX_EDITABLE_BYTES, MAX_EDITABLE_LOGICAL_LINES, MAX_PREVIEW_BYTES,
     PreviewState, WorkspaceError, WorkspaceService,
     atomic_write::{
         PortableDirectorySyncPolicy, portable_directory_sync_policy, run_portable_write,
     },
     edit::read_editable_bytes,
     read::{PreviewRead, read_preview_bytes},
-    text::encode_line_endings,
 };
 use crate::workspaces::registry::ProjectIdExt as _;
 
@@ -800,7 +802,7 @@ fn symlink_escape_is_denied() {
         service.save_existing_file(
             &workspace_id,
             &existing,
-            &super::FileFingerprint {
+            &FileFingerprint {
                 size: 6,
                 modified_nanos: None,
                 identity: None,

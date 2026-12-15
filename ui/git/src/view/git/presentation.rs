@@ -1,7 +1,11 @@
 //! Read-only presentation: no repository commands or mutable path targets.
-use status::Group;
+use nsh_core::prelude::*;
+use octarium_api::git::GitDiffContent;
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::style::{self, ModernStyled, dimension, space};
 
-use super::*;
+use super::status::{self, Group};
+use super::{GitCopy, GitView, changed_file_icon, changes, count, head, tr};
 
 pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
     // One fold set for the whole pane: a directory the reader collapsed stays

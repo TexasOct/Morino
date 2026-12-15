@@ -1,10 +1,21 @@
 //! One horizontally scrollable row; every command captures the root incarnation.
+use std::rc::Rc;
+
+use nsh_core::prelude::*;
 use octarium_domain::settings::file_tree::{
     FileTreePreferenceChange as Change, FileTreeSortDirection as Direction,
     FileTreeSortField as Field,
 };
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space};
 
-use super::*;
+use super::{
+    Create, FileCreateKind, ResourceTarget, Submit, TreeSource, refresh_available,
+    refresh_available_without_ime, row_copy, shallow_item,
+};
+use crate::TreeProjectionKind;
+use crate::browser::{FilesAction, FilesIntent};
+use crate::view::FilesModel;
 
 /// A borderless tool; pointer feedback changes the foreground, not the surface.
 fn tool() -> nsh_core::element::View {

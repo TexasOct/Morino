@@ -5,7 +5,7 @@ use std::{num::NonZeroU64, path::Path};
 use octarium_domain::workspace::WorkspaceFileId;
 use serde::{Deserialize, Serialize};
 
-use crate::{BackendId, RequestId, ServiceId, SessionKey, WorkspaceKey};
+use crate::identity::{BackendId, RequestId, ServiceId, SessionKey, WorkspaceKey};
 
 pub mod demand;
 pub mod resources;

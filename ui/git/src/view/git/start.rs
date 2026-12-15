@@ -2,12 +2,13 @@
 //! Actions here are the only place the Git pane writes; every one is a single
 //! explicit intent owned by the reader.
 use nsh_core::element::SubmitBehavior;
+use nsh_core::prelude::*;
 use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
-use octarium_i18n::message::UiValue;
-use octarium_ui_kit::style::ColorRole;
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
-use super::*;
-use crate::reader::GitPresence;
+use super::{GitCopy, GitView, Submit, tr};
+use crate::reader::{GitAction, GitIntent, GitPresence};
 use crate::setup::{SetupStep, commit_paths};
 use crate::view::git::GitWorkspaceOpen;
 

@@ -305,7 +305,7 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
     let key = h.session_key("PRIVATE_TIMING_SENTINEL");
     h.worker.open_session(key.clone()).unwrap();
     // Real dormant refresh uses deferred opening completion, not immediate apply_command.
-    for _ in 0..(super::super::OUTCOME_CAPACITY + 8) {
+    for _ in 0..(crate::OUTCOME_CAPACITY + 8) {
         let request = h
             .backend
             .command(Command::Settings {
@@ -382,7 +382,7 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
             intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
-    for _ in 0..(super::super::OUTCOME_CAPACITY + 8) {
+    for _ in 0..(crate::OUTCOME_CAPACITY + 8) {
         let cancelled = h
             .backend
             .command(Command::Settings {

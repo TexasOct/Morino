@@ -1,11 +1,22 @@
 //! Captured deletion: admission fence, committed release proof, physical drain,
 //! then the original registry compare-and-write. Never replays a mutation.
-use octarium_api::{Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll, WorkspaceKey,
+};
+use octarium_host::OwnerShutdownPoll;
 use octarium_store::workspaces::CapturedRegistryRemoval;
 use octarium_sync::PoisonExt;
-use octarium_wire::registry::{WireRegistryRemoval, WireRegistryRemovalReceipt, WireRemoveProject};
+use octarium_wire::{
+    error::{WireBackendError, WireErrorCode},
+    registry::{WireRegistryRemoval, WireRegistryRemovalReceipt, WireRemoveProject},
+};
 
-use super::*;
+use super::{DaemonState, RETIREMENT_TIMEOUT};
 
 impl DaemonState {
     /// An admitted mutation can have effects even when its eventual receipt is

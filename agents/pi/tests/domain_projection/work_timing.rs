@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use octarium_domain::session::{
     conversation::{HistoryApplyMode, TimelineItem},
-    projection::*,
+    projection::ConversationState,
 };
 use octarium_pi::{
     history::entry::decode_history_batch,

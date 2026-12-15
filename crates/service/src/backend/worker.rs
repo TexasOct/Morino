@@ -1,4 +1,23 @@
-use super::*;
+#[cfg(test)]
+use std::path::PathBuf;
+use std::sync::{Arc, PoisonError};
+
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode, QueryResult,
+    events::BackendEvent,
+    files::SaveTarget,
+    identity::{RequestId, SessionKey, WorkspaceKey},
+    requests::RequestReceiver,
+};
+
+use super::{OwnedQuery, provisioning, session, terminal};
+use crate::REQUEST_CAPACITY;
+use crate::backend::handle::Inner;
+use crate::backend::queue::completion::CommandCompletion;
+use crate::backend::state::BackendState;
+use crate::domain::SessionId;
+use crate::workspaces::WorkspaceRegistryAdapter;
 
 /// Owns the worker thread and the exclusive mutable state.
 pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {

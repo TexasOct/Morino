@@ -1,8 +1,15 @@
 //! Translate native approvals to the session permission channel used by Composer.
-use super::*;
-use octarium_domain::session::permission::{
-    PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
+use std::time::Instant;
+
+use octarium_agent_protocol::{AgentEvent, ResponsePayload};
+use octarium_domain::session::{
+    event::SessionEvent,
+    permission::{PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest},
 };
+use serde_json::json;
+
+use super::{ApprovalKind, Worker};
+use crate::runtime::Completion;
 
 impl Worker {
     pub(super) fn publish_permission(

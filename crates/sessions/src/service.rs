@@ -67,7 +67,7 @@ mod stop;
 mod tests;
 mod validation;
 
-pub(crate) use adapter::RuntimeAdapter;
+use adapter::RuntimeAdapter;
 pub use adapter::{WorkerJob, WorkerSpawner};
 pub use bounded::BoundedPollFailure;
 pub use dispatch::{

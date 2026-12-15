@@ -1,12 +1,12 @@
-use super::*;
-use crate::{
-    HistoryApplyMode,
-    session::{
-        conversation::ConversationPhase,
-        history::HistoryBatch,
-        hook::{HookObservation, HookState},
-        message::{ExtensionMethod, ExtensionRequest},
-    },
+use serde_json::json;
+
+use crate::session::{
+    conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
+    event::SessionEvent,
+    history::HistoryBatch,
+    hook::{HookObservation, HookState},
+    message::{ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage},
+    projection::ConversationState,
 };
 
 fn hook(id: &str, state: HookState, live: bool) -> HookObservation {
@@ -25,7 +25,7 @@ fn hook(id: &str, state: HookState, live: bool) -> HookObservation {
 #[test]
 fn hooks_merge_exact_identity_without_turn_or_tool_effects_and_reset_only_saved() {
     let mut state = ConversationState {
-        phase: crate::ConversationPhase::Streaming,
+        phase: ConversationPhase::Streaming,
         ..Default::default()
     };
     state.apply(SessionEvent::HookObserved(hook(
@@ -56,15 +56,15 @@ fn hooks_merge_exact_identity_without_turn_or_tool_effects_and_reset_only_saved(
     state.apply_history_batch(batch, HistoryApplyMode::Full);
     assert_eq!(state.timeline.len(), 2);
     assert!(
-        matches!(&state.timeline[0],crate::TimelineItem::Hook(h) if h.state==HookState::Failed && h.live)
+        matches!(&state.timeline[0], TimelineItem::Hook(h) if h.state == HookState::Failed && h.live)
     );
     assert!(state.activities.is_empty());
-    assert_eq!(state.phase, crate::ConversationPhase::Streaming);
+    assert_eq!(state.phase, ConversationPhase::Streaming);
     assert!(state.history_entries.is_empty());
     assert!(state.leaf_id.is_none());
     state.reset_history_projection();
     assert_eq!(state.timeline.len(), 1);
-    assert!(matches!(&state.timeline[0],crate::TimelineItem::Hook(h) if h.id=="live"));
+    assert!(matches!(&state.timeline[0], TimelineItem::Hook(h) if h.id == "live"));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn older_unversioned_history_cannot_resurrect_an_excluded_hook() {
         !state
             .timeline
             .iter()
-            .any(|item| matches!(item, crate::TimelineItem::Hook(_)))
+            .any(|item| matches!(item, TimelineItem::Hook(_)))
     );
     assert_eq!(state.hook_retention.as_ref().unwrap().revision, 2);
     assert_eq!(state.timeline_sequences, vec![notice_sequence]);
@@ -116,7 +116,7 @@ fn older_unversioned_history_cannot_resurrect_an_excluded_hook() {
 
 #[test]
 fn result_outcome_is_explicit_not_derived_from_error_flags_or_missing_receipts() {
-    use crate::{ActivityState, session::activity::ActivityKind};
+    use crate::session::activity::{ActivityKind, ActivityState};
     let mut state = ConversationState::default();
     state.apply(SessionEvent::ToolStart {
         tool_call_id: "id".into(),

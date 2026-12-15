@@ -1,10 +1,9 @@
 //! Connection custody for uncommitted session closes, independent of observers.
 use octarium_api::{BackendError, Command, CommandResult, ErrorCode, SessionCloseOwner};
 
-use crate::backend::CommandCompletion;
-use crate::backend::CommandRequest;
-use crate::backend::LocalBackend;
-use crate::backend::LocalBackendWorker;
+use crate::backend::{
+    CommandRequest, LocalBackend, LocalBackendWorker, queue::completion::CommandCompletion,
+};
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) fn revoked() -> BackendError {

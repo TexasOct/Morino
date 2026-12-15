@@ -1,7 +1,7 @@
 //! Explicit I/O ownership for one framed lane, not a multiplexing protocol.
 use std::time::Duration;
 
-use crate::{Transport, TransportError};
+use crate::transport::{Transport, TransportError};
 
 /// Independently owned handles supplied by the native adapter.
 ///

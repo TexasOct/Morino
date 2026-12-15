@@ -636,7 +636,7 @@ fn d6_full_reconciliation_reservation_refuses_actual_clear_before_transport() {
     let (key, lease, ids) = d_queue(&mut h);
     // Capacity fixture only: these ledger entries do not claim accepted native
     // work. The operation below still uses actual public admission/transport.
-    for sequence in 0..super::super::OUTCOME_CAPACITY as u64 {
+    for sequence in 0..crate::OUTCOME_CAPACITY as u64 {
         h.worker
             .state
             .queue

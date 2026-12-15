@@ -1,4 +1,14 @@
-use super::*;
+use std::sync::PoisonError;
+
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
+    identity::RequestId,
+    requests::{AdmittedRequest, RetainedOutcome},
+};
+
+use super::{LocalBackendWorker, OwnedQuery, queue};
+use crate::backend::queue::completion::CommandCompletion;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn execute_command(&mut self, admitted: AdmittedRequest<Command, CommandResult>) {

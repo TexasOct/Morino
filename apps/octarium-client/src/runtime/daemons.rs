@@ -13,15 +13,8 @@ pub(crate) use commands::ProfileChange;
 pub(super) use pool::DaemonPool;
 
 #[cfg(test)]
-use std::task::Waker;
-
-#[cfg(test)]
 pub(super) use crate::daemon::DEAD_LINK_MISSES;
 pub(super) use crate::daemon::is_dead_link;
-#[cfg(test)]
-use crate::{LinkHealth, LinkHealthSnapshot, daemon::ProfileError, runtime::*};
-#[cfg(test)]
-use commands::Command;
 
 #[cfg(test)]
 mod tests;

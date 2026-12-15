@@ -15,7 +15,7 @@ fn queue_control_terminal_retention_evicts_backend_completion_ownership_without_
     let issued = h.issued("clear_queue");
     h.reply(&key, lease.generation, &issued, true, Some(queue_text()));
     let original = queue_receipt(&first);
-    for _ in 0..super::super::OUTCOME_CAPACITY {
+    for _ in 0..crate::OUTCOME_CAPACITY {
         let next = h
             .backend
             .command(Command::ClearQueue {
@@ -45,10 +45,7 @@ fn queue_control_terminal_retention_evicts_backend_completion_ownership_without_
         original,
         "a surviving client observer retains its own result"
     );
-    assert_eq!(
-        h.command_count("clear_queue"),
-        super::super::OUTCOME_CAPACITY + 1
-    );
+    assert_eq!(h.command_count("clear_queue"), crate::OUTCOME_CAPACITY + 1);
     assert_eq!(h.command_count("abort"), 0);
 }
 
@@ -871,7 +868,7 @@ fn queue_control_observer_capacity_preserves_pending_work_and_bounds_terminal_re
         })
         .unwrap();
     h.worker.inner.run_once();
-    for _ in 1..super::super::OUTCOME_CAPACITY {
+    for _ in 1..crate::OUTCOME_CAPACITY {
         let observer = h
             .backend
             .command(Command::ClearQueue {
@@ -899,7 +896,7 @@ fn queue_control_observer_capacity_preserves_pending_work_and_bounds_terminal_re
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
     assert!(queue_receipt(&first).clear.is_ok());
     assert!(h.worker.state.queue.queue_controls.is_empty());
-    for _ in 0..super::super::OUTCOME_CAPACITY {
+    for _ in 0..crate::OUTCOME_CAPACITY {
         let query = h.backend.query(Query::Registry).unwrap();
         h.worker.inner.run_once();
         assert!(matches!(

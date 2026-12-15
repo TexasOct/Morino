@@ -13,8 +13,8 @@ use serde_json::json;
 
 use super::read;
 use crate::{
+    input::{TranscriptRead, TranscriptRevision},
     presentation::{DisplayBody, Presentation, SectionKind},
-    transcript_input::{TranscriptRead, TranscriptRevision},
 };
 
 fn call(id: &str) -> TimelineItem {

@@ -16,12 +16,10 @@ use std::{
 };
 
 use crate::{
-    DeploymentLock, FailureKind, ManagementError, ManagementSnapshot, RuntimeState,
     local::{self, Config},
+    model::{FailureKind, ManagementError, ManagementSnapshot, RuntimeState},
 };
-
-#[cfg(test)]
-mod tests;
+use octarium_paths::private::{DeploymentLock, ensure_private_directory};
 
 const MAX_STARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
@@ -209,7 +207,7 @@ impl Supervisor {
 pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementError> {
     step(
         "directory",
-        local::ensure_private_directory(directory).map_err(Into::into),
+        ensure_private_directory(directory).map_err(Into::into),
     )?;
     let _lock = step(
         "lock",
@@ -343,4 +341,76 @@ pub fn serve_local(directory: &Path, socket: &Path) -> Result<(), ManagementErro
 /// tray report it instead of an unattributed I/O error.
 fn step<T>(stage: &'static str, result: Result<T, ManagementError>) -> Result<T, ManagementError> {
     result.map_err(|error| ManagementError::new(error.kind(), stage, error.detail().to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::VecDeque,
+        os::unix::net::UnixListener,
+        path::Path,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use crate::model::{LocalLaunch, ManagementSnapshot, RuntimeState};
+
+    use super::{Config, Supervisor};
+
+    fn supervisor(
+        directory: &Path,
+        snapshot: ManagementSnapshot,
+        attempts: VecDeque<u64>,
+    ) -> Supervisor {
+        Supervisor {
+            worker: None,
+            snapshot,
+            attempts,
+            config: Config {
+                socket: directory.join("business.sock"),
+                launch: LocalLaunch::new("/missing", "/missing", directory, directory),
+            },
+            directory: directory.to_owned(),
+        }
+    }
+
+    fn now() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    #[test]
+    fn an_external_endpoint_is_never_adopted_and_never_clears_a_live_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let _external = UnixListener::bind(directory.path().join("business.sock")).unwrap();
+        let stamp = now();
+        let mut supervisor = supervisor(
+            directory.path(),
+            ManagementSnapshot::new(RuntimeState::CrashLoop, 4, 3, None),
+            VecDeque::from([stamp, stamp, stamp]),
+        );
+        supervisor.ensure().unwrap();
+        assert_eq!(supervisor.snapshot.runtime(), RuntimeState::CrashLoop);
+        assert_eq!(supervisor.snapshot.starts(), 3);
+    }
+
+    #[test]
+    fn an_expired_budget_allows_one_more_start() {
+        let directory = tempfile::tempdir().unwrap();
+        // Three failures long ago: the persisted verdict must not outlive the window
+        // it describes, or a single bad launch would block every later version.
+        let mut supervisor = supervisor(
+            directory.path(),
+            ManagementSnapshot::new(RuntimeState::CrashLoop, 4, 3, None),
+            VecDeque::from([0, 0, 0]),
+        );
+        supervisor.ensure().unwrap();
+        assert_eq!(supervisor.snapshot.starts(), 4);
+        assert_eq!(
+            supervisor.snapshot.runtime(),
+            RuntimeState::Failed,
+            "the one allowed attempt reports why it failed"
+        );
+    }
 }

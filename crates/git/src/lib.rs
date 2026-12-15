@@ -10,9 +10,6 @@ mod parse;
 mod process;
 mod topology;
 
-#[cfg(test)]
-mod tests;
-
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, TryLockError},

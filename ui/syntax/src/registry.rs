@@ -13,16 +13,16 @@ use syntect::{highlighting::Theme, parsing::SyntaxSet};
 mod build;
 mod catalog;
 mod io;
+#[cfg(test)]
+mod tests;
 
+pub use self::catalog::{
+    LanguageInfo, ResourceDiagnostic, ResourceKind, ResourceStatus, Snapshot, ThemeInfo,
+};
+pub(crate) use self::io::import_file;
 use self::{
     build::{build_syntaxes, build_themes},
     io::discover,
-};
-pub use self::{
-    catalog::{
-        LanguageInfo, ResourceDiagnostic, ResourceKind, ResourceStatus, Snapshot, ThemeInfo,
-    },
-    io::import_file,
 };
 
 type Sources = BTreeMap<PathBuf, String>;

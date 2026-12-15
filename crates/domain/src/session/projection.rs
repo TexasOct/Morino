@@ -156,11 +156,14 @@ impl<'de> serde::Deserialize<'de> for WorkCompletion {
 }
 
 impl WorkCompletion {
-    pub fn observe(state: &ConversationState, runtime: &crate::RuntimeState) -> Option<Self> {
+    pub fn observe(
+        state: &ConversationState,
+        runtime: &super::catalog::RuntimeState,
+    ) -> Option<Self> {
         if !state.phase.is_finished()
             || !matches!(
                 runtime,
-                crate::RuntimeState::Idle | crate::RuntimeState::Dormant
+                super::catalog::RuntimeState::Idle | super::catalog::RuntimeState::Dormant
             )
         {
             return None;

@@ -72,7 +72,7 @@ pub fn reading(
                 TextViewCodeAction::new("copy").with_label("Copy code"),
             ])
             .on_link_press(move |event: &TextViewLinkPressEvent| {
-                markdown::activate_target(&event.url, host.as_ref())
+                markdown::native::activate_target(&event.url, host.as_ref())
             })
     })
     .into_element()

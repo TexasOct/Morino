@@ -512,7 +512,9 @@ impl PagedSession {
         let display_bytes = if self.display.is_empty() {
             0
         } else {
-            self.display.len().saturating_mul(std::mem::size_of::<SessionEntry>())
+            self.display
+                .len()
+                .saturating_mul(std::mem::size_of::<SessionEntry>())
         };
         entries_bytes
             .saturating_add(parked_bytes)
@@ -1772,32 +1774,32 @@ impl HistoryPager {
                 .latest
                 .as_ref()
                 .is_some_and(|latest| !session.same_recovery_source(latest));
-            let absorption = if changed_source {
-                session.recovery = Recovery::Unavailable;
-                window::Absorption::Detached
-            } else if session.tail_detached {
-                // The window slid away from the followed tail, so a live
-                // publication describes a leaf this reading no longer holds. It is
-                // not a gap the reader can act on: a tail read reopens it.
-                window::Absorption::NoEvidence
-            } else {
-                let absorbed = window::absorb(
+        let absorption = if changed_source {
+            session.recovery = Recovery::Unavailable;
+            window::Absorption::Detached
+        } else if session.tail_detached {
+            // The window slid away from the followed tail, so a live
+            // publication describes a leaf this reading no longer holds. It is
+            // not a gap the reader can act on: a tail read reopens it.
+            window::Absorption::NoEvidence
+        } else {
+            let absorbed = window::absorb(
+                &mut session.entries,
+                &mut session.parked,
+                published,
+                MAX_WINDOW_ENTRIES,
+            );
+            if absorbed == window::Absorption::Joined {
+                window::trim_absorb_bytes(
                     &mut session.entries,
                     &mut session.parked,
-                    published,
-                    MAX_WINDOW_ENTRIES,
+                    MIN_WINDOW_ENTRIES,
+                    MAX_WINDOW_BYTES,
+                    estimate_entry_bytes,
                 );
-                if absorbed == window::Absorption::Joined {
-                    window::trim_absorb_bytes(
-                        &mut session.entries,
-                        &mut session.parked,
-                        MIN_WINDOW_ENTRIES,
-                        MAX_WINDOW_BYTES,
-                        estimate_entry_bytes,
-                    );
-                }
-                absorbed
-            };
+            }
+            absorbed
+        };
         if absorption == window::Absorption::Joined {
             session.chain = session.chain.saturating_add(1);
             session.recovery = Recovery::Idle;

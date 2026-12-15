@@ -1,7 +1,14 @@
 use octarium_domain::workspace::ProjectId;
 
 use super::*;
-use crate::{BackendId, WorkspaceKey, workspace::drafts::*};
+use crate::{
+    identity::{BackendId, WorkspaceKey},
+    workspace::drafts::{
+        WorkspaceDraftAgent, WorkspaceDraftAttachment, WorkspaceDraftId, WorkspaceDraftIntent,
+        WorkspaceDraftModel, WorkspaceDraftPayload, WorkspaceDraftProvisioningOriginal,
+        WorkspaceDraftSettings, WorkspaceDraftTarget, WorkspaceProvisioningId,
+    },
+};
 
 fn request() -> WorkspaceReservationRequest {
     WorkspaceReservationRequest {

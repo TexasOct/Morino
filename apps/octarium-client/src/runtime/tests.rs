@@ -7,7 +7,7 @@ use std::sync::{
 
 use octarium_domain::settings::locale::SupportedLocale;
 
-use crate::runtime::*;
+use super::*;
 
 mod rename;
 
@@ -45,7 +45,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         locale: Arc::new(Mutex::new(SupportedLocale::default())),
         locale_applied: SupportedLocale::default(),
         presentation: Arc::default(),
-        tasks: tasks::TaskRunner::default(),
+        tasks: TaskRunner::default(),
         task_outcomes: Arc::default(),
         prewarm: Default::default(),
         prewarm_window_ready: Arc::default(),

@@ -3,7 +3,16 @@
 //! Nothing here retains text or glyphs: font, backing scale, theme and OSC
 //! overrides are re-read per draw, and reuse lasts only for that one draw.
 
-use super::*;
+use alacritty_terminal::term::cell::Flags;
+use objc2::{DefinedClass, msg_send, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{
+    NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSGraphicsContext,
+};
+use objc2_foundation::{NSAttributedStringKey, NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use octarium_ui_terminal::view::{paint, protocol::Shape};
+
+use super::Grid;
 
 impl Grid {
     pub(super) fn paint(&self, dirty: NSRect) {

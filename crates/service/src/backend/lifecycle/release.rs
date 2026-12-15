@@ -4,12 +4,10 @@ use std::{collections::HashMap, time::Instant};
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode,
     identity::{PreparationToken, RequestId, RuntimeLease, SessionKey},
-    requests::RequestPhase,
+    requests::{RequestPhase, RetainedOutcome},
 };
 
-use crate::backend::CommandCompletion;
-use crate::backend::LocalBackendWorker;
-use crate::backend::RetainedOutcome;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
 use crate::domain::SessionId;
 use crate::domain::SessionSummary;
 use crate::sessions::service::CaptureAttemptError;

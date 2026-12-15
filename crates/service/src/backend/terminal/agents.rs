@@ -8,13 +8,19 @@ use std::{
     },
 };
 
-use octarium_api::{BackendError, ErrorCode, events::BackendEvent, terminal_agents::*};
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, ErrorCode,
+    events::BackendEvent,
+    terminal_agents::{
+        TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentObservation,
+        TerminalAgentRunId, TerminalAgentSnapshot, TerminalAgentTurn, TerminalAgentWork,
+    },
+};
 use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
-use crate::backend::Inner;
-use crate::backend::LocalBackend;
-use crate::backend::LocalBackendWorker;
-use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use crate::backend::handle::Inner;
+use crate::backend::{LocalBackend, LocalBackendWorker};
 
 pub(in crate::backend) type Inbox = Receiver<Message>;
 pub(in crate::backend) type Sender = SyncSender<Message>;

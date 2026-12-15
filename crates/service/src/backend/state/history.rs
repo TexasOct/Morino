@@ -1,4 +1,6 @@
-use super::*;
+use std::collections::HashMap;
+
+use crate::domain::SessionId;
 
 /// Deferred history reads and the sessions currently refreshing or recovering
 /// history from a runtime.

@@ -27,7 +27,8 @@ use octarium_api::{
 use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId};
 use tempfile::tempdir;
 
-use super::{LocalBackend, LocalBackendConfig, LocalBackendWorker, REQUEST_CAPACITY};
+use super::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use crate::REQUEST_CAPACITY;
 use crate::domain::SessionId;
 use crate::files::FileServiceAdapter;
 use crate::files::WorkspaceService;

@@ -18,8 +18,6 @@ use super::{Host, startup};
 const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(test)]
-mod placement_tests;
-#[cfg(test)]
 mod tests;
 
 struct PresentedApp;

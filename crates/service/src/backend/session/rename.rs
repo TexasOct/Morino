@@ -1,9 +1,16 @@
 //! Native rename custody is process-local, not a restart-durable saved-name receipt.
 use std::time::Instant;
 
-use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionIntent};
+use octarium_agent_protocol::{
+    AgentResponse, AgentRuntimeHost as RuntimeAdapter, ResponsePayload, SessionIntent,
+};
+use octarium_api::{
+    BackendError, CommandResult, ErrorCode, identity::RequestId, requests::RetainedOutcome,
+};
 
-use crate::backend::*;
+use crate::REQUEST_CAPACITY;
+use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
+use crate::domain::SessionId;
 
 pub(in crate::backend) struct PendingRename {
     lease: octarium_api::identity::RuntimeLease,

@@ -51,4 +51,5 @@ public provisioning operations still await a product entry point. `transport`
 provides the workspace command queue, query queues, permission registration,
 and queue-recovery exchanges used by the client `Backend`.
 
-Run `cargo nextest run -p octarium-ui-workspace --lib --locked --offline`.
+Run `cargo nextest run -p octarium-ui-workspace --lib --locked --offline` and
+`cargo nextest run -p octarium-ui-workspace --test workspace_owner --locked --offline`.

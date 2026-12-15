@@ -1,7 +1,7 @@
 //! Identity and address shared by the Dock's browser persistence adapters.
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use super::WorkspaceId;
+use super::identity::WorkspaceId;
 
 pub const MAX_SHARED_BROWSER_LINKS: usize = 32;
 pub const MAX_SHARED_BROWSER_LINKS_TOTAL: usize = 512;

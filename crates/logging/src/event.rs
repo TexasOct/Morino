@@ -315,3 +315,74 @@ impl EventFields {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        EventSpec, FieldKind, FieldSpec, Level, SchemaError, is_valid_version, validate_inventory,
+    };
+
+    #[test]
+    fn schema_rejects_ambiguous_fields_controls_and_error_suppression() {
+        static DUPLICATES: EventSpec = EventSpec::new(
+            "octarium::app",
+            Level::Info,
+            "app.ready",
+            "Application ready",
+            &[
+                FieldSpec::new("count", FieldKind::Unsigned),
+                FieldSpec::new("count", FieldKind::Boolean),
+            ],
+        );
+        assert!(DUPLICATES.validate().is_err());
+        let injection = EventSpec::new(
+            "octarium::app",
+            Level::Info,
+            "app.ready",
+            "Application\nSECRET",
+            &[],
+        );
+        assert!(injection.validate().is_err());
+        let error = EventSpec::new(
+            "octarium::app",
+            Level::Error,
+            "app.failed",
+            "Application failed",
+            &[],
+        )
+        .with_advisory_limit();
+        assert!(error.validate().is_err());
+        let event = EventSpec::new(
+            "octarium::app",
+            Level::Info,
+            "app.ready",
+            "Application ready",
+            &[],
+        );
+        assert!(validate_inventory(&[&event]).is_ok());
+        assert_eq!(
+            validate_inventory(&[&event, &event]),
+            Err(SchemaError::DuplicateEvent)
+        );
+    }
+
+    #[test]
+    fn shared_version_shape_validation_keeps_existing_grammar_and_bounds() {
+        for version in ["unknown", "v22.1.0", "1.4.2", "2.0.0-rc.1+build_2"] {
+            assert!(is_valid_version(version));
+        }
+        for version in [
+            "",
+            "v",
+            "PRIVATE_VERSION",
+            "1.2\nPRIVATE",
+            "\u{1b}[31m1.2",
+            "1/2",
+            "1 2",
+        ] {
+            assert!(!is_valid_version(version));
+        }
+        assert!(is_valid_version(&format!("1{}", "a".repeat(62))));
+        assert!(!is_valid_version(&format!("1{}", "a".repeat(63))));
+    }
+}

@@ -4,13 +4,15 @@ use std::{
     sync::mpsc,
 };
 
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 use octarium_api::identity::RuntimeLease;
 use octarium_domain::session::{
     history::HistoryBatch,
     subagents::{ChildSessionHistory, SubagentInspectionRequest},
 };
 
-use crate::backend::*;
+use crate::backend::LocalBackendWorker;
+use crate::domain::SessionId;
 mod watch;
 use watch::HistoryWatch;
 

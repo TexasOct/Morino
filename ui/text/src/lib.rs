@@ -7,4 +7,3 @@ pub mod native;
 pub mod prose;
 mod retained_text;
 pub use document::TextDocument;
-pub use retained_text::render as render_plain;

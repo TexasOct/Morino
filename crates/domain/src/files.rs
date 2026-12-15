@@ -1,7 +1,10 @@
 //! Neutral disk revision, file operation, draft, and resource state values.
 use std::{path::Path, sync::Arc};
 
-use crate::workspace::{WorkspaceFileId, WorkspaceId};
+use crate::{
+    session::identity::SessionId,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 
 pub mod resource;
 pub mod text;
@@ -288,7 +291,7 @@ pub enum DraftSourceState {
 pub struct FileDraft {
     pub workspace_id: WorkspaceId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<crate::SessionId>,
+    pub session_id: Option<SessionId>,
     pub file_id: WorkspaceFileId,
     pub revision: u64,
     pub text: String,
@@ -318,7 +321,7 @@ impl FileDraft {
     pub fn validate_in_session(
         &self,
         workspace: &WorkspaceId,
-        session: Option<&crate::SessionId>,
+        session: Option<&SessionId>,
     ) -> Result<(), String> {
         self.validate(workspace)?;
         if let Some(expected) = session

@@ -7,8 +7,8 @@ use crate::{
         ActivityState, ConversationPhase, TimelineItem,
         session::message::{ContentBlock, NormalizedMessage},
     },
+    input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
-    transcript_input::{TranscriptRead, TranscriptRevision},
 };
 
 fn output() -> String {

@@ -1,5 +1,6 @@
 //! Effective policy controls for both default write and explicit read-only.
 use super::*;
+use octarium_agent_protocol::intent::ExtensionAnswer;
 
 #[test]
 fn unexpected_approval_requires_an_explicit_answer_never_autoaccepted() {
@@ -32,7 +33,7 @@ fn unexpected_approval_requires_an_explicit_answer_never_autoaccepted() {
         &session,
         ExtensionReply {
             id,
-            answer: intent::ExtensionAnswer::Confirmed(false),
+            answer: ExtensionAnswer::Confirmed(false),
         },
     )
     .unwrap();
@@ -81,7 +82,7 @@ fn restarted_runtime_cannot_reuse_an_old_approval_token() {
                     &session,
                     ExtensionReply {
                         id: old,
-                        answer: intent::ExtensionAnswer::Confirmed(true),
+                        answer: ExtensionAnswer::Confirmed(true),
                     }
                 )
                 .is_err()
@@ -92,7 +93,7 @@ fn restarted_runtime_cannot_reuse_an_old_approval_token() {
             &session,
             ExtensionReply {
                 id: id.clone(),
-                answer: intent::ExtensionAnswer::Confirmed(false),
+                answer: ExtensionAnswer::Confirmed(false),
             },
         )
         .unwrap();
@@ -154,7 +155,7 @@ fn server_resolution_clears_only_exact_native_request_without_reply_or_settlemen
                 &session,
                 ExtensionReply {
                     id,
-                    answer: intent::ExtensionAnswer::Confirmed(true),
+                    answer: ExtensionAnswer::Confirmed(true),
                 }
             )
             .is_err(),
@@ -194,7 +195,7 @@ fn old_turn_completion_does_not_cancel_current_approval() {
         &session,
         ExtensionReply {
             id,
-            answer: intent::ExtensionAnswer::Confirmed(false),
+            answer: ExtensionAnswer::Confirmed(false),
         },
     )
     .unwrap();
@@ -425,7 +426,7 @@ fn permissions_request_approval_grants_or_declines_via_extension_ui() {
             &session,
             ExtensionReply {
                 id: request.id.clone(),
-                answer: intent::ExtensionAnswer::Confirmed(grant),
+                answer: ExtensionAnswer::Confirmed(grant),
             },
         )
         .unwrap();

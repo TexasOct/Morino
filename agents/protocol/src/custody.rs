@@ -11,11 +11,11 @@ use octarium_domain::SessionId;
 
 use crate::Generation;
 
-mod dispatch;
-mod gate;
+pub(crate) mod dispatch;
+pub(crate) mod gate;
 pub mod inputs;
-pub use dispatch::QueueDispatchHold;
-pub use gate::QueueDispatchGate;
+use dispatch::QueueDispatchHold;
+use gate::QueueDispatchGate;
 
 /// Whether automatic queue dispatch is outside host control, or must be held
 /// during a destructive queue transaction. Response custody alone is not a hold.

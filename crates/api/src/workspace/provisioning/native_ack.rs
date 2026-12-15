@@ -1,9 +1,12 @@
 //! Durable historical native acknowledgement, never dispatch or replay authority.
-use octarium_domain::SessionId;
+use octarium_domain::session::identity::SessionId;
 use serde::{Deserialize, Serialize};
 
 use super::{WorkspaceDispatchArmed, WorkspaceReservationRecord};
-use crate::{BackendError, BackendId, ErrorCode, identity::RuntimeLease};
+use crate::{
+    error::{BackendError, ErrorCode},
+    identity::{BackendId, RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
+};
 
 /// Flat, strict correlation avoids treating a deserializable runtime lease as
 /// authority. Epochs are decimal strings so tagged JSON intermediates are lossless.
@@ -51,12 +54,12 @@ impl WorkspaceNativeAckReceipt {
     /// Historical identity only, never a current service/runtime lease grant.
     pub fn historical_lease(&self) -> RuntimeLease {
         RuntimeLease {
-            service: crate::ServiceId {
+            service: ServiceId {
                 backend: self.backend.clone(),
                 epoch: self.service_epoch,
             },
-            session: crate::SessionKey {
-                workspace: crate::WorkspaceKey {
+            session: SessionKey {
+                workspace: WorkspaceKey {
                     backend: self.backend.clone(),
                     workspace: self.workspace.clone(),
                 },

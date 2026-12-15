@@ -16,8 +16,8 @@ use octarium_wire::{
     },
 };
 
+use super::permission_tests::{pair, reply, request, workspace};
 use super::*;
-use crate::ipc::backend::permission_tests::{pair, reply, request, workspace};
 
 pub(super) fn bootstrap() -> WireBootstrap {
     WireBootstrap {

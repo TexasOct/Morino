@@ -25,7 +25,7 @@ impl CommandJob {
     pub(super) async fn run(mut self, blocking: Arc<Semaphore>, activity: CommandActivity) {
         let Ok(Some((job, observation, activity))) = run_blocking(blocking.clone(), move || {
             match catch_unwind(AssertUnwindSafe(|| {
-                dispatch::admit_command(&self.state, self.origin, &mut self.request)
+                dispatch::session::admit_command(&self.state, self.origin, &mut self.request)
             })) {
                 Ok(Ok(observation)) => Some((self, observation, activity)),
                 Ok(Err(outcome)) => {

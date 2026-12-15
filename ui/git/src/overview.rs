@@ -93,7 +93,9 @@ impl Prewarm {
 pub struct OverviewCache(VecDeque<(OverviewKey, Arc<GitOverview>, usize)>);
 
 fn status_entries(overview: &GitOverview) -> usize {
-    overview.status().map_or(1, |status| status.paths.len().max(1))
+    overview
+        .status()
+        .map_or(1, |status| status.paths.len().max(1))
 }
 
 impl OverviewCache {
@@ -115,8 +117,7 @@ impl OverviewCache {
             let entries = status_entries(&value);
             self.0.push_back((key, value, entries));
             let mut total: usize = self.0.iter().map(|(_, _, n)| *n).sum();
-            while (self.0.len() > max_workspaces || total > max_total_entries) && self.0.len() > 1
-            {
+            while (self.0.len() > max_workspaces || total > max_total_entries) && self.0.len() > 1 {
                 if let Some((_, _, removed)) = self.0.pop_front() {
                     total = total.saturating_sub(removed);
                 }

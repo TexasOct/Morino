@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    frame::{FrameHeader, FrameKind, HEADER_BYTES},
+    frame::{ChannelId, FrameHeader, FrameKind, HEADER_BYTES},
     limits::Limits,
 };
 
@@ -111,7 +111,7 @@ impl std::error::Error for CodecError {
 /// Serialize `value` and wrap it in one complete frame.
 pub fn encode<T: Serialize>(
     kind: FrameKind,
-    channel: crate::ChannelId,
+    channel: ChannelId,
     value: &T,
     limits: &Limits,
 ) -> Result<Vec<u8>, CodecError> {
@@ -145,7 +145,7 @@ pub fn deserialize<T: DeserializeOwned>(payload: &[u8]) -> Result<T, CodecError>
 /// Wrap an already-serialized payload in one complete frame.
 pub fn encode_payload(
     kind: FrameKind,
-    channel: crate::ChannelId,
+    channel: ChannelId,
     payload: &[u8],
     limits: &Limits,
 ) -> Result<Vec<u8>, CodecError> {
@@ -195,4 +195,250 @@ pub fn decode_payload<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    mod direct {
+        use std::cell::Cell;
+
+        use serde::{Serialize, Serializer};
+        use serde_json::json;
+
+        use crate::{
+            chunk::{CHUNK_BYTES, ChunkTarget, split_borrowed},
+            codec::{CodecError, encode, encode_payload, serialize},
+            frame::{ChannelId, FrameKind, HEADER_BYTES},
+            limits::Limits,
+        };
+
+        #[test]
+        fn direct_encoding_matches_reference_bytes_without_retaining_spare_capacity() {
+            let limits = Limits::default();
+            for length in [0, 1, 127, 128, 129, 255, 256, 257, CHUNK_BYTES * 4] {
+                let value = json!({ "text": "x".repeat(length), "escaped": "\n\"\\中文🦀" });
+                let payload = serialize(&value).expect("reference serialization");
+                let expected =
+                    encode_payload(FrameKind::Event, ChannelId::CONTROL, &payload, &limits)
+                        .expect("reference frame");
+                let actual = encode(FrameKind::Event, ChannelId::CONTROL, &value, &limits)
+                    .expect("direct frame");
+                assert_eq!(actual, expected);
+                assert_eq!(actual.capacity(), actual.len(), "queue budgets use length");
+            }
+        }
+
+        #[test]
+        fn direct_chunk_encoding_preserves_every_byte_value_and_header() {
+            let limits = Limits::default();
+            let source: Vec<u8> = (0..CHUNK_BYTES + 1).map(|index| index as u8).collect();
+            let target = ChunkTarget::Event(9);
+            for chunk in split_borrowed(&target, 3, &source).expect("chunks") {
+                let payload = serialize(&chunk).expect("reference chunk JSON");
+                let expected =
+                    encode_payload(FrameKind::Chunk, ChannelId::CONTROL, &payload, &limits)
+                        .expect("reference frame");
+                let actual = encode(FrameKind::Chunk, ChannelId::CONTROL, &chunk, &limits)
+                    .expect("direct chunk frame");
+                assert_eq!(actual, expected);
+                assert_eq!(actual.capacity(), actual.len());
+            }
+        }
+
+        #[test]
+        fn direct_encoding_checks_the_payload_limit_without_counting_the_header() {
+            let value = "12345678";
+            let limits = Limits {
+                max_control_frame: 10,
+                ..Limits::default()
+            };
+            let frame = encode(FrameKind::Event, ChannelId::CONTROL, &value, &limits)
+                .expect("ten JSON payload bytes fit exactly");
+            assert_eq!(frame.len(), HEADER_BYTES + 10);
+            let stricter = Limits {
+                max_control_frame: 9,
+                ..limits
+            };
+            assert!(matches!(
+                encode(FrameKind::Event, ChannelId::CONTROL, &value, &stricter),
+                Err(CodecError::FrameTooLarge {
+                    length: 10,
+                    limit: 9
+                })
+            ));
+        }
+
+        struct Failing<'a>(&'a Cell<usize>);
+
+        impl Serialize for Failing<'_> {
+            fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+                self.0.set(self.0.get() + 1);
+                Err(serde::ser::Error::custom(
+                    "deliberate serialization failure",
+                ))
+            }
+        }
+
+        #[test]
+        fn serialization_errors_still_precede_limit_errors_and_serialize_only_once() {
+            let calls = Cell::new(0);
+            let limits = Limits {
+                max_control_frame: 0,
+                ..Limits::default()
+            };
+            let error = encode(
+                FrameKind::Event,
+                ChannelId::CONTROL,
+                &Failing(&calls),
+                &limits,
+            )
+            .expect_err("serialization failure");
+            let CodecError::Encode(error) = error else {
+                panic!("serialization must finish before checking frame length")
+            };
+            assert!(
+                error
+                    .to_string()
+                    .contains("deliberate serialization failure")
+            );
+            assert_eq!(calls.get(), 1);
+        }
+    }
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::{
+        handshake::{ClientIdentity, Hello},
+        version::PROTOCOL_VERSION,
+    };
+
+    fn hello() -> Hello {
+        Hello {
+            version: PROTOCOL_VERSION,
+            wire_schema_min: 8,
+            wire_schema_max: 8,
+            client: ClientIdentity {
+                name: "octarium-desktop".to_owned(),
+                version: "0.1.0".to_owned(),
+            },
+            limits: Limits::default(),
+            credential: None,
+        }
+    }
+
+    #[test]
+    fn typed_payload_roundtrips() {
+        let limits = Limits::default();
+        let frame =
+            encode(FrameKind::Hello, ChannelId::CONTROL, &hello(), &limits).expect("encode");
+        let (header, decoded): (_, Hello) = decode(&frame, &limits).expect("decode");
+
+        assert_eq!(header.kind, FrameKind::Hello);
+        assert_eq!(header.channel, ChannelId::CONTROL);
+        assert_eq!(decoded, hello());
+    }
+
+    #[test]
+    fn pre_encoded_payload_is_wrapped_without_reserializing() {
+        let limits = Limits::default();
+        let frame = encode_payload(
+            FrameKind::Event,
+            ChannelId::CONTROL,
+            br#"{"future":true}"#,
+            &limits,
+        )
+        .expect("encode");
+        let (header, value): (_, serde_json::Value) = decode(&frame, &limits).expect("decode");
+
+        assert_eq!(header.kind, FrameKind::Event);
+        assert_eq!(value, json!({ "future": true }));
+    }
+
+    #[test]
+    fn unknown_payload_fields_are_tolerated() {
+        let limits = Limits::default();
+        let payload = json!({
+            "version": PROTOCOL_VERSION,
+            "wire_schema_min": 8,
+            "wire_schema_max": 8,
+            "client": { "name": "n", "version": "v", "channel": "future" },
+            "limits": serde_json::to_value(limits).expect("limits"),
+            "future_field": [1, 2, 3],
+        });
+        let frame = encode_payload(
+            FrameKind::Hello,
+            ChannelId::CONTROL,
+            &serde_json::to_vec(&payload).expect("payload"),
+            &limits,
+        )
+        .expect("encode");
+
+        let (_, decoded): (_, Hello) = decode(&frame, &limits).expect("additive field");
+        assert_eq!(decoded.client.name, "n");
+    }
+
+    #[test]
+    fn truncated_and_trailing_bytes_are_refused() {
+        let limits = Limits::default();
+        let frame =
+            encode(FrameKind::Event, ChannelId::CONTROL, &hello(), &limits).expect("encode");
+
+        let mut truncated = frame.clone();
+        truncated.pop();
+        assert!(matches!(
+            decode_payload(&truncated, &limits),
+            Err(CodecError::TruncatedPayload { .. })
+        ));
+
+        let mut trailing = frame.clone();
+        trailing.push(0);
+        assert!(matches!(
+            decode_payload(&trailing, &limits),
+            Err(CodecError::TrailingBytes { .. })
+        ));
+    }
+
+    #[test]
+    fn oversize_payload_is_refused_on_encode_and_decode() {
+        let limits = Limits::default();
+        let oversize = vec![b' '; limits.max_control_frame as usize + 1];
+
+        assert!(matches!(
+            encode_payload(FrameKind::Event, ChannelId::CONTROL, &oversize, &limits),
+            Err(CodecError::FrameTooLarge { .. })
+        ));
+        assert!(encode_payload(FrameKind::Event, ChannelId::new(1), &oversize, &limits).is_ok());
+
+        let frame = encode_payload(FrameKind::Event, ChannelId::new(1), &oversize, &limits)
+            .expect("bulk lane fits");
+        let mut stricter = limits;
+        stricter.max_bulk_frame = limits.max_control_frame;
+        assert!(matches!(
+            decode_payload(&frame, &stricter),
+            Err(CodecError::FrameTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn invalid_json_is_a_decode_error() {
+        let limits = Limits::default();
+        let frame =
+            encode_payload(FrameKind::Result, ChannelId::CONTROL, b"{", &limits).expect("frame");
+
+        assert!(matches!(
+            decode::<serde_json::Value>(&frame, &limits),
+            Err(CodecError::Decode(_))
+        ));
+    }
+
+    #[test]
+    fn handshake_frame_on_a_stream_lane_is_refused() {
+        let limits = Limits::default();
+        let frame = encode(FrameKind::Ready, ChannelId::new(2), &hello(), &limits).expect("encode");
+
+        assert!(matches!(
+            decode_payload(&frame, &limits),
+            Err(CodecError::MisplacedControlFrame {
+                kind: FrameKind::Ready
+            })
+        ));
+    }
+}

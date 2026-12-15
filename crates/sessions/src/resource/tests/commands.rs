@@ -285,3 +285,22 @@ fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
     resource.attach_runtime(2).unwrap();
     assert!(resource.command_inventory().is_none());
 }
+
+impl SessionResource {
+    /// Fixture-only prompt inventory uses the same canonical owner as discovery.
+    fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {
+        let inventory = octarium_agent_protocol::response::CommandInventory {
+            commands: names
+                .into_iter()
+                .map(|name| octarium_agent_protocol::response::AgentCommand {
+                    name,
+                    description: None,
+                    input_hint: None,
+                    source: "prompt".into(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        assert!(self.adopt_command_inventory(inventory, false));
+    }
+}

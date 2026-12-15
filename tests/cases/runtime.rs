@@ -22,8 +22,8 @@ type WorkspaceHandle =
 use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_core::ipc::async_runtime;
 use octarium_ui_git::{
+    plugin::GitHandle,
     reader::{GitIntent, GitPresence, GitView},
-    runtime::GitHandle,
 };
 use octarium_ui_sessions::runtime::SessionsWorkspaceOwner as _;
 use octarium_ui_workspace::snapshot::{Snapshot, Status};

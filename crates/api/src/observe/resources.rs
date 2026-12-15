@@ -8,9 +8,9 @@ use octarium_domain::workspace::WorkspaceFileId;
 
 use super::{GitScope, ObservationError, validate_relative_file};
 use crate::{
-    FileKey, WorkspaceKey,
     files::DirectoryEntry,
     git::{GitRepository, GitStatus, GitTool, GitUnusable},
+    identity::{FileKey, WorkspaceKey},
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

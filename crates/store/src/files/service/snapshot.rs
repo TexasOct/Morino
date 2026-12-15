@@ -7,7 +7,7 @@ use std::{
 
 use sha2::{Digest as _, Sha256};
 
-use super::FileFingerprint;
+use octarium_domain::files::FileFingerprint;
 
 pub(super) fn fingerprint(metadata: &fs::Metadata, bytes: &[u8]) -> FileFingerprint {
     FileFingerprint {

@@ -2,8 +2,6 @@
 //! keyed independently of sessions. Native input state only bridges pending edits.
 
 #[cfg(test)]
-mod modern_tests;
-#[cfg(test)]
 mod tests;
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 

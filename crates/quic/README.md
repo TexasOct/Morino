@@ -28,4 +28,5 @@ QUIC endpoint, identity pinning and a framed lane for a remote backend.
 
 ```sh
 cargo nextest run -p octarium-quic --lib
+cargo nextest run -p octarium-quic --test quic_handshake
 ```

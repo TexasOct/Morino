@@ -1,13 +1,27 @@
 //! Fresh Pathless admission and retained-owner startup for one reserved original.
 //! This is a local consuming continuation, never a query-then-Open sequence.
 
-use octarium_api::{
-    commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
-    identity::{ServiceId, SessionKey},
-    workspace::provisioning::WorkspaceReservationRecord,
+use std::{
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError, TrySendError},
+    },
+    time::Instant,
 };
 
-use super::*;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_api::{
+    BackendError, ErrorCode,
+    commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
+    identity::{RuntimeLease, ServiceId, SessionKey},
+    workspace::provisioning::WorkspaceReservationRecord,
+};
+use octarium_store::workspaces::WorkspaceDispatchWinner;
+
+use super::{ACK_DEADLINE, Destination, Intake, ReservedPromptAcceptance, unknown};
+use crate::backend::{LocalBackend, LocalBackendWorker, lifecycle};
+use crate::domain::SessionId;
+use crate::sessions::resource::RetainedOwner;
 
 pub(in crate::backend) struct Starting {
     intake: Intake,

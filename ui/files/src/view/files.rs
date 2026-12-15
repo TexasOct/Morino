@@ -9,7 +9,7 @@ pub(crate) mod icons;
 mod media;
 mod resources;
 pub use media::{mime_for_image_path, register_image_loader, resolve_image_file_id};
-pub(crate) use octarium_api::files::operations::FileCreateKind;
+use octarium_api::files::operations::FileCreateKind;
 pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod errors;
 pub use errors::ResourceError;
@@ -29,7 +29,7 @@ use std::rc::Rc;
 pub use icons::file_source;
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space};
+use octarium_ui_kit::style::{self, ColorRole, space};
 
 use super::FilesModel;
 use crate::{
@@ -644,7 +644,5 @@ fn refresh_available(
     refresh_available_without_ime(model, scope, key) && !model.files_composing()
 }
 
-#[cfg(test)]
-mod modern_tests;
 #[cfg(test)]
 mod tests;

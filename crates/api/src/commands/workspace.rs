@@ -1,5 +1,5 @@
 //! Workspace release and captured registry authority payloads.
-use crate::identity::{PreparationToken, RuntimeLease, SessionKey};
+use crate::identity::{BackendId, PreparationToken, RuntimeLease, SessionKey};
 
 #[derive(Clone, Debug)]
 pub struct ReleasePreparation {
@@ -13,10 +13,11 @@ pub struct ReleasePreparation {
 /// including genuine headless releases, rather than an authority bypass.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapturedRegistryAuthority {
-    pub backend_id: crate::BackendId,
+    pub backend_id: BackendId,
     pub generation: String,
     pub revision: u64,
-    pub session_epochs: std::collections::HashMap<octarium_domain::SessionId, u64>,
+    pub session_epochs:
+        std::collections::HashMap<octarium_domain::session::identity::SessionId, u64>,
     pub projects: std::collections::HashMap<
         octarium_domain::workspace::ProjectId,
         octarium_domain::workspace::ProjectMetadata,

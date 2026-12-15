@@ -73,7 +73,7 @@ fn main() -> Result<()> {
     let result = (|| {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
-            .max_blocking_threads(control::IPC_BLOCKING_THREADS)
+            .max_blocking_threads(control::tasks::IPC_BLOCKING_THREADS)
             .thread_name("octarium-ipc")
             .enable_io()
             .enable_time()
@@ -199,7 +199,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let context = Connections {
         state: state.clone(),
         identity,
-        tasks: control::IpcTasks::new(runtime.handle().clone()),
+        tasks: control::tasks::IpcTasks::new(runtime.handle().clone()),
     };
     let mut peers = JoinSet::new();
     let accept_result = runtime.block_on(context.accept(
@@ -249,7 +249,7 @@ const MAX_TLS_CONNECTIONS: usize = 32;
 struct Connections {
     state: Arc<DaemonState>,
     identity: ServerIdentity,
-    tasks: control::IpcTasks,
+    tasks: control::tasks::IpcTasks,
 }
 
 impl Connections {
@@ -458,7 +458,7 @@ impl Connections {
             },
         };
         logging::client_connected(logging::Lane::Business);
-        if let Err(error) = control::serve(
+        if let Err(error) = control::serve::serve(
             reader,
             writer,
             cancel,

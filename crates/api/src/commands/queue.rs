@@ -1,6 +1,11 @@
 //! Queue recovery, control and item-command payloads.
+use octarium_domain::session::prompt::PromptImage;
+
 use super::session::PromptMode;
-use crate::identity::{QueueItemId, RequestId, RuntimeLease};
+use crate::{
+    error::BackendError,
+    identity::{QueueItemId, RequestId, RuntimeLease},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QueueRecoveryKey {
@@ -41,7 +46,7 @@ pub enum QueueItemDisposition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueuePayload {
     pub text: String,
-    pub images: Vec<octarium_domain::session::PromptImage>,
+    pub images: Vec<PromptImage>,
     pub mode: PromptMode,
 }
 
@@ -62,7 +67,7 @@ pub struct QueueItemReceipt {
     pub recovery: Vec<QueuePayload>,
     /// Clear/rebuild/lifecycle/abort failure, if any. Refusal before admission
     /// instead completes the command with an ordinary outer BackendError.
-    pub error: Option<crate::BackendError>,
+    pub error: Option<BackendError>,
 }
 
 /// Original queued strings in Pi order; clients own draft restoration.
@@ -70,8 +75,8 @@ pub struct QueueItemReceipt {
 pub struct QueuedText {
     pub steering: Vec<String>,
     pub follow_up: Vec<String>,
-    pub steering_images: Vec<octarium_domain::session::PromptImage>,
-    pub follow_up_images: Vec<octarium_domain::session::PromptImage>,
+    pub steering_images: Vec<PromptImage>,
+    pub follow_up_images: Vec<PromptImage>,
 }
 
 /// Which original receipt owns client draft recovery. Observer request IDs can
@@ -95,7 +100,7 @@ pub struct QueueControlReceipt {
     pub request: RequestId,
     /// First admitted original request, shared by coalesced observers.
     pub operation: RequestId,
-    pub clear: Result<QueuedText, crate::BackendError>,
+    pub clear: Result<QueuedText, BackendError>,
     /// None means no abort was issued or intended. See kind and clear outcome.
-    pub abort: Option<Result<(), crate::BackendError>>,
+    pub abort: Option<Result<(), BackendError>>,
 }

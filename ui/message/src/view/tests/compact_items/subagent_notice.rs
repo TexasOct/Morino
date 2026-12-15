@@ -139,8 +139,8 @@ fn subagent_notice_localization_and_large_mixed_result_previews_use_delivery_sta
 #[test]
 fn subagent_notice_live_previews_retain_typed_details_before_commit_without_operation_groups() {
     use crate::{
+        input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
-        transcript_input::{TranscriptRead, TranscriptRevision},
     };
     for entry in fixtures() {
         let mut raw = entry.clone();
@@ -220,8 +220,8 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
 #[test]
 fn adjacent_native_notices_share_work_group_but_remain_individual_zero_operation_annotations() {
     use crate::{
+        input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
-        transcript_input::{TranscriptRead, TranscriptRevision},
     };
     let mut state = crate::domain::ConversationState::default();
     state.apply_history_batch(

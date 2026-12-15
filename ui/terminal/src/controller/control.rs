@@ -3,7 +3,7 @@
 //! Admission is decided by the caller; this module only dispatches an accepted
 //! command to the runtime it already holds, in arrival order.
 
-use super::*;
+use super::{Command, TerminalReceiptKind, Worker, operation::Completion, runtime::Runtime};
 
 impl Worker {
     pub(super) fn handle(&mut self, command: Command) {

@@ -3,7 +3,8 @@ use std::{path::Path, time::Instant};
 
 use octarium_agent_protocol::{AgentCatalog, NativeSessionRef};
 use octarium_api::{
-    BackendError, ErrorCode, QueryResult, SessionKey, requests::RequestPhase,
+    BackendError, ErrorCode, QueryResult, SessionKey,
+    requests::{RequestPhase, RetainedOutcome},
     snapshots::SessionSnapshot,
 };
 
@@ -13,7 +14,6 @@ use super::{
 };
 use crate::backend::LocalBackendWorker;
 use crate::backend::QueryCompletion;
-use crate::backend::RetainedOutcome;
 use crate::backend::history::pages::Fence;
 use crate::backend::history::pages::PageAnchor;
 use crate::backend::history::pages::ReadJob;

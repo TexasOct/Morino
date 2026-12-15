@@ -4,8 +4,10 @@
 //! preserves repository-relative Git bytes (including non-UTF-8 names).
 use std::{path::PathBuf, time::SystemTime};
 
-use crate::BackendError;
-use crate::identity::{ServiceId, WorkspaceKey};
+use crate::{
+    error::BackendError,
+    identity::{ServiceId, WorkspaceKey},
+};
 
 /// Work submitted by the Git feature to its acquired workspace.
 pub enum GitOperation {

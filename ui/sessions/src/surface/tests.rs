@@ -1692,8 +1692,16 @@ fn session_tab_status_lights_follow_runtime_completion_read_decay_and_workspace_
     // accepts_persisted validates matching workspace scope.
     let ws_a_json = serde_json::to_string(&ws_a).unwrap();
     let ws_b_json = serde_json::to_string(&ws_b).unwrap();
-    assert!(provider.accepts_persisted(&crate::window::identity::resource(&s1), Some(&ws_a_json)));
-    assert!(!provider.accepts_persisted(&crate::window::identity::resource(&s1), Some(&ws_b_json)));
+    assert!(provider.accepts_persisted(
+        &crate::window::identity::resource(&s1),
+        Some(&ws_a_json),
+        None
+    ));
+    assert!(!provider.accepts_persisted(
+        &crate::window::identity::resource(&s1),
+        Some(&ws_b_json),
+        None
+    ));
 }
 
 #[test]

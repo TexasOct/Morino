@@ -235,8 +235,14 @@ pub trait PanelProvider: 'static {
         HashMap::new()
     }
 
-    /// Whether a persisted resource is still valid for the workspace being restored.
-    fn accepts_persisted(&self, _resource: &ResourceKey, _workspace_scope: Option<&str>) -> bool {
+    /// Whether a persisted resource is still valid for the workspace being
+    /// restored. `label` is the opaque feature label captured with it.
+    fn accepts_persisted(
+        &self,
+        _resource: &ResourceKey,
+        _workspace_scope: Option<&str>,
+        _label: Option<&str>,
+    ) -> bool {
         true
     }
 }

@@ -10,7 +10,7 @@ use std::{
 use nsh_core::prelude::{
     Memo, Signal, SignalEquals, Stored, computed, effect, signal, signal_with, stored,
 };
-use octarium_api::WorkspaceKey;
+use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
@@ -26,7 +26,7 @@ use octarium_ui_surface::{
 };
 
 use crate::{
-    binding::{BindingOwner, BindingView},
+    binding::{BindingOwner, BindingView, SavedTerminal},
     controller::TerminalState,
     plugin::TerminalHandle,
     view::{ActivityScope, WindowMounts, tab_activity as terminal_activity},
@@ -41,6 +41,15 @@ const BACKEND_ACTIVITY_POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub(super) trait TerminalBackend: 'static {
     fn create(&self, agent: Option<TerminalAgentKind>) -> Result<BindingView, String>;
     fn launch_if_idle(&self, request: u64) -> Result<(), String>;
+    fn saved(&self, request: u64) -> Option<SavedTerminal>;
+    fn restore(
+        &self,
+        binding_request: u64,
+        authority_request: u64,
+        workspace: &WorkspaceKey,
+        observation_service: &ServiceId,
+        saved: SavedTerminal,
+    ) -> Result<Option<BindingView>, String>;
     fn binding(&self, request: u64) -> Option<BindingView>;
     fn active_bindings(&self) -> Vec<BindingView>;
     fn close_state(&self, request: u64) -> Option<TerminalState>;
@@ -61,6 +70,29 @@ impl<O: BindingOwner + 'static> TerminalBackend for TerminalHandle<O> {
             return Ok(());
         };
         binding.launch_if_idle()
+    }
+
+    fn saved(&self, request: u64) -> Option<SavedTerminal> {
+        TerminalHandle::saved(self, request)
+    }
+
+    fn restore(
+        &self,
+        binding_request: u64,
+        authority_request: u64,
+        workspace: &WorkspaceKey,
+        observation_service: &ServiceId,
+        saved: SavedTerminal,
+    ) -> Result<Option<BindingView>, String> {
+        let binding = TerminalHandle::restore(
+            self,
+            binding_request,
+            authority_request,
+            workspace,
+            observation_service,
+            saved,
+        )?;
+        Ok(Some(BindingView::from(&binding)))
     }
 
     fn binding(&self, request: u64) -> Option<BindingView> {

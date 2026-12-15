@@ -20,6 +20,10 @@ use crate::{
     pty::PtyOpener,
 };
 
+/// Process-local binding request identities. Restored layout tabs reserve their
+/// persisted request so their panel resource key stays stable across restarts.
+static BINDING: AtomicU64 = AtomicU64::new(1 << 63);
+
 mod admission;
 mod closing;
 mod retained;
@@ -91,7 +95,7 @@ impl<O> Binding<O> {
         if self
             .controller
             .latest()
-            .is_some_and(|view| view.state == TerminalState::Idle)
+            .is_none_or(|view| view.state == TerminalState::Idle)
         {
             return self.launch();
         }
@@ -224,6 +228,7 @@ impl<O: Clone> Registry<O> {
             opener,
             WorkspaceTerminalId::new(),
             agent.map(|kind| (kind, None)),
+            None,
         )
     }
 
@@ -231,6 +236,7 @@ impl<O: Clone> Registry<O> {
         &mut self,
         current: &mut Binding<O>,
         opener: DaemonPtyOpener,
+        binding_request: u64,
         saved: SavedTerminal,
         check_owner: impl Fn(&O) -> Result<(), String>,
     ) -> Result<Binding<O>, String> {
@@ -246,6 +252,9 @@ impl<O: Clone> Registry<O> {
         if let Some(binding) =
             self.retained_identity(current, saved.id(), |owner| check_owner(owner).is_ok())?
         {
+            if binding.request != binding_request {
+                return Err("Saved terminal tab request changed".into());
+            }
             match (saved, binding.saved()) {
                 (SavedTerminal::Shell(_), SavedTerminal::Shell(_)) => {}
                 (SavedTerminal::Shell(_), _) => {
@@ -266,7 +275,13 @@ impl<O: Clone> Registry<O> {
             return Ok(binding);
         }
         check_owner(&current.owner)?;
-        self.allocate(current, opener, saved.id().clone(), agent)
+        self.allocate(
+            current,
+            opener,
+            saved.id().clone(),
+            agent,
+            Some(binding_request),
+        )
     }
 
     fn allocate(
@@ -275,8 +290,18 @@ impl<O: Clone> Registry<O> {
         opener: DaemonPtyOpener,
         id: WorkspaceTerminalId,
         agent: Option<(TerminalAgentKind, Option<TerminalAgentRestore>)>,
+        request: Option<u64>,
     ) -> Result<Binding<O>, String> {
-        static BINDING: AtomicU64 = AtomicU64::new(1 << 63);
+        let request = match request {
+            Some(request) => {
+                if request == 0 || self.bindings.contains_key(&request) {
+                    return Err("Saved terminal tab request is unavailable".into());
+                }
+                BINDING.fetch_max(request.saturating_add(1), Ordering::Relaxed);
+                request
+            }
+            None => BINDING.fetch_add(1, Ordering::Relaxed),
+        };
         let (opener, agent_intent) = match agent {
             Some((kind, restore)) => {
                 let intent = restore
@@ -287,7 +312,7 @@ impl<O: Clone> Registry<O> {
             None => (Arc::new(opener) as PtyOpener, None),
         };
         let binding = Binding {
-            request: BINDING.fetch_add(1, Ordering::Relaxed),
+            request,
             authority_request: current.authority_request,
             retired: Arc::new(AtomicBool::new(false)),
             controller: TerminalController::start().map_err(|error| error.to_string())?,

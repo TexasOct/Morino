@@ -48,13 +48,23 @@ impl<O: BindingOwner> TerminalHandle<O> {
 
     pub fn restore(
         &self,
-        request: u64,
+        binding_request: u64,
+        authority_request: u64,
         workspace: &WorkspaceKey,
         observation_service: &ServiceId,
         saved: SavedTerminal,
     ) -> Result<Binding<Arc<O>>, String> {
-        self.admission()
-            .restore(request, workspace, observation_service, saved)
+        self.admission().restore(
+            binding_request,
+            authority_request,
+            workspace,
+            observation_service,
+            saved,
+        )
+    }
+
+    pub fn saved(&self, request: u64) -> Option<SavedTerminal> {
+        self.retained(request).map(|binding| binding.saved())
     }
 
     pub fn prepare(&self) -> Result<Binding<Arc<O>>, String> {

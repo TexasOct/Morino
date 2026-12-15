@@ -10,7 +10,7 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::TerminalAgentKind;
+use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId};
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
     brand::agent_icon,
@@ -31,13 +31,51 @@ use octarium_ui_surface::{
 
 use worker::{SharedState, TerminalBinding, shared_state};
 
-use crate::view::{
-    FocusRestore, KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont,
-    TerminalLeaf, TerminalTab, agent_product_name, close_kind, close_summary_for_count,
+use crate::{
+    binding::SavedTerminal,
+    view::{
+        FocusRestore, KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont,
+        TerminalLeaf, TerminalTab, agent_product_name, close_kind, close_summary_for_count,
+    },
 };
 
 /// The panel kind.
 pub const TERMINAL_KIND: &str = "terminal";
+
+/// Persisted terminal tab identity: enough to rebuild its binding and resume
+/// its shell or managed agent after a restart.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SavedTerminalTab {
+    workspace: WorkspaceKey,
+    terminal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restore: Option<TerminalAgentRestore>,
+}
+
+#[derive(Clone)]
+struct RestoredTerminal {
+    workspace: WorkspaceKey,
+    saved: SavedTerminal,
+}
+
+fn restored_terminal(raw: Option<&str>) -> Option<RestoredTerminal> {
+    let label = serde_json::from_str::<SavedTerminalTab>(raw?).ok()?;
+    let id = WorkspaceTerminalId::parse(&label.terminal).ok()?;
+    Some(RestoredTerminal {
+        workspace: label.workspace,
+        saved: SavedTerminal::from_parts(id, label.restore),
+    })
+}
+
+fn encode_saved_terminal(workspace: &WorkspaceKey, saved: SavedTerminal) -> Option<String> {
+    let (terminal, restore) = saved.into_parts();
+    serde_json::to_string(&SavedTerminalTab {
+        workspace: workspace.clone(),
+        terminal: terminal.as_str().to_owned(),
+        restore,
+    })
+    .ok()
+}
 
 /// Installs the Terminal panel.
 #[derive(Default)]
@@ -149,6 +187,8 @@ impl PanelProvider for TerminalProvider {
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let request = resource.key.parse::<u64>().unwrap_or_default();
+        let saved_label = host.saved_label().map(str::to_owned);
+        let restored = restored_terminal(saved_label.as_deref());
         let state = shared_state(&self.state);
 
         // The IME guard follows the native composition pin for this window.
@@ -218,6 +258,8 @@ impl PanelProvider for TerminalProvider {
 
         Box::new(TerminalInstance {
             request,
+            saved_label,
+            restored,
             state,
             host,
             title,
@@ -246,30 +288,43 @@ impl PanelProvider for TerminalProvider {
         state.workspace_statuses()
     }
 
-    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+    fn accepts_persisted(
+        &self,
+        resource: &ResourceKey,
+        workspace_scope: Option<&str>,
+        label: Option<&str>,
+    ) -> bool {
         let Ok(request) = resource.key.parse::<u64>() else {
             return false;
         };
-        if let Some(backend) = self.state.get().and_then(|state| state.backend.as_ref()) {
-            let Some(binding) = backend.binding(request) else {
-                return false;
-            };
+        if let Some(backend) = self.state.get().and_then(|state| state.backend.as_ref())
+            && let Some(binding) = backend.binding(request)
+        {
             if let Some(scope_raw) = workspace_scope
                 && let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw)
             {
                 return binding.scope.workspace() == &target_ws;
             }
-        } else if let Some(scope_raw) = workspace_scope
-            && serde_json::from_str::<WorkspaceKey>(scope_raw).is_err()
-        {
-            return false;
+            return true;
         }
-        true
+        let Some(restored) = restored_terminal(label) else {
+            return false;
+        };
+        if let Some(scope_raw) = workspace_scope {
+            match serde_json::from_str::<WorkspaceKey>(scope_raw) {
+                Ok(target_ws) => restored.workspace == target_ws,
+                Err(_) => false,
+            }
+        } else {
+            true
+        }
     }
 }
 
 struct TerminalInstance {
     request: u64,
+    saved_label: Option<String>,
+    restored: Option<RestoredTerminal>,
     state: Rc<TerminalBinding>,
     host: HostBridge,
     title: Memo<String>,
@@ -301,8 +356,11 @@ impl PanelInstance for TerminalInstance {
                 .and_then(|backend| backend.binding(request)),
             SignalEquals::Never,
         );
-        if state.backend.is_some() {
+        let restored = self.restored.clone();
+        if state.backend.is_some() || restored.is_some() {
             let watch_state = state.clone();
+            let last_restore: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
+                Rc::new(RefCell::new(None));
             effect(move || {
                 let _ = watch_state.binding_version.get();
                 if binding_signal.with_untracked(Option::is_some) {
@@ -311,12 +369,42 @@ impl PanelInstance for TerminalInstance {
                 if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
                     return;
                 }
-                if let Some(next) = watch_state
-                    .backend
-                    .as_ref()
-                    .and_then(|backend| backend.binding(request))
-                {
+                let Some(backend) = watch_state.backend.as_ref() else {
+                    return;
+                };
+                if let Some(next) = backend.binding(request) {
                     binding_signal.set(Some(next));
+                    return;
+                }
+                let Some(restored) = &restored else {
+                    return;
+                };
+                let scope = watch_state.scope.get();
+                if scope.workspace.as_ref() != Some(&restored.workspace) {
+                    return;
+                }
+                let Some(service) = scope.service.as_ref() else {
+                    return;
+                };
+                let stamp = (scope.request, service.clone());
+                if last_restore.borrow().as_ref() == Some(&stamp) {
+                    return;
+                }
+                match backend.restore(
+                    request,
+                    scope.request,
+                    &restored.workspace,
+                    service,
+                    restored.saved.clone(),
+                ) {
+                    Ok(Some(next)) if next.request == request => {
+                        *last_restore.borrow_mut() = Some(stamp);
+                        binding_signal.set(Some(next));
+                    }
+                    Ok(_) => {
+                        *last_restore.borrow_mut() = Some(stamp);
+                    }
+                    Err(_) => {}
                 }
             });
         }
@@ -451,6 +539,20 @@ impl PanelInstance for TerminalInstance {
                 },
             ))
             .into_element()
+    }
+
+    fn persisted_label(&self) -> Option<String> {
+        let Some(backend) = self.state.backend.as_ref() else {
+            return self.saved_label.clone();
+        };
+        let Some(saved) = backend.saved(self.request) else {
+            // The binding may not be restored yet; keep the label that was
+            // restored from disk instead of dropping it on the first capture.
+            return self.saved_label.clone();
+        };
+        let workspace = self.host.snapshot.workspace_id.get_untracked()?;
+        let workspace = serde_json::from_str::<WorkspaceKey>(&workspace).ok()?;
+        encode_saved_terminal(&workspace, saved).or_else(|| self.saved_label.clone())
     }
 
     fn tab_presentation(&self) -> Option<TabPresentation> {

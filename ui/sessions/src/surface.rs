@@ -270,7 +270,12 @@ impl PanelProvider for SessionProvider {
         state.workspace_statuses()
     }
 
-    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+    fn accepts_persisted(
+        &self,
+        resource: &ResourceKey,
+        workspace_scope: Option<&str>,
+        _label: Option<&str>,
+    ) -> bool {
         let Some(session_key) = identity::session(resource) else {
             return false;
         };

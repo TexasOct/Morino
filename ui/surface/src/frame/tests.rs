@@ -2111,7 +2111,12 @@ fn restore_drops_rejected_persisted_resources_and_collapses_empty_splits() {
                 .persisted(true)
         }
 
-        fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+        fn accepts_persisted(
+            &self,
+            resource: &ResourceKey,
+            workspace_scope: Option<&str>,
+            _label: Option<&str>,
+        ) -> bool {
             let expected = workspace_scope.unwrap_or_default();
             resource.key.starts_with(expected)
         }

@@ -146,15 +146,18 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
 
     pub fn restore(
         &self,
-        request: u64,
+        binding_request: u64,
+        authority_request: u64,
         workspace: &WorkspaceKey,
         observation_service: &ServiceId,
         saved: SavedTerminal,
     ) -> Result<Binding<Arc<O>>, String> {
         self.with_authority(
-            Some((request, workspace, observation_service)),
+            Some((authority_request, workspace, observation_service)),
             |registry, current, opener| {
-                registry.ensure_saved(current, opener, saved, |owner| Self::check_owner(owner))
+                registry.ensure_saved(current, opener, binding_request, saved, |owner| {
+                    Self::check_owner(owner)
+                })
             },
         )
     }

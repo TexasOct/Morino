@@ -329,7 +329,12 @@ impl PanelProvider for FileProvider {
         Some(resource.key.clone())
     }
 
-    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+    fn accepts_persisted(
+        &self,
+        resource: &ResourceKey,
+        workspace_scope: Option<&str>,
+        _label: Option<&str>,
+    ) -> bool {
         let (workspace, file, _) = parse_file_resource(resource, None);
         if file.is_none() {
             return false;

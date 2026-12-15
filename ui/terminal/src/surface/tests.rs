@@ -102,6 +102,21 @@ impl super::worker::TerminalBackend for MockBackend {
         Ok(())
     }
 
+    fn saved(&self, _request: u64) -> Option<crate::binding::SavedTerminal> {
+        None
+    }
+
+    fn restore(
+        &self,
+        _binding_request: u64,
+        _authority_request: u64,
+        _workspace: &WorkspaceKey,
+        _observation_service: &octarium_api::ServiceId,
+        _saved: crate::binding::SavedTerminal,
+    ) -> Result<Option<crate::binding::BindingView>, String> {
+        Err("unused".into())
+    }
+
     fn binding(&self, _request: u64) -> Option<crate::binding::BindingView> {
         None
     }
@@ -356,6 +371,19 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         fn launch_if_idle(&self, _request: u64) -> Result<(), String> {
             Ok(())
         }
+        fn saved(&self, _request: u64) -> Option<crate::binding::SavedTerminal> {
+            None
+        }
+        fn restore(
+            &self,
+            _binding_request: u64,
+            _authority_request: u64,
+            _workspace: &WorkspaceKey,
+            _observation_service: &octarium_api::ServiceId,
+            _saved: crate::binding::SavedTerminal,
+        ) -> Result<Option<crate::binding::BindingView>, String> {
+            Err("unused".into())
+        }
         fn binding(&self, request: u64) -> Option<crate::binding::BindingView> {
             self.0.get(&request).cloned()
         }
@@ -416,12 +444,48 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     registry.install(&plugin).unwrap();
     let provider = registry.provider(TERMINAL_KIND).unwrap();
 
-    // accepts_persisted accepts live same-workspace binding and rejects missing or foreign ones.
+    // accepts_persisted accepts live same-workspace binding and a valid saved label.
     let ws_a_json = serde_json::to_string(&ws_a).unwrap();
     let ws_b_json = serde_json::to_string(&ws_b).unwrap();
-    assert!(provider.accepts_persisted(&ResourceKey::new(TERMINAL_KIND, "10"), Some(&ws_a_json)));
-    assert!(!provider.accepts_persisted(&ResourceKey::new(TERMINAL_KIND, "10"), Some(&ws_b_json)));
-    assert!(!provider.accepts_persisted(&ResourceKey::new(TERMINAL_KIND, "999"), Some(&ws_a_json)));
+    assert!(provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, "10"),
+        Some(&ws_a_json),
+        None
+    ));
+    assert!(!provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, "10"),
+        Some(&ws_b_json),
+        None
+    ));
+    assert!(!provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, "999"),
+        Some(&ws_a_json),
+        None
+    ));
+    let saved = octarium_domain::workspace::WorkspaceTerminalId::new();
+    let label =
+        super::encode_saved_terminal(&ws_a, crate::binding::SavedTerminal::Shell(saved.clone()))
+            .unwrap();
+    assert!(provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, "999"),
+        Some(&ws_a_json),
+        Some(&label)
+    ));
+    assert!(!provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, "999"),
+        Some(&ws_b_json),
+        Some(&label)
+    ));
+    assert!(!provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, "999"),
+        Some(&ws_a_json),
+        Some("not-json")
+    ));
+    let restored = super::restored_terminal(Some(&label)).expect("restored label");
+    assert_eq!(restored.workspace, ws_a);
+    let (id, restore) = restored.saved.into_parts();
+    assert_eq!(id, saved);
+    assert!(restore.is_none());
 
     let focused_sig = signal(false);
     let foreground_sig = signal(true);
@@ -548,5 +612,166 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     assert!(
         inst_10.tab_renders_status(),
         "terminal tabs render their own status_glyph indicator instead of a generic leading dot"
+    );
+}
+
+struct RestoreBackend {
+    calls: Rc<RefCell<Vec<(u64, u64, WorkspaceKey)>>>,
+}
+
+struct NoopOpener;
+impl crate::pty::PtyOpen for NoopOpener {
+    fn open_terminal(
+        &self,
+        _size: crate::runtime::TerminalSize,
+        _terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+    ) -> Result<Box<dyn crate::pty::Pty>, String> {
+        Err("unused".into())
+    }
+
+    fn attach(&self, _terminal: u64) -> Result<Box<dyn crate::pty::Pty>, String> {
+        Err("unused".into())
+    }
+}
+
+impl super::worker::TerminalBackend for RestoreBackend {
+    fn create(
+        &self,
+        _agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+    ) -> Result<crate::binding::BindingView, String> {
+        Err("unused".into())
+    }
+
+    fn launch_if_idle(&self, _request: u64) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn saved(&self, _request: u64) -> Option<crate::binding::SavedTerminal> {
+        None
+    }
+
+    fn restore(
+        &self,
+        binding_request: u64,
+        authority_request: u64,
+        workspace: &WorkspaceKey,
+        _observation_service: &octarium_api::ServiceId,
+        _saved: crate::binding::SavedTerminal,
+    ) -> Result<Option<crate::binding::BindingView>, String> {
+        self.calls.borrow_mut().push((
+            binding_request,
+            authority_request,
+            workspace.clone(),
+        ));
+        let controller = crate::controller::TerminalController::start().unwrap();
+        Ok(Some(crate::binding::BindingView {
+            request: binding_request,
+            authority_request,
+            controller,
+            scope: crate::controller::TerminalScope::new(
+                workspace.clone(),
+                std::path::PathBuf::from("/tmp/restore"),
+                octarium_domain::workspace::WorkspaceTerminalId::new(),
+            ),
+            opener: std::sync::Arc::new(NoopOpener),
+            agent_intent: None,
+        }))
+    }
+
+    fn binding(&self, _request: u64) -> Option<crate::binding::BindingView> {
+        None
+    }
+
+    fn active_bindings(&self) -> Vec<crate::binding::BindingView> {
+        Vec::new()
+    }
+
+    fn close_state(&self, _request: u64) -> Option<TerminalState> {
+        None
+    }
+
+    fn unopened(&self, _request: u64) -> bool {
+        false
+    }
+
+    fn admit_close(
+        &self,
+        _request: u64,
+        _prompt: bool,
+    ) -> Result<Option<Box<dyn CloseJob>>, String> {
+        Ok(None)
+    }
+}
+
+thread_local! {
+    static RESTORE_CASE: RefCell<
+        Option<(
+            WorkspaceKey,
+            octarium_api::ServiceId,
+            Rc<RefCell<Vec<(u64, u64, WorkspaceKey)>>>,
+        )>,
+    > = const { RefCell::new(None) };
+}
+
+#[component]
+fn RestoreHarness() -> impl IntoElement {
+    use octarium_ui_core::runtime::scope::ScopeStamp;
+
+    let (workspace, service, calls) = RESTORE_CASE
+        .with(|slot| slot.borrow_mut().take())
+        .expect("restore case");
+    let label = super::encode_saved_terminal(
+        &workspace,
+        crate::binding::SavedTerminal::Shell(
+            octarium_domain::workspace::WorkspaceTerminalId::new(),
+        ),
+    )
+    .unwrap();
+    let plugin = TerminalPlugin::new();
+    let binding = super::worker::TerminalBinding::new(Some(Rc::new(RestoreBackend {
+        calls: calls.clone(),
+    })));
+    binding.scope.set(ScopeStamp {
+        request: 9,
+        service: Some(service),
+        workspace: Some(workspace.clone()),
+    });
+    assert!(plugin.state.set(binding).is_ok());
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let mut snap = snapshot();
+    let workspace_json = serde_json::to_string(&workspace).unwrap();
+    snap.workspace_id = computed(move || Some(workspace_json.clone()));
+    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})))
+        .with_saved_label(Some(label));
+    registry
+        .provider(TERMINAL_KIND)
+        .unwrap()
+        .instantiate(ResourceKey::new(TERMINAL_KIND, "777"), host)
+        .mount()
+}
+
+#[test]
+fn a_restored_terminal_tab_requests_its_saved_binding_at_the_persisted_request() {
+    use octarium_api::{BackendId, ServiceId};
+
+    let backend = BackendId::parse("backend").unwrap();
+    let workspace = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let service = ServiceId { backend, epoch: 1 };
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    RESTORE_CASE.with(|slot| {
+        *slot.borrow_mut() = Some((workspace.clone(), service, calls.clone()));
+    });
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(800.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<RestoreHarness>(|| ()));
+    core.commit().unwrap();
+    assert_eq!(
+        calls.borrow().as_slice(),
+        &[(777, 9, workspace)],
+        "restored tab asks for its persisted request on the active authority"
     );
 }

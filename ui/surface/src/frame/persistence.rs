@@ -16,7 +16,7 @@ use crate::{
 pub const SCHEMA_VERSION: u32 = 2;
 
 /// Maximum opaque feature label bytes persisted per resource.
-pub const MAX_PERSISTED_LABEL_BYTES: usize = 512;
+pub const MAX_PERSISTED_LABEL_BYTES: usize = 2048;
 
 /// One resource in the document; `kind` is resolved to `&'static str` from
 /// the registry when the document is read.
@@ -272,7 +272,11 @@ impl FrameLayoutDocument {
                     let kind = frame.registry().static_kind(&persisted.kind)?;
                     let resource = persisted.to_resource(kind);
                     let provider = frame.registry().provider(kind)?;
-                    if !provider.accepts_persisted(&resource, target_scope.as_deref()) {
+                    if !provider.accepts_persisted(
+                        &resource,
+                        target_scope.as_deref(),
+                        persisted.label.as_deref(),
+                    ) {
                         return None;
                     }
                     if let Some(label) = persisted.label.clone() {

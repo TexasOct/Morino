@@ -144,7 +144,12 @@ impl PanelProvider for GitTilingProvider {
         Some(resource.key.clone())
     }
 
-    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+    fn accepts_persisted(
+        &self,
+        resource: &ResourceKey,
+        workspace_scope: Option<&str>,
+        _label: Option<&str>,
+    ) -> bool {
         if let (Ok(resource_ws), Some(scope_raw)) = (
             serde_json::from_str::<WorkspaceKey>(&resource.key),
             workspace_scope,

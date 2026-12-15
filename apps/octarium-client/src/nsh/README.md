@@ -56,7 +56,7 @@ python3 packaging/ios_sim_package.py                                    # iOS ци
 
 ```sh
 cargo nextest run -p octarium-client --lib
-cargo test -p octarium-client --test architecture
+cargo test -p octarium-service-tests --test architecture
 cargo test --locked -p octarium-client --no-default-features --features gpui --test gpui_native_edit
 ```
 

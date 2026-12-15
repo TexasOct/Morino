@@ -42,5 +42,5 @@ jobs:
           persist-credentials: false
       - name: Check executable agent contracts
         run: python3 scripts/agent_text_audit.py check
-      - name: Check client architecture contracts
-        run: cargo test -p octarium-client --test architecture --locked
+      - name: Check workspace architecture contracts
+        run: cargo test -p octarium-service-tests --test architecture --locked

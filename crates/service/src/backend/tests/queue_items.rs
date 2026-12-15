@@ -11,16 +11,14 @@ use super::*;
 mod resume;
 
 #[test]
-fn typed_queue_delete_waits_for_poll_contention_before_admission() {
-    queue_control_waits_for_poll_contention(true);
-}
-
-#[test]
-fn typed_queue_stop_waits_for_poll_contention_before_admission() {
-    queue_control_waits_for_poll_contention(false);
+fn typed_queue_controls_wait_for_poll_contention_before_admission() {
+    for delete in [true, false] {
+        queue_control_waits_for_poll_contention(delete);
+    }
 }
 
 fn queue_control_waits_for_poll_contention(delete: bool) {
+    let operation = if delete { "delete" } else { "stop" };
     {
         let mut h = harness();
         let (key, lease, ids) = queued(&mut h);
@@ -43,7 +41,7 @@ fn queue_control_waits_for_poll_contention(delete: bool) {
         h.worker.inner.run_once();
         assert!(
             matches!(command.try_poll().unwrap(), RequestPoll::Pending),
-            "poll contention must wait: {:?}",
+            "poll contention must wait for {operation}: {:?}",
             command.try_poll().unwrap()
         );
         assert_eq!(h.command_count("clear_queue"), 0);
@@ -209,13 +207,10 @@ fn d_clear(h: &mut Harness, key: &SessionKey, lease: &RuntimeLease) {
 }
 
 #[test]
-fn d_unknown_rebuild_expiry_preserves_exact_unsent_tail_and_never_replays_flight() {
-    unknown_rebuild_expiry(false);
-}
-
-#[test]
-fn d_unknown_rebuild_real_original_deadline_preserves_exact_tail_and_late_ack() {
-    unknown_rebuild_expiry(true);
+fn d_unknown_rebuild_expiry_preserves_exact_tail_and_never_replays_flight_for_both_deadlines() {
+    for real_deadline in [false, true] {
+        unknown_rebuild_expiry(real_deadline);
+    }
 }
 
 fn unknown_rebuild_expiry(real_deadline: bool) {
@@ -430,8 +425,10 @@ fn d_stop_unknown_replay_keeps_original_deadline_through_ack_clear_abort() {
 }
 
 #[test]
-fn d_clear_expiry_is_terminal_and_late_clear_cannot_authorize_replay() {
-    clear_expiry(false);
+fn d_clear_expiry_is_terminal_and_late_clear_remains_fenced_for_both_deadlines() {
+    for real_deadline in [false, true] {
+        clear_expiry(real_deadline);
+    }
 }
 
 #[test]
@@ -528,11 +525,6 @@ fn d6_late_stop_second_clear_returns_only_its_actual_replayed_inventory() {
     assert_eq!(h.command_count("clear_queue"), 2);
     assert_eq!(h.command_count("abort"), 0);
     assert_eq!(h.command_count("prompt"), 5);
-}
-
-#[test]
-fn d_clear_real_original_deadline_remains_fenced_through_late_clear() {
-    clear_expiry(true);
 }
 
 fn clear_expiry(real_deadline: bool) {

@@ -166,11 +166,6 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
     "CAMetalLayer",
 ] }
 
-
-[[test]]
-name = "architecture"
-path = "../../tests/cases/architecture.rs"
-
 [[test]]
 harness           = false
 name              = "gpui_native_edit"

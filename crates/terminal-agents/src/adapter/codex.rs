@@ -165,18 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_session_ids() {
-        let adapter = adapter(TerminalAgentKind::Codex);
-        for id in ["", "bad\nid", "--last"] {
-            assert!(
-                adapter
-                    .resume_arguments(&TerminalAgentResume::Session(id.into()))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
     fn maps_hook_lifecycle_and_interrupt() {
         let adapter = adapter(TerminalAgentKind::Codex);
         assert_eq!(

@@ -54,7 +54,7 @@ crate; its graph excludes the backend execution crates.
   NSH's own multiline input behind the same adoption binding (`octarium-ui-sessions`
   `composer/view/source_editor.rs`).
 
-Source-level boundary guards live in `tests/architecture.rs`.
+Source-level boundary guards live in [`tests/cases/architecture.rs`](../../tests/cases/architecture.rs).
 
 ## Chromium browser preview (macOS arm64)
 

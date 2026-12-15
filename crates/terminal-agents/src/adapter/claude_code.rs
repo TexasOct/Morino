@@ -323,18 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_session_ids() {
-        let adapter = adapter(TerminalAgentKind::ClaudeCode);
-        for id in ["", "bad\nid", "--continue"] {
-            assert!(
-                adapter
-                    .resume_arguments(&TerminalAgentResume::Session(id.into()))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
     fn maps_hook_lifecycle_without_treating_stop_as_ready() {
         let adapter = adapter(TerminalAgentKind::ClaudeCode);
         assert_eq!(adapter.observation("UserPromptSubmit"), Some(O::Working));

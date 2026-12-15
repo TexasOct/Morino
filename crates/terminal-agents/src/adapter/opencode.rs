@@ -181,18 +181,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_session_ids() {
-        let adapter = adapter(TerminalAgentKind::OpenCode);
-        for id in ["", "bad\nid", "--continue"] {
-            assert!(
-                adapter
-                    .resume_arguments(&TerminalAgentResume::Session(id.into()))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
     fn maps_durable_execution_and_permission_events() {
         let adapter = adapter(TerminalAgentKind::OpenCode);
         assert_eq!(

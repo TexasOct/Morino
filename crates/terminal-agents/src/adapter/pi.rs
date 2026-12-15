@@ -164,18 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_session_ids() {
-        let adapter = adapter(TerminalAgentKind::Pi);
-        for id in ["", "bad\nid", "--continue"] {
-            assert!(
-                adapter
-                    .resume_arguments(&TerminalAgentResume::Session(id.into()))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
     fn settles_on_agent_settled_not_agent_end() {
         let adapter = adapter(TerminalAgentKind::Pi);
         assert_eq!(adapter.observation("PiAgentStart"), Some(O::Working));

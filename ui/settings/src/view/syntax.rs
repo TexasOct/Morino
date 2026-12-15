@@ -706,11 +706,25 @@ fn resources(
 
 /// The native picker future can be cancelled with its mounted branch. Always
 /// release the retained panel's navigation pin, including on scope disposal.
-struct ImportPin(Signal<bool>);
+struct ImportPin {
+    picking: Signal<bool>,
+    engine: Option<nsh_core::element::EngineId>,
+}
+
+impl ImportPin {
+    fn new(picking: Signal<bool>) -> Self {
+        Self {
+            picking,
+            engine: nsh_core::element::engine_id(),
+        }
+    }
+}
 
 impl Drop for ImportPin {
     fn drop(&mut self) {
-        self.0.try_set(false);
+        if self.engine.is_some() && nsh_core::element::engine_id() == self.engine {
+            self.picking.try_set(false);
+        }
     }
 }
 
@@ -786,7 +800,7 @@ fn action_buttons(
                             .get_untracked()
                             .map(|catalog| catalog.owner);
                         picking.set(true);
-                        let pin = ImportPin(picking);
+                        let pin = ImportPin::new(picking);
                         let future = import();
                         let panel = import_panel.clone();
                         spawn(async move {

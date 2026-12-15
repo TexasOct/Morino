@@ -794,3 +794,93 @@ fn frame_tracks_main_page_occlusion_and_mounts_provider_overlays() {
         assert!(frame.main_page_occludes_native());
     });
 }
+
+#[test]
+fn demand_handle_drop_outside_runtime_updates_ledger_without_panicking() {
+    use std::collections::BTreeMap;
+
+    let runtime = Runtime::default();
+    let entered = runtime.enter();
+    let ledger = DemandLedger::new();
+    let active = computed(|| true);
+    let key = DemandKey::new("mock", "workspace");
+    let h_unentered = ledger.declare(key.clone(), active);
+    let h_other_rt = ledger.declare(key.clone(), active);
+    let mut after_rt = BTreeMap::new();
+    after_rt.insert(1u8, ledger.declare(key.clone(), active));
+    after_rt.insert(2u8, ledger.declare(key.clone(), active));
+    assert_eq!(ledger.references(&key), 4);
+    drop(entered);
+
+    // 1) Drop while originating runtime is alive, but no runtime is entered.
+    drop(h_unentered);
+    assert_eq!(ledger.references(&key), 3);
+
+    // 2) Drop while a different runtime is entered on the same thread.
+    let other_runtime = Runtime::default();
+    let other_entered = other_runtime.enter();
+    drop(h_other_rt);
+    assert_eq!(ledger.references(&key), 2);
+    drop(other_entered);
+    drop(other_runtime);
+
+    // 3) Drop multiple handles from a BTreeMap after originating runtime has dropped.
+    drop(runtime);
+    drop(after_rt);
+    assert_eq!(ledger.references(&key), 0);
+    assert!(ledger.is_empty());
+}
+
+#[test]
+fn guard_lease_drop_outside_runtime_releases_leases_without_panicking() {
+    use std::collections::BTreeMap;
+
+    let runtime = Runtime::default();
+    let entered = runtime.enter();
+    let guards = GuardArbitrator::new();
+    let l_unentered = guards.acquire(GuardKind::ModalConfirm);
+    let l_other_rt = guards.acquire(GuardKind::ModalConfirm);
+    let mut after_rt = BTreeMap::new();
+    after_rt.insert(1u8, guards.acquire(GuardKind::ImeComposition));
+    after_rt.insert(2u8, guards.acquire(GuardKind::NavigationBlock));
+    assert_eq!(guards.counts().total(), 4);
+    drop(entered);
+
+    // 1) Drop while originating runtime is alive, but no runtime is entered.
+    drop(l_unentered);
+    assert_eq!(guards.counts().total(), 3);
+
+    // 2) Drop while a different runtime is entered on the same thread.
+    let other_runtime = Runtime::default();
+    let other_entered = other_runtime.enter();
+    drop(l_other_rt);
+    assert_eq!(guards.counts().total(), 2);
+    assert!(!guards.is_active(GuardKind::ModalConfirm));
+    drop(other_entered);
+    drop(other_runtime);
+
+    // 3) Drop multiple leases from a BTreeMap after originating runtime has dropped.
+    drop(runtime);
+    drop(after_rt);
+    assert_eq!(guards.counts().total(), 0);
+    assert!(!guards.is_active(GuardKind::ImeComposition));
+    assert!(!guards.is_active(GuardKind::NavigationBlock));
+}
+
+#[test]
+fn guard_lease_stored_inside_runtime_tears_down_cleanly() {
+    use nsh_core::prelude::stored;
+
+    let runtime = Runtime::default();
+    let entered = runtime.enter();
+    let guards = GuardArbitrator::new();
+    let lease = guards.acquire(GuardKind::ModalConfirm);
+    let _holder = stored(RefCell::new(Some(lease)));
+    assert!(guards.is_active(GuardKind::ModalConfirm));
+    drop(entered);
+
+    // Runtime::drop frees graph nodes via free_all(); dropping the Stored
+    // RefCell holding GuardLease must not touch the graph mid-free_all.
+    drop(runtime);
+    assert!(!guards.is_active(GuardKind::ModalConfirm));
+}

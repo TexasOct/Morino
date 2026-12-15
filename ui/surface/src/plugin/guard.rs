@@ -2,16 +2,20 @@
 //!
 //! The lease map lives in a `RefCell`; the observable version is a separate
 //! NSH signal that is only written after the borrow is released and only
-//! while its owner is alive. A lease dropped during NSH teardown therefore
-//! cannot read or notify a destroyed signal.
+//! while its owner and originating reactive runtime are live. A lease dropped
+//! during NSH teardown or outside an entered runtime therefore updates plain
+//! state without touching a dead signal or unentered graph.
 
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
-use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
+use nsh_core::{
+    element::{EngineId, engine_id},
+    prelude::{Memo, Signal, Stored, computed, signal, stored},
+};
 
 /// What a lease blocks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -83,15 +87,28 @@ impl GuardLeases {
     }
 }
 
+struct VersionSignal {
+    signal: Signal<u64>,
+    _alive: Rc<()>,
+}
+
+fn can_notify_reactive(alive: &Weak<()>, engine: Option<EngineId>) -> bool {
+    alive.strong_count() > 0 && engine.is_some() && engine_id() == engine
+}
+
 /// The frame-wide guard arbiter. Cloning shares the leases.
 #[derive(Clone)]
 pub struct GuardArbitrator {
     leases: Rc<RefCell<GuardLeases>>,
-    version: Stored<Signal<u64>>,
+    version: Stored<VersionSignal>,
+    alive: Weak<()>,
+    engine: Option<EngineId>,
 }
 
 impl GuardArbitrator {
     pub fn new() -> Self {
+        let alive = Rc::new(());
+        let weak = Rc::downgrade(&alive);
         Self {
             leases: Rc::new(RefCell::new(GuardLeases {
                 next: 0,
@@ -99,8 +116,14 @@ impl GuardArbitrator {
                 leases: HashMap::new(),
             })),
             // The version signal is reached through a `Stored` cell: once its
-            // owner is disposed, `try_with` declines instead of panicking.
-            version: stored(signal(0)),
+            // owner is disposed or no matching runtime is entered, teardown
+            // declines instead of panicking.
+            version: stored(VersionSignal {
+                signal: signal(0),
+                _alive: alive,
+            }),
+            alive: weak,
+            engine: engine_id(),
         }
     }
 
@@ -110,7 +133,7 @@ impl GuardArbitrator {
         let version = self.version;
         computed(move || {
             version.try_with(|version| {
-                let _version = version.get();
+                let _version = version.signal.get();
             });
             leases.borrow().snapshot()
         })
@@ -138,12 +161,17 @@ impl GuardArbitrator {
             id,
             leases: self.leases.clone(),
             version: self.version,
+            alive: self.alive.clone(),
+            engine: self.engine,
         }
     }
 
     fn notify(&self, version: u64) {
+        if !can_notify_reactive(&self.alive, self.engine) {
+            return;
+        }
         // Release the `Stored` borrow before notifying: observers read it.
-        if let Some(signal) = self.version.try_with(|signal| *signal) {
+        if let Some(signal) = self.version.try_with(|version| version.signal) {
             signal.set(version);
         }
     }
@@ -160,7 +188,9 @@ impl Default for GuardArbitrator {
 pub struct GuardLease {
     id: u64,
     leases: Rc<RefCell<GuardLeases>>,
-    version: Stored<Signal<u64>>,
+    version: Stored<VersionSignal>,
+    alive: Weak<()>,
+    engine: Option<EngineId>,
 }
 
 impl GuardLease {
@@ -176,9 +206,11 @@ impl Drop for GuardLease {
             }
             leases.bump()
         };
-        // The borrow is gone, and a disposed signal is never touched: the
-        // `Stored` cell declines once its owner is gone.
-        if let Some(signal) = self.version.try_with(|signal| *signal) {
+        if !can_notify_reactive(&self.alive, self.engine) {
+            return;
+        }
+        // The borrow is gone, and a disposed or torn-down signal is never touched.
+        if let Some(signal) = self.version.try_with(|version| version.signal) {
             signal.set(next);
         }
     }

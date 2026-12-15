@@ -110,3 +110,36 @@ fn unknown_receipt_is_terminal_unconfirmed_and_cannot_be_rewound() {
     assert!(matches!(state.local, LocalOperation::Unconfirmed { .. }));
     assert!(state.external.is_none());
 }
+
+#[test]
+fn import_pin_drop_inside_and_outside_runtime() {
+    use nsh_core::{element::reactive::Runtime, prelude::signal};
+
+    let runtime = Runtime::default();
+    let entered = runtime.enter();
+    let picking = signal(true);
+
+    let pin_in_rt = ImportPin::new(picking);
+    drop(pin_in_rt);
+    assert!(!picking.get_untracked());
+
+    picking.set(true);
+    let pin_unentered = ImportPin::new(picking);
+    let pin_other_rt = ImportPin::new(picking);
+    let pin_after_rt = ImportPin::new(picking);
+    drop(entered);
+
+    // 1) Drop while originating runtime is alive, but no runtime is entered.
+    drop(pin_unentered);
+
+    // 2) Drop while a different runtime is entered on the same thread.
+    let other_runtime = Runtime::default();
+    let other_entered = other_runtime.enter();
+    drop(pin_other_rt);
+    drop(other_entered);
+    drop(other_runtime);
+
+    // 3) Drop after originating runtime has dropped.
+    drop(runtime);
+    drop(pin_after_rt);
+}

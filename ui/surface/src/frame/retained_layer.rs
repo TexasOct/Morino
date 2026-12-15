@@ -7,7 +7,7 @@
 use std::{cell::Cell, collections::BTreeMap};
 
 use nsh_core::{
-    element::reactive::create_root,
+    element::{EngineId, engine_id, reactive::create_root},
     prelude::{AnyElement, Owner},
 };
 
@@ -21,6 +21,7 @@ pub struct RetainedSlot {
     pub key: InstanceKey,
     /// Mounted once for the whole instance lifetime.
     pub(super) element: std::cell::RefCell<Option<(Owner, AnyElement)>>,
+    engine: Option<EngineId>,
     pub(super) mounts: Cell<u32>,
     pub leaf: LeafId,
     /// `None` hides it (unselected tab, maximized elsewhere).
@@ -33,7 +34,10 @@ pub struct RetainedSlot {
 impl Drop for RetainedSlot {
     fn drop(&mut self) {
         // A panel may close before the next commit adopts its body.
-        if let Some((owner, _)) = self.element.take() {
+        if let Some((owner, _)) = self.element.take()
+            && self.engine.is_some()
+            && engine_id() == self.engine
+        {
             owner.dispose();
         }
     }
@@ -65,7 +69,9 @@ impl RetainedLayerHost {
         self.live_mount = true;
         for slot in self.slots.values_mut() {
             if let Some((owner, _)) = slot.element.take() {
-                owner.dispose();
+                if slot.engine.is_some() && engine_id() == slot.engine {
+                    owner.dispose();
+                }
                 slot.mounts.set(0);
             }
         }
@@ -100,6 +106,7 @@ impl RetainedLayerHost {
                     RetainedSlot {
                         key: instance.key.clone(),
                         element: std::cell::RefCell::new(element),
+                        engine: engine_id(),
                         mounts: Cell::new(mounts),
                         leaf: instance.leaf,
                         rect: None,

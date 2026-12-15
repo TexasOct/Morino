@@ -8,10 +8,13 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
-use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
+use nsh_core::{
+    element::{EngineId, engine_id},
+    prelude::{Memo, Signal, Stored, computed, signal, stored},
+};
 
 /// One subscription a plugin wants while it is active.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
@@ -39,15 +42,28 @@ struct LedgerInner {
     entries: HashMap<DemandKey, Entry>,
 }
 
+struct VersionSignal {
+    signal: Signal<u64>,
+    _alive: Rc<()>,
+}
+
+fn can_notify_reactive(alive: &Weak<()>, engine: Option<EngineId>) -> bool {
+    alive.strong_count() > 0 && engine.is_some() && engine_id() == engine
+}
+
 /// Shared demand ledger. The frame hands one to every instance.
 #[derive(Clone)]
 pub struct DemandLedger {
     inner: Rc<RefCell<LedgerInner>>,
-    version: Stored<Signal<u64>>,
+    version: Stored<VersionSignal>,
+    alive: Weak<()>,
+    engine: Option<EngineId>,
 }
 
 impl DemandLedger {
     pub fn new() -> Self {
+        let alive = Rc::new(());
+        let weak = Rc::downgrade(&alive);
         Self {
             inner: Rc::new(RefCell::new(LedgerInner {
                 next: 0,
@@ -56,7 +72,12 @@ impl DemandLedger {
             })),
             // Reached through `Stored`: after its owner is disposed the
             // ledger declines to notify instead of touching a dead signal.
-            version: stored(signal(0)),
+            version: stored(VersionSignal {
+                signal: signal(0),
+                _alive: alive,
+            }),
+            alive: weak,
+            engine: engine_id(),
         }
     }
 
@@ -83,6 +104,8 @@ impl DemandLedger {
             key,
             inner: self.inner.clone(),
             version: self.version,
+            alive: self.alive.clone(),
+            engine: self.engine,
         }
     }
 
@@ -92,7 +115,7 @@ impl DemandLedger {
         let version = self.version;
         computed(move || {
             version.try_with(|version| {
-                let _version = version.get();
+                let _version = version.signal.get();
             });
             let entries: Vec<(DemandKey, Vec<Memo<bool>>)> = {
                 let inner = inner.borrow();
@@ -137,8 +160,11 @@ impl DemandLedger {
     }
 
     fn notify(&self, version: u64) {
+        if !can_notify_reactive(&self.alive, self.engine) {
+            return;
+        }
         // Release the `Stored` borrow before notifying: observers read it.
-        if let Some(signal) = self.version.try_with(|signal| *signal) {
+        if let Some(signal) = self.version.try_with(|version| version.signal) {
             signal.set(version);
         }
     }
@@ -156,7 +182,9 @@ pub struct DemandHandle {
     id: u64,
     key: DemandKey,
     inner: Rc<RefCell<LedgerInner>>,
-    version: Stored<Signal<u64>>,
+    version: Stored<VersionSignal>,
+    alive: Weak<()>,
+    engine: Option<EngineId>,
 }
 
 impl DemandHandle {
@@ -179,7 +207,10 @@ impl Drop for DemandHandle {
             inner.counter = inner.counter.wrapping_add(1);
             inner.counter
         };
-        if let Some(signal) = self.version.try_with(|signal| *signal) {
+        if !can_notify_reactive(&self.alive, self.engine) {
+            return;
+        }
+        if let Some(signal) = self.version.try_with(|version| version.signal) {
             signal.set(version);
         }
     }

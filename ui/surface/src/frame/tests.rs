@@ -3417,3 +3417,133 @@ fn docked_drawer_open_and_close_animate_layout_and_keep_drawer_mounted_while_exi
     assert!(!frame.borrow().layers().drawer.is_mounted());
     assert!(frame.borrow().drawer_version() > drawer_ver_open);
 }
+
+#[test]
+fn retained_slot_drop_outside_runtime_does_not_panic() {
+    let runtime = Runtime::default();
+    let entered = runtime.enter();
+    let recorder = Rc::new(Recorder::default());
+    let close_outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+    let mut frame = FrameState::new(
+        mock_registry(&recorder, &close_outcome),
+        test_snapshot(),
+        FrameServices::default(),
+        [0.0, 0.0, 1200.0, 800.0],
+    );
+    frame
+        .open_panel(
+            SurfaceSlot::Tiling,
+            ResourceKey::new("mock.retained", "one"),
+            PlacementHint::ReuseOrActive,
+        )
+        .unwrap();
+    frame
+        .open_panel(
+            SurfaceSlot::Tiling,
+            ResourceKey::new("mock.retained", "two"),
+            PlacementHint::SplitRight,
+        )
+        .unwrap();
+    let mut layer = RetainedLayerHost::default();
+    layer.sync(&frame);
+    assert_eq!(layer.slots().count(), 2);
+    drop(entered);
+    drop(runtime);
+
+    // Dropping RetainedLayerHost (and its 2 RetainedSlots holding (Owner, AnyElement))
+    // after Runtime::drop must not panic or abort in BTreeMap drop.
+    drop(layer);
+    drop(frame);
+}
+
+#[test]
+fn core_teardown_dropping_frame_from_key_handler_does_not_abort() {
+    use nsh_core::{
+        Points, Size,
+        element::{component, on_key_with},
+        keymap::When,
+    };
+
+    use crate::plugin::DemandKey;
+
+    struct DemandAndGuardProvider;
+    struct DemandAndGuardInstance {
+        _demand: crate::plugin::DemandHandle,
+        _guard: crate::plugin::GuardLease,
+    }
+    impl PanelInstance for DemandAndGuardInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+    }
+    impl PanelProvider for DemandAndGuardProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.teardown", SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+            let active = computed(|| true);
+            let demand = host.declare_demand(DemandKey::new("mock", resource.key), active);
+            let guard = host.acquire_guard(GuardKind::ImeComposition);
+            Box::new(DemandAndGuardInstance {
+                _demand: demand,
+                _guard: guard,
+            })
+        }
+    }
+
+    #[component]
+    fn TeardownHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(DemandAndGuardProvider))
+            .unwrap();
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.teardown", "first"),
+                PlacementHint::ReuseOrActive,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.teardown", "second"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let revision = signal(0u64);
+        let key_frame = frame.clone();
+        // Mirrors apps/octarium-client/src/nsh/shell/shortcuts.rs holding the last
+        // strong reference to WorkspaceFrame via Executor -> ViewKeys -> KeyHandler,
+        // which drops during Runtime::drop after CURRENT becomes null.
+        on_key_with(
+            "mod+w",
+            KeyOptions {
+                when: When::Always,
+                ..Default::default()
+            },
+            move |_| {
+                let _ = key_frame.borrow().state().panes().len();
+            },
+        );
+        crate::frame::WorkspaceFrame::mount(frame, revision.read_only())
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<TeardownHarness>(|| ()));
+    core.run_component_tasks();
+    let _ = core.commit().unwrap();
+
+    // Drops Core -> Components -> Runtime::drop -> Graph.data -> Executor ->
+    // ViewKeys -> KeyHandler -> Rc<RefCell<FrameState>> -> BTreeMap<InstanceKey, Instance>.
+    drop(core);
+}

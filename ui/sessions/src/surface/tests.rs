@@ -130,6 +130,48 @@ fn seeded() -> SessionsPlugin {
 }
 
 #[test]
+fn a_cold_session_tab_restores_its_saved_label_until_a_row_arrives() {
+    use octarium_domain::workspace::{SessionTabLabel, TerminalAgentKind};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let key = key();
+    let saved = SessionTabLabel::new("Restored title", Some(TerminalAgentKind::Codex)).unwrap();
+    let saved_json = serde_json::to_string(&saved).unwrap();
+    let host = host().with_saved_label(Some(saved_json.clone()));
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let instance = registry
+        .provider(SESSION_KIND)
+        .unwrap()
+        .instantiate(crate::window::identity::resource(&key), host);
+
+    let presentation = instance.tab_presentation().unwrap();
+    assert_eq!(presentation.title.get_untracked(), "Restored title");
+    assert_eq!(
+        instance.persisted_label().as_deref(),
+        Some(saved_json.as_str())
+    );
+
+    let mut row = crate::reading::row::SessionRow::from_snapshot(
+        &crate::controller::test_snapshot(&key),
+        Default::default(),
+        0,
+    );
+    row.title = "Live title".into();
+    state.window.store.update(|store| store.rows.push(row));
+
+    assert_eq!(presentation.title.get_untracked(), "Live title");
+    let live = SessionTabLabel::new("Live title", Some(TerminalAgentKind::Codex)).unwrap();
+    assert_eq!(
+        instance.persisted_label(),
+        Some(serde_json::to_string(&live).unwrap())
+    );
+}
+
+#[test]
 fn the_session_plugin_owns_demand_guard_and_close() {
     let runtime = Runtime::default();
     let _entered = runtime.enter();

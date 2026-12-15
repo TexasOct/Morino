@@ -137,6 +137,12 @@ pub trait PanelInstance: 'static {
         None
     }
 
+    /// Opaque, bounded feature label captured for cold restore. Providers
+    /// deserialize their own format; `None` leaves nothing to restore.
+    fn persisted_label(&self) -> Option<String> {
+        None
+    }
+
     /// Contributions this instance adds to its tab's context menu.
     fn tab_menu_entries(&self) -> Vec<TabMenuEntry> {
         Vec::new()

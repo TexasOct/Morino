@@ -32,8 +32,8 @@ pub use drawer::{DOCK_THRESHOLD, DrawerLayoutMode, DrawerSegment, DrawerStage};
 pub use naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
 pub use native::{body_bounds, retained_tile_body, retained_tile_body_with_header};
 pub use persistence::{
-    DrawerSnapshot, FrameLayoutDocument, PaneSnapshot, PersistError, PersistedResource,
-    SCHEMA_VERSION, TilingSnapshot,
+    DrawerSnapshot, FrameLayoutDocument, MAX_PERSISTED_LABEL_BYTES, PaneSnapshot, PersistError,
+    PersistedResource, SCHEMA_VERSION, TilingSnapshot,
 };
 pub use projection::{Boundary, Placements, Projection, Rect};
 pub use retained_content::{RetainedContent, RetainedLayerBody, RetainedLayers};

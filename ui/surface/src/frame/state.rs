@@ -554,6 +554,7 @@ pub struct InstanceFacts {
 pub struct FrameState {
     registry: PluginRegistry,
     snapshot: HostSnapshot,
+    persisted_labels: BTreeMap<ResourceKey, String>,
     services: FrameServices,
     viewport: [f32; 4],
     commands: Rc<RefCell<Vec<QueuedCommand>>>,
@@ -588,6 +589,7 @@ impl FrameState {
         let mut frame = Self {
             registry,
             snapshot,
+            persisted_labels: BTreeMap::new(),
             services,
             viewport,
             commands: Rc::new(RefCell::new(Vec::new())),
@@ -1086,6 +1088,7 @@ impl FrameState {
     /// source so `CloseSelf` and `ToggleMaximizeSelf` know who asked.
     fn bridge_for(&self, source: InstanceKey) -> HostBridge {
         let snapshot = self.snapshot_for(&source);
+        let saved_label = self.persisted_labels.get(&source.resource).cloned();
         let commands = self.commands.clone();
         let wake = self.services.command_wake.clone();
         let sink = Rc::new(move |command: HostCommand| {
@@ -1097,7 +1100,7 @@ impl FrameState {
                 wake();
             }
         });
-        self.bridge(snapshot, sink)
+        self.bridge(snapshot, sink).with_saved_label(saved_label)
     }
 
     pub fn primary_launcher(&self) -> Option<nsh_core::prelude::AnyElement> {
@@ -1986,6 +1989,7 @@ impl FrameState {
         self.maximized = maximized;
         self.next_leaf = self.panes.keys().copied().max().unwrap_or(0) + 1;
         self.instances.clear();
+        self.persisted_labels.clear();
         self.main_page = None;
         self.close_queue = CloseQueue::new();
         self.close_errors.clear();
@@ -1995,6 +1999,12 @@ impl FrameState {
         self.modals.clear();
         self.pending_workspace = None;
         self.sync_facts();
+    }
+
+    /// Stage the labels restored from one persisted document before the
+    /// document's panels are instantiated.
+    pub(crate) fn set_persisted_labels(&mut self, labels: BTreeMap<ResourceKey, String>) {
+        self.persisted_labels = labels;
     }
 
     /// Create one instance bound to an existing leaf without touching the
@@ -2015,7 +2025,7 @@ impl FrameState {
         let descriptor = provider.descriptor();
         let merge = provider.merge_key(resource);
         let drag_policy = provider.drag_policy();
-        let bridge = self.bridge_for(key.clone());
+        let bridge = self.bridge_for(key.clone()).with_restored(true);
         let instance = provider.instantiate(resource.clone(), bridge);
         self.instances.insert(
             key.clone(),

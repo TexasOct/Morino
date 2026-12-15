@@ -158,6 +158,8 @@ impl HostDependencies {
 #[derive(Clone)]
 pub struct HostBridge {
     pub snapshot: HostSnapshot,
+    saved_label: Option<String>,
+    restored: bool,
     dependencies: Rc<HostDependencies>,
 }
 
@@ -165,8 +167,32 @@ impl HostBridge {
     pub fn new(snapshot: HostSnapshot, dependencies: HostDependencies) -> Self {
         Self {
             snapshot,
+            saved_label: None,
+            restored: false,
             dependencies: Rc::new(dependencies),
         }
+    }
+
+    /// Attach the persisted label restored for this instance from the layout.
+    pub fn with_saved_label(mut self, label: Option<String>) -> Self {
+        self.saved_label = label;
+        self
+    }
+
+    /// Mark this instance as rebuilt from a persisted layout.
+    pub fn with_restored(mut self, restored: bool) -> Self {
+        self.restored = restored;
+        self
+    }
+
+    /// The opaque persisted label restored for this instance, when present.
+    pub fn saved_label(&self) -> Option<&str> {
+        self.saved_label.as_deref()
+    }
+
+    /// Whether the frame created this instance from a persisted layout.
+    pub fn restored(&self) -> bool {
+        self.restored
     }
 
     /// Client direction: one strong intent.

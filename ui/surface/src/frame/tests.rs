@@ -21,8 +21,8 @@ use crate::{
     frame::close::{CloseJob, CloseKind, CloseProgress, ClosePrompt, ClosePromptItem},
     frame::{
         CloseOutcome, DragTarget, DrawerLayoutMode, EscapeAction, EscapeSignals,
-        FrameLayoutDocument, FrameServices, FrameState, RetainedLayerHost, SplitAxis, SplitEdge,
-        pane_cards,
+        FrameLayoutDocument, FrameServices, FrameState, MAX_PERSISTED_LABEL_BYTES,
+        RetainedLayerHost, SplitAxis, SplitEdge, pane_cards,
     },
     plugin::ResourceKey,
     plugin::{
@@ -57,6 +57,7 @@ fn kind_of(name: &str) -> &'static str {
 struct Recorder {
     mounts: RefCell<BTreeMap<String, u32>>,
     instantiations: RefCell<BTreeMap<String, u32>>,
+    saved_labels: RefCell<BTreeMap<String, Option<String>>>,
     actions: RefCell<Vec<(String, String, serde_json::Value)>>,
     lifecycle: RefCell<Vec<(String, LifecycleEvent)>>,
 }
@@ -168,6 +169,10 @@ impl PanelInstance for MockInstance {
         })
     }
 
+    fn persisted_label(&self) -> Option<String> {
+        self.title.map(|title| title.get_untracked())
+    }
+
     fn hides_compact_header(&self) -> Option<Memo<bool>> {
         Some(self.compact_hidden)
     }
@@ -240,6 +245,10 @@ impl PanelProvider for MockProvider {
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         self.recorder.record_instantiation(&resource.key);
+        self.recorder
+            .saved_labels
+            .borrow_mut()
+            .insert(resource.key.clone(), host.saved_label().map(str::to_owned));
         let title = self.presentation.then(|| {
             let key = resource.key.clone();
             computed(move || key.clone())
@@ -857,6 +866,48 @@ fn layout_document_round_trips_and_refuses_other_versions() {
         stale.schema_version = 1;
         let before = FrameLayoutDocument::capture(&restored);
         assert!(FrameLayoutDocument::restore(&mut restored, &stale).is_err());
+        assert_eq!(FrameLayoutDocument::capture(&restored), before);
+    });
+}
+
+#[test]
+fn layout_document_round_trips_persisted_panel_labels() {
+    in_owner(|| {
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let recorder = Rc::new(Recorder::default());
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(&mut frame, "mock.close.a", "c1", PlacementHint::ActivePane);
+        let document = FrameLayoutDocument::capture(&frame);
+        assert_eq!(document.panes[0].items[0].label.as_deref(), Some("c1"));
+        let json = document.to_json();
+        assert!(json.contains("\"label\":\"c1\""), "{json}");
+        assert_eq!(FrameLayoutDocument::from_json(&json).unwrap(), document);
+
+        let restored_recorder = Rc::new(Recorder::default());
+        let registry = mock_registry(&restored_recorder, &outcome);
+        let mut restored = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        FrameLayoutDocument::restore(&mut restored, &document).unwrap();
+        assert_eq!(
+            restored_recorder.saved_labels.borrow().get("c1"),
+            Some(&Some("c1".to_owned()))
+        );
+        assert_eq!(FrameLayoutDocument::capture(&restored), document);
+
+        let mut oversized = document.clone();
+        oversized.panes[0].items[0].label = Some("x".repeat(MAX_PERSISTED_LABEL_BYTES + 1));
+        let before = FrameLayoutDocument::capture(&restored);
+        assert!(FrameLayoutDocument::restore(&mut restored, &oversized).is_err());
         assert_eq!(FrameLayoutDocument::capture(&restored), before);
     });
 }

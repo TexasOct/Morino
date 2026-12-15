@@ -15,6 +15,7 @@ pub use draft::local::{
 };
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, effect};
 use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_domain::workspace::SessionTabLabel;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
 use octarium_ui_surface::{
@@ -291,6 +292,10 @@ impl PanelProvider for SessionProvider {
             computed(move || visible.get()),
         );
         let copy = host.snapshot.locale;
+        let saved_label = host
+            .saved_label()
+            .and_then(|raw| serde_json::from_str::<SessionTabLabel>(raw).ok());
+        let restored_without_label = host.restored() && saved_label.is_none();
         let store = state.window.store;
         let session = key.clone();
         let facts = computed(move || {
@@ -299,7 +304,7 @@ impl PanelProvider for SessionProvider {
                     return (Default::default(), None);
                 };
                 (
-                    store.tab_facts(key, None),
+                    store.tab_facts(key, saved_label.as_ref()),
                     store.row(key).map(|row| row.state.clone()),
                 )
             })
@@ -322,6 +327,49 @@ impl PanelProvider for SessionProvider {
         });
         let dirty = computed(|| false);
         let status = state.tab_status(key.clone());
+        if restored_without_label && let Some(session_key) = key.clone() {
+            let binding = state.clone();
+            let bridge = host.clone();
+            let last_requested: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
+                Rc::new(RefCell::new(None));
+            effect(move || {
+                if !bridge.snapshot.connected.get() {
+                    return;
+                }
+                let scope = binding.scope.get();
+                if scope.workspace.as_ref() != Some(&session_key.workspace) {
+                    return;
+                }
+                let Some(service) = scope
+                    .service
+                    .clone()
+                    .filter(|service| service.backend == session_key.workspace.backend)
+                else {
+                    return;
+                };
+                let missing = binding
+                    .window
+                    .store
+                    .with(|store| store.row(&session_key).is_none());
+                if !missing {
+                    return;
+                }
+                let stamp = (scope.request, service);
+                if last_requested.borrow().as_ref() == Some(&stamp) {
+                    return;
+                }
+                let Some(handle) = binding.handle.as_ref() else {
+                    return;
+                };
+                if handle
+                    .mailbox()
+                    .restore(stamp.0, stamp.1.clone(), session_key.clone())
+                    .is_ok()
+                {
+                    *last_requested.borrow_mut() = Some(stamp);
+                }
+            });
+        }
         let reading_guard = Rc::new(Cell::new(true));
         if let Some(session_key) = key.clone() {
             let focused = host.snapshot.focused;
@@ -436,6 +484,13 @@ impl PanelInstance for SessionInstance {
                 move || tab().decoration()
             }),
         })
+    }
+
+    fn persisted_label(&self) -> Option<String> {
+        let tab = (self.tab)();
+        let (title, mark) = tab.facts.merged();
+        let label = SessionTabLabel::new(&title, mark.and_then(|mark| mark.adapted))?;
+        serde_json::to_string(&label).ok()
     }
 
     fn tab_menu_entries(&self) -> Vec<TabMenuEntry> {

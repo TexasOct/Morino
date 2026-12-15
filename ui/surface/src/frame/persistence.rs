@@ -15,12 +15,18 @@ use crate::{
 /// The only schema this kernel reads or writes.
 pub const SCHEMA_VERSION: u32 = 2;
 
+/// Maximum opaque feature label bytes persisted per resource.
+pub const MAX_PERSISTED_LABEL_BYTES: usize = 512;
+
 /// One resource in the document; `kind` is resolved to `&'static str` from
 /// the registry when the document is read.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PersistedResource {
     pub kind: String,
     pub key: String,
+    /// Opaque feature-owned presentation label captured for cold restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl PersistedResource {
@@ -28,6 +34,7 @@ impl PersistedResource {
         Self {
             kind: resource.kind.to_owned(),
             key: resource.key.clone(),
+            label: None,
         }
     }
 
@@ -156,21 +163,37 @@ impl FrameLayoutDocument {
             .panes()
             .iter()
             .map(|(leaf, pane)| {
-                let items: Vec<ResourceKey> = pane
+                let items: Vec<PersistedResource> = pane
                     .items
                     .iter()
                     .filter(|resource| is_persisted(frame, resource))
-                    .cloned()
+                    .map(|resource| {
+                        let mut persisted = PersistedResource::from(resource);
+                        persisted.label = frame
+                            .instance_for_resource(resource)
+                            .and_then(|instance| instance.instance.persisted_label())
+                            .filter(|label| label.len() <= MAX_PERSISTED_LABEL_BYTES);
+                        persisted
+                    })
                     .collect();
                 let selected = pane
                     .selected
                     .as_ref()
-                    .filter(|selected| items.contains(selected))
-                    .cloned();
+                    .filter(|selected| {
+                        items
+                            .iter()
+                            .any(|item| item.kind == selected.kind && item.key == selected.key)
+                    })
+                    .and_then(|selected| {
+                        items
+                            .iter()
+                            .find(|item| item.kind == selected.kind && item.key == selected.key)
+                            .cloned()
+                    });
                 PaneSnapshot {
                     leaf_id: *leaf,
-                    items: items.iter().map(PersistedResource::from).collect(),
-                    selected: selected.as_ref().map(PersistedResource::from),
+                    items,
+                    selected,
                 }
             })
             .collect();
@@ -219,6 +242,7 @@ impl FrameLayoutDocument {
         }
         let mut resolved = Vec::new();
         let mut emptied_leaves = Vec::new();
+        let mut labels = BTreeMap::new();
         let target_scope = frame.snapshot().workspace_id.get_untracked();
         for pane in &document.panes {
             if !panes.contains_key(&pane.leaf_id) {
@@ -232,6 +256,14 @@ impl FrameLayoutDocument {
             {
                 return Err(PersistError::DuplicatePane(pane.leaf_id));
             }
+            if pane.items.iter().any(|persisted| {
+                persisted
+                    .label
+                    .as_ref()
+                    .is_some_and(|label| label.len() > MAX_PERSISTED_LABEL_BYTES)
+            }) {
+                return Err(PersistError::InvalidDocument("panel label too long"));
+            }
             let had_items = !pane.items.is_empty();
             let items: Vec<ResourceKey> = pane
                 .items
@@ -240,9 +272,13 @@ impl FrameLayoutDocument {
                     let kind = frame.registry().static_kind(&persisted.kind)?;
                     let resource = persisted.to_resource(kind);
                     let provider = frame.registry().provider(kind)?;
-                    provider
-                        .accepts_persisted(&resource, target_scope.as_deref())
-                        .then_some(resource)
+                    if !provider.accepts_persisted(&resource, target_scope.as_deref()) {
+                        return None;
+                    }
+                    if let Some(label) = persisted.label.clone() {
+                        labels.insert(resource.clone(), label);
+                    }
+                    Some(resource)
                 })
                 .collect();
             if had_items && items.is_empty() {
@@ -292,6 +328,7 @@ impl FrameLayoutDocument {
         };
 
         frame.reset_layout(tiling, panes, active_leaf, maximized_leaf);
+        frame.set_persisted_labels(labels);
         for (leaf, items, selected) in resolved {
             for resource in &items {
                 frame

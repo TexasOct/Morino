@@ -202,3 +202,127 @@ fn stream_prompt_error_preserves_disconnected_and_backpressure_classification() 
         } if code == "acp_prompt_refused" && !message.is_empty()
     ));
 }
+
+#[test]
+fn abort_tracks_cancel_dispatched_until_prompt_finished_or_disconnect() {
+    use super::{SessionHost, TurnCancelState};
+    use crate::agent::{Catalog, KEY, Product};
+    use octarium_agent_protocol::{
+        AgentEvent, AgentLaunchRequest, AgentRuntimeHost, PromptDelivery, SessionIntent,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR"));
+    let cfg = |mode: &str| {
+        crate::protocol::AcpAgentConfig::new("python3").args([script.clone(), mode.to_owned()])
+    };
+    let catalog = Catalog::new(
+        Product::new(KEY, ".codex", None, &["PATH", "HOME"]),
+        cfg("cancel-streaming"),
+    );
+
+    // 1. Streaming cancel tracks CancelDispatched -> TurnCancelled and resets on next prompt.
+    let mut host = SessionHost::with_catalog(cfg("cancel-streaming"), catalog);
+    let (tx, rx) = std::sync::mpsc::channel();
+    host.set_event_ready_wake(Some(std::sync::Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = octarium_domain::SessionId::new("acp-cancel-state");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    let _p1 = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "turn 1".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let _a1 = host.send(&local, SessionIntent::Abort).unwrap();
+    assert!(matches!(
+        host.turn_cancel_state(&local),
+        Some(TurnCancelState::CancelDispatched { receipt: 1 })
+    ));
+    let mut seen_settled = false;
+    for _ in 0..40 {
+        let batch = host.poll();
+        if batch.iter().any(|e| {
+            matches!(
+                e.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        }) {
+            seen_settled = true;
+            break;
+        }
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(50));
+    }
+    assert!(seen_settled);
+    assert_eq!(
+        host.turn_cancel_state(&local),
+        Some(TurnCancelState::TurnCancelled { receipt: 1 })
+    );
+    let _p2 = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "turn 2".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        host.turn_cancel_state(&local),
+        None,
+        "stale cancel state must clear when a new prompt starts"
+    );
+    assert!(
+        host.stop(&local, std::time::Duration::from_secs(2))
+            .is_terminal()
+    );
+
+    // 2. Disconnect mid-cancel transitions to CancellationUnknown and emits advisory.
+    let catalog_disc = Catalog::new(
+        Product::new(KEY, ".codex", None, &["PATH", "HOME"]),
+        cfg("cancel-disconnect"),
+    );
+    let mut disc_host = SessionHost::with_catalog(cfg("cancel-disconnect"), catalog_disc);
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    disc_host.set_event_ready_wake(Some(std::sync::Arc::new(move || {
+        let _ = tx2.send(());
+    })));
+    let local2 = octarium_domain::SessionId::new("acp-cancel-disconnect");
+    disc_host
+        .start(AgentLaunchRequest::new(local2.clone(), dir.path()))
+        .unwrap();
+    disc_host
+        .send(
+            &local2,
+            SessionIntent::Prompt {
+                text: "turn disconnect".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    disc_host.send(&local2, SessionIntent::Abort).unwrap();
+    let mut all = Vec::new();
+    for _ in 0..40 {
+        all.extend(disc_host.poll());
+        if all
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+        {
+            break;
+        }
+        let _ = rx2.recv_timeout(std::time::Duration::from_millis(50));
+    }
+    assert!(all.iter().any(|e| matches!(
+        &e.kind,
+        AgentEvent::Diagnostic(octarium_agent_protocol::AgentDiagnostic::Advisory { code, .. })
+            if code == "acp_cancellation_unknown"
+    )));
+}

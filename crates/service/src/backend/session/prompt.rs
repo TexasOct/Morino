@@ -445,6 +445,40 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let ids: Vec<_> = self.state.sessions.prompts.keys().cloned().collect();
         for id in ids {
             let slot = &self.state.sessions.prompts[&id];
+            if slot.generation.is_some()
+                && self.state.services.runtime.generation(&id).is_none()
+                && self
+                    .state
+                    .services
+                    .runtime
+                    .deferred_prompt(&id)
+                    .is_some_and(|pending| pending.version == slot.version)
+                && self
+                    .state
+                    .services
+                    .runtime
+                    .last_exit_reason(&id)
+                    .is_some_and(|reason| reason.allows_automatic_recovery())
+                && self.state.services.runtime.supports_exact_recovery(&id)
+                && !self.prompt_prepared(&slot.key)
+                && !self.prompt_settings_uncertain(&id)
+            {
+                let slot = self
+                    .state
+                    .sessions
+                    .prompts
+                    .get_mut(&id)
+                    .expect("pending prompt");
+                slot.generation = None;
+                slot.source = None;
+                slot.queue_source = None;
+                slot.bootstrap = None;
+                slot.reads_required = true;
+                slot.deadline
+                    .get_or_insert(Instant::now() + crate::sessions::service::START_TIMEOUT);
+                continue;
+            }
+            let slot = &self.state.sessions.prompts[&id];
             let error = if !self.state.sessions.contains(&id)
                 || !self.state.services.runtime.is_open(&id)
             {
@@ -599,12 +633,36 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             }
             if self.state.sessions.prompts[&id].source.is_some() {
-                self.state
-                    .services
-                    .runtime
-                    .authorize_prompt(&id, self.state.sessions.prompts[&id].version);
-                self.state.services.runtime.flush_deferred_prompt(&id);
-                continue;
+                if self.state.services.runtime.generation(&id).is_none()
+                    && !self.state.services.runtime.is_starting(&id)
+                    && self
+                        .state
+                        .services
+                        .runtime
+                        .deferred_prompt(&id)
+                        .is_some_and(|p| p.version == self.state.sessions.prompts[&id].version)
+                    && self.state.services.runtime.supports_exact_recovery(&id)
+                    && !self.prompt_settings_uncertain(&id)
+                {
+                    let slot = self
+                        .state
+                        .sessions
+                        .prompts
+                        .get_mut(&id)
+                        .expect("pending prompt");
+                    slot.generation = None;
+                    slot.source = None;
+                    slot.queue_source = None;
+                    slot.bootstrap = None;
+                    slot.reads_required = true;
+                } else {
+                    self.state
+                        .services
+                        .runtime
+                        .authorize_prompt(&id, self.state.sessions.prompts[&id].version);
+                    self.state.services.runtime.flush_deferred_prompt(&id);
+                    continue;
+                }
             }
             let key = self.state.sessions.prompts[&id].key.clone();
             if self.state.sessions.prompts[&id].reads_required {

@@ -1180,3 +1180,89 @@ fn acp_resume_classifies_load_unsupported_load_missing_auth_and_valid_negotiatio
         "expected Transport(auth_required), got {err:?}"
     );
 }
+
+#[test]
+fn acp_cancel_preserves_trailing_turn_updates_coalesces_duplicates_and_never_cancels_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let method_log = dir.path().join("cancel-methods.jsonl");
+    let cfg = config("cancel-streaming").env(
+        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        method_log.to_str().unwrap(),
+    );
+    let mut host = agent::registration(cfg).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-p3-cancel-streaming");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+
+    let p1 = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "first prompt".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let a1 = host.send(&local, SessionIntent::Abort).unwrap();
+    let mut events = host.poll();
+    let a2 = host.send(&local, SessionIntent::Abort).unwrap();
+    assert_ne!(a1, a2);
+
+    events.extend(pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|e| {
+            matches!(
+                e.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    }));
+    assert!(response_for(&events, &a1).success);
+    assert!(response_for(&events, &a2).success);
+    assert!(response_for(&events, &p1).success);
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.kind,
+            AgentEvent::Session(octarium_domain::session::event::SessionEvent::MessageUpdate {
+                delta: octarium_domain::session::message::MessageDelta::Text { delta, .. }
+            }) if delta.contains("trailing output before cancel settles")
+        )),
+        "trailing output emitted before PromptFinished(cancelled) must still project: {events:?}"
+    );
+
+    // Duplicate Abort for the same active turn must coalesce to one wire session/cancel.
+    let log_before_next = std::fs::read_to_string(&method_log).unwrap();
+    assert_eq!(
+        log_before_next
+            .matches("\"method\": \"session/cancel\"")
+            .count(),
+        1,
+        "duplicate Abort must coalesce to a single session/cancel: {log_before_next}"
+    );
+
+    // Subsequent turn on the same connection is NOT cancelled by earlier Abort.
+    let p2 = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "second prompt".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let second_events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|e| {
+            matches!(
+                &e.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    });
+    assert!(response_for(&second_events, &p2).success);
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}

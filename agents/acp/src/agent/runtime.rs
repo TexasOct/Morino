@@ -75,9 +75,20 @@ struct Run {
     abort_response: Option<(usize, AgentEnvelope)>,
     inputs: super::queue::Inputs,
     active: Option<u64>,
+    cancel_state: Option<TurnCancelState>,
     custody: usize,
     drained_after_join: bool,
     published_queue_state: Option<QueueState>,
+}
+
+/// Explicit turn cancellation state, kept distinct from local Abort command acceptance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnCancelState {
+    CancelRequested { receipt: u64 },
+    CancelDispatched { receipt: u64 },
+    TurnCancelled { receipt: u64 },
+    TurnCompleted { receipt: u64 },
+    CancellationUnknown { receipt: u64 },
 }
 
 /// A connected ACP conversation that has not been installed on a host yet.
@@ -450,13 +461,44 @@ impl Run {
                 }
                 StreamEvent::Source(Event::PromptFinished { id, result }) => {
                     if self.active == Some(id) {
+                        let was_cancelling = matches!(
+                            self.cancel_state,
+                            Some(
+                                TurnCancelState::CancelRequested { receipt }
+                                    | TurnCancelState::CancelDispatched { receipt }
+                            ) if receipt == id
+                        );
                         self.active = None;
                         match result {
-                            Ok(response) if response.stop_reason == acp::StopReason::EndTurn => {}
-                            Ok(response) if response.stop_reason == acp::StopReason::Cancelled => {
-                                self.pause_inputs(QueuePauseReason::Cancelled)
+                            Ok(response) if response.stop_reason == acp::StopReason::EndTurn => {
+                                if was_cancelling {
+                                    self.cancel_state =
+                                        Some(TurnCancelState::TurnCompleted { receipt: id });
+                                }
                             }
-                            _ => self.pause_inputs(QueuePauseReason::TurnFailed),
+                            Ok(response) if response.stop_reason == acp::StopReason::Cancelled => {
+                                self.cancel_state =
+                                    Some(TurnCancelState::TurnCancelled { receipt: id });
+                                self.pause_inputs(QueuePauseReason::Cancelled);
+                            }
+                            Ok(_) => {
+                                if was_cancelling {
+                                    self.cancel_state =
+                                        Some(TurnCancelState::TurnCompleted { receipt: id });
+                                }
+                                self.pause_inputs(QueuePauseReason::TurnFailed);
+                            }
+                            Err(_) => {
+                                if was_cancelling {
+                                    self.cancel_state =
+                                        Some(TurnCancelState::CancellationUnknown { receipt: id });
+                                    self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                                        code: "acp_cancellation_unknown".into(),
+                                        detail: "ACP prompt ended with transport error while cancellation was in flight".into(),
+                                    }));
+                                }
+                                self.pause_inputs(QueuePauseReason::TurnFailed);
+                            }
                         }
                     }
                 }
@@ -530,6 +572,22 @@ impl Run {
                         );
                     }
                     self.stopping = true;
+                    if let Some(active_id) = self.active.take()
+                        && matches!(
+                            self.cancel_state,
+                            Some(
+                                TurnCancelState::CancelRequested { receipt }
+                                    | TurnCancelState::CancelDispatched { receipt }
+                            ) if receipt == active_id
+                        )
+                    {
+                        self.cancel_state =
+                            Some(TurnCancelState::CancellationUnknown { receipt: active_id });
+                        self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                            code: "acp_cancellation_unknown".into(),
+                            detail: "ACP connection closed before turn cancellation settled".into(),
+                        }));
+                    }
                     if let Err(detail) = result {
                         self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
                             code: "acp_connection_closed".into(),
@@ -710,6 +768,7 @@ impl Run {
             Ok(id) => {
                 let pending = self.inputs.dispatched();
                 self.active = Some(id);
+                self.cancel_state = None;
                 self.streaming = true;
                 self.emit(AgentEvent::PromptDispatched {
                     receipt: pending.receipt,
@@ -801,17 +860,7 @@ impl SessionHost {
     /// response custody or dispatch hold. A small tombstone rejects reuse of
     /// the old conversation without retaining its history and tool buffers.
     fn retire_drained(&mut self) {
-        let Some(run) = self.run.as_ref().filter(|run| {
-            run.stopping
-                && run.exited
-                && run.drained_after_join
-                && run.stream.producers_joined()
-                && !run.stream.batch_pending()
-                && run.queue.is_empty()
-                && run.abort_response.is_none()
-                && run.custody == 0
-                && !run.inputs.held()
-        }) else {
+        let Some(run) = self.run.as_ref().filter(|run| run_is_drained(run)) else {
             return;
         };
         let Some(code) = run.stream.physical_exit() else {
@@ -838,7 +887,7 @@ impl SessionHost {
         &self,
         request: &AgentLaunchRequest,
     ) -> Result<PreparedAcp, AgentStartError> {
-        if self.run.is_some() {
+        if self.run.as_ref().is_some_and(|run| !run_is_drained(run)) {
             return Err(AgentStartError::InvalidResume {
                 detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
             });
@@ -1026,6 +1075,7 @@ impl SessionHost {
                 inputs
             },
             active: None,
+            cancel_state: None,
             custody: 0,
             drained_after_join: false,
             published_queue_state: None,
@@ -1041,7 +1091,7 @@ impl SessionHost {
         prepared: PreparedAcp,
     ) -> Result<AgentStartResult, AgentStartError> {
         self.retire_drained();
-        if self.run.is_some() {
+        if self.run.as_ref().is_some_and(|run| !run_is_drained(run)) {
             return Err(AgentStartError::InvalidResume {
                 detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
             });
@@ -1094,6 +1144,14 @@ impl SessionHost {
             ),
         )
     }
+
+    #[cfg(test)]
+    pub(crate) fn turn_cancel_state(&self, session: &SessionId) -> Option<TurnCancelState> {
+        self.run
+            .as_ref()
+            .filter(|run| &run.local == session)
+            .and_then(|run| run.cancel_state)
+    }
 }
 
 impl AgentRuntimeHost for SessionHost {
@@ -1117,14 +1175,16 @@ impl AgentRuntimeHost for SessionHost {
         }
     }
     fn has_pending_cleanup(&self) -> bool {
-        self.run
-            .as_ref()
-            .is_some_and(|run| run.stopping || run.exited || run.stream.physical_exit().is_some())
+        self.run.as_ref().is_some_and(|run| {
+            (run.stopping || run.exited || run.stream.physical_exit().is_some())
+                && !run_is_drained(run)
+        })
     }
     fn has_pending_exit(&self, session: &SessionId, generation: u64) -> bool {
         self.run.as_ref().is_some_and(|run| {
             &run.local == session
                 && run.generation == generation
+                && !run_is_drained(run)
                 && (run.stopping
                     || run.stream.physical_exit().is_some()
                     || run
@@ -1136,7 +1196,9 @@ impl AgentRuntimeHost for SessionHost {
     fn status(&self, session: &SessionId) -> AgentStatus {
         match &self.run {
             Some(run) if &run.local == session => {
-                if run.stopping || run.exited || run.stream.physical_exit().is_some() {
+                if run_is_drained(run) {
+                    AgentStatus::NotRunning
+                } else if run.stopping || run.exited || run.stream.physical_exit().is_some() {
                     AgentStatus::Stopping {
                         generation: run.generation,
                     }
@@ -1180,10 +1242,31 @@ impl AgentRuntimeHost for SessionHost {
                 });
             }
             // Preserve the reserved Abort response even at ordinary pressure.
+            // Cancel acceptance acknowledges transport dispatch without closing
+            // the live turn or cancelling future turns.
             run.inputs.pause = Some(QueuePauseReason::Cancelled);
-            run.stream
-                .cancel()
-                .map_err(|error| command_error(error, session))?;
+            let already_cancelling = run.active.is_some_and(|active_id| {
+                matches!(
+                    run.cancel_state,
+                    Some(
+                        TurnCancelState::CancelRequested { receipt }
+                            | TurnCancelState::CancelDispatched { receipt }
+                    ) if receipt == active_id
+                )
+            });
+            if !already_cancelling {
+                if let Some(active_id) = run.active {
+                    run.cancel_state =
+                        Some(TurnCancelState::CancelRequested { receipt: active_id });
+                }
+                run.stream
+                    .cancel()
+                    .map_err(|error| command_error(error, session))?;
+                if let Some(active_id) = run.active {
+                    run.cancel_state =
+                        Some(TurnCancelState::CancelDispatched { receipt: active_id });
+                }
+            }
             run.receipt += 1;
             let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
             // One reserved response, never blocked by ordinary output pressure.
@@ -1236,6 +1319,7 @@ impl AgentRuntimeHost for SessionHost {
                     .map_err(|error| stream_prompt_error(error, session))?;
                 run.bootstrap_history = None;
                 run.active = Some(id);
+                run.cancel_state = None;
                 run.streaming = true;
                 ResponsePayload::Prompt { queued: false }
             }
@@ -1592,7 +1676,6 @@ impl AgentRuntimeHost for SessionHost {
                 events
             })
             .unwrap_or_default();
-        self.retire_drained();
         events
     }
 }
@@ -1690,6 +1773,18 @@ impl QueueCustody for SessionHost {
         }
         self.retire_drained();
     }
+}
+
+fn run_is_drained(run: &Run) -> bool {
+    run.stopping
+        && run.exited
+        && run.drained_after_join
+        && run.stream.producers_joined()
+        && !run.stream.batch_pending()
+        && run.queue.is_empty()
+        && run.abort_response.is_none()
+        && run.custody == 0
+        && !run.inputs.held()
 }
 
 fn launch_start_error(detail: &str) -> AgentStartError {

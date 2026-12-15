@@ -211,6 +211,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .expect("matching unsent prompt")
             .version;
         let generation = self.sessions[id].generation.expect("attached prompt");
+        let supports_recovery = self.supports_exact_recovery(id);
+        let service_pending_exit = self.has_pending_exit_for(id, generation);
+        let mut trigger_poll = false;
         let result = self
             .validate_intent(id, &command)
             .map_err(|error| PromptFailure::Feedback(error.into()))
@@ -223,11 +226,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         .map(|receipt| receipt.0)
                         .map_err(|error| PromptFailure::Feedback(error.into())),
                     RuntimeStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
-                    RuntimeStatus::Stopping { .. } => {
-                        Err(PromptFailure::Feedback(ExecutionFeedback::Stopping))
+                    RuntimeStatus::Stopping {
+                        generation: current,
+                    } => {
+                        if current == generation
+                            && supports_recovery
+                            && (service_pending_exit || runtime.has_pending_exit(id, generation))
+                        {
+                            trigger_poll = true;
+                            Err(PromptFailure::Feedback(ExecutionFeedback::Busy))
+                        } else {
+                            Err(PromptFailure::Feedback(ExecutionFeedback::Stopping))
+                        }
                     }
                     RuntimeStatus::NotRunning => {
-                        Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
+                        if supports_recovery
+                            && (service_pending_exit || runtime.has_pending_exit(id, generation))
+                        {
+                            trigger_poll = true;
+                            Err(PromptFailure::Feedback(ExecutionFeedback::Busy))
+                        } else {
+                            Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
+                        }
                     }
                 },
                 Err(TryLockError::WouldBlock) => {
@@ -237,6 +257,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
                 }
             });
+        if trigger_poll {
+            let _ = self.request_poll();
+        }
         match result {
             Ok(request_id) => {
                 let lease = self.lease(id).expect("accepted attached prompt");

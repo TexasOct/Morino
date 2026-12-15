@@ -126,6 +126,7 @@ mod preparation_admission;
 mod presentation;
 mod projection_history;
 mod prompt_ownership;
+mod prompt_turn_reliability;
 mod provisioning;
 mod queue_control;
 mod queue_items;

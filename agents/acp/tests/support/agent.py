@@ -327,7 +327,9 @@ for line in sys.stdin:
                 "title": "fixture command", "kind": "execute", "status": "in_progress"})
         update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
                 "content": [{"type": "content", "content": {"type": "text", "text": "partial"}}]})
-        if mode in ("cancel", "config-pending"):
+        if mode in ("cancel", "cancel-disconnect", "config-pending") or (
+            mode == "cancel-streaming" and prompt_count == 1
+        ):
             continue
         if mode.startswith("permission") or mode == "auto-approve":
             permission_replies = set()
@@ -365,6 +367,13 @@ for line in sys.stdin:
         result(request_id, {"stopReason": "end_turn"})
     elif method == "session/cancel":
         assert pending is not None, "cancel overtook its accepted prompt"
+        if mode == "cancel-disconnect":
+            os._exit(7)
+        if mode == "cancel-streaming":
+            update({"sessionUpdate": "tool_call_update", "toolCallId": f"tool-{prompt_count}",
+                    "status": "completed"})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": f"cancel-{prompt_count}",
+                    "content": {"type": "text", "text": "trailing output before cancel settles"}})
         result(pending, {"stopReason": "cancelled"})
         pending = None
     elif request_id is not None and 101 <= request_id < 101 + permission_count and "result" in frame:

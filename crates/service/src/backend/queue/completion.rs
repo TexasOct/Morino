@@ -96,6 +96,7 @@ impl CommandCompletion {
         self.timing
             .no_effect
             .store(true, std::sync::atomic::Ordering::Release);
+        self.inner.mark_no_effect();
     }
     pub(in crate::backend) fn execution_started(&self) -> bool {
         self.timing

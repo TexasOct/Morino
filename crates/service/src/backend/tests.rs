@@ -106,6 +106,7 @@ mod cold_history;
 mod controller_settings;
 mod editor_observation;
 mod exact_release;
+mod exit_window;
 mod extension_operations;
 mod extension_resolution;
 mod first_prompt;
@@ -115,6 +116,7 @@ mod host_retirement;
 mod image_queue;
 mod initialization;
 mod inspection;
+mod lifecycle_admission;
 mod logging;
 mod native_commands;
 mod opening_lifecycle;
@@ -364,6 +366,17 @@ impl RuntimeAdapter for FakeRuntime {
     }
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.event_ready_wake = wake;
+    }
+
+    fn has_pending_exit(&self, session_id: &SessionId, generation: u64) -> bool {
+        self.trace.lock().unwrap().events.iter().any(|event| {
+            event.session_id == *session_id
+                && event.generation == generation
+                && matches!(
+                    event.kind,
+                    crate::pi::process::RuntimeEventKind::Exited { .. }
+                )
+        })
     }
 
     fn status(&self, session_id: &SessionId) -> RuntimeStatus {

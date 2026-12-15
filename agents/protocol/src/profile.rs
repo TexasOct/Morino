@@ -18,6 +18,32 @@ pub enum SettingsDiscovery {
     Session,
 }
 
+/// Static or negotiated capability to recover an existing native session without
+/// fabricating a fresh replacement conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionRecoverySupport {
+    /// Can reload/resume an exact existing native session by its locator.
+    pub exact_native_load: bool,
+    /// Native load replays prior conversation history over the live event stream.
+    pub history_replay: bool,
+    /// Supports attaching to an already-existing live native session process/ref.
+    pub live_reattach: bool,
+}
+
+impl SessionRecoverySupport {
+    pub const fn none() -> Self {
+        Self {
+            exact_native_load: false,
+            history_replay: false,
+            live_reattach: false,
+        }
+    }
+
+    pub const fn supports_exact_recovery(self) -> bool {
+        self.exact_native_load || self.live_reattach
+    }
+}
+
 /// Conservative pre-runtime text policy, owned by the registered product.
 /// Images need separate model-specific evidence and are not authorized here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +107,24 @@ pub trait AgentProfile: Send + Sync {
     /// mode selector, when the product declares [`crate::Capability::AutoApproveMode`].
     fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
         None
+    }
+
+    /// Static recovery support declared by the adapter/product before session
+    /// capability negotiation. Dynamic transports refine this in [`crate::AgentStartResult`].
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport::none()
+    }
+
+    /// Whether unmatched recorded offline selections fall back to the catalog
+    /// default because transcripts record resolved IDs rather than selectable aliases.
+    fn offline_unmatched_model_falls_back_to_default(&self) -> bool {
+        false
+    }
+
+    /// Whether an accepted prompt receipt from this adapter directly proves native
+    /// acceptance suitable for first-turn prompt naming.
+    fn prompt_acceptance_is_authoritative(&self) -> bool {
+        true
     }
 }
 

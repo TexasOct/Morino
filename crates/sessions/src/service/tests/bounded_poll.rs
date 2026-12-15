@@ -400,6 +400,7 @@ fn deliver_start_ack(
             value: StartDelivery {
                 phase: "adoption",
                 reason: "test",
+                exit_reason: None,
                 outcome: StartOutcome {
                     session_id: id.clone(),
                     token,

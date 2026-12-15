@@ -493,6 +493,23 @@ impl AgentRuntimeHost for CodexHost {
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
         *self.sink.wake.lock_or_recover() = wake;
     }
+    fn has_pending_exit(&self, session: &SessionId, generation: u64) -> bool {
+        self.handles.get(session).is_some_and(|handle| {
+            handle.generation == generation
+                && (!handle.physical.running.load(Ordering::Acquire)
+                    || handle.physical.stop.lock_or_recover().is_some())
+        }) || self
+            .sink
+            .queue
+            .lock_or_recover()
+            .events
+            .iter()
+            .any(|(env, _)| {
+                env.session_id == *session
+                    && env.generation == generation
+                    && matches!(env.kind, AgentEvent::Exited { .. })
+            })
+    }
     fn status(&self, session: &SessionId) -> AgentStatus {
         match self.handles.get(session) {
             Some(handle) if handle.physical.running.load(Ordering::Acquire) => {

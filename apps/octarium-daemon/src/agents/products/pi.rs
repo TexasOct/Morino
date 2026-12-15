@@ -4,7 +4,7 @@ use std::sync::Arc;
 use octarium_agent_protocol::{
     AgentAvailability, AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile,
     AgentRegistration, AgentRuntimeHost, AgentUnavailable, AgentVersion, Capability,
-    ToolDisplayProfile, UnavailableReason,
+    SessionRecoverySupport, ToolDisplayProfile, UnavailableReason,
 };
 
 const RESOLUTION_HINT: &str = "Install Node and Pi together, or set OCTARIUM_NODE_PATH, \
@@ -88,6 +88,14 @@ impl AgentProfile for PiProfile {
 
     fn tool_profile(&self) -> ToolDisplayProfile {
         octarium_pi::tools::profile()
+    }
+
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: false,
+        }
     }
 }
 struct PiFactory {

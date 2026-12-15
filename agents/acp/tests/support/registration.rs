@@ -43,6 +43,16 @@ impl AgentProfile for Profile {
     fn settings_discovery(&self) -> SettingsDiscovery {
         SettingsDiscovery::Session
     }
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: true,
+            live_reattach: false,
+        }
+    }
+    fn prompt_acceptance_is_authoritative(&self) -> bool {
+        false
+    }
 }
 struct Factory(AcpAgentConfig, Catalog);
 impl AgentFactory for Factory {

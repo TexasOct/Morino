@@ -69,6 +69,76 @@ pub enum AgentEvent {
     },
 }
 
+/// Agent- and protocol-neutral cause for a runtime ending or failing to start.
+///
+/// Distinct from both transport diagnostics and user-facing error copy, so
+/// lifecycle recovery and telemetry make decisions without parsing error strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExitReason {
+    ExplicitStop,
+    SessionClosed,
+    IdleRetirement,
+    WorkspaceRelease,
+    DaemonShutdown,
+    ProcessExited,
+    TransportClosed,
+    ProtocolFailure,
+    BackpressureExceeded,
+    StartupFailed,
+    StartupTimeout,
+    AuthenticationRequired,
+    PermissionLost,
+    WorkerFailed,
+    UnknownOutcome,
+}
+
+impl ExitReason {
+    pub fn is_intentional_shutdown(self) -> bool {
+        matches!(
+            self,
+            Self::ExplicitStop
+                | Self::SessionClosed
+                | Self::IdleRetirement
+                | Self::WorkspaceRelease
+                | Self::DaemonShutdown
+        )
+    }
+
+    pub fn allows_automatic_recovery(self) -> bool {
+        matches!(
+            self,
+            Self::ProcessExited | Self::TransportClosed | Self::StartupTimeout
+        )
+    }
+
+    pub fn requires_user_action(self) -> bool {
+        matches!(
+            self,
+            Self::AuthenticationRequired | Self::PermissionLost | Self::ProtocolFailure
+        )
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExplicitStop => "explicit_stop",
+            Self::SessionClosed => "session_closed",
+            Self::IdleRetirement => "idle_retirement",
+            Self::WorkspaceRelease => "workspace_release",
+            Self::DaemonShutdown => "daemon_shutdown",
+            Self::ProcessExited => "process_exited",
+            Self::TransportClosed => "transport_closed",
+            Self::ProtocolFailure => "protocol_failure",
+            Self::BackpressureExceeded => "backpressure_exceeded",
+            Self::StartupFailed => "startup_failed",
+            Self::StartupTimeout => "startup_timeout",
+            Self::AuthenticationRequired => "authentication_required",
+            Self::PermissionLost => "permission_lost",
+            Self::WorkerFailed => "worker_failed",
+            Self::UnknownOutcome => "unknown_outcome",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentDiagnostic {
     /// A frame could not be decoded. Decoding continues with the next frame.

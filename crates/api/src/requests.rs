@@ -48,6 +48,7 @@ struct State<T> {
     phase: RequestPhase,
     result: Option<Result<T, BackendError>>,
     wakes: Vec<Wake>,
+    settled_without_effect: bool,
 }
 struct Shared<T> {
     state: Mutex<State<T>>,
@@ -70,6 +71,13 @@ impl<T> Clone for RequestHandle<T> {
 impl<T: Clone> RequestHandle<T> {
     pub fn id(&self) -> &RequestId {
         &self.id
+    }
+    /// True when this request is known to have settled prior to downstream effect.
+    pub fn settled_without_effect(&self) -> bool {
+        self.shared
+            .state
+            .try_lock()
+            .is_ok_and(|state| state.settled_without_effect && state.result.is_some())
     }
     /// Observe this admitted operation without waiting.
     ///
@@ -214,6 +222,7 @@ impl<T: Clone> Completion<T> {
         let result = match state.phase {
             RequestPhase::Queued => {
                 state.phase = RequestPhase::Completed;
+                state.settled_without_effect = true;
                 state.result = Some(Err(BackendError::new(
                     ErrorCode::Cancelled,
                     "cancelled before execution",
@@ -258,6 +267,15 @@ impl<T: Clone> Completion<T> {
         Ok(self.shared.state.try_lock().map_err(lock_error)?.phase)
     }
 
+    /// Record that this operation produced no downstream side effect.
+    pub fn mark_no_effect(&self) {
+        if let Ok(mut state) = self.shared.state.lock()
+            && state.phase != RequestPhase::DownstreamAccepted
+        {
+            state.settled_without_effect = true;
+        }
+    }
+
     /// Refuse an original queued request without admitting execution/effects.
     /// Cancellation and another terminal owner win atomically and are preserved.
     pub fn refuse_before_execution(&self, error: BackendError) -> Result<bool, BackendError> {
@@ -266,6 +284,7 @@ impl<T: Clone> Completion<T> {
             return Ok(false);
         }
         state.phase = RequestPhase::Completed;
+        state.settled_without_effect = true;
         state.result = Some(Err(error));
         let wakes = std::mem::take(&mut state.wakes);
         drop(state);
@@ -401,6 +420,7 @@ impl<P, T: Clone> RequestQueue<P, T> {
                     phase: RequestPhase::Queued,
                     result: None,
                     wakes: Vec::new(),
+                    settled_without_effect: false,
                 }),
                 changed: Condvar::new(),
             }),

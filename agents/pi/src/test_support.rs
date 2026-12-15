@@ -20,6 +20,13 @@ impl AgentProfile for FixtureProfile {
             version: AgentVersion::default(),
         }
     }
+    fn recovery_support(&self) -> octarium_agent_protocol::SessionRecoverySupport {
+        octarium_agent_protocol::SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: false,
+        }
+    }
     fn capabilities(&self) -> AgentCapabilities {
         Capability::ALL
             .iter()

@@ -326,6 +326,9 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     fn status(&self, id: &SessionId) -> AgentStatus {
         RuntimeSupervisor::status(self, id).into()
     }
+    fn has_pending_exit(&self, id: &SessionId, generation: u64) -> bool {
+        RuntimeSupervisor::has_pending_exit(self, id, generation)
+    }
     fn start(
         &mut self,
         request: octarium_agent_protocol::AgentLaunchRequest,

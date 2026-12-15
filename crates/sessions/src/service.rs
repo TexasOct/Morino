@@ -227,6 +227,7 @@ struct StartDelivery {
     outcome: StartOutcome,
     phase: &'static str,
     reason: &'static str,
+    exit_reason: Option<octarium_agent_protocol::ExitReason>,
 }
 /// A closed session's start may still create a process on its worker. Keep the
 /// identity reserved across close/reopen until that exact generation is reaped.
@@ -316,6 +317,11 @@ struct OwnedSession {
     has_active_work: bool,
     /// False once a close decision or release removed the tab.
     close_open: bool,
+    last_exit_reason: Option<octarium_agent_protocol::ExitReason>,
+    pending_exit_reason: Option<octarium_agent_protocol::ExitReason>,
+    negotiated_recovery: Option<octarium_agent_protocol::SessionRecoverySupport>,
+    recovery_attempts: u32,
+    recovery_exhausted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,6 +339,16 @@ pub struct ReleaseOwnership {
     generation: Option<u64>,
     start: Option<u64>,
     retiring: Option<RetiringStart>,
+}
+
+impl ReleaseOwnership {
+    pub fn reconciles_drained_generation(&self, actual: &Self, expected_gen: u64) -> bool {
+        self.generation == Some(expected_gen)
+            && actual.generation.is_none()
+            && actual.start.is_none()
+            && actual.retiring.is_none()
+            && actual.open == self.open
+    }
 }
 
 pub enum CommandAttemptError {
@@ -356,8 +372,36 @@ impl From<BackendError> for InspectionAttemptError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeOwnership {
+    Detached,
+    Starting,
+    Attached(u64),
+    Draining(u64),
+    Replaced { expected: u64, actual: u64 },
+    Uncertain(u64),
+}
+
+/// Unified internal connection lifecycle for a retained open session.
+/// Kept orthogonal to `Domain::RuntimeState` and `ConversationPhase`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionLifecycle {
+    Dormant,
+    Connecting,
+    Ready(u64),
+    Draining(u64),
+    Disconnected(octarium_agent_protocol::ExitReason),
+    Recovering { attempt: u32 },
+    Failed(octarium_agent_protocol::ExitReason),
+}
+
+#[derive(Clone, Debug)]
 pub enum CaptureAttemptError {
     MutexWouldBlock,
+    Draining {
+        generation: u64,
+        status: RuntimeStatus,
+    },
     Refused(BackendError),
 }
 

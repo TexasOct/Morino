@@ -33,6 +33,13 @@ impl AgentProfile for Profile {
             set.with(capability)
         })
     }
+    fn recovery_support(&self) -> octarium_agent_protocol::SessionRecoverySupport {
+        octarium_agent_protocol::SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: true,
+        }
+    }
 }
 struct Factory(CodexConfig);
 impl AgentFactory for Factory {

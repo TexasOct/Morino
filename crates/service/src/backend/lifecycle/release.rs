@@ -59,6 +59,19 @@ pub(in crate::backend) struct SessionWitness {
     retained_work: bool,
 }
 
+impl SessionWitness {
+    pub(super) fn reconciles_drained_generation(&self, actual: &Self, expected_gen: u64) -> bool {
+        self.key == actual.key
+            && self
+                .ownership
+                .reconciles_drained_generation(&actual.ownership, expected_gen)
+            && actual.epoch == self.epoch
+            && actual.phase == self.phase
+            && actual.preparations == self.preparations
+            && actual.prompt == self.prompt
+    }
+}
+
 struct PendingRelease {
     lease: RuntimeLease,
     close: Option<SessionCapture>,
@@ -197,6 +210,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .try_release_capture(&key.session)
             .map_err(|error| match error {
                 CaptureAttemptError::MutexWouldBlock => CaptureAttemptError::MutexWouldBlock,
+                CaptureAttemptError::Draining { generation, status } => {
+                    CaptureAttemptError::Draining { generation, status }
+                }
                 CaptureAttemptError::Refused(mut error) => {
                     error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                         key.clone(),
@@ -315,6 +331,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     &capture.key,
                     ErrorCode::Busy,
                     "runtime ownership is contended",
+                ),
+                CaptureAttemptError::Draining { .. } => release_error(
+                    &capture.key,
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
                 ),
                 CaptureAttemptError::Refused(error) => error,
             })
@@ -527,6 +548,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ErrorCode::Rejected,
             "session release is committed",
         );
+        self.state.services.runtime.note_stop_intent(
+            &lease.session.session,
+            if close.is_some() {
+                octarium_agent_protocol::ExitReason::SessionClosed
+            } else {
+                octarium_agent_protocol::ExitReason::ExplicitStop
+            },
+        );
         self.state
             .services
             .runtime
@@ -576,6 +605,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 CaptureAttemptError::MutexWouldBlock => {
                     BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
                 }
+                CaptureAttemptError::Draining { .. } => BackendError::new(
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
+                ),
                 CaptureAttemptError::Refused(error) => error,
             })?;
         self.apply_close_release_draft(token, draft, completion)
@@ -736,6 +769,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             preparation.observers.push(completion);
             let deadline = Instant::now() + crate::sessions::service::STOP_TIMEOUT;
             for lease in leases {
+                self.state.services.runtime.note_stop_intent(
+                    &lease.session.session,
+                    octarium_agent_protocol::ExitReason::WorkspaceRelease,
+                );
                 self.state.services.runtime.stop_generation_until(
                     lease.session.session,
                     lease.generation,

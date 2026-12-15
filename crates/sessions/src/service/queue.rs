@@ -67,7 +67,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         abort: bool,
         deadline: Instant,
     ) -> Result<(), BackendError> {
-        self.send_queue_effect(lease, abort, false, deadline)
+        self.try_send_queue_phase(lease, abort, deadline)
+            .map_err(|error| match error {
+                super::CaptureAttemptError::MutexWouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "runtime supervisor is contended")
+                }
+                super::CaptureAttemptError::Draining { .. } => BackendError::new(
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
+                ),
+                super::CaptureAttemptError::Refused(error) => error,
+            })
+    }
+
+    pub fn try_send_queue_phase(
+        &mut self,
+        lease: &RuntimeLease,
+        abort: bool,
+        deadline: Instant,
+    ) -> Result<(), super::CaptureAttemptError> {
+        self.try_send_queue_effect(lease, abort, false, deadline)
     }
 
     pub fn resume_queue(
@@ -85,26 +104,43 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         resume: bool,
         deadline: Instant,
     ) -> Result<(), BackendError> {
+        self.try_send_queue_effect(lease, abort, resume, deadline)
+            .map_err(|error| match error {
+                super::CaptureAttemptError::MutexWouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "runtime supervisor is contended")
+                }
+                super::CaptureAttemptError::Draining { .. } => BackendError::new(
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
+                ),
+                super::CaptureAttemptError::Refused(error) => error,
+            })
+    }
+
+    fn try_send_queue_effect(
+        &mut self,
+        lease: &RuntimeLease,
+        abort: bool,
+        resume: bool,
+        deadline: Instant,
+    ) -> Result<(), super::CaptureAttemptError> {
         self.validate_lease(lease)?;
         let id = &lease.session.session;
         if Instant::now() >= deadline {
             return Err(BackendError::new(
                 ErrorCode::DeadlineExceeded,
                 "queue operation deadline exceeded",
-            ));
+            )
+            .into());
         }
         let owned = self.sessions.get(id).expect("validated lease");
         if !owned.close_open || owned.host.quarantined.is_some() || self.release_in_flight(id) {
-            return Err(BackendError::new(
-                ErrorCode::Stopping,
-                "runtime lifecycle changed",
-            ));
+            return Err(BackendError::new(ErrorCode::Stopping, "runtime lifecycle changed").into());
         }
         if owned.host.start_token.is_some() || owned.host.pending_prompt.is_some() {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "prompt or startup owns the session",
-            ));
+            return Err(
+                BackendError::new(ErrorCode::Busy, "prompt or startup owns the session").into(),
+            );
         }
         if abort || resume {
             if owned.host.queue_control_deadline != Some(deadline)
@@ -119,7 +155,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 return Err(BackendError::new(
                     ErrorCode::Rejected,
                     "queue acknowledgement does not authorize the next phase",
-                ));
+                )
+                .into());
             }
         } else if owned.host.queue_control_deadline.is_some()
             || owned.host.pending.values().any(|p| {
@@ -137,7 +174,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return Err(BackendError::new(
                 ErrorCode::Busy,
                 "queue or settings operation is pending",
-            ));
+            )
+            .into());
         }
         let command = if abort {
             SessionIntent::Abort
@@ -155,31 +193,38 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let mut runtime = match self.runtime.try_lock() {
                 Ok(runtime) => runtime,
                 Err(TryLockError::WouldBlock) => {
-                    return Err(BackendError::new(
-                        ErrorCode::Busy,
-                        "runtime supervisor is contended",
-                    ));
+                    return Err(super::CaptureAttemptError::MutexWouldBlock);
                 }
                 Err(TryLockError::Poisoned(_)) => {
                     return Err(BackendError::new(
                         ErrorCode::WorkerFailed,
                         "runtime supervisor lock is poisoned",
-                    ));
+                    )
+                    .into());
                 }
             };
             match runtime.status(id) {
                 RuntimeStatus::Running { generation } if generation == lease.generation => {}
+                status @ (RuntimeStatus::Stopping { .. } | RuntimeStatus::NotRunning)
+                    if self.has_pending_exit_for(id, lease.generation)
+                        || runtime.has_pending_exit(id, lease.generation) =>
+                {
+                    return Err(super::CaptureAttemptError::Draining {
+                        generation: lease.generation,
+                        status,
+                    });
+                }
                 RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. } => {
                     return Err(BackendError::new(
                         ErrorCode::StaleGeneration,
                         "actual runtime generation changed or is stopping",
-                    ));
+                    )
+                    .into());
                 }
                 RuntimeStatus::NotRunning => {
-                    return Err(BackendError::new(
-                        ErrorCode::NotRunning,
-                        "runtime disappeared",
-                    ));
+                    return Err(
+                        BackendError::new(ErrorCode::NotRunning, "runtime disappeared").into(),
+                    );
                 }
             }
             let owner = self
@@ -238,7 +283,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     return Err(BackendError::new(
                         ErrorCode::Backpressure,
                         "exact response custody capacity reached",
-                    ));
+                    )
+                    .into());
                 }
                 self.queue_pinned_owners
                     .push((owner.clone(), lease.clone()));
@@ -332,19 +378,38 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         lease: &RuntimeLease,
         deadline: Instant,
     ) -> Result<(), BackendError> {
+        self.try_send_initial_abort(lease, deadline)
+            .map_err(|error| match error {
+                super::CaptureAttemptError::MutexWouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "runtime supervisor is contended")
+                }
+                super::CaptureAttemptError::Draining { .. } => BackendError::new(
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
+                ),
+                super::CaptureAttemptError::Refused(error) => error,
+            })
+    }
+
+    pub fn try_send_initial_abort(
+        &mut self,
+        lease: &RuntimeLease,
+        deadline: Instant,
+    ) -> Result<(), super::CaptureAttemptError> {
         self.validate_lease(lease)?;
         if self.queue_control_pending(&lease.session.session) {
             return Err(BackendError::new(
                 ErrorCode::Busy,
                 "old physical phase still owns the host",
-            ));
+            )
+            .into());
         }
         self.sessions
             .get_mut(&lease.session.session)
             .expect("validated lease")
             .host
             .queue_control_deadline = Some(deadline);
-        let result = self.send_queue_phase(lease, true, deadline);
+        let result = self.try_send_queue_phase(lease, true, deadline);
         if result.is_err() {
             self.finish_queue_control(lease, deadline);
         }

@@ -716,6 +716,15 @@ impl RuntimeSupervisor {
     pub fn is_running(&self, session_id: &SessionId) -> bool {
         matches!(self.status(session_id), RuntimeStatus::Running { .. })
     }
+
+    pub(crate) fn has_pending_exit(&self, session_id: &SessionId, generation: u64) -> bool {
+        self.status(session_id) == RuntimeStatus::Stopping { generation }
+            || self.deferred_events.iter().any(|(event, _)| {
+                event.session_id == *session_id
+                    && event.generation == generation
+                    && matches!(event.kind, RuntimeEventKind::Exited { .. })
+            })
+    }
 }
 
 impl Drop for RuntimeSupervisor {

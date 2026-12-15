@@ -358,8 +358,9 @@ fn admission_deadline_does_not_classify_a_resource_scoped_execution_error() {
     error.resource = Some(Box::new(
         octarium_api::identity::ResourceKey::Session(key()),
     ));
-    assert!(terminal_ambiguous(&Phase::Committing, &error));
-    assert!(!terminal_ambiguous(&Phase::Preparing, &error));
+    assert!(terminal_ambiguous(&Phase::Committing, false, &error));
+    assert!(!terminal_ambiguous(&Phase::Preparing, false, &error));
+    assert!(!terminal_ambiguous(&Phase::Committing, true, &error));
 }
 #[test]
 fn pending_keeps_exact_original_handle() {

@@ -414,6 +414,9 @@ impl RuntimeAdapter for ReservedRuntime {
     fn has_pending_cleanup(&self) -> bool {
         self.runtime.has_pending_cleanup()
     }
+    fn has_pending_exit(&self, session: &SessionId, generation: u64) -> bool {
+        self.runtime.has_pending_exit(session, generation)
+    }
     fn set_permission_consumer(
         &mut self,
         consumer: octarium_domain::session::permission::PermissionConsumer,

@@ -71,7 +71,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_profile(&key.session)
-            .is_some_and(|p| matches!(p.identity().key.as_str(), "pi" | "codex" | "claude"));
+            .is_some_and(|p| p.prompt_acceptance_is_authoritative());
         if !native {
             return Ok(None);
         } // ACP Prompt responses are synthetic.

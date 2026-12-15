@@ -12,7 +12,8 @@ use octarium_acp::{
 };
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, AutoApproveMode, Capability, SettingsDiscovery,
+    AgentRuntimeHost, AgentVersion, AutoApproveMode, Capability, SessionRecoverySupport,
+    SettingsDiscovery,
 };
 
 /// Native namespace and provenance of the Antigravity product.
@@ -62,6 +63,16 @@ impl AgentProfile for Profile {
     /// session, so the composer never asks for a connection first.
     fn settings_discovery(&self) -> SettingsDiscovery {
         SettingsDiscovery::Offline
+    }
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: true,
+            live_reattach: false,
+        }
+    }
+    fn prompt_acceptance_is_authoritative(&self) -> bool {
+        false
     }
 }
 struct Factory(AcpAgentConfig, Catalog, Option<tokio::runtime::Handle>);

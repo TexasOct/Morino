@@ -1025,3 +1025,63 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
         "entering turbo from plan must switch remote mode to companion auto: {log}"
     );
 }
+
+#[test]
+fn acp_physical_exit_retains_stopping_status_and_cleanup_until_exited_is_polled() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("disconnect")).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-exit-window");
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), directory.path()))
+        .unwrap();
+
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "trigger disconnect".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !host.has_pending_exit(&local, started.generation) {
+        assert!(
+            Instant::now() < deadline,
+            "ACP disconnect must expose pending exit before poll()"
+        );
+        let _ = rx.recv_timeout(Duration::from_millis(25));
+    }
+
+    assert_eq!(
+        host.status(&local),
+        AgentStatus::Stopping {
+            generation: started.generation,
+        }
+    );
+    assert!(
+        host.has_pending_cleanup(),
+        "unretired ACP Run must report has_pending_cleanup() == true until Exited is drained"
+    );
+
+    let terminal = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|event| matches!(event.kind, AgentEvent::Exited { .. }))
+    });
+    assert_eq!(
+        terminal
+            .iter()
+            .filter(|event| matches!(event.kind, AgentEvent::Exited { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(host.status(&local), AgentStatus::NotRunning);
+    assert!(!host.has_pending_cleanup());
+    assert!(!host.has_pending_exit(&local, started.generation));
+}

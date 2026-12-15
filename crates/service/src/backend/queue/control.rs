@@ -622,12 +622,54 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             completion,
             deadline,
         } = &admission;
-        let result = if Instant::now() >= *deadline {
+        let result: Result<(), CaptureAttemptError> = if Instant::now() >= *deadline {
             Err(BackendError::new(
                 ErrorCode::DeadlineExceeded,
                 "queue admission deadline exceeded",
-            ))
+            )
+            .into())
         } else {
+            let target_lease = match command {
+                Command::ChangeQueueItem { lease, .. }
+                | Command::ClearQueue { lease }
+                | Command::StopWork { lease } => lease,
+                _ => unreachable!("queue admission command"),
+            };
+            if !self
+                .state
+                .queue
+                .queue_controls
+                .contains_key(&target_lease.session.session)
+                && !self
+                    .state
+                    .queue
+                    .queue_reconciliation
+                    .owns_session(&target_lease.session.session)
+            {
+                let epoch = self
+                    .state
+                    .sessions
+                    .opening
+                    .open_epochs
+                    .get(&target_lease.session.session)
+                    .copied();
+                match self.try_queue_lifecycle(target_lease, epoch) {
+                    Err(CaptureAttemptError::Draining { .. }) => {
+                        let _ = self.state.services.runtime.request_poll();
+                        self.state.queue.queue_admissions.push_back(admission);
+                        return;
+                    }
+                    Err(CaptureAttemptError::MutexWouldBlock) => {
+                        self.state.queue.queue_admissions.push_back(admission);
+                        return;
+                    }
+                    Err(CaptureAttemptError::Refused(error)) => {
+                        self.finish_queue_observer(admission.completion, Err(error));
+                        return;
+                    }
+                    Ok(()) => {}
+                }
+            }
             match command {
                 Command::ChangeQueueItem {
                     lease,
@@ -655,17 +697,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 _ => unreachable!("queue admission command"),
             }
         };
-        if let Err(error) = result {
-            // These refusals precede transport acceptance. Preserve the original
-            // deadline and retry every inventory/lifecycle check after contention.
-            if error.code == ErrorCode::Busy
-                && matches!(
-                    error.detail.as_str(),
-                    "runtime ownership is contended" | "runtime supervisor is contended"
-                )
-            {
+        match result {
+            Ok(()) => {}
+            Err(CaptureAttemptError::MutexWouldBlock) => {
+                // Contention preceded transport acceptance: keep original
+                // deadline and recheck inventory/lifecycle after unlock.
                 self.state.queue.queue_admissions.push_back(admission);
-            } else {
+            }
+            Err(CaptureAttemptError::Draining { .. }) => {
+                let _ = self.state.services.runtime.request_poll();
+                self.state.queue.queue_admissions.push_back(admission);
+            }
+            Err(CaptureAttemptError::Refused(error)) => {
                 self.finish_queue_observer(admission.completion, Err(error));
             }
         }
@@ -678,14 +721,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         action: QueueItemAction,
         completion: CommandCompletion,
         deadline: Instant,
-    ) -> Result<(), BackendError> {
+    ) -> Result<(), CaptureAttemptError> {
         self.validate_lease(&lease)?;
         if item.lease() != &lease {
             return Err(queue_error(
                 &lease.session,
                 ErrorCode::StaleGeneration,
                 "queue item belongs to another lease",
-            ));
+            )
+            .into());
         }
         if self
             .state
@@ -693,11 +737,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .queue_controls
             .contains_key(&lease.session.session)
         {
-            return Err(queue_error(
-                &lease.session,
-                ErrorCode::Busy,
-                "queue mutation pending",
-            ));
+            return Err(
+                queue_error(&lease.session, ErrorCode::Busy, "queue mutation pending").into(),
+            );
         }
         let owned = self.state.services.runtime.queue_inventory(&lease);
         let c = self
@@ -715,7 +757,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 &lease.session,
                 ErrorCode::StaleRevision,
                 "queue inventory or target changed",
-            ));
+            )
+            .into());
         }
         if action == QueueItemAction::Resume {
             let profile = self
@@ -732,7 +775,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     &lease.session,
                     ErrorCode::Unsupported,
                     "Agent does not support explicit queue resume",
-                ));
+                )
+                .into());
             }
             if owned.first().is_none_or(|(id, _)| id != &item)
                 || resource
@@ -745,7 +789,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     &lease.session,
                     ErrorCode::StaleRevision,
                     "paused queue head or confirmed settings changed",
-                ));
+                )
+                .into());
             }
         }
         self.begin_queue_control(
@@ -783,7 +828,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         kind: QueueControlKind,
         completion: CommandCompletion,
         deadline: Instant,
-    ) -> Result<(), BackendError> {
+    ) -> Result<(), CaptureAttemptError> {
         self.validate_lease(&lease)?;
         if self
             .state
@@ -798,13 +843,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .queue_controls
                     .contains_key(&lease.session.session)
             {
-                return self.begin_reconciliation_stop(lease, completion, deadline);
+                return self
+                    .begin_reconciliation_stop(lease, completion, deadline)
+                    .map_err(Into::into);
             }
             return Err(queue_error(
                 &lease.session,
                 ErrorCode::Busy,
                 "original physical queue operation remains unresolved",
-            ));
+            )
+            .into());
         }
         let key = &lease.session;
         if self
@@ -816,11 +864,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sum::<usize>()
             >= crate::OUTCOME_CAPACITY
         {
-            return Err(queue_error(
-                key,
-                ErrorCode::Busy,
-                "queue observer capacity reached",
-            ));
+            return Err(
+                queue_error(key, ErrorCode::Busy, "queue observer capacity reached").into(),
+            );
         }
         if let Some(slot) = self.state.queue.queue_controls.get_mut(&key.session) {
             if slot.lease == lease
@@ -855,20 +901,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     key,
                     ErrorCode::Busy,
                     "a different queue operation is pending",
-                ));
+                )
+                .into());
             }
             if slot.item.is_some() {
-                return Err(queue_error(
-                    key,
-                    ErrorCode::Busy,
-                    "item mutation owns the queue",
-                ));
+                return Err(
+                    queue_error(key, ErrorCode::Busy, "item mutation owns the queue").into(),
+                );
             }
             let _ = completion.downstream_accepted();
             slot.observers.push(completion);
             return Ok(());
         }
-        self.queue_lifecycle(
+        self.try_queue_lifecycle(
             &lease,
             self.state
                 .sessions
@@ -890,7 +935,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 key,
                 ErrorCode::Busy,
                 "prompt or settings operation is pending",
-            ));
+            )
+            .into());
         }
         let abort_only = kind == QueueControlKind::StopWork
             && !self
@@ -910,7 +956,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 key,
                 ErrorCode::Unsupported,
                 "cannot skip clear while queued prompts remain owned",
-            ));
+            )
+            .into());
         }
         let recovery_owner = super::reconciliation::RecoveryOwner {
             operation: completion.id().clone(),
@@ -940,20 +987,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.state
                 .services
                 .runtime
-                .send_initial_abort(&lease, deadline)
+                .try_send_initial_abort(&lease, deadline)
         } else {
             self.state
                 .services
                 .runtime
-                .send_queue_phase(&lease, false, deadline)
+                .try_send_queue_phase(&lease, false, deadline)
         }
-        .map_err(|mut error| {
-            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
-                key.clone(),
-            )));
-            error
+        .map_err(|mut attempt| {
+            if let CaptureAttemptError::Refused(error) = &mut attempt {
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
+                    key.clone(),
+                )));
+            }
+            attempt
         });
-        if let Err(error) = send {
+        if let Err(attempt) = send {
             self.state
                 .services
                 .runtime
@@ -966,7 +1015,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .queue
                 .queue_reconciliation
                 .release_without_late_effect(&recovery_owner);
-            return Err(error);
+            return Err(attempt);
         }
         let _ = completion.downstream_accepted();
         self.state.queue.queue_controls.insert(
@@ -1007,6 +1056,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     &lease.session,
                     ErrorCode::Busy,
                     "runtime ownership is contended",
+                ),
+                CaptureAttemptError::Draining { .. } => queue_error(
+                    &lease.session,
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
                 ),
                 CaptureAttemptError::Refused(error) => error,
             })
@@ -1474,6 +1528,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     // or replay is still unknown. Preserve its exact owner and
                     // deadline; only actual refusal or expiry may settle it.
                     Ok(()) | Err(CaptureAttemptError::MutexWouldBlock) => None,
+                    Err(CaptureAttemptError::Draining { .. }) => {
+                        let _ = self.state.services.runtime.request_poll();
+                        None
+                    }
                     Err(CaptureAttemptError::Refused(error)) => Some(error),
                 }
             };

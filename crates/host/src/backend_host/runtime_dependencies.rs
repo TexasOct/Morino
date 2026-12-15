@@ -305,6 +305,9 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn has_pending_cleanup(&self) -> bool {
         self.0.has_pending_cleanup()
     }
+    fn has_pending_exit(&self, session_id: &SessionId, generation: u64) -> bool {
+        self.0.has_pending_exit(session_id, generation)
+    }
     fn set_permission_consumer(
         &mut self,
         consumer: octarium_domain::session::permission::PermissionConsumer,

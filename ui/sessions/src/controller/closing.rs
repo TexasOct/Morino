@@ -213,16 +213,20 @@ fn ambiguous(code: ErrorCode) -> bool {
     )
 }
 /// A terminal operation receipt is distinct from a failed observation. Preparing
-/// cannot have executed teardown. Commit can, so only the service's specific
-/// queued-admission deadline is a proven refusal there; generic execution
-/// deadlines remain uncertain. The API does not expose pre-terminal phase on a
-/// handle, and remote transport timeouts arrive as UnknownOutcome, not this error.
-fn terminal_ambiguous(phase: &Phase, error: &octarium_api::BackendError) -> bool {
-    if error.code == ErrorCode::DeadlineExceeded
-        && (*phase == Phase::Preparing
-            || (*phase == Phase::Committing
-                && error.detail == "preparation admission deadline exceeded"
-                && error.resource.is_none()))
+/// cannot have executed teardown. Commit prefers the handle's structured
+/// pre-execution settlement proof (`settled_without_effect`) over error detail,
+/// falling back to the un-scoped wire refusal only when crossing IPC.
+fn terminal_ambiguous(
+    phase: &Phase,
+    settled_without_effect: bool,
+    error: &octarium_api::BackendError,
+) -> bool {
+    if settled_without_effect
+        || (error.code == ErrorCode::DeadlineExceeded
+            && (*phase == Phase::Preparing
+                || (*phase == Phase::Committing
+                    && error.detail == "preparation admission deadline exceeded"
+                    && error.resource.is_none())))
     {
         return false;
     }
@@ -343,9 +347,10 @@ impl Closes {
                 // Observer contention is not an operation result.
                 Err(error) if error.code == ErrorCode::Busy => return true,
                 Err(error) => Err((error.to_string(), true)),
-                Ok(RequestPoll::Ready(Err(error))) => {
-                    Err((error.to_string(), terminal_ambiguous(&close.phase, &error)))
-                }
+                Ok(RequestPoll::Ready(Err(error))) => Err((
+                    error.to_string(),
+                    terminal_ambiguous(&close.phase, close.handle.settled_without_effect(), &error),
+                )),
                 Ok(RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared {
                     token,
                     session,

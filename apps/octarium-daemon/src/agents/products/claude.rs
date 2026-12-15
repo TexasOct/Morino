@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, SettingsDiscovery, WorkspaceReservationInputPolicy,
+    AgentRuntimeHost, AgentVersion, SessionRecoverySupport, SettingsDiscovery,
+    WorkspaceReservationInputPolicy,
 };
 use octarium_claude::{ClaudeCatalog, ClaudeConfig, ClaudeHost};
 
@@ -23,6 +24,16 @@ impl AgentProfile for Profile {
         // Model discovery is one bounded handshake with the installed CLI; no
         // session is started or resumed.
         SettingsDiscovery::Offline
+    }
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: true,
+        }
+    }
+    fn offline_unmatched_model_falls_back_to_default(&self) -> bool {
+        true
     }
     fn workspace_reservation_input_policy(&self) -> Option<WorkspaceReservationInputPolicy> {
         Some(WorkspaceReservationInputPolicy {

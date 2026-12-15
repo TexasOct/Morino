@@ -117,6 +117,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
         completion: CommandCompletion,
     ) {
+        if let crate::backend::lifecycle::admission::AdmissionPolicyDecision::Reject(error) = self
+            .classify_operation_admission(
+                &key,
+                crate::backend::lifecycle::admission::SessionOperationKind::EnsureSessionRuntime,
+            )
+            && error.code == ErrorCode::Denied
+        {
+            completion.mark_no_effect();
+            self.finish_runtime_completion(RuntimeCompletion::Command(completion), Err(error));
+            return;
+        }
         self.admit_runtime_continuation(key, completion, RuntimeContinuation::Connect);
     }
 

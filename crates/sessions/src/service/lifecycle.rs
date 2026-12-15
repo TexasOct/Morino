@@ -17,7 +17,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         for job in self.dispatch_jobs.values() {
             let _ = job.owner.revoke();
         }
-        for owned in self.sessions.values() {
+        for owned in self.sessions.values_mut() {
+            if owned.generation.is_some() {
+                owned.pending_exit_reason =
+                    Some(octarium_agent_protocol::ExitReason::DaemonShutdown);
+            }
             if let Some((_, gate)) = &owned.queue_dispatch_gate {
                 gate.set_authority(None, false);
             }
@@ -207,6 +211,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             native_identity,
             has_active_work: false,
             close_open: true,
+            last_exit_reason: None,
+            pending_exit_reason: None,
+            negotiated_recovery: None,
+            recovery_attempts: 0,
+            recovery_exhausted: false,
         });
     }
 
@@ -319,6 +328,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return;
         };
         owned.close_open = false;
+        owned.pending_exit_reason = Some(octarium_agent_protocol::ExitReason::SessionClosed);
         if let Some(token) = owned.host.start_token {
             // A start is still in flight; retain the reservation keyed by token
             // until its outcome is known.

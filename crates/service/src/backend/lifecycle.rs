@@ -1,5 +1,6 @@
 //! Session opening, close preparation, release and worker retirement.
 
+pub(in crate::backend) mod admission;
 mod close_ownership;
 mod idle;
 mod opening;

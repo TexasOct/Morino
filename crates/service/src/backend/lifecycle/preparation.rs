@@ -45,6 +45,7 @@ struct Pending {
     command: Command,
     completion: CommandCompletion,
     witness: Vec<SessionWitness>,
+    draining: HashMap<SessionId, u64>,
     registry: Option<(WorkspaceDefinition, ProjectMetadata)>,
     authority: RegistryWitness,
     deadline: Instant,
@@ -71,13 +72,24 @@ enum RegistryWitness {
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn preparation_workspace<'a>(&self, command: &'a Command) -> &'a WorkspaceKey {
         match command {
-            Command::PrepareSessionCloseAtBy { session, .. } => &session.workspace,
-            Command::PrepareWorkspaceReleaseBy { workspace, .. } => workspace,
+            Command::PrepareSessionClose { session }
+            | Command::PrepareSessionCloseAt { session, .. }
+            | Command::PrepareSessionCloseAtBy { session, .. } => &session.workspace,
+            Command::PrepareWorkspaceRelease { workspace }
+            | Command::PrepareWorkspaceReleaseBy { workspace, .. } => workspace,
             _ => unreachable!("only bounded preparations enter this owner"),
         }
     }
 
     fn logical_preparation(&self, command: &Command) -> Result<Vec<SessionWitness>, BackendError> {
+        self.logical_preparation_with_drain(command, &HashMap::new())
+    }
+
+    fn logical_preparation_with_drain(
+        &self,
+        command: &Command,
+        draining: &HashMap<SessionId, u64>,
+    ) -> Result<Vec<SessionWitness>, BackendError> {
         match command {
             Command::CommitSessionClose { token } => {
                 self.validate_release_token(token)?;
@@ -100,16 +112,43 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 Ok(vec![self.preparation_witness(&preparation.session)?])
             }
-            Command::PrepareSessionCloseAtBy {
+            Command::PrepareSessionClose { session } => {
+                self.validate_session(session)?;
+                if !self.is_open(&session.session) {
+                    return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
+                }
+                Ok(vec![self.preparation_witness(session)?])
+            }
+            Command::PrepareSessionCloseAt {
+                session,
+                incarnation,
+                lease,
+            }
+            | Command::PrepareSessionCloseAtBy {
                 session,
                 incarnation,
                 lease,
                 ..
             } => {
-                self.validate_observed_close(session, *incarnation, lease)?;
+                if let Some(observed) = lease
+                    && draining.get(&session.session) == Some(&observed.generation)
+                    && self
+                        .state
+                        .services
+                        .runtime
+                        .generation(&session.session)
+                        .is_none()
+                {
+                    // Drained naturally to Dormant since admission; check
+                    // identity/incarnation without rejecting the finished gen.
+                    self.validate_observed_close(session, *incarnation, &None)?;
+                } else {
+                    self.validate_observed_close(session, *incarnation, lease)?;
+                }
                 Ok(vec![self.preparation_witness(session)?])
             }
-            Command::PrepareWorkspaceReleaseBy { workspace, .. } => {
+            Command::PrepareWorkspaceRelease { workspace }
+            | Command::PrepareWorkspaceReleaseBy { workspace, .. } => {
                 self.validate_workspace(workspace)?;
                 let mut ids: Vec<_> = self.state.sessions.ids().cloned().collect();
                 ids.sort_by(|a, b| a.0.cmp(&b.0));
@@ -142,14 +181,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "preparation workspace is not registered",
                 )
             })?;
-        if let Command::PrepareSessionCloseAtBy { session, .. } = command {
+        if let Command::PrepareSessionClose { session }
+        | Command::PrepareSessionCloseAt { session, .. }
+        | Command::PrepareSessionCloseAtBy { session, .. } = command
+        {
             definition.session_ids.retain(|id| id == &session.session);
         }
         definition.session_ids.sort_by(|a, b| a.0.cmp(&b.0));
         Ok((definition, project))
     }
 
-    fn preparation_draft(&self, entry: &Pending) -> Result<Draft, CaptureAttemptError> {
+    fn preparation_draft(&self, entry: &mut Pending) -> Result<Draft, CaptureAttemptError> {
         if self.state.services.runtime.retirement_started() {
             return Err(BackendError::new(
                 ErrorCode::Closed,
@@ -183,35 +225,61 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )
             .into());
         }
-        let current = self.logical_preparation(&entry.command)?;
-        if current != entry.witness {
+        let current = self.logical_preparation_with_drain(&entry.command, &entry.draining)?;
+        let witness_matches = current.len() == entry.witness.len()
+            && entry
+                .witness
+                .iter()
+                .zip(current.iter())
+                .all(|(expected, actual)| {
+                    if expected == actual {
+                        return true;
+                    }
+                    !matches!(entry.command, Command::CommitSessionClose { .. })
+                        && entry
+                            .draining
+                            .get(&expected.key.session)
+                            .is_some_and(|g| expected.reconciles_drained_generation(actual, *g))
+                });
+        if !witness_matches {
             return Err(BackendError::new(
                 ErrorCode::StaleRevision,
                 "original preparation identity or membership changed",
             )
             .into());
         }
+        entry.witness = current;
         if let Command::CommitSessionClose { token } = &entry.command {
             return self.close_release_draft(token).map(Draft::CloseCommit);
         }
-        let captures = entry
-            .witness
-            .iter()
-            .map(|w| self.try_capture_release_session(&w.key))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut captures = Vec::with_capacity(entry.witness.len());
+        for w in &entry.witness {
+            match self.try_capture_release_session(&w.key) {
+                Ok(capture) => captures.push(capture),
+                Err(CaptureAttemptError::Draining { generation, status }) => {
+                    entry.draining.insert(w.key.session.clone(), generation);
+                    return Err(CaptureAttemptError::Draining { generation, status });
+                }
+                Err(error) => return Err(error),
+            }
+        }
         Ok(match &entry.command {
-            Command::PrepareSessionCloseAtBy { session, .. } => Draft::Session {
+            Command::PrepareSessionClose { session }
+            | Command::PrepareSessionCloseAt { session, .. }
+            | Command::PrepareSessionCloseAtBy { session, .. } => Draft::Session {
                 capture: Box::new(captures.into_iter().next().expect("session witness")),
                 generation: self.state.services.runtime.generation(&session.session),
             },
-            Command::PrepareWorkspaceReleaseBy { .. } => Draft::Workspace {
-                leases: entry
-                    .witness
-                    .iter()
-                    .filter_map(|w| self.state.services.runtime.lease(&w.key.session))
-                    .collect(),
-                captures,
-            },
+            Command::PrepareWorkspaceRelease { .. } | Command::PrepareWorkspaceReleaseBy { .. } => {
+                Draft::Workspace {
+                    leases: entry
+                        .witness
+                        .iter()
+                        .filter_map(|w| self.state.services.runtime.lease(&w.key.session))
+                        .collect(),
+                    captures,
+                }
+            }
             _ => unreachable!(),
         })
     }
@@ -247,22 +315,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
         now: Instant,
     ) -> bool {
-        let supplied = match command {
+        let (supplied, plain_prepare) = match command {
             Command::CommitSessionClose { token } => {
                 // Observers of an already admitted release use its existing owner.
                 if self.state.lifecycle.releases.close_committed(token) {
                     return false;
                 }
-                now + PREPARATION_ADMISSION_BUDGET
+                (now + PREPARATION_ADMISSION_BUDGET, false)
             }
             Command::PrepareSessionCloseAtBy {
                 admission_deadline, ..
             }
             | Command::PrepareWorkspaceReleaseBy {
                 admission_deadline, ..
-            } => *admission_deadline,
+            } => (*admission_deadline, false),
+            Command::PrepareSessionClose { .. }
+            | Command::PrepareSessionCloseAt { .. }
+            | Command::PrepareWorkspaceRelease { .. } => (now + PREPARATION_ADMISSION_BUDGET, true),
             _ => return false,
         };
+        if plain_prepare {
+            let Ok(witness) = self.logical_preparation(command) else {
+                return false;
+            };
+            let any_draining = witness.iter().any(|w| {
+                matches!(
+                    self.try_capture_release_session(&w.key),
+                    Err(CaptureAttemptError::Draining { .. })
+                )
+            });
+            if !any_draining {
+                return false;
+            }
+        }
         let deadline = supplied.min(now + PREPARATION_ADMISSION_BUDGET);
         if now >= deadline {
             self.refuse_preparation(&completion, expired());
@@ -288,22 +373,35 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Some(self.preparation_registry(command)?)
             };
             let authority = match command {
-                Command::PrepareWorkspaceReleaseBy { .. } => RegistryWitness::Workspace(
+                Command::PrepareWorkspaceRelease { .. }
+                | Command::PrepareWorkspaceReleaseBy { .. } => RegistryWitness::Workspace(
                     self.state.services.registry.capture_release_authority()?,
                 ),
-                Command::PrepareSessionCloseAtBy { .. } | Command::CommitSessionClose { .. } => {
-                    RegistryWitness::Session
-                }
+                Command::PrepareSessionClose { .. }
+                | Command::PrepareSessionCloseAt { .. }
+                | Command::PrepareSessionCloseAtBy { .. }
+                | Command::CommitSessionClose { .. } => RegistryWitness::Session,
                 _ => unreachable!(),
             };
-            Ok::<_, BackendError>((witness, registry, authority))
+            let draining = witness
+                .iter()
+                .filter_map(|w| {
+                    self.state
+                        .services
+                        .runtime
+                        .draining_generation(&w.key.session)
+                        .map(|generation| (w.key.session.clone(), generation))
+                })
+                .collect();
+            Ok::<_, BackendError>((witness, draining, registry, authority))
         })();
         match logical {
-            Ok((witness, registry, authority)) => self.probe_preparation(
+            Ok((witness, draining, registry, authority)) => self.probe_preparation(
                 Pending {
                     command: command.clone(),
                     completion,
                     witness,
+                    draining,
                     registry,
                     authority,
                     deadline,
@@ -345,8 +443,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.refuse_preparation(&entry.completion, expired());
             return;
         }
-        match self.preparation_draft(&entry) {
+        match self.preparation_draft(&mut entry) {
             Err(CaptureAttemptError::MutexWouldBlock) => {
+                entry.next_probe = now + PROBE_INTERVAL;
+                self.state
+                    .lifecycle
+                    .preparations
+                    .pending
+                    .insert(entry.completion.id().clone(), entry);
+            }
+            Err(CaptureAttemptError::Draining { .. }) => {
+                let _ = self.state.services.runtime.request_poll();
                 entry.next_probe = now + PROBE_INTERVAL;
                 self.state
                     .lifecycle
@@ -412,7 +519,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         return;
                     }
                     (
-                        Command::PrepareSessionCloseAtBy { session, .. },
+                        Command::PrepareSessionClose { session }
+                        | Command::PrepareSessionCloseAt { session, .. }
+                        | Command::PrepareSessionCloseAtBy { session, .. },
                         Draft::Session {
                             capture,
                             generation,
@@ -420,7 +529,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         RegistryWitness::Session,
                     ) => self.apply_session_close_draft(session, generation, *capture),
                     (
-                        Command::PrepareWorkspaceReleaseBy { workspace, .. },
+                        Command::PrepareWorkspaceRelease { workspace }
+                        | Command::PrepareWorkspaceReleaseBy { workspace, .. },
                         Draft::Workspace { captures, leases },
                         RegistryWitness::Workspace(authority),
                     ) => self.apply_workspace_release_draft(workspace, leases, captures, authority),
@@ -443,6 +553,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .iter()
             .filter(|(_, entry)| {
                 now >= entry.next_probe
+                    || entry.draining.iter().any(|(session, generation)| {
+                        self.state.services.runtime.generation(session) != Some(*generation)
+                    })
                     || entry
                         .completion
                         .close_owner()

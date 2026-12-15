@@ -9,7 +9,7 @@ use octarium_api::{BackendError, ErrorCode};
 
 use super::{
     DrainResult, EVENT_QUOTA, LIFECYCLE_QUOTA, ProducerGuard, ProducerResult, RoutedExecutionEvent,
-    RuntimeAdapter, RuntimeService,
+    RuntimeAdapter, RuntimeService, SessionId,
     bounded::{BoundedPollFailure, run_bounded_poll},
     producer_lock_error,
 };
@@ -182,6 +182,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             || !self.queue_physical.is_empty()
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
             || self.bounded_poll_ready()
+            || self.any_session_has_pending_adapter_exit()
             || self
                 .sessions
                 .values()
@@ -255,6 +256,36 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Number of events waiting for a later drain.
     pub fn queued_events(&self) -> usize {
         self.events.len() + self.poll_batch.len()
+    }
+
+    pub fn has_pending_exit_for(&self, id: &SessionId, generation: u64) -> bool {
+        Self::events_have_pending_exit(&self.events, &self.poll_batch, id, generation)
+    }
+
+    pub(super) fn events_have_pending_exit(
+        events: &std::collections::VecDeque<RuntimeEvent>,
+        poll_batch: &std::collections::VecDeque<RuntimeEvent>,
+        id: &SessionId,
+        generation: u64,
+    ) -> bool {
+        events.iter().chain(poll_batch.iter()).any(|event| {
+            event.session_id == *id
+                && event.generation == generation
+                && matches!(
+                    event.kind,
+                    octarium_agent_protocol::AgentEvent::Exited { .. }
+                )
+        })
+    }
+
+    fn any_session_has_pending_adapter_exit(&self) -> bool {
+        self.runtime.try_lock().is_ok_and(|runtime| {
+            self.sessions.iter().any(|(id, owned)| {
+                owned
+                    .generation
+                    .is_some_and(|generation| runtime.has_pending_exit(id, generation))
+            })
+        })
     }
 
     /// Reports whether the FIFO front still belongs to the current owned
@@ -384,6 +415,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             {
                 attempt.phase = outcome.phase;
                 attempt.reason = outcome.reason;
+            }
+            if let Some(reason) = outcome.exit_reason
+                && let Some(owned) = self.sessions.get_mut(&outcome.outcome.session_id)
+                && owned.host.start_token == Some(outcome.outcome.token)
+            {
+                owned.pending_exit_reason = Some(reason);
             }
             self.apply_start_outcome(outcome.outcome);
         }
@@ -655,6 +692,35 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !self.session_event_is_current(&event) {
             rejected();
             return RoutedExecutionEvent::Rejected;
+        }
+        if let crate::runtime::RuntimeEventKind::Diagnostic(
+            octarium_agent_protocol::AgentDiagnostic::Advisory { code, .. },
+        ) = &event.kind
+            && let Some(owned) = self.sessions.get_mut(&event.session_id)
+        {
+            let diagnosed = match code.as_str() {
+                "acp_connection_closed" => {
+                    Some(octarium_agent_protocol::ExitReason::TransportClosed)
+                }
+                "acp_backpressure_exceeded" => {
+                    Some(octarium_agent_protocol::ExitReason::BackpressureExceeded)
+                }
+                "acp_projection_refused" | "acp_command_inventory_refused" => {
+                    Some(octarium_agent_protocol::ExitReason::ProtocolFailure)
+                }
+                "acp_auth_required" => {
+                    Some(octarium_agent_protocol::ExitReason::AuthenticationRequired)
+                }
+                "acp_permission_lost" => Some(octarium_agent_protocol::ExitReason::PermissionLost),
+                _ => None,
+            };
+            if let Some(reason) = diagnosed
+                && !owned
+                    .pending_exit_reason
+                    .is_some_and(octarium_agent_protocol::ExitReason::is_intentional_shutdown)
+            {
+                owned.pending_exit_reason = Some(reason);
+            }
         }
         RoutedExecutionEvent::Delivered(Box::new(event))
     }

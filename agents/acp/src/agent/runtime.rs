@@ -803,6 +803,7 @@ impl SessionHost {
     fn retire_drained(&mut self) {
         let Some(run) = self.run.as_ref().filter(|run| {
             run.stopping
+                && run.exited
                 && run.drained_after_join
                 && run.stream.producers_joined()
                 && !run.stream.batch_pending()
@@ -1053,10 +1054,27 @@ impl AgentRuntimeHost for SessionHost {
             self.announce();
         }
     }
+    fn has_pending_cleanup(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.stopping || run.exited || run.stream.physical_exit().is_some())
+    }
+    fn has_pending_exit(&self, session: &SessionId, generation: u64) -> bool {
+        self.run.as_ref().is_some_and(|run| {
+            &run.local == session
+                && run.generation == generation
+                && (run.stopping
+                    || run.stream.physical_exit().is_some()
+                    || run
+                        .queue
+                        .iter()
+                        .any(|event| matches!(event.kind, AgentEvent::Exited { .. })))
+        })
+    }
     fn status(&self, session: &SessionId) -> AgentStatus {
         match &self.run {
-            Some(run) if &run.local == session && run.stream.physical_exit().is_none() => {
-                if run.stopping {
+            Some(run) if &run.local == session => {
+                if run.stopping || run.exited || run.stream.physical_exit().is_some() {
                     AgentStatus::Stopping {
                         generation: run.generation,
                     }
@@ -1463,7 +1481,8 @@ impl AgentRuntimeHost for SessionHost {
         // The preceding batch has already been handed to the owner. Never drop
         // this poll's newly extracted terminal events before returning them.
         self.retire_drained();
-        self.run
+        let events = self
+            .run
             .as_mut()
             .map(|run| {
                 // Output pressure must not strand an eligible FIFO. Return
@@ -1492,7 +1511,8 @@ impl AgentRuntimeHost for SessionHost {
                         }
                     }
                 }
-                let final_snapshot_drained = if run.stopping {
+                let final_snapshot_drained = if run.stopping || run.stream.physical_exit().is_some()
+                {
                     let _ = run.stream.shutdown(Duration::ZERO);
                     // Finish any earlier snapshot, then capture once more after
                     // join. Only that final capture can prove producer drain.
@@ -1509,7 +1529,9 @@ impl AgentRuntimeHost for SessionHost {
                 run.drained_after_join = final_snapshot_drained && !run.stream.batch_pending();
                 events
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        self.retire_drained();
+        events
     }
 }
 impl QueueCustody for SessionHost {

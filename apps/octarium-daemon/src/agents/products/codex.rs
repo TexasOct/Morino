@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, Capability,
+    AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport,
 };
 use octarium_codex::{CodexCatalog, CodexConfig, CodexHost};
 
@@ -34,6 +34,13 @@ impl AgentProfile for Profile {
             .with(Capability::SessionRename)
             .with(Capability::OfflineModelCatalog)
             .with(Capability::ExtensionUi)
+    }
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: true,
+        }
     }
 }
 struct Factory(CodexConfig, Option<tokio::runtime::Handle>);

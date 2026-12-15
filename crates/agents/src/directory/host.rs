@@ -228,6 +228,15 @@ impl AgentRuntimeHost for DirectoryHost {
     fn has_pending_cleanup(&self) -> bool {
         !self.failed_starts.is_empty() || self.hosts.values().any(|host| host.has_pending_cleanup())
     }
+    fn has_pending_exit(&self, id: &SessionId, generation: u64) -> bool {
+        self.failed_starts
+            .get(id)
+            .is_some_and(|failed| failed.generation == generation)
+            || self
+                .hosts
+                .values()
+                .any(|host| host.has_pending_exit(id, generation))
+    }
     fn set_permission_consumer(
         &mut self,
         consumer: octarium_domain::session::permission::PermissionConsumer,

@@ -114,11 +114,21 @@ impl AgentStatus {
 pub struct AgentStartResult {
     pub generation: Generation,
     pub native: crate::NativeSessionIdentity,
+    pub negotiated_recovery: Option<crate::SessionRecoverySupport>,
 }
 
 impl AgentStartResult {
     pub fn new(generation: Generation, native: crate::NativeSessionIdentity) -> Self {
-        Self { generation, native }
+        Self {
+            generation,
+            native,
+            negotiated_recovery: None,
+        }
+    }
+
+    pub fn with_negotiated_recovery(mut self, support: crate::SessionRecoverySupport) -> Self {
+        self.negotiated_recovery = Some(support);
+        self
     }
 }
 
@@ -364,6 +374,15 @@ pub trait AgentRuntimeHost: Send {
     /// Compositions aggregate their own responsibility and forward child state.
     /// False is not proof that running sessions were explicitly stopped.
     fn has_pending_cleanup(&self) -> bool {
+        false
+    }
+
+    /// True when the specified session and generation is in terminal teardown
+    /// or still holds an un-polled `AgentEvent::Exited` terminal proof.
+    ///
+    /// Used by runtime ownership reconciliation to distinguish a draining or
+    /// un-routed exit from a missing runtime or replacement generation.
+    fn has_pending_exit(&self, _session: &SessionId, _generation: u64) -> bool {
         false
     }
 

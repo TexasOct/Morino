@@ -35,6 +35,7 @@ pub(in crate::backend) struct PendingPrompt {
     mode: PromptMode,
     generation: Option<u64>,
     retirement: Option<u64>,
+    draining: Option<u64>,
     bootstrap: Option<PromptBootstrap>,
     deadline: Option<Instant>,
     observers: Vec<CommandCompletion>,
@@ -359,12 +360,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .pending_automatic_retirement(&key.session);
-        let reads_required = self
+        let draining = self
             .state
             .services
             .runtime
-            .generation(&key.session)
-            .is_none()
+            .draining_generation(&key.session);
+        if draining.is_some() {
+            let _ = self.state.services.runtime.request_poll();
+        }
+        let reads_required = draining.is_some()
+            || self
+                .state
+                .services
+                .runtime
+                .generation(&key.session)
+                .is_none()
             || !matches!(self.prompt_reads_ready(&key), Ok(true));
         self.state
             .sessions
@@ -381,8 +391,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 mode,
                 generation: None,
                 retirement,
+                draining,
                 bootstrap: None,
                 deadline: retirement
+                    .or(draining)
                     .map(|_| Instant::now() + crate::sessions::service::START_TIMEOUT),
                 observers: vec![],
             })
@@ -525,6 +537,60 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             naming.complete_automatic_retirement(generation);
                         }
                         slot.retirement = None;
+                    }
+                }
+            }
+            if let Some(generation) = self.state.sessions.prompts[&id].draining {
+                match self.state.services.runtime.generation(&id) {
+                    Some(current) if current == generation => {
+                        match self.state.services.runtime.classify_ownership(&id) {
+                            Ok((crate::sessions::service::RuntimeOwnership::Draining(_), _))
+                            | Err(crate::sessions::service::CaptureAttemptError::MutexWouldBlock) =>
+                            {
+                                let _ = self.state.services.runtime.request_poll();
+                                continue;
+                            }
+                            Ok((
+                                crate::sessions::service::RuntimeOwnership::Replaced { .. },
+                                _,
+                            )) => {
+                                self.reject_prompt(
+                                    &id,
+                                    ErrorCode::StaleGeneration,
+                                    "draining runtime was replaced before continuation",
+                                );
+                                continue;
+                            }
+                            Ok((crate::sessions::service::RuntimeOwnership::Uncertain(_), _)) => {
+                                self.reject_prompt(
+                                    &id,
+                                    ErrorCode::NotRunning,
+                                    "retained runtime disappeared without terminal exit evidence",
+                                );
+                                continue;
+                            }
+                            _ => continue,
+                        }
+                    }
+                    Some(_) => {
+                        self.reject_prompt(
+                            &id,
+                            ErrorCode::StaleGeneration,
+                            "draining runtime was replaced before continuation",
+                        );
+                        continue;
+                    }
+                    None => {
+                        let slot = self
+                            .state
+                            .sessions
+                            .prompts
+                            .get_mut(&id)
+                            .expect("pending prompt");
+                        if let Some(naming) = &mut slot.naming {
+                            naming.complete_automatic_retirement(generation);
+                        }
+                        slot.draining = None;
                     }
                 }
             }

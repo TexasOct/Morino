@@ -247,8 +247,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.workers.spawn(Box::new(move || {
             let mut phase = "resolve";
             let mut reason = "io";
+            let mut exit_reason: Option<octarium_agent_protocol::ExitReason> = None;
             let result = std::fs::create_dir_all(&session_root)
-                .map_err(|error| error.to_string())
+                .map_err(|error| {
+                    exit_reason = Some(octarium_agent_protocol::ExitReason::StartupFailed);
+                    error.to_string()
+                })
                 .and_then(|()| {
                     phase = "connection";
                     reason = "worker_failed";
@@ -265,9 +269,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     let prepared = agents
                         .as_ref()
                         .and_then(|agents| agents.prepare_start(&request, preparation.clone()));
-                    let mut runtime = runtime
-                        .lock()
-                        .map_err(|_| "runtime supervisor lock is poisoned".to_owned())?;
+                    let mut runtime = runtime.lock().map_err(|_| {
+                        exit_reason = Some(octarium_agent_protocol::ExitReason::WorkerFailed);
+                        "runtime supervisor lock is poisoned".to_owned()
+                    })?;
                     match runtime.status(&start_session_id) {
                         RuntimeStatus::Stopping { .. } => Err("runtime is stopping".to_owned()),
                         RuntimeStatus::Running { .. } if fresh_membership_epoch.is_some() => {
@@ -292,6 +297,32 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 } => {
                                     phase = actual_phase;
                                     reason = actual_reason;
+                                    exit_reason = Some(match *actual_reason {
+                                        "timeout" => {
+                                            octarium_agent_protocol::ExitReason::StartupTimeout
+                                        }
+                                        "auth_required" => {
+                                            octarium_agent_protocol::ExitReason::AuthenticationRequired
+                                        }
+                                        "protocol" => {
+                                            octarium_agent_protocol::ExitReason::ProtocolFailure
+                                        }
+                                        "backpressure" => {
+                                            octarium_agent_protocol::ExitReason::BackpressureExceeded
+                                        }
+                                        "worker_failed" => {
+                                            octarium_agent_protocol::ExitReason::WorkerFailed
+                                        }
+                                        _ => octarium_agent_protocol::ExitReason::StartupFailed,
+                                    });
+                                }
+                                octarium_agent_protocol::AgentStartError::InvalidResume {
+                                    ..
+                                } => {
+                                    phase = "adoption";
+                                    reason = "invalid_resume";
+                                    exit_reason =
+                                        Some(octarium_agent_protocol::ExitReason::ProtocolFailure);
                                 }
                                 octarium_agent_protocol::AgentStartError::Stopping { .. } => {
                                     phase = "adoption";
@@ -300,10 +331,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 octarium_agent_protocol::AgentStartError::Capacity { .. } => {
                                     phase = "adoption";
                                     reason = "capacity";
+                                    exit_reason =
+                                        Some(octarium_agent_protocol::ExitReason::StartupFailed);
                                 }
                                 _ => {
                                     phase = "unknown";
                                     reason = "unknown";
+                                    exit_reason =
+                                        Some(octarium_agent_protocol::ExitReason::StartupFailed);
                                 }
                             }
                             error.to_string()
@@ -316,6 +351,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     value: StartDelivery {
                         phase,
                         reason,
+                        exit_reason,
                         outcome: StartOutcome {
                             session_id: start_session_id,
                             token,
@@ -384,6 +420,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         }
         owned.generation = Some(generation);
+        owned.last_exit_reason = None;
+        owned.pending_exit_reason = None;
+        owned.recovery_attempts = 0;
+        owned.recovery_exhausted = false;
         if let Some(attempt) = &mut owned.start_attempt
             && attempt.terminal.is_none()
         {
@@ -440,6 +480,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     owned.fresh_start = None;
                     owned.native = Some(started.native.locator.clone());
                     owned.native_identity = Some(started.native);
+                    owned.negotiated_recovery = started.negotiated_recovery;
                 }
                 if self.attach_started_runtime(&id, generation).is_err()
                     && self
@@ -516,6 +557,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ));
             }
             owned.host.last_feedback = Some(ExecutionFeedback::StartFailed(message));
+            owned.last_exit_reason = Some(
+                owned
+                    .pending_exit_reason
+                    .take()
+                    .unwrap_or(octarium_agent_protocol::ExitReason::StartupFailed),
+            );
             owned.host.pending_prompt = None;
             owned.host.pending_settings = None;
             owned.host.pending_settings_deadline = None;
@@ -624,6 +671,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .and_then(|owned| owned.start_attempt.as_mut())
             {
                 attempt.reason = "deadline_exceeded";
+            }
+            if let Some(owned) = self.sessions.get_mut(&id) {
+                owned.pending_exit_reason =
+                    Some(octarium_agent_protocol::ExitReason::StartupTimeout);
             }
             self.fail_start(&id, "Agent session startup timed out".to_owned());
         }

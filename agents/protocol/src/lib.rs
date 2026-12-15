@@ -48,7 +48,9 @@ pub use catalog::{
 };
 pub use custody::{QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy};
 pub use error::{AgentCatalogError, AgentCommandError, AgentStartError, AgentStopOutcome};
-pub use event::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ObservationOrigin};
+pub use event::{
+    AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ExitReason, ObservationOrigin,
+};
 pub use history::{
     HistoryContinuation, HistoryCursorScope, HistoryIndexLimits, HistoryOpenLimits, HistoryPage,
     HistoryPageError, HistoryPageLimits, HistoryPageSource, SavedHistoryWindow,
@@ -64,8 +66,8 @@ pub use model::{
     ThinkingLevel,
 };
 pub use profile::{
-    AgentProfile, SettingsDiscovery, ToolDisplayProfile, ToolMatcher, ToolRule,
-    WorkspaceReservationInputPolicy,
+    AgentProfile, SessionRecoverySupport, SettingsDiscovery, ToolDisplayProfile, ToolMatcher,
+    ToolRule, WorkspaceReservationInputPolicy,
 };
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};
 pub use response::{AgentResponse, ClearedQueue, ResponsePayload, SessionOperation};

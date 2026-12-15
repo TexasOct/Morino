@@ -35,6 +35,7 @@ mod controller_polling;
 mod controller_wake;
 mod dispatch_gate;
 mod exact_stop;
+mod exit_ownership;
 mod extension_transport;
 mod fresh_start;
 mod generation_lifecycle;
@@ -186,6 +187,17 @@ impl super::RuntimeAdapter for FakeRuntime {
     }
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.event_ready_wake = wake;
+    }
+
+    fn has_pending_exit(&self, session_id: &SessionId, generation: u64) -> bool {
+        self.poll_batches.iter().flatten().any(|event| {
+            event.session_id == *session_id
+                && event.generation == generation
+                && matches!(
+                    event.kind,
+                    crate::pi::process::RuntimeEventKind::Exited { .. }
+                )
+        })
     }
 
     fn status(&self, session_id: &SessionId) -> RuntimeStatus {

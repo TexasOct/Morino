@@ -57,6 +57,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::RenameWorkspace { workspace, .. } => self.validate_workspace(workspace),
             _ => Ok(()),
         };
+        let _classified_operation =
+            crate::backend::lifecycle::admission::SessionOperationKind::for_command(&payload);
         if let Err(error) = extension_scope.and_then(|()| self.queue_mutation_guard(&payload)) {
             completion.mark_no_effect();
             let result = Err(error.clone());
@@ -185,6 +187,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             completion,
         } = admitted;
         let id = completion.id().clone();
+        let _classified_query =
+            crate::backend::lifecycle::admission::SessionOperationKind::for_query(&payload);
         match completion.begin_execution() {
             Ok(true) => {}
             Ok(false) => {

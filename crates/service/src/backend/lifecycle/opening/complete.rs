@@ -396,12 +396,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     (batch, HistoryApplyMode::Full, selection, None)
                                 }
                             };
-                            let is_claude = self
+                            let fallback_unmatched_model = self
                                 .state
                                 .services
                                 .runtime
                                 .session_profile(&key.session)
-                                .is_some_and(|profile| profile.identity().key.as_str() == "claude");
+                                .is_some_and(|profile| {
+                                    profile.offline_unmatched_model_falls_back_to_default()
+                                });
                             let resource = self
                                 .state
                                 .sessions
@@ -444,7 +446,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     default,
                                     resource.settings.recorded.as_ref(),
                                     &key.session.0,
-                                    is_claude,
+                                    fallback_unmatched_model,
                                 ));
                                 resource.settings.sync_local_levels();
                             }
@@ -544,12 +546,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     let history_failed = self.state.sessions.opening.sessions[&key.session]
                         .history_error
                         .is_some();
-                    let is_claude = self
+                    let fallback_unmatched_model = self
                         .state
                         .services
                         .runtime
                         .session_profile(&key.session)
-                        .is_some_and(|profile| profile.identity().key.as_str() == "claude");
+                        .is_some_and(|profile| {
+                            profile.offline_unmatched_model_falls_back_to_default()
+                        });
                     let resource = self
                         .state
                         .sessions
@@ -569,7 +573,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     &data.default,
                                     resource.settings.recorded.as_ref(),
                                     &key.session.0,
-                                    is_claude,
+                                    fallback_unmatched_model,
                                 ));
                             }
                             resource.settings.models = data.models;

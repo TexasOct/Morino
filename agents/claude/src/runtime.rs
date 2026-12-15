@@ -1516,6 +1516,23 @@ impl AgentRuntimeHost for ClaudeHost {
         })
     }
 
+    fn has_pending_exit(&self, session: &SessionId, generation: u64) -> bool {
+        self.handles.get(session).is_some_and(|handle| {
+            handle.generation == generation
+                && (!handle.channel.running.load(Ordering::Acquire) || handle.channel.stopping())
+        }) || self
+            .sink
+            .queue
+            .lock_or_recover()
+            .events
+            .iter()
+            .any(|(env, _)| {
+                env.session_id == *session
+                    && env.generation == generation
+                    && matches!(env.kind, AgentEvent::Exited { .. })
+            })
+    }
+
     fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         for session in self.handles.keys().cloned().collect::<Vec<_>>() {
             self.reap(&session);

@@ -165,11 +165,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ));
             }
         }
-        self.sessions
-            .get_mut(id)
-            .expect("retained lease")
-            .host
-            .idle_release_generation = Some(lease.generation);
+        let owned = self.sessions.get_mut(id).expect("retained lease");
+        owned.host.idle_release_generation = Some(lease.generation);
+        owned.pending_exit_reason = Some(octarium_agent_protocol::ExitReason::IdleRetirement);
         drop(runtime);
         self.stop_generation(id.clone(), lease.generation);
         Ok(Some(IdleRelease {

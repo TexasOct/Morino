@@ -117,6 +117,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 CaptureAttemptError::MutexWouldBlock => {
                     BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
                 }
+                CaptureAttemptError::Draining { .. } => BackendError::new(
+                    ErrorCode::Stopping,
+                    "runtime exit is draining terminal events",
+                ),
                 CaptureAttemptError::Refused(error) => error,
             })
     }

@@ -1,4 +1,6 @@
 //! The same registration seam used by Desktop, through the production Backend.
+#[path = "backend_registration/exit_window.rs"]
+mod exit_window;
 #[path = "backend_registration/history.rs"]
 mod history;
 #[path = "support/installed_config.rs"]

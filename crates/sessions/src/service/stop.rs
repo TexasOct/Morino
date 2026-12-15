@@ -14,9 +14,9 @@ use octarium_api::{BackendError, ErrorCode};
 #[cfg(any(test, feature = "test-support"))]
 use super::TestStopObservation;
 use super::{
-    CaptureAttemptError, LIFECYCLE_QUOTA, ProducerResult, ReleaseCapture, ReleaseOwnership,
-    RetiringStart, RuntimeAdapter, RuntimeService, STOP_TIMEOUT, StopDelivery, StopOperation,
-    WorkerJob,
+    CaptureAttemptError, ConnectionLifecycle, LIFECYCLE_QUOTA, ProducerResult, ReleaseCapture,
+    ReleaseOwnership, RetiringStart, RuntimeAdapter, RuntimeOwnership, RuntimeService,
+    STOP_TIMEOUT, StopDelivery, StopOperation, WorkerJob,
 };
 use crate::{
     domain::SessionId,
@@ -29,7 +29,164 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             CaptureAttemptError::MutexWouldBlock => {
                 BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
             }
+            CaptureAttemptError::Draining { .. } => BackendError::new(
+                ErrorCode::Stopping,
+                "runtime exit is draining terminal events",
+            ),
             CaptureAttemptError::Refused(error) => error,
+        })
+    }
+
+    pub fn classify_ownership(
+        &self,
+        id: &SessionId,
+    ) -> Result<(RuntimeOwnership, RuntimeStatus), CaptureAttemptError> {
+        let owned = self.sessions.get(id).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
+        })?;
+        let (status, adapter_pending_exit) = match self.runtime.try_lock() {
+            Ok(runtime) => {
+                let status = runtime.status(id);
+                let pending = owned
+                    .generation
+                    .is_some_and(|generation| runtime.has_pending_exit(id, generation));
+                (status, pending)
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(CaptureAttemptError::MutexWouldBlock);
+            }
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "runtime supervisor lock is poisoned",
+                )
+                .into());
+            }
+        };
+        let ownership = match (owned.generation, status) {
+            (Some(expected), RuntimeStatus::Running { generation }) if expected == generation => {
+                RuntimeOwnership::Attached(expected)
+            }
+            (Some(expected), RuntimeStatus::Stopping { generation }) if expected == generation => {
+                if !self.release_in_flight(id)
+                    && (self.has_pending_exit_for(id, expected) || adapter_pending_exit)
+                {
+                    RuntimeOwnership::Draining(expected)
+                } else {
+                    RuntimeOwnership::Attached(expected)
+                }
+            }
+            (Some(expected), RuntimeStatus::NotRunning) => {
+                if self.has_pending_exit_for(id, expected)
+                    || adapter_pending_exit
+                    || self.poll_in_flight
+                {
+                    RuntimeOwnership::Draining(expected)
+                } else {
+                    RuntimeOwnership::Uncertain(expected)
+                }
+            }
+            (
+                Some(expected),
+                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation },
+            ) => RuntimeOwnership::Replaced {
+                expected,
+                actual: generation,
+            },
+            (None, RuntimeStatus::NotRunning) => RuntimeOwnership::Detached,
+            (None, _) => RuntimeOwnership::Starting,
+        };
+        Ok((ownership, status))
+    }
+
+    pub fn draining_generation(&self, id: &SessionId) -> Option<u64> {
+        match self.classify_ownership(id) {
+            Ok((RuntimeOwnership::Draining(generation), _)) => Some(generation),
+            _ => None,
+        }
+    }
+
+    /// Record why an explicit stop or close is terminating the current generation.
+    pub fn note_stop_intent(
+        &mut self,
+        id: &SessionId,
+        reason: octarium_agent_protocol::ExitReason,
+    ) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.pending_exit_reason = Some(reason);
+        }
+    }
+
+    pub fn last_exit_reason(&self, id: &SessionId) -> Option<octarium_agent_protocol::ExitReason> {
+        self.sessions.get(id)?.last_exit_reason
+    }
+
+    pub fn negotiated_recovery(
+        &self,
+        id: &SessionId,
+    ) -> Option<octarium_agent_protocol::SessionRecoverySupport> {
+        self.sessions.get(id)?.negotiated_recovery
+    }
+
+    /// Derived connection lifecycle for one open session without duplicating
+    /// mutex/supervisor state across modules.
+    pub fn connection_lifecycle(
+        &self,
+        id: &SessionId,
+    ) -> Result<ConnectionLifecycle, CaptureAttemptError> {
+        let owned = self.sessions.get(id).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
+        })?;
+        let (ownership, _) = self.classify_ownership(id)?;
+        Ok(match ownership {
+            RuntimeOwnership::Attached(g) => {
+                if self.release_in_flight(id)
+                    || !owned.close_open
+                    || owned.host.quarantined == Some(g)
+                {
+                    ConnectionLifecycle::Draining(g)
+                } else {
+                    ConnectionLifecycle::Ready(g)
+                }
+            }
+            RuntimeOwnership::Draining(g) => ConnectionLifecycle::Draining(g),
+            RuntimeOwnership::Starting => {
+                if owned.recovery_attempts > 0 {
+                    ConnectionLifecycle::Recovering {
+                        attempt: owned.recovery_attempts,
+                    }
+                } else {
+                    ConnectionLifecycle::Connecting
+                }
+            }
+            RuntimeOwnership::Uncertain(_) => {
+                ConnectionLifecycle::Failed(octarium_agent_protocol::ExitReason::UnknownOutcome)
+            }
+            RuntimeOwnership::Replaced { .. } => {
+                ConnectionLifecycle::Failed(octarium_agent_protocol::ExitReason::ProtocolFailure)
+            }
+            RuntimeOwnership::Detached => {
+                if owned.recovery_attempts > 0 && !owned.recovery_exhausted {
+                    ConnectionLifecycle::Recovering {
+                        attempt: owned.recovery_attempts,
+                    }
+                } else if owned.host.start_token.is_some() {
+                    ConnectionLifecycle::Connecting
+                } else {
+                    match owned.last_exit_reason {
+                        None => ConnectionLifecycle::Dormant,
+                        Some(reason) if reason.is_intentional_shutdown() => {
+                            ConnectionLifecycle::Dormant
+                        }
+                        Some(reason)
+                            if owned.recovery_exhausted || !reason.allows_automatic_recovery() =>
+                        {
+                            ConnectionLifecycle::Failed(reason)
+                        }
+                        Some(reason) => ConnectionLifecycle::Disconnected(reason),
+                    }
+                }
+            }
         })
     }
 
@@ -52,33 +209,27 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let owned = self.sessions.get(id).ok_or_else(|| {
             BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
         })?;
-        let status = match self.runtime.try_lock() {
-            Ok(runtime) => runtime.status(id),
-            Err(TryLockError::WouldBlock) => {
-                return Err(CaptureAttemptError::MutexWouldBlock);
+        let (ownership, status) = self.classify_ownership(id)?;
+        match ownership {
+            RuntimeOwnership::Attached(_) | RuntimeOwnership::Detached => {}
+            RuntimeOwnership::Draining(generation) => {
+                return Err(CaptureAttemptError::Draining { generation, status });
             }
-            Err(TryLockError::Poisoned(_)) => {
-                return Err(BackendError::new(
-                    ErrorCode::WorkerFailed,
-                    "runtime supervisor lock is poisoned",
-                )
-                .into());
-            }
-        };
-        match (owned.generation, status) {
-            (
-                Some(expected),
-                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation },
-            ) if expected == generation => {}
-            (Some(_), _) => {
+            RuntimeOwnership::Replaced { .. } => {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
                     "retained generation no longer matches actual runtime ownership",
                 )
                 .into());
             }
-            (None, RuntimeStatus::NotRunning) => {}
-            (None, _) => {
+            RuntimeOwnership::Uncertain(_) => {
+                return Err(BackendError::new(
+                    ErrorCode::NotRunning,
+                    "retained runtime disappeared without terminal exit evidence",
+                )
+                .into());
+            }
+            RuntimeOwnership::Starting => {
                 return Err(BackendError::new(
                     ErrorCode::Starting,
                     "unattached startup runtime still owns this identity",
@@ -192,17 +343,33 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub fn tick_releases(&mut self, now: Instant) {
-        for ((id, _), operation) in &mut self.stops {
-            if operation.result.is_none()
-                && let Some(error) = operation.absent.take()
-            {
-                operation.result = Some(Err(error));
-            } else if operation.result.is_none() && now >= operation.deadline {
-                operation.result = Some(Err(BackendError::new(
-                    ErrorCode::DeadlineExceeded,
-                    format!("exact stop deadline exceeded for {}", id.0),
-                )));
+        let mut needs_poll = false;
+        {
+            let events = &self.events;
+            let poll_batch = &self.poll_batch;
+            let runtime = self.runtime.try_lock().ok();
+            for ((id, generation), operation) in &mut self.stops {
+                if operation.result.is_none() && operation.absent.is_some() {
+                    let pending_exit = now < operation.deadline
+                        && (Self::events_have_pending_exit(events, poll_batch, id, *generation)
+                            || runtime
+                                .as_ref()
+                                .is_some_and(|rt| rt.has_pending_exit(id, *generation)));
+                    if pending_exit {
+                        needs_poll = true;
+                    } else if let Some(error) = operation.absent.take() {
+                        operation.result = Some(Err(error));
+                    }
+                } else if operation.result.is_none() && now >= operation.deadline {
+                    operation.result = Some(Err(BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        format!("exact stop deadline exceeded for {}", id.0),
+                    )));
+                }
             }
+        }
+        if needs_poll {
+            let _ = self.request_poll();
         }
     }
 
@@ -264,6 +431,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         owned.generation = None;
         owned.has_active_work = false;
+        owned.last_exit_reason = Some(
+            owned
+                .pending_exit_reason
+                .take()
+                .unwrap_or(octarium_agent_protocol::ExitReason::ProcessExited),
+        );
         owned.host.idle_since = None;
         owned.host.pending.clear();
         owned.host.idle_release_generation = None;
@@ -447,7 +620,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         let terminal = match &outcome {
                             RuntimeStopOutcome::Stopped { .. }
                             | RuntimeStopOutcome::Forced { .. } => {
-                                runtime.status(&id) == RuntimeStatus::NotRunning
+                                let post = runtime.status(&id);
+                                post == RuntimeStatus::NotRunning
+                                    || (post == RuntimeStatus::Stopping { generation }
+                                        && runtime.has_pending_exit(&id, generation))
                             }
                             RuntimeStopOutcome::TimedOut { .. } => true,
                             RuntimeStopOutcome::NotRunning { .. } => false,
@@ -589,6 +765,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 }
                 owned.generation = None;
                 owned.has_active_work = false;
+                owned.last_exit_reason = Some(
+                    owned
+                        .pending_exit_reason
+                        .take()
+                        .unwrap_or(octarium_agent_protocol::ExitReason::ExplicitStop),
+                );
                 owned.host.quarantined = None;
                 owned.host.pending.clear();
                 owned.host.idle_release_generation = None;

@@ -342,7 +342,7 @@ fn queue_control_exit_poison_and_close_end_owned_phases_without_replay() {
             }
             let receipt = queue_receipt(&stop);
             let expected = match failure {
-                "exit" => ErrorCode::StaleGeneration,
+                "exit" => ErrorCode::NotRunning,
                 "close" => ErrorCode::Stopping,
                 _ => ErrorCode::WorkerFailed,
             };

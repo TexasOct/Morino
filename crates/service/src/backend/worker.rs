@@ -848,6 +848,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn sync_session_runtimes(&mut self) -> Vec<SessionId> {
         let mut changed = Vec::new();
         let mut attached = Vec::new();
+        let mut exited = Vec::new();
         let ids: Vec<SessionId> = self.state.sessions.ids().cloned().collect();
         for id in ids {
             let service_generation = self.state.services.runtime.generation(&id);
@@ -891,9 +892,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.state.history.history_recovery.remove(&id);
                     self.state.history.deferred_history_reads.remove(&id);
                     self.state.history.accepted_history_reads.remove(&id);
+                    exited.push(id.clone());
                     changed.push(id.clone());
                 }
                 (None, None) => {}
+            }
+        }
+        for session in exited {
+            let key = SessionKey {
+                workspace: self.state.services.workspace.clone(),
+                session,
+            };
+            if self.prompt_prepared(&key) {
+                self.state.services.runtime.cancel_recovery(&key.session);
             }
         }
         for session in attached {

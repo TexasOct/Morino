@@ -626,7 +626,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       <div class="screen" data-screen="archive">
         <header class="mtop">
           <button class="mbtn" type="button" data-m-back aria-label="返回"><svg class="ico"><use href="#i-chevron-left"/></svg></button>
-          <div class="mtitle left"><div class="t1">归档</div><div class="t2" data-bind="arch-sub">所有主机 · 7 个工作区</div></div>
+          <div class="mtitle left"><div class="t1">归档</div><div class="t2" data-bind="arch-sub">全部主机</div></div>
         </header>
         <label class="searchbox"><svg class="ico"><use href="#i-search"/></svg><input type="search" aria-label="搜索归档" placeholder="搜索标题、项目、分支" data-arch-q></label>
         <div class="chips" data-arch-chips></div>
@@ -837,7 +837,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     </div>
     <div class="d-modal-wrap" id="d-modal-archive" hidden>
       <div class="d-modal" role="dialog" aria-modal="true" aria-label="归档">
-        <div class="d-modal-h"><svg class="ico"><use href="#i-archive"/></svg><h3>归档 <span class="tm" data-bind="arch-sub">所有主机 · 7 个工作区</span></h3><button class="mbtn" type="button" data-d-close aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button></div>
+        <div class="d-modal-h"><svg class="ico"><use href="#i-archive"/></svg><h3>归档 <span class="tm" data-bind="arch-sub">全部主机</span></h3><button class="mbtn" type="button" data-d-close aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button></div>
         <label class="searchbox"><svg class="ico"><use href="#i-search"/></svg><input type="search" aria-label="搜索归档" placeholder="搜索标题、项目、分支" data-arch-q></label>
         <div class="chips" data-arch-chips></div>
         <div class="list" data-arch-list></div>
@@ -985,7 +985,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   const ico = (id, cls = '') => `<svg class="ico ${cls}"><use href="${id}"/></svg>`;
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const scopeOf = el => el.closest('.phone') ? 'm' : 'd';
-  const archiveSubtitle = () => `${archFilter === 'all' ? '全部主机' : host(archFilter).name} · ${archVisible().length} 个工作区`;
+  const archiveSubtitle = () => archFilter === 'all' ? '全部主机' : host(archFilter).name;
 
   /* ---------------- shared renderers ---------------- */
   function wsListHtml() {
@@ -1029,9 +1029,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
       (!q || (a.title + a.project + a.branch).toLowerCase().includes(q)));
   }
   function archChipsHtml() {
-    const c = id => ARCH.filter(a => id === 'all' || a.host === id).length;
-    return `<button class="chip" type="button" data-af="all" aria-pressed="${archFilter === 'all'}">全部主机<span class="count">${c('all')}</span></button>` +
-      HOSTS.map(h => `<button class="chip" type="button" data-af="${h.id}" aria-pressed="${archFilter === h.id}">${dot(h.id)}${h.name}<span class="count">${c(h.id)}</span></button>`).join('');
+    return `<button class="chip" type="button" data-af="all" aria-pressed="${archFilter === 'all'}">全部主机</button>` +
+      HOSTS.map(h => `<button class="chip" type="button" data-af="${h.id}" aria-pressed="${archFilter === h.id}">${dot(h.id)}${h.name}</button>`).join('');
   }
   function archListHtml() {
     const vis = archVisible();
@@ -1052,7 +1051,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
         ${HOSTS.map(h => `<button class="set-row" type="button" data-open-hosts="${h.id}">${dot(h.id)}<span class="grow">${esc(h.name)}<small>${h.kind} · ${hostStatusLabel(h)} · ${(PROJECTS[h.id] || []).join('、') || '暂无项目'}</small></span><span class="val">${online(h.id) ? h.latency : '查看'}</span>${ico('#i-chevron-right')}</button>`).join('')}
         <button class="set-row add" type="button" data-open-hosts>${ico('#i-server')}<span class="grow">管理主机与重连策略<small>配对守护进程、手动重连与退避上限设置</small></span>${ico('#i-chevron-right')}</button></div></div>
       <div class="set-sec"><div class="grp-h">工作空间</div><div class="set-card">
-        <button class="set-row" type="button" data-open-archive>${ico('#i-archive')}<span class="grow">归档</span><span class="val">${ARCH.length}</span>${ico('#i-chevron-right')}</button></div></div>
+        <button class="set-row" type="button" data-open-archive>${ico('#i-archive')}<span class="grow">归档</span>${ico('#i-chevron-right')}</button></div></div>
       <div class="set-sec"><div class="grp-h">外观</div><div class="set-card">
         <button class="set-row" type="button" data-toggle-theme>${ico('#i-sun')}<span class="grow">主题</span><span class="val">${document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色'}</span>${ico('#i-chevron-right')}</button></div></div>`;
   }
@@ -1222,7 +1221,6 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     $$('[data-hostmenu]').forEach(e => e.innerHTML = hostMenuHtml());
     $$('[data-arch-chips]').forEach(e => e.innerHTML = archChipsHtml());
     $$('[data-arch-list]').forEach(e => e.innerHTML = archListHtml());
-    $$('[data-bind="arch-count"]').forEach(e => e.textContent = ARCH.length);
     $$('[data-bind="arch-sub"]').forEach(e => e.textContent = archiveSubtitle());
     $$('[data-settings]').forEach(e => e.innerHTML = settingsHtml());
     renderHostsCards();

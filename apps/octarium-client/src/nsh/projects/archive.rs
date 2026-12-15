@@ -284,25 +284,17 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                                 let fallback = tr(MessageId::CoreUnavailable);
                                                 let all_hosts = tr(MessageId::NavigatorHostAll);
                                                 let selected_host = host_filter.get();
-                                                let (host, count) = model.with(|m| {
+                                                let host = model.with(|m| {
                                                     let projection =
                                                         ArchiveProjection::from_snapshot(m, &fallback);
-                                                    (
-                                                        projection.host_label(
-                                                            selected_host.as_deref(),
-                                                            &all_hosts,
-                                                        ),
-                                                        projection.count_for_host(
-                                                            selected_host.as_deref(),
-                                                        ),
+                                                    projection.host_label(
+                                                        selected_host.as_deref(),
+                                                        &all_hosts,
                                                     )
                                                 });
                                                 tr_args(
                                                     MessageId::NavigatorArchiveSubtitle,
-                                                    &[
-                                                        ("host", UiValue::Text(host)),
-                                                        ("count", UiValue::Text(count.to_string())),
-                                                    ],
+                                                    &[("host", UiValue::Text(host))],
                                                 )
                                             })
                                             .modern_type(typography::WORKSPACE_METADATA)
@@ -369,7 +361,6 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                     let fallback = tr(MessageId::CoreUnavailable);
                                     let projection = model
                                         .with(|m| ArchiveProjection::from_snapshot(m, &fallback));
-                                    let total = projection.entries.len();
                                     let active = host_filter.get();
                                     let mut bar = view()
                                         .flex_row()
@@ -379,7 +370,6 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                         .child(archive_host_chip(
                                             None,
                                             tr(MessageId::NavigatorHostAll),
-                                            total,
                                             active.is_none(),
                                             move || host_filter.set(None),
                                         ));
@@ -390,7 +380,6 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                         bar = bar.child(archive_host_chip(
                                             Some((chip.idx, chip.online)),
                                             chip.name,
-                                            chip.count,
                                             is_active,
                                             move || host_filter.set(Some(select_key.clone())),
                                         ));
@@ -557,7 +546,6 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
 fn archive_host_chip(
     dot: Option<(usize, bool)>,
     label: String,
-    count: usize,
     active: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -582,10 +570,5 @@ fn archive_host_chip(
             text(label)
                 .modern_type(typography::WORKSPACE_METADATA)
                 .truncate(),
-        )
-        .child(
-            text(count.to_string())
-                .modern_type(typography::WORKSPACE_METADATA)
-                .text_color(style::color(ColorRole::Quiet)),
         )
 }

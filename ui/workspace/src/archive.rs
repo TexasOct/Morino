@@ -10,7 +10,6 @@ pub struct ArchiveHostChip {
     pub key: String,
     pub name: String,
     pub online: bool,
-    pub count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,26 +91,21 @@ impl ArchiveProjection {
                 key: primary_key,
                 name: primary_host,
                 online: model.connected,
-                count: entries.len(),
             }]
         } else {
             model
                 .daemons
                 .iter()
                 .enumerate()
-                .map(|(idx, d)| {
-                    let count = entries.iter().filter(|e| e.host_key == d.key).count();
-                    ArchiveHostChip {
-                        idx,
-                        key: d.key.clone(),
-                        name: d
-                            .hostname
-                            .clone()
-                            .or_else(|| d.primary.then(|| model.server_hostname.clone()).flatten())
-                            .unwrap_or_else(|| d.label.clone()),
-                        online: d.connected,
-                        count,
-                    }
+                .map(|(idx, d)| ArchiveHostChip {
+                    idx,
+                    key: d.key.clone(),
+                    name: d
+                        .hostname
+                        .clone()
+                        .or_else(|| d.primary.then(|| model.server_hostname.clone()).flatten())
+                        .unwrap_or_else(|| d.label.clone()),
+                    online: d.connected,
                 })
                 .collect()
         };
@@ -132,13 +126,6 @@ impl ArchiveProjection {
             .iter()
             .find(|chip| chip.key == key)
             .map_or_else(|| all_label.to_owned(), |chip| chip.name.clone())
-    }
-
-    pub fn count_for_host(&self, host_filter: Option<&str>) -> usize {
-        self.entries
-            .iter()
-            .filter(|entry| host_filter.is_none_or(|key| entry.host_key == key))
-            .count()
     }
 
     pub fn into_filtered_entries(
@@ -268,12 +255,8 @@ mod tests {
         assert!(!proj.loading);
         assert_eq!(proj.error.as_deref(), Some("stale warning"));
         assert_eq!(proj.chips.len(), 2);
-        assert_eq!(proj.chips[0].count, 2);
-        assert_eq!(proj.chips[1].count, 0);
         assert_eq!(proj.host_label(Some("local"), "All"), "mac-studio.local");
         assert_eq!(proj.host_label(Some("missing"), "All"), "All");
-        assert_eq!(proj.count_for_host(Some("local")), 2);
-        assert_eq!(proj.count_for_host(Some("remote")), 0);
 
         let filtered = proj.into_filtered_entries(Some("local"), "  alpha ");
         assert_eq!(filtered.len(), 1);

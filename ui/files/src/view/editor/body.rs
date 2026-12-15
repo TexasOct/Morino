@@ -256,6 +256,18 @@ pub fn single_file_body(
                 )
             },
             move |row, _| {
+                if let Some(target) = octarium_ui_surface::frame::PanelFocus::current() {
+                    target.register(
+                        || true,
+                        move || {
+                            let Some(api) = editor_ref.api::<nsh_base::editor::EditorApi>() else {
+                                return false;
+                            };
+                            api.focus();
+                            true
+                        },
+                    );
+                }
                 retained_document_surface(
                     row,
                     owner,

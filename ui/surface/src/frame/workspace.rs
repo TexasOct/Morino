@@ -211,6 +211,7 @@ impl WorkspaceFrame {
     /// Keep native bodies outside the changing chrome. A new projection
     /// updates the keyed row's geometry without adopting the element twice.
     pub fn mount(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
+        super::focus::FocusWindow::install();
         frame.borrow_mut().retained.enable_live_mount();
         let chrome = frame.clone();
         let pages = frame.clone();
@@ -257,6 +258,7 @@ impl WorkspaceFrame {
                     key.resource.clone(),
                     sink,
                     guards,
+                    frame.borrow().state.snapshot_for(&key),
                     move || focus_slot.get_untracked().visible,
                     move || {
                         let frame = mount_frame.borrow();
@@ -1569,7 +1571,7 @@ impl WorkspaceFrame {
             .overflow_hidden()
             .child(header);
         if let Some(resource) = &card.inline
-            && self.state.instance_for_resource(resource).is_some()
+            && let Some(instance) = self.state.instance_for_resource(resource)
         {
             let mount_frame = frame_ref.clone();
             let mount_resource = resource.clone();
@@ -1577,6 +1579,7 @@ impl WorkspaceFrame {
                 resource.clone(),
                 sink,
                 focus_guards,
+                self.state.snapshot_for(&instance.key),
                 || true,
                 move || {
                     let frame = mount_frame.borrow();

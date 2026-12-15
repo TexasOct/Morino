@@ -454,9 +454,6 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 },
             )
         });
-    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
-    let focus_guards = context.host.guards().clone();
-    let focus_changes = focus_guards.snapshot();
     root.child(crate::window::retained_composers(
         move || hosts.get(),
         true,
@@ -485,57 +482,16 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     );
                 }
             });
-            let registered_editor: std::rc::Rc<std::cell::RefCell<Option<ElementRef>>> =
-                Default::default();
-            let want_focus = std::rc::Rc::new(std::cell::Cell::new(true));
             let focus_incarnation = host.id.incarnation;
-            let reg_slot = registered_editor.clone();
-            let reg_want = want_focus.clone();
-            let reg_guards = focus_guards.clone();
             let focus = crate::composer::view::ComposerFocus {
-                register: Rc::new(move |element| {
-                    *reg_slot.borrow_mut() = Some(element);
-                    let blocked = occlusion
-                        .is_some_and(octarium_ui_kit::occlusion::Occlusion::blocked)
-                        || octarium_ui_surface::frame::navigation_blocked(&reg_guards);
-                    let current = session.with_untracked(|row| {
-                        row.as_ref()
-                            .is_some_and(|row| row.incarnation == focus_incarnation)
-                    });
-                    if current
-                        && reading_visible.get_untracked()
-                        && focused.get_untracked()
-                        && !blocked
-                        && reg_want.get()
-                    {
-                        element.command("restoreFocus", serde_json::Value::Null);
-                    }
-                }),
-                focused: Rc::new(move || {
-                    want_focus.set(true);
+                ready: computed(move || {
+                    reading_visible.get()
+                        && session.with(|row| {
+                            row.as_ref()
+                                .is_some_and(|row| row.incarnation == focus_incarnation)
+                        })
                 }),
             };
-            let restore_slot = registered_editor;
-            let restore_guards = focus_guards.clone();
-            effect(move || {
-                focus_changes.get();
-                let is_visible = reading_visible.get();
-                let is_focused = focused.get();
-                let blocked = occlusion.is_some_and(octarium_ui_kit::occlusion::Occlusion::blocked)
-                    || octarium_ui_surface::frame::navigation_blocked(&restore_guards);
-                let current = session.with(|row| {
-                    row.as_ref()
-                        .is_some_and(|row| row.incarnation == focus_incarnation)
-                });
-                if is_visible
-                    && is_focused
-                    && !blocked
-                    && current
-                    && let Some(element) = *restore_slot.borrow()
-                {
-                    element.command("restoreFocus", serde_json::Value::Null);
-                }
-            });
             let visible_host = host.clone();
             let card_ref = element_ref();
             provide_context(ComposerCardRef(card_ref));

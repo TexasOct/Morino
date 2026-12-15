@@ -104,23 +104,8 @@ impl TerminalFont {
         octarium_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
     }
 }
-/// How the window focuses this terminal.
-pub type FocusRestore = Rc<dyn Fn()>;
+pub use octarium_ui_surface::frame::PanelFocus as TerminalFocus;
 
-/// App-local focus bridge for this retained terminal, never window activation.
-#[derive(Clone)]
-pub struct TerminalFocus {
-    /// Hands the window the one way to focus this terminal, whatever owns it
-    /// (a native grid or a component sink): the app stores the closure.
-    pub register: Rc<dyn Fn(FocusRestore)>,
-    /// The terminal reports that it took the keyboard.
-    pub focused: Rc<dyn Fn()>,
-    /// Whether this terminal is the window's focused content right now: app
-    /// shortcuts (Shift+Enter) must not answer while a composer is focused.
-    pub is_focused: Rc<dyn Fn() -> bool>,
-    /// Some content owns the keyboard (the terminal may not).
-    pub content_focused: Rc<dyn Fn() -> bool>,
-}
 /// Exact acquired workspace/controller custody, shared by all projections.
 #[derive(Clone)]
 pub struct TerminalLeaf {

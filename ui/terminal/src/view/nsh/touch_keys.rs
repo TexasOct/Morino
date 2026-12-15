@@ -157,7 +157,6 @@ impl Grid {
         if let Some(api) = self.api() {
             api.focus();
         }
-        self.report_focus();
     }
 }
 

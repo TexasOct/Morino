@@ -29,6 +29,7 @@ pub use arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked};
 pub use closing::{CloseEntry, CloseOutcome, ClosePhase, CloseQueue};
 pub use drag::{DragCoordinator, DragState, DragTarget, SplitEdge, TabOrder};
 pub use drawer::{DOCK_THRESHOLD, DrawerLayoutMode, DrawerSegment, DrawerStage};
+pub use focus::PanelFocus;
 pub use naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
 pub use native::{body_bounds, retained_tile_body, retained_tile_body_with_header};
 pub use persistence::{

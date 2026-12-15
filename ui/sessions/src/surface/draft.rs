@@ -538,9 +538,6 @@ fn editor(
     let composing = signal(false);
     let commit = signal(false);
     let native = element_ref();
-    let draft_focused = host.snapshot.focused;
-    let draft_visible = host.snapshot.visible;
-    let focus_guards = host.guards().clone();
     let guards = host.guards().clone();
     effect(move || {
         if composing.get() {
@@ -717,40 +714,9 @@ fn editor(
     let font = use_context::<ComposerFont>()
         .map(|v| v.0)
         .unwrap_or_else(|| computed(|| None));
-    let registered_editor: Rc<RefCell<Option<ElementRef>>> = Rc::default();
-    let guard_changes = focus_guards.snapshot();
-    let reg_slot = registered_editor.clone();
-    let reg_guards = focus_guards.clone();
     let draft_focus = ComposerFocus {
-        register: Rc::new(move |element| {
-            *reg_slot.borrow_mut() = Some(element);
-            let blocked = occlusion.is_some_and(|cover| cover.blocked())
-                || octarium_ui_surface::frame::navigation_blocked(&reg_guards)
-                || busy.get_untracked()
-                || adding.is_some_and(|active| active.get_untracked());
-            if draft_visible.get_untracked() && draft_focused.get_untracked() && !blocked {
-                element.command("restoreFocus", serde_json::Value::Null);
-            }
-        }),
-        focused: Rc::new(|| {}),
+        ready: computed(move || !busy.get() && !adding.is_some_and(|active| active.get())),
     };
-    let restore_slot = registered_editor;
-    effect(move || {
-        guard_changes.get();
-        let visible_now = draft_visible.get();
-        let focused_now = draft_focused.get();
-        let blocked = occlusion.is_some_and(|cover| cover.blocked())
-            || octarium_ui_surface::frame::navigation_blocked(&focus_guards)
-            || busy.get()
-            || adding.is_some_and(|active| active.get());
-        if visible_now
-            && focused_now
-            && !blocked
-            && let Some(element) = *restore_slot.borrow()
-        {
-            element.command("restoreFocus", serde_json::Value::Null);
-        }
-    });
     composer_column()
         .child(controls)
         .child(settings.hint(images))

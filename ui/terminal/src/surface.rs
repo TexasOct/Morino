@@ -34,8 +34,8 @@ use worker::{SharedState, TerminalBinding, shared_state};
 use crate::{
     binding::SavedTerminal,
     view::{
-        FocusRestore, KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont,
-        TerminalLeaf, TerminalTab, agent_product_name, close_kind, close_summary_for_count,
+        KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont, TerminalLeaf,
+        TerminalTab, agent_product_name, close_kind, close_summary_for_count,
     },
 };
 
@@ -449,32 +449,13 @@ impl PanelInstance for TerminalInstance {
                             }
                         }
                     });
-                    let restore_focus = Rc::new(RefCell::new(None::<FocusRestore>));
-                    let focus_register_slot = restore_focus.clone();
-                    let focused_host = host.clone();
-                    let focus_guards = host.guards().snapshot();
-                    let focus_bridge = TerminalFocus {
-                        register: Rc::new(move |restore| {
-                            *focus_register_slot.borrow_mut() = Some(restore);
-                        }),
-                        focused: Rc::new(move || {
-                            if !focused.get_untracked() {
-                                focused_host.dispatch(HostCommand::FocusPanel(ResourceKey::new(
-                                    TERMINAL_KIND,
-                                    req.to_string(),
-                                )));
-                            }
-                        }),
-                        is_focused: Rc::new(move || visible.get() && focused.get()),
-                        content_focused: Rc::new(move || {
-                            focus_guards.with(|g| g.is_active(GuardKind::ModalConfirm))
-                        }),
-                    };
+                    let focus_bridge = TerminalFocus::current().unwrap_or_else(|| {
+                        TerminalFocus::new(move || visible.get() && focused.get())
+                    });
                     let open_file_host = host.clone();
                     let toast_host = host.clone();
                     let close_host = host.clone();
                     let leaf_id = host.snapshot.leaf_id;
-                    let was_focused = Rc::new(Cell::new(false));
                     let body = KIND.retained_body(
                         binding,
                         |leaf: TerminalLeaf| {
@@ -504,16 +485,6 @@ impl PanelInstance for TerminalInstance {
                                 });
                             }),
                             publish: Box::new(move |projection| mount.publish(projection)),
-                            focus: Box::new(move || {
-                                let is_now = visible.get_untracked() && focused.get_untracked();
-                                if is_now && !was_focused.replace(true) {
-                                    if let Some(restore) = restore_focus.borrow().as_ref() {
-                                        restore();
-                                    }
-                                } else if !is_now {
-                                    was_focused.set(false);
-                                }
-                            }),
                             placement: leaf_id,
                             close_settled: Box::new(move |_| {
                                 close_host.dispatch(HostCommand::CloseSelf);
@@ -521,13 +492,6 @@ impl PanelInstance for TerminalInstance {
                         },
                     );
                     let focus = element_ref();
-                    let activate = host.clone();
-                    focus.on_focus_in(move || {
-                        activate.dispatch(HostCommand::FocusPanel(ResourceKey::new(
-                            TERMINAL_KIND,
-                            req.to_string(),
-                        )));
-                    });
                     view()
                         .flex_col()
                         .flex_1()

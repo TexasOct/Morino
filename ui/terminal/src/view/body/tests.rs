@@ -1688,3 +1688,106 @@ fn retiring_owner_detaches_without_close_and_old_callbacks_cannot_reenter() {
             .is_err()
     );
 }
+
+#[test]
+fn returning_from_settings_only_restores_the_selected_grid_once() {
+    use crate::view::TerminalFocus;
+    use nsh_core::element::JsEvent;
+    thread_local! {
+        static SHOW: Cell<bool> = const { Cell::new(true) };
+        static ENTERED: Cell<usize> = const { Cell::new(0) };
+    }
+    #[component]
+    fn SplitTerminals() -> impl IntoElement {
+        let visible = signal(true);
+        let t = set_interval(Duration::from_millis(16), move || visible.set(SHOW.get()));
+        cleanup(move || t.cancel());
+        let pane = |selected: bool| {
+            let (leaf, _gate) = running_leaf();
+            let target = TerminalFocus::new(move || visible.get() && selected);
+            let leaf = leaf
+                .with_visibility(move || visible.get())
+                .with_focus(target.clone());
+            let body = terminal_body(leaf, None, copy());
+            let r = element_ref();
+            r.on_focus_in(move || {
+                assert!(selected && SHOW.get());
+                target.entered();
+                ENTERED.set(ENTERED.get() + 1);
+            });
+            view().flex_1().element_ref(&r).child(body)
+        };
+        view()
+            .flex_row()
+            .w_full()
+            .h_full()
+            .child(pane(false))
+            .child(pane(true))
+    }
+    let mut requests = Vec::new();
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(800.), px(400.)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SplitTerminals>(|| ()));
+    // Apply host focus commands one frame later, including the resulting
+    // focus events. Any feedback loop would keep producing new commands.
+    let mut prev = None;
+    let mut pending = vec![];
+    for step in 0..125 {
+        if step == 15 {
+            SHOW.set(false);
+            if let Some(old) = prev.take() {
+                core.set_states(old, 0);
+                core.run_frame(clock.now());
+            }
+        }
+        if step == 25 {
+            SHOW.set(true);
+        }
+        clock.advance_to(clock.now() + Duration::from_millis(16));
+        for id in std::mem::take(&mut pending) {
+            if let Some(old) = prev.replace(id) {
+                core.set_states(old, 0);
+            }
+            core.set_states(id, nsh_core::tailwind::state::FOCUSED);
+        }
+        for _ in 0..4 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    if let nsh_core::MountItem::Command {
+                        id,
+                        command: nsh_core::Command::Focus,
+                    } = item
+                    {
+                        requests.push(step);
+                        pending.push(id);
+                    }
+                }
+            }
+            let mut e = Vec::new();
+            core.take_events(&mut e);
+            for event in e {
+                match event {
+                    JsEvent::Event(id, k, p) => {
+                        core.component_event(id, k, &p);
+                    }
+                    JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        core.component_layout(host, id, &listener, frame);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    assert_eq!(requests.len(), 2, "focus requests at frames {requests:?}");
+    assert!(requests[0] < 15 && requests[1] >= 25);
+    assert_eq!(ENTERED.get(), 2);
+}

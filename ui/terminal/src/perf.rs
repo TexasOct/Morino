@@ -80,8 +80,6 @@ pub enum Counter {
     MeasureResolved,
     /// One terminal-binding poll tick.
     BindingsTick,
-    /// One terminal focus-request poll tick.
-    FocusTick,
     /// One tab agent poll tick.
     AgentTick,
     /// One observation poll tick.
@@ -122,7 +120,6 @@ const LABELS: [&str; COUNTERS] = [
     "measure",
     "measure_ok",
     "bindings",
-    "focus",
     "agent",
     "poll",
     "poll_ok",

@@ -146,10 +146,6 @@ pub(super) struct Inputs {
     pub clipboard: Signal<Option<(u64, String)>>,
     pub blocked: Rc<dyn Fn() -> bool>,
     pub active: Rc<dyn Fn() -> bool>,
-    /// The terminal is the window's focused content.
-    pub is_focused: Option<Rc<dyn Fn() -> bool>>,
-    /// Some content (a composer, another pane) owns the keyboard.
-    pub content_focused: Option<Rc<dyn Fn() -> bool>>,
 }
 
 pub(super) struct Grid {
@@ -160,8 +156,6 @@ pub(super) struct Grid {
     clipboard: Signal<Option<(u64, String)>>,
     blocked: Rc<dyn Fn() -> bool>,
     active: Rc<dyn Fn() -> bool>,
-    is_focused: Option<Rc<dyn Fn() -> bool>>,
-    content_focused: Option<Rc<dyn Fn() -> bool>>,
     terminal: ComponentRef<Terminal>,
     stream: Option<Arc<crate::termini::Stream>>,
     epoch: Cell<u64>,
@@ -169,8 +163,6 @@ pub(super) struct Grid {
     consumed_clear: Cell<bool>,
     local_clear: Rc<Cell<bool>>,
     clipboard_serial: Cell<u64>,
-    focused_once: Cell<bool>,
-    focus_attempts: Cell<u8>,
     setup: Cell<bool>,
     metrics: Cell<Metrics>,
     settled_cells: Cell<Option<(u32, u32)>>,
@@ -190,8 +182,6 @@ pub(super) struct Grid {
     pending_replay: Cell<bool>,
     /// The component node whose resize event produced `settled_cells`.
     settled_node: Cell<Option<NodeId>>,
-    /// The pane's visibility at the last tick, for focus-on-return.
-    was_active: Cell<bool>,
     /// Waiting for a compact snapshot epoch: (epoch before the request, time).
     awaiting_snapshot: Cell<Option<(u64, Instant)>>,
     /// A raw epoch permitted to replay when no snapshot owner is available.
@@ -221,8 +211,6 @@ impl Grid {
             clipboard: inputs.clipboard,
             blocked: inputs.blocked,
             active: inputs.active,
-            is_focused: inputs.is_focused,
-            content_focused: inputs.content_focused,
             terminal: component_ref(),
             stream,
             epoch: Cell::new(0),
@@ -230,8 +218,6 @@ impl Grid {
             consumed_clear: Cell::new(false),
             local_clear: Rc::default(),
             clipboard_serial: Cell::new(0),
-            focused_once: Cell::new(false),
-            focus_attempts: Cell::new(0),
             setup: Cell::new(false),
             metrics: Cell::new(initial),
             settled_cells: Cell::new(None),
@@ -242,7 +228,6 @@ impl Grid {
             node: Cell::new(None),
             pending_replay: Cell::new(false),
             settled_node: Cell::new(None),
-            was_active: Cell::new(false),
             awaiting_snapshot: Cell::new(None),
             replay_fallback: Cell::new(None),
             suppress_enter: Cell::new(0),
@@ -281,21 +266,7 @@ impl Grid {
 
     /// Whether this terminal holds the keyboard, as the window tracks it.
     fn terminal_focused(&self) -> bool {
-        self.is_focused.as_ref().is_none_or(|focused| focused())
-    }
-
-    fn other_content_focused(&self) -> bool {
-        self.content_focused
-            .as_ref()
-            .is_some_and(|focused| focused() && !self.terminal_focused())
-    }
-
-    /// The terminal took the keyboard: the window's content focus follows, so
-    /// its restore handoff settles instead of asking again every tick.
-    fn report_focus(&self) {
-        if let Some(focus) = self.focus.as_ref() {
-            (focus.focused)();
-        }
+        self.focus.as_ref().is_none_or(TerminalFocus::has_keyboard)
     }
 
     fn api(&self) -> Option<Rc<TerminalApi>> {
@@ -320,8 +291,6 @@ impl Grid {
                 self.epoch.set(0);
                 self.offset.set(0);
                 self.consumed_clear.set(false);
-                self.focus_attempts.set(0);
-                self.focused_once.set(false);
                 self.awaiting_snapshot.set(None);
                 self.replay_fallback.set(None);
                 self.pending_replay.set(true);
@@ -540,7 +509,6 @@ impl Grid {
         if let Some(api) = self.api() {
             api.focus();
         }
-        self.report_focus();
         let Some(frame) = self.tracking() else { return };
         let (column, row) = self.cell_in(event.position, frame.columns, frame.rows);
         self.captured.set(true);
@@ -717,31 +685,6 @@ impl Grid {
                     grid.cursor_on.set(true);
                     grid.blink_ticks.set(33);
                 }
-                // Coming back from another workspace takes the keyboard again
-                // (a deliberate blur inside this pane does not: the edge is
-                // the activation, not the focus).
-                let active = (grid.active)();
-                if active != grid.was_active.replace(active) && active {
-                    grid.focused_once.set(false);
-                    grid.focus_attempts.set(0);
-                }
-                if !grid.focused_once.get()
-                    && !grid.other_content_focused()
-                    && (grid.active)()
-                    && !(grid.blocked)()
-                    && let Some(api) = grid.api()
-                {
-                    let attempt = grid.focus_attempts.get();
-                    // A short window only: a composer the user moved to must
-                    // not be pulled back to the terminal.
-                    if attempt < 5 {
-                        debug_line(format_args!("nsh-terminal focus attempt {attempt}"));
-                        api.focus();
-                        grid.focus_attempts.set(attempt + 1);
-                    } else {
-                        grid.focused_once.set(true);
-                    }
-                }
             });
             cleanup(move || timer.cancel());
         }
@@ -761,15 +704,17 @@ impl Grid {
             let alive = Rc::new(Cell::new(true));
             let retire = alive.clone();
             cleanup(move || retire.set(false));
-            (focus.register)(Rc::new(move || {
-                let Some(grid) = grid.upgrade().filter(|_| alive.get()) else {
-                    return;
-                };
-                if let Some(api) = grid.api() {
+            focus.register(
+                || true,
+                move || {
+                    let Some(grid) = grid.upgrade().filter(|_| alive.get()) else {
+                        return false;
+                    };
+                    let Some(api) = grid.api() else { return false };
                     api.focus();
-                }
-                grid.report_focus();
-            }));
+                    true
+                },
+            );
         }
         let grid = self.clone();
         effect(move || {
@@ -857,7 +802,6 @@ impl Grid {
             move |event: &TerminalEvent| match event {
                 TerminalEvent::Data(data) => {
                     debug_line(format_args!("nsh-terminal data {:?}", data));
-                    grid.report_focus();
                     // Shift/Alt+Enter: the input may also commit a newline;
                     // the key bytes were already sent.
                     if data.as_ref() == "\r" && grid.suppress_enter.get() > 0 {
@@ -945,9 +889,11 @@ impl Grid {
             // the block is transparent.
             cursor_class: {
                 let blink = self.cursor_on;
-                let focused = self.is_focused.clone();
+                let focused = self.focus.clone();
                 Prop::bind(move || {
-                    let keep = focused.as_ref().is_none_or(|focused| !focused());
+                    let keep = focused
+                        .as_ref()
+                        .is_none_or(|focused| !focused.has_keyboard());
                     (keep || blink.get()).then(|| SharedString::from("bg-foreground/60"))
                 })
             },

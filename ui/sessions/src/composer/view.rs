@@ -88,8 +88,7 @@ fn observe_feedback<K: PartialEq + 'static>(
 /// Optional window-owned focus capability for this exact retained composer.
 #[derive(Clone)]
 pub struct ComposerFocus {
-    pub register: Rc<dyn Fn(nsh_core::prelude::ElementRef)>,
-    pub focused: Rc<dyn Fn()>,
+    pub ready: nsh_core::prelude::Memo<bool>,
 }
 
 #[derive(Clone, Copy)]

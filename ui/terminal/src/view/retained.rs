@@ -18,7 +18,6 @@ pub struct RetainedTerminalHost<P> {
     pub copy: ReadSignal<Rc<RefCell<I18n>>>,
     pub recovery: Box<dyn FnOnce(TerminalInputRecovery)>,
     pub publish: Box<dyn FnOnce(TabProjection)>,
-    pub focus: Box<dyn Fn()>,
     pub placement: Memo<Option<P>>,
     pub close_settled: Box<dyn Fn(P)>,
 }
@@ -89,10 +88,6 @@ impl Kind {
             agent_kind,
             agent,
             program_status: Some(program_status),
-        });
-        set_interval(Duration::from_millis(16), move || {
-            count(Counter::FocusTick);
-            (host.focus)();
         });
         let clean_exit = terminal_clean_exit(leaf.clone(), None);
         let retired = signal(false);

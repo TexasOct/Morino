@@ -83,8 +83,19 @@ fn source_editor_inner(
     let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = handle.unwrap_or_else(element_ref);
-    if let Some(focus) = &focus {
-        (focus.register)(native_ref);
+    if let Some(focus) = focus
+        && let Some(target) = octarium_ui_surface::frame::PanelFocus::current()
+    {
+        target.register(
+            move || focus.ready.get(),
+            move || {
+                if native_ref.node().is_none() {
+                    return false;
+                }
+                native_ref.command("restoreFocus", serde_json::Value::Null);
+                true
+            },
+        );
         set_interval(std::time::Duration::from_millis(100), move || {
             native_ref.command("observeFocus", serde_json::Value::Null);
         });
@@ -144,12 +155,7 @@ fn source_editor_inner(
                 })
                 .prop("placeholderColor", || native_color(ColorRole::Quiet))
                 .on_native_event(move |native: &NativeEvent| {
-                    if native.name.as_ref() == "focused" {
-                        if let Some(focus) = &focus {
-                            (focus.focused)();
-                        }
-                    } else if !(native.name.as_ref() == "send"
-                        && occlusion.is_some_and(|o| o.blocked()))
+                    if !(native.name.as_ref() == "send" && occlusion.is_some_and(|o| o.blocked()))
                         && let Some(observation) = decode_event(native.name.as_ref(), &native.data)
                     {
                         event(observation);
@@ -192,8 +198,19 @@ fn source_editor_inner(
         proposal, event, ..
     } = source;
     let field = handle.unwrap_or_else(element_ref);
-    if let Some(focus) = &focus {
-        (focus.register)(field);
+    if let Some(focus) = focus
+        && let Some(target) = octarium_ui_surface::frame::PanelFocus::current()
+    {
+        target.register(
+            move || focus.ready.get(),
+            move || {
+                if field.node().is_none() {
+                    return false;
+                }
+                field.focus();
+                true
+            },
+        );
     }
     let text = signal(String::new());
     let selection = signal(Selection::default());
@@ -307,11 +324,6 @@ fn source_editor_inner(
                         anchor: range.start as usize,
                         head: range.end as usize,
                     });
-                })
-                .on_focus(move || {
-                    if let Some(focus) = &focus {
-                        (focus.focused)();
-                    }
                 })
                 .on_submit(move |_: &str| {
                     let Some((id, source, authority)) = sending.borrow().clone() else {

@@ -47,7 +47,6 @@ pub struct TerminalDock {
 
 pub struct TerminalDockActions {
     pub focus: TerminalFocus,
-    pub try_focus: Box<dyn Fn(bool)>,
     pub open_file: OpenFile,
     pub recover_input: Box<dyn FnOnce(TerminalInputRecovery)>,
     pub close_settled: Box<dyn Fn(LeafId)>,
@@ -89,6 +88,7 @@ impl TerminalDock {
                 let primary_surface = self.primary_surface.clone();
                 let workspace_visible = self.workspace_visible;
                 let actions = (self.actions)(&workspace, request);
+                let keyboard = actions.focus.clone();
                 let visible_instance = instance.clone();
                 let visible = computed(move || {
                     if pin.get() {
@@ -147,15 +147,17 @@ impl TerminalDock {
                         copy: self.copy,
                         recovery: actions.recover_input,
                         publish: Box::new(move |projection| mount.publish(projection)),
-                        focus: Box::new(move || (actions.try_focus)(visible.get_untracked())),
                         placement: owner,
                         close_settled: actions.close_settled,
                     },
                 );
                 let focus = element_ref();
                 let activate = self.activate.clone();
+                let leaving = keyboard.clone();
+                focus.on_focus_out(move || leaving.left());
                 focus.on_focus_in(move || {
-                    if owner.get_untracked().is_some() {
+                    if owner.get_untracked().is_some() && visible.get_untracked() {
+                        keyboard.entered();
                         activate(ResourceKey::new(
                             crate::view::KIND_NAME,
                             request.to_string(),

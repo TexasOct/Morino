@@ -9,12 +9,16 @@
 //! - Native retained bodies report through their shared `focused` event; the
 //!   kit forwards it to the same boundary while the body mounts.
 
+mod manager;
+pub(super) use manager::FocusWindow;
+pub use manager::PanelFocus;
+
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 
 use crate::frame::navigation_blocked;
-use crate::plugin::{GuardArbitrator, HostCommand, ResourceKey};
+use crate::plugin::{GuardArbitrator, HostCommand, HostSnapshot, ResourceKey};
 
 /// Wraps one mounted panel body in a focus boundary that activates `resource`.
 ///
@@ -24,16 +28,30 @@ pub(crate) fn boundary(
     resource: ResourceKey,
     sink: Rc<dyn Fn(HostCommand)>,
     guards: GuardArbitrator,
+    snapshot: HostSnapshot,
     can_activate: impl Fn() -> bool + 'static,
     mount: impl FnOnce() -> AnyElement + 'static,
 ) -> AnyElement {
+    let visible = snapshot.visible;
+    let foreground = snapshot.window_foreground;
+    let cover = use_context::<octarium_ui_kit::occlusion::Occlusion>();
+    let target = PanelFocus::for_panel(snapshot, guards.clone());
+    let observed = target.clone();
     let activate: Rc<dyn Fn()> = Rc::new(move || {
-        if !can_activate() || navigation_blocked(&guards) {
+        if !can_activate()
+            || !visible.get_untracked()
+            || !foreground.get_untracked()
+            || cover.is_some_and(|cover| cover.blocked())
+            || navigation_blocked(&guards)
+        {
             return;
         }
+        observed.entered();
         sink(HostCommand::ContentFocus(resource.clone()));
     });
     let focus = element_ref();
+    let leaving = target.clone();
+    focus.on_focus_out(move || leaving.left());
     let entering = activate.clone();
     focus.on_focus_in(move || entering());
     // The region gives this body its own owner, so the focus listener context
@@ -43,6 +61,7 @@ pub(crate) fn boundary(
     let body = when(
         || true,
         move || {
+            octarium_ui_kit::scope::provide_in_scope(target.clone());
             octarium_ui_kit::native::provide_focus_listener(activate.clone());
             let mount = mount
                 .borrow_mut()

@@ -27,12 +27,16 @@ pub fn terminal_body(
     {
         let restore = native_ref;
         let alive = observed.alive.clone();
-        (focus.register)(Rc::new(move || {
-            if alive.get() {
-                restore.command("restoreFocus", serde_json::Value::Null);
-                restore.focus();
-            }
-        }));
+        focus.register(
+            || true,
+            move || {
+                if alive.get() && restore.node().is_some() {
+                    restore.command("restoreFocus", serde_json::Value::Null);
+                    return true;
+                }
+                false
+            },
+        );
         if crate::perf::legacy() {
             // Measurement switch only: the timer that forced a whole-scene
             // repaint every 100 ms per mounted terminal.
@@ -120,11 +124,6 @@ pub fn terminal_body(
                     let visible = leaf.visible.clone();
                     Rc::new(move || visible.as_ref().is_none_or(|visible| visible()))
                 },
-                is_focused: leaf.focus.as_ref().map(|focus| focus.is_focused.clone()),
-                content_focused: leaf
-                    .focus
-                    .as_ref()
-                    .map(|focus| focus.content_focused.clone()),
             });
             let touch_keys = leaf.touch_keys.unwrap_or_else(|| computed(|| false));
             let running = computed(move || {
@@ -224,9 +223,6 @@ pub fn terminal_body(
                         return;
                     }
                     if event.name.as_ref() == "focused" {
-                        if let Some(focus) = &focus {
-                            (focus.focused)();
-                        }
                         return;
                     }
                     if event.name.as_ref() == super::super::COMPOSITION_EVENT {

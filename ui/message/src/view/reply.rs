@@ -113,46 +113,65 @@ pub(super) fn for_owner(rows: &[TranscriptRow], owner: RowId) -> Option<Reply> {
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SelectedReply {
+    pub footer: bool,
+    pub reply: Reply,
+}
+
+pub(super) fn selection(
+    row: ReadSignal<TranscriptRow>,
+    replies: Memo<std::collections::HashMap<RowId, Reply>>,
+    enabled: bool,
+) -> Memo<Option<SelectedReply>> {
+    computed(move || {
+        if !enabled {
+            return None;
+        }
+        row.with(|row| {
+            replies.with(|replies| {
+                replies.get(&row.id).cloned().map(|reply| SelectedReply {
+                    footer: row.work_footer,
+                    reply,
+                })
+            })
+        })
+    })
+}
+
+#[cfg(test)]
 fn selected_reply(
     row: ReadSignal<TranscriptRow>,
     replies: Memo<std::collections::HashMap<RowId, Reply>>,
     footer: bool,
     enabled: bool,
 ) -> Memo<Option<Reply>> {
+    let selected = selection(row, replies, enabled);
     computed(move || {
-        row.with(|row| {
-            if !enabled || row.work_footer != footer {
-                None
-            } else {
-                replies.with(|replies| replies.get(&row.id).cloned())
-            }
-        })
+        selected
+            .get()
+            .filter(|selected| selected.footer == footer)
+            .map(|selected| selected.reply)
     })
 }
 
-pub(super) fn has_copy(
-    row: ReadSignal<TranscriptRow>,
-    replies: Memo<std::collections::HashMap<RowId, Reply>>,
-    footer: bool,
-    enabled: bool,
-) -> Memo<bool> {
-    let selected = selected_reply(row, replies, footer, enabled);
-    computed(move || selected.with(Option::is_some))
-}
-
-pub(super) fn copy_action(
-    row: ReadSignal<TranscriptRow>,
+pub(super) fn render_copy(
+    selection: Memo<Option<SelectedReply>>,
     current: Memo<std::sync::Arc<Vec<TranscriptRow>>>,
-    replies: Memo<std::collections::HashMap<RowId, Reply>>,
     copy: ViewCopy,
     footer: bool,
-    enabled: bool,
 ) -> impl IntoElement {
     // The shared index changes for a tail update, but unchanged owners must
     // not reconcile an action region (and its host-wide registration cleanup).
-    let selected = selected_reply(row, replies, footer, enabled);
     each(
-        move || selected.get().into_iter().collect::<Vec<_>>(),
+        move || {
+            selection
+                .get()
+                .filter(|selected| selected.footer == footer)
+                .map(|selected| selected.reply)
+                .into_iter()
+                .collect::<Vec<_>>()
+        },
         |reply| reply.owner,
         move |reply, _| {
             let owner = reply.get_untracked().owner;

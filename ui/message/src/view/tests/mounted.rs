@@ -4,6 +4,7 @@ use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, ele
 use super::*;
 
 mod lazy_groups;
+mod lazy_sections;
 
 #[component]
 fn ShortSession() -> impl IntoElement {

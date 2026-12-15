@@ -131,218 +131,215 @@ pub(super) fn header(
         .style_when(move || row.with(|row| row.work_footer), |s| s.w(auto()))
         .style_when(move || !row.with(has_header), |s| s.hidden())
         .child(
-            // `row` already owns all five shared feedback skins. A single View
-            // carries press, focus, label and expanded (ButtonElement does not
-            // expose expanded in NSH 0.4). No selected-as-expanded substitute.
-            style::row()
-                .role(AccessibilityRole::Button)
-                .accessible(true)
-                .h(auto())
-                .min_h(px(dimension::TOOL_ROW_MIN))
-                .px(px(dimension::TOOL_ROW_INSET_X))
-                .py(px(dimension::TOOL_ROW_INSET_Y))
-                .gap(px(dimension::TOOL_ROW_GAP))
-                .rounded(px(style::shape::TOOL_GROUP))
-                .style_when(
-                    move || group.get() && hovered.get(),
-                    |s| s.bg(style::neutral(style::surface::TOOL_HOVER)),
-                )
-                .style_when(move || group.get(), |s| s.gap(px(space::SM)))
-                .style_when(
-                    move || group.get() && !open.get(),
-                    |s| s.min_h(px(28.0)).py(px(space::XS)),
-                )
-                .modern_type(typography::TOOL)
-                .style_when(
-                    move || grouped_child.get() && !open.get(),
-                    |s| {
-                        s.min_h(px(26.0))
-                            .px(px(space::XS))
-                            .py(px(3.0))
-                            .gap(px(space::SM))
-                    },
-                )
-                .style_when(
-                    move || {
-                        disclosable.get()
-                            && !open.get()
-                            && !hovered.get()
-                            && !group.get()
-                            && !grouped_child.get()
-                            && !row.with(|row| row.work_footer)
-                    },
-                    |s| s.bg(style::surface_fill(style::SurfaceRole::ToolGroup)),
-                )
-                .text_color(move || {
-                    style::color(if running.get() {
-                        ColorRole::Accent
-                    } else if open.get() || hovered.get() || alert.get().is_some() {
-                        ColorRole::Body
-                    } else if grouped_child.get() && thinking.get() {
-                        ColorRole::Quiet
-                    } else {
-                        ColorRole::Muted
-                    })
-                })
-                .style_when(move || !disclosable.get(), |s| s.hidden())
-                .accessibility_state(move || disclosure_state(open.get()))
-                .optional_label(move || {
-                    Some(
-                        copy.with(|i18n| {
-                            i18n.borrow_mut().tr(
-                                if open.get() {
-                                    MessageId::SessionCollapseDetails
-                                } else {
-                                    MessageId::SessionExpandDetails
-                                },
-                                &[("title", UiValue::Text(row.with(accessible_facts)))],
-                            )
-                        })
-                        .into(),
+            when(disclosable, move || {
+                // `row` already owns all five shared feedback skins. A single View
+                // carries press, focus, label and expanded (ButtonElement does not
+                // expose expanded in NSH 0.4). No selected-as-expanded substitute.
+                style::row()
+                    .role(AccessibilityRole::Button)
+                    .accessible(true)
+                    .h(auto())
+                    .min_h(px(dimension::TOOL_ROW_MIN))
+                    .px(px(dimension::TOOL_ROW_INSET_X))
+                    .py(px(dimension::TOOL_ROW_INSET_Y))
+                    .gap(px(dimension::TOOL_ROW_GAP))
+                    .rounded(px(style::shape::TOOL_GROUP))
+                    .style_when(
+                        move || group.get() && hovered.get(),
+                        |s| s.bg(style::neutral(style::surface::TOOL_HOVER)),
                     )
-                })
-                .on_mouse_enter(move |_: &MouseEvent| {
-                    hovered.set(true);
-                })
-                .on_mouse_leave(move |_: &MouseEvent| {
-                    hovered.set(false);
-                })
-                .on_press(move || {
-                    current.with_untracked(|rows| {
-                        disclosures.update(|states| toggle_current(rows, id, states));
-                    });
-                })
-                .child(
-                    view()
-                        .flex_none()
-                        .w(px(dimension::ACTIVITY_ICON))
-                        .h(px(dimension::ACTIVITY_ICON))
-                        .style_when(
-                            move || running.get() && style::animations_active(),
-                            |s| s.animate_pulse(),
-                        )
-                        .text_color(move || {
-                            style::color(if running.get() {
-                                ColorRole::Accent
-                            } else if let Some(level) = alert.get() {
-                                level.color()
-                            } else if row.with(|row| row.error && !row.group) {
-                                ColorRole::Danger
-                            } else if thinking.get() && !grouped_child.get() {
-                                ColorRole::Muted
-                            } else {
-                                ColorRole::Quiet
-                            })
+                    .style_when(move || group.get(), |s| s.gap(px(space::SM)))
+                    .style_when(
+                        move || group.get() && !open.get(),
+                        |s| s.min_h(px(28.0)).py(px(space::XS)),
+                    )
+                    .modern_type(typography::TOOL)
+                    .style_when(
+                        move || grouped_child.get() && !open.get(),
+                        |s| {
+                            s.min_h(px(26.0))
+                                .px(px(space::XS))
+                                .py(px(3.0))
+                                .gap(px(space::SM))
+                        },
+                    )
+                    .style_when(
+                        move || {
+                            disclosable.get()
+                                && !open.get()
+                                && !hovered.get()
+                                && !group.get()
+                                && !grouped_child.get()
+                                && !row.with(|row| row.work_footer)
+                        },
+                        |s| s.bg(style::surface_fill(style::SurfaceRole::ToolGroup)),
+                    )
+                    .text_color(move || {
+                        style::color(if running.get() {
+                            ColorRole::Accent
+                        } else if open.get() || hovered.get() || alert.get().is_some() {
+                            ColorRole::Body
+                        } else if grouped_child.get() && thinking.get() {
+                            ColorRole::Quiet
+                        } else {
+                            ColorRole::Muted
                         })
-                        .child(each(
-                            move || vec![icon.get()],
-                            |name| *name,
-                            move |name, _| {
-                                style::icon(name.get_untracked())
-                                    .w(px(dimension::DISCLOSURE_ICON))
-                                    .h(px(dimension::DISCLOSURE_ICON))
-                                    .accessibility_elements_hidden(true)
-                            },
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(space::XS))
-                        .style_when(
-                            move || notice.get(),
-                            |s| s.flex_col().items_start().gap(px(space::XXS)),
-                        )
-                        .child(
-                            text(move || row.with(|row| row.title.clone()))
-                                .min_w(px(0.0))
-                                .flex_shrink(1.0)
-                                .style_when(move || notice.get(), |s| s.w_full())
-                                .style_when(
-                                    move || {
-                                        alert.get().is_some()
-                                            && row.with(|row| !row.summary.is_empty())
+                    })
+                    .accessibility_state(move || disclosure_state(open.get()))
+                    .optional_label(move || {
+                        Some(
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(
+                                    if open.get() {
+                                        MessageId::SessionCollapseDetails
+                                    } else {
+                                        MessageId::SessionExpandDetails
                                     },
-                                    |s| s.hidden(),
+                                    &[("title", UiValue::Text(row.with(accessible_facts)))],
                                 )
-                                .style_when(move || group.get(), |s| s.flex_1())
-                                .style_when(move || !group.get(), |s| s.truncate()),
+                            })
+                            .into(),
                         )
-                        .child(
-                            text(move || row.with(|row| row.summary.clone()))
-                                .modern_type(typography::TOOL_COMMAND)
-                                .font_family("monospace")
-                                .style_when(
-                                    move || thinking.get() || notice.get(),
-                                    |s| {
-                                        s.font_family("system-ui")
-                                            .modern_type(typography::TOOL)
-                                            .text_color(style::color(ColorRole::Quiet))
-                                    },
-                                )
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .style_when(move || notice.get(), |s| s.flex_none().w_full())
-                                .style_when(
-                                    move || group.get() || row.with(|row| row.summary.is_empty()),
-                                    |s| s.hidden(),
-                                ),
-                        ),
-                )
-                .child(activity::metadata(row, open, grouped)),
-        )
-        .child(
-            // Notices remain readable without inventing an action. Only an
-            // actual start instant authorizes the running indicator.
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .style_when(move || disclosable.get(), |s| s.hidden())
-                .child(
-                    text(move || row.with(|row| row.title.clone()))
-                        .modern_secondary()
-                        .style_when(
-                            move || row.with(|row| row.compact_info),
-                            |s| s.px(px(space::SM)).py(px(space::XS)),
-                        )
-                        .style_when(
-                            move || {
-                                row.with(|row| {
-                                    row.title.is_empty() || row.work_started_at.is_some()
+                    })
+                    .on_mouse_enter(move |_: &MouseEvent| {
+                        hovered.set(true);
+                    })
+                    .on_mouse_leave(move |_: &MouseEvent| {
+                        hovered.set(false);
+                    })
+                    .on_press(move || {
+                        current.with_untracked(|rows| {
+                            disclosures.update(|states| toggle_current(rows, id, states));
+                        });
+                    })
+                    .child(
+                        view()
+                            .flex_none()
+                            .w(px(dimension::ACTIVITY_ICON))
+                            .h(px(dimension::ACTIVITY_ICON))
+                            .style_when(
+                                move || running.get() && style::animations_active(),
+                                |s| s.animate_pulse(),
+                            )
+                            .text_color(move || {
+                                style::color(if running.get() {
+                                    ColorRole::Accent
+                                } else if let Some(level) = alert.get() {
+                                    level.color()
+                                } else if row.with(|row| row.error && !row.group) {
+                                    ColorRole::Danger
+                                } else if thinking.get() && !grouped_child.get() {
+                                    ColorRole::Muted
+                                } else {
+                                    ColorRole::Quiet
                                 })
-                            },
-                            |s| s.hidden(),
-                        ),
-                )
-                .child(each(
-                    move || row.with(|row| row.work_started_at.into_iter().collect::<Vec<_>>()),
-                    // Wire elapsed milliseconds reconstruct a slightly different
-                    // local Instant on each decode. It is a clock sample, not
-                    // an identity: keep this run's owner until Some becomes None
-                    // (or the containing source row retires).
-                    |_| (),
-                    move |started, _| working(started.get_untracked(), copy),
-                ))
-                .child(
-                    text(move || row.with(|row| row.status.clone()))
-                        .modern_type(typography::TOOL_META)
-                        .text_color(move || {
-                            style::color(if row.with(|row| row.error) {
-                                ColorRole::Danger
-                            } else {
-                                ColorRole::Muted
                             })
-                        })
-                        .style_when(
-                            move || row.with(|row| row.status.is_empty()),
-                            |s| s.hidden(),
-                        ),
-                ),
+                            .child(each(
+                                move || vec![icon.get()],
+                                |name| *name,
+                                move |name, _| {
+                                    style::icon(name.get_untracked())
+                                        .w(px(dimension::DISCLOSURE_ICON))
+                                        .h(px(dimension::DISCLOSURE_ICON))
+                                        .accessibility_elements_hidden(true)
+                                },
+                            )),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap(px(space::XS))
+                            .style_when(
+                                move || notice.get(),
+                                |s| s.flex_col().items_start().gap(px(space::XXS)),
+                            )
+                            .child(when(
+                                move || {
+                                    !(alert.get().is_some()
+                                        && row.with(|row| !row.summary.is_empty()))
+                                },
+                                move || {
+                                    text(move || row.with(|row| row.title.clone()))
+                                        .min_w(px(0.0))
+                                        .flex_shrink(1.0)
+                                        .style_when(move || notice.get(), |s| s.w_full())
+                                        .style_when(move || group.get(), |s| s.flex_1())
+                                        .style_when(move || !group.get(), |s| s.truncate())
+                                },
+                            ))
+                            .child(when(
+                                move || !group.get() && row.with(|row| !row.summary.is_empty()),
+                                move || {
+                                    text(move || row.with(|row| row.summary.clone()))
+                                        .modern_type(typography::TOOL_COMMAND)
+                                        .font_family("monospace")
+                                        .style_when(
+                                            move || thinking.get() || notice.get(),
+                                            |s| {
+                                                s.font_family("system-ui")
+                                                    .modern_type(typography::TOOL)
+                                                    .text_color(style::color(ColorRole::Quiet))
+                                            },
+                                        )
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .style_when(
+                                            move || notice.get(),
+                                            |s| s.flex_none().w_full(),
+                                        )
+                                },
+                            )),
+                    )
+                    .child(activity::metadata(row, open, grouped))
+            })
+            .otherwise(move || {
+                // Notices remain readable without inventing an action. Only an
+                // actual start instant authorizes the running indicator.
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .child(when(
+                        move || {
+                            row.with(|row| !row.title.is_empty() && row.work_started_at.is_none())
+                        },
+                        move || {
+                            text(move || row.with(|row| row.title.clone()))
+                                .modern_secondary()
+                                .style_when(
+                                    move || row.with(|row| row.compact_info),
+                                    |s| s.px(px(space::SM)).py(px(space::XS)),
+                                )
+                        },
+                    ))
+                    .child(each(
+                        move || row.with(|row| row.work_started_at.into_iter().collect::<Vec<_>>()),
+                        // Wire elapsed milliseconds reconstruct a slightly different
+                        // local Instant on each decode. It is a clock sample, not
+                        // an identity: keep this run's owner until Some becomes None
+                        // (or the containing source row retires).
+                        |_| (),
+                        move |started, _| working(started.get_untracked(), copy),
+                    ))
+                    .child(when(
+                        move || row.with(|row| !row.status.is_empty()),
+                        move || {
+                            text(move || row.with(|row| row.status.clone()))
+                                .modern_type(typography::TOOL_META)
+                                .text_color(move || {
+                                    style::color(if row.with(|row| row.error) {
+                                        ColorRole::Danger
+                                    } else {
+                                        ColorRole::Muted
+                                    })
+                                })
+                        },
+                    ))
+            }),
         )
         .into_element()
 }

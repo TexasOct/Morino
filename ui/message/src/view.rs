@@ -286,82 +286,16 @@ fn standard_message(
     });
     let alert = computed(move || row.with(|row| row.alert));
     let child_grouped = computed(move || grouped.get() || row.with(|row| row.group));
-    let last_section = computed(move || {
-        row.with(|row| {
-            row.sections
-                .iter()
-                .rfind(|s| has_section_content(s))
-                .map(|s| s.key)
-        })
+    // Collapsed disclosable rows must not eagerly build TextDocument/TextView
+    // and CoreText buffers until expanded; once visited, keep them mounted so
+    // collapse/reopen preserves text selection and formatting toggles.
+    let sections_visited = std::cell::Cell::new(false);
+    let mount_sections = computed(move || {
+        if !disclosable.get() || open.get() {
+            sections_visited.set(true);
+        }
+        sections_visited.get()
     });
-    let sections = each(
-        move || {
-            row.with(|row| {
-                row.sections
-                    .iter()
-                    .filter(|section| has_section_content(section))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-        },
-        |section| section.key,
-        move |section, _| {
-            let position = computed(move || {
-                row.with(|row| {
-                    row.sections
-                        .iter()
-                        .filter(|s| has_section_content(s))
-                        .position(|s| s.key == section.with(|s| s.key))
-                        .unwrap_or(0)
-                })
-            });
-            let divider = computed(move || compact.get() && position.get() > 0);
-            let payload = computed(move || {
-                row.with(|row| {
-                    matches!(
-                        row.activity_visual,
-                        ActivityVisual::Tool | ActivityVisual::Code
-                    )
-                }) && section
-                    .with(|s| s.presentation == SectionPresentation::Code && !s.text.is_empty())
-            });
-            let last = computed(move || last_section.get() == Some(section.with(|s| s.key)));
-            view()
-                .flex_col()
-                .w_full()
-                .min_w(px(0.0))
-                .style_when(
-                    move || compact.get() && !payload.get(),
-                    |s| {
-                        s.rounded(px(style::shape::CODE))
-                            .px(px(space::SM))
-                            .py(px(space::XS))
-                    },
-                )
-                .style_when(
-                    move || compact.get() && !payload.get() && position.get() % 2 == 1,
-                    |s| s.bg(style::color(ColorRole::Chrome)),
-                )
-                .style_when(
-                    move || divider.get(),
-                    |s| {
-                        s.border_t(px(dimension::BORDER))
-                            .border_color(style::color(ColorRole::SoftBorder))
-                    },
-                )
-                .child(section_body(
-                    section,
-                    row,
-                    current,
-                    style_kind,
-                    copy,
-                    payload,
-                    compact,
-                    last,
-                    allow_initial_fade,
-                ))
-        },
-    );
     // A cold, collapsed group must not construct every descendant just to hide
     // it. Once visited, keep those owners across collapse (selection, local
     // scroll and independent child disclosure are not reconstructible here).
@@ -381,8 +315,13 @@ fn standard_message(
                 && (row.summary.is_empty() || is_group)
         })
     };
-    let has_header = move || row.with(header::has_header);
-    let has_reply_copy = reply::has_copy(row, replies, false, style_kind == RowStyle::Session);
+    let has_header = computed(move || row.with(header::has_header));
+    let show_summary = computed(move || {
+        row.with(|row| {
+            !row.summary.is_empty() && !row.sections.iter().any(has_section_content) && !is_group
+        })
+    });
+    let reply_selection = reply::selection(row, replies, style_kind == RowStyle::Session);
     let reveal_region = element_ref();
     let header_region = element_ref();
     let upward_open = Rc::new(std::cell::Cell::new(false));
@@ -595,32 +534,32 @@ fn standard_message(
                     })
             },
         )
-        .child(
-            view()
-                .element_ref(&header_region)
-                .flex_row()
-                .items_center()
-                .min_w(px(0.0))
-                .gap(px(space::MD))
-                .style_when(move || !has_header(), |s| s.hidden())
-                .child(header::header(
-                    row,
-                    disclosures,
-                    current,
-                    open,
-                    disclosable,
-                    grouped,
-                    copy,
-                ))
-                .child(reply::copy_action(
-                    row,
-                    current,
-                    replies,
-                    copy,
-                    true,
-                    style_kind == RowStyle::Session,
-                )),
-        )
+        .child(when(
+            move || has_header.get(),
+            move || {
+                view()
+                    .element_ref(&header_region)
+                    .flex_row()
+                    .items_center()
+                    .min_w(px(0.0))
+                    .gap(px(space::MD))
+                    .child(header::header(
+                        row,
+                        disclosures,
+                        current,
+                        open,
+                        disclosable,
+                        grouped,
+                        copy,
+                    ))
+                    .child(when(
+                        move || {
+                            reply_selection.with(|s| s.as_ref().is_some_and(|s| s.footer))
+                        },
+                        move || reply::render_copy(reply_selection, current, copy, true),
+                    ))
+            },
+        ))
         // Hide, don't dispose: independently opened child rows keep their owners.
         // Only an aggregated group is a window. A single row's body (tool
         // output, notice, reply) flows with the transcript; turning prose into
@@ -632,52 +571,143 @@ fn standard_message(
                 .w_full()
                 .gap(px(space::XS))
                 .style_when(
-                    move || has_header() && !is_group && (!disclosable.get() || open.get()),
+                    move || has_header.get() && !is_group && (!disclosable.get() || open.get()),
                     |s| s.mt(px(dimension::REPLY_GAP)),
                 )
                 .style_when(
                     move || compact.get(),
                     |s| s.modern_type(typography::TOOL_COMMAND).gap(px(0.0)),
                 )
-                .child(
-                    text(move || row.with(|row| row.summary.clone()))
-                        .modern_type(typography::BODY)
-                        .text_color(style::color(ColorRole::Body))
-                        .style_when(
-                            move || compact.get(),
-                            |s| {
-                                s.modern_type(typography::TOOL_COMMAND)
-                                    .px(px(space::SM))
-                                    .py(px(space::XS))
-                            },
-                        )
-                        .style_when(
+                .child(when(
+                    move || show_summary.get(),
+                    move || {
+                        text(move || row.with(|row| row.summary.clone()))
+                            .modern_type(typography::BODY)
+                            .text_color(style::color(ColorRole::Body))
+                            .style_when(
+                                move || compact.get(),
+                                |s| {
+                                    s.modern_type(typography::TOOL_COMMAND)
+                                        .px(px(space::SM))
+                                        .py(px(space::XS))
+                                },
+                            )
+                    },
+                ))
+                .child(when(
+                    move || mount_sections.get(),
+                    move || {
+                        #[derive(Clone, Copy, PartialEq, Eq)]
+                        struct SectionLayoutMeta {
+                            position: usize,
+                            divider: bool,
+                            payload: bool,
+                            last: bool,
+                        }
+                        let sections = each(
                             move || {
                                 row.with(|row| {
-                                    row.summary.is_empty()
-                                        || row.sections.iter().any(has_section_content)
-                                        || is_group
+                                    row.sections
+                                        .iter()
+                                        .filter(|section| has_section_content(section))
+                                        .cloned()
+                                        .collect::<Vec<_>>()
                                 })
                             },
-                            |s| s.hidden(),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .min_w(px(0.0))
-                        .w_full()
-                        .style_when(
-                            move || !row.with(|row| row.sections.iter().any(has_section_content)),
-                            |s| s.hidden(),
-                        )
-                        .style_when(move || compact.get(), |s| s.gap(px(0.0)))
-                        .style_when(
-                            move || row.with(|row| row.activity_visual == ActivityVisual::Thinking),
-                            |s| s.text_color(style::color(ColorRole::Muted)),
-                        )
-                        .child(sections),
-                )
+                            |section| section.key,
+                            move |section, _| {
+                                let meta = computed(move || {
+                                    let is_compact = compact.get();
+                                    let (key, is_code_text) = section.with(|s| {
+                                        (
+                                            s.key,
+                                            s.presentation == SectionPresentation::Code
+                                                && !s.text.is_empty(),
+                                        )
+                                    });
+                                    row.with(|row| {
+                                        let mut position = 0usize;
+                                        let mut seen_count = 0usize;
+                                        let mut last_key = None;
+                                        for s in
+                                            row.sections.iter().filter(|s| has_section_content(s))
+                                        {
+                                            if s.key == key {
+                                                position = seen_count;
+                                            }
+                                            seen_count += 1;
+                                            last_key = Some(s.key);
+                                        }
+                                        let payload = is_code_text
+                                            && matches!(
+                                                row.activity_visual,
+                                                ActivityVisual::Tool | ActivityVisual::Code
+                                            );
+                                        SectionLayoutMeta {
+                                            position,
+                                            divider: is_compact && position > 0,
+                                            payload,
+                                            last: last_key == Some(key),
+                                        }
+                                    })
+                                });
+                                let payload = computed(move || meta.get().payload);
+                                let last = computed(move || meta.get().last);
+                                view()
+                                    .flex_col()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .style_when(
+                                        move || compact.get() && !payload.get(),
+                                        |s| {
+                                            s.rounded(px(style::shape::CODE))
+                                                .px(px(space::SM))
+                                                .py(px(space::XS))
+                                        },
+                                    )
+                                    .style_when(
+                                        move || {
+                                            let m = meta.get();
+                                            compact.get() && !m.payload && m.position % 2 == 1
+                                        },
+                                        |s| s.bg(style::color(ColorRole::Chrome)),
+                                    )
+                                    .style_when(
+                                        move || meta.get().divider,
+                                        |s| {
+                                            s.border_t(px(dimension::BORDER))
+                                                .border_color(style::color(ColorRole::SoftBorder))
+                                        },
+                                    )
+                                    .child(section_body(
+                                        section,
+                                        row,
+                                        current,
+                                        style_kind,
+                                        copy,
+                                        payload,
+                                        compact,
+                                        last,
+                                        allow_initial_fade,
+                                    ))
+                            },
+                        );
+                        view()
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .w_full()
+                            .style_when(
+                                move || !row.with(|row| row.sections.iter().any(has_section_content)),
+                                |s| s.hidden(),
+                            )
+                            .style_when(move || compact.get(), |s| s.gap(px(0.0)))
+                            .style_when(
+                                move || row.with(|row| row.activity_visual == ActivityVisual::Thinking),
+                                |s| s.text_color(style::color(ColorRole::Muted)),
+                            )
+                            .child(sections)
+                    },
+                ))
                 .child(
                     view()
                         .flex_col()
@@ -865,23 +895,18 @@ fn standard_message(
                 .child(payload)
                 .into_element()
         })
-        .child(
-            view()
-                .flex_row()
-                .w_full()
-                .min_w(px(0.0))
-                .justify_start()
-                .mt(px(dimension::MESSAGE_COPY_TOP))
-                .style_when(move || !has_reply_copy.get(), |s| s.hidden())
-                .child(reply::copy_action(
-                    row,
-                    current,
-                    replies,
-                    copy,
-                    false,
-                    style_kind == RowStyle::Session,
-                )),
-        )
+        .child(when(
+            move || reply_selection.with(|s| s.as_ref().is_some_and(|s| !s.footer)),
+            move || {
+                view()
+                    .flex_row()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .justify_start()
+                    .mt(px(dimension::MESSAGE_COPY_TOP))
+                    .child(reply::render_copy(reply_selection, current, copy, false))
+            },
+        ))
         .into_element()
 }
 
@@ -1349,10 +1374,14 @@ fn section_body(
                     )
             })
             .otherwise(move || {
-                text(title)
-                    .modern_secondary()
-                    .min_w(px(0.0))
-                    .style_when(move || section.with(|s| s.label.is_empty()), |s| s.hidden())
+                when(
+                    move || !section.with(|s| s.label.is_empty()),
+                    move || {
+                        text(title)
+                            .modern_secondary()
+                            .min_w(px(0.0))
+                    },
+                )
             }),
         )
         .child(
@@ -1650,8 +1679,13 @@ fn reading_with_code_actions(
         let viewer_key = rich_key.clone();
         let active_image = signal_with(None::<ActiveImage>, SignalEquals::Never);
         let next_image_seq = std::cell::Cell::new(0_u64);
+        let fade_owner = Owner::current();
         let stream_fade = stream_fade.map(|(streaming, allow_initial)| {
-            (stream_fade::StreamFade::new(), streaming, allow_initial)
+            let cell = Rc::new(std::cell::OnceCell::new());
+            if allow_initial || streaming.get_untracked() {
+                let _ = cell.set(stream_fade::StreamFade::new());
+            }
+            (cell, streaming, allow_initial, fade_owner)
         });
         // Code participants never parse their source as Markdown, even for
         // the initial builder value. The live property below owns the document.
@@ -1663,7 +1697,8 @@ fn reading_with_code_actions(
                     .as_ref()
                     .filter(|_| kind == ReadingKind::Markdown && prose.get() && !compact.get());
                 if fade.is_none()
-                    && let Some((fade, _, _)) = &stream_fade
+                    && let Some((cell, _, _, _)) = &stream_fade
+                    && let Some(fade) = cell.get()
                 {
                     fade.borrow_mut().stop_timer();
                 }
@@ -1679,13 +1714,20 @@ fn reading_with_code_actions(
                         if has_file_host {
                             reading::link_files(&mut projected);
                         }
-                        if let Some((fade, streaming, allow_initial)) = fade {
-                            fade.borrow_mut().project(
-                                projected,
-                                streaming.get(),
-                                *allow_initial,
-                                ColorRole::Body,
-                            )
+                        if let Some((cell, streaming, allow_initial, owner)) = fade {
+                            let is_streaming = streaming.get();
+                            if *allow_initial || is_streaming || cell.get().is_some() {
+                                let fade =
+                                    cell.get_or_init(|| owner.run(stream_fade::StreamFade::new));
+                                fade.borrow_mut().project(
+                                    projected,
+                                    is_streaming,
+                                    *allow_initial,
+                                    ColorRole::Body,
+                                )
+                            } else {
+                                projected
+                            }
                         } else {
                             projected
                         }

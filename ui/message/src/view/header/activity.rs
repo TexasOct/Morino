@@ -93,70 +93,61 @@ pub(super) fn metadata(
                 },
             )
         })
-        .child(
-            text(move || {
-                row.with(|row| {
-                    row.sent_at
-                        .and_then(|sent_at| {
-                            sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone)
-                        })
-                        .unwrap_or_default()
+        .child(when(
+            move || row.with(|row| row.activity_visual == ActivityVisual::Tool && row.sent_at.is_some()),
+            move || {
+                text(move || {
+                    row.with(|row| {
+                        row.sent_at
+                            .and_then(|sent_at| {
+                                sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone)
+                            })
+                            .unwrap_or_default()
+                    })
                 })
-            })
-            .tabular_nums()
-            .style_when(
-                move || {
-                    row.with(|row| {
-                        row.activity_visual != ActivityVisual::Tool || row.sent_at.is_none()
-                    })
-                },
-                |s| s.hidden(),
-            ),
-        )
-        .child(
-            text(move || row.with(|row| visible_status(row).to_owned())).style_when(
-                move || {
-                    row.with(|row| visible_status(row).is_empty() || (row.group && !open.get()))
-                },
-                |s| s.hidden(),
-            ),
-        )
-        .child(
-            text(move || row.with(|row| visible_activity_status(row).to_owned())).style_when(
-                move || {
-                    row.with(|row| {
-                        visible_activity_status(row).is_empty()
-                            || (row.activity_visual == ActivityVisual::Group
-                                && row.activity_state == Some(ActivityState::Running))
-                            || (row.activity_state == Some(ActivityState::Succeeded) && !row.error)
-                    })
-                },
-                |s| s.hidden(),
-            ),
-        )
-        .child(
-            text(move || {
+                .tabular_nums()
+            },
+        ))
+        .child(when(
+            move || {
+                row.with(|row| !visible_status(row).is_empty() && !(row.group && !open.get()))
+            },
+            move || text(move || row.with(|row| visible_status(row).to_owned())),
+        ))
+        .child(when(
+            move || {
                 row.with(|row| {
-                    row.execution_duration
-                        .map(crate::work_time::duration_text)
-                        .unwrap_or_default()
+                    !visible_activity_status(row).is_empty()
+                        && !(row.activity_visual == ActivityVisual::Group
+                            && row.activity_state == Some(ActivityState::Running))
+                        && !(row.activity_state == Some(ActivityState::Succeeded) && !row.error)
                 })
-            })
-            .min_w(px(dimension::TOOL_DURATION_MIN))
-            .text_right()
-            .tabular_nums()
-            .style_when(
-                move || {
+            },
+            move || text(move || row.with(|row| visible_activity_status(row).to_owned())),
+        ))
+        .child(when(
+            move || {
+                row.with(|row| {
+                    matches!(
+                        row.activity_visual,
+                        ActivityVisual::Tool | ActivityVisual::Thinking
+                    ) && (row.execution_duration.is_some()
+                        || row.activity_state == Some(ActivityState::Running))
+                })
+            },
+            move || {
+                text(move || {
                     row.with(|row| {
-                        !matches!(
-                            row.activity_visual,
-                            ActivityVisual::Tool | ActivityVisual::Thinking
-                        )
+                        row.execution_duration
+                            .map(crate::work_time::duration_text)
+                            .unwrap_or_default()
                     })
-                },
-                |s| s.hidden(),
-            ),
-        )
+                })
+                .min_w(px(dimension::TOOL_DURATION_MIN))
+                .text_right()
+                .tabular_nums()
+            },
+        ))
         .child(
             // This fixed slot survives Running -> terminal updates. Native
             // animation is removed on settlement and on live reduced-motion changes.
@@ -166,11 +157,13 @@ pub(super) fn metadata(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .child(
-                    style::wave_dots(3.2, 12.0, move || tool_running.get())
-                        .style_when(move || !tool_running.get(), |s| s.hidden())
-                        .accessibility_elements_hidden(true),
-                )
+                .child(when(
+                    move || tool_running.get(),
+                    move || {
+                        style::wave_dots(3.2, 12.0, move || tool_running.get())
+                            .accessibility_elements_hidden(true)
+                    },
+                ))
                 .child(each(
                     move || {
                         let is_grouped = grouped.get();

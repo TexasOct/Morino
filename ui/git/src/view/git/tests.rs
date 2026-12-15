@@ -1544,6 +1544,71 @@ fn mounted_history_keeps_both_lines_and_head_inside_a_narrow_row() {
 }
 
 #[test]
+fn mounted_status_tree_depth_tracks_parent_compression_after_refresh() {
+    let mut ui = Mounted::new();
+    let set_paths = |paths: Vec<GitPathStatus>| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let head = m
+                    .overview
+                    .as_ref()
+                    .and_then(|overview| overview.status())
+                    .map(|status| status.head.clone())
+                    .expect("fixture status head");
+                let status = GitStatus { head, paths };
+                if let Some(overview) = m.overview.as_ref()
+                    && let octarium_api::observe::resources::GitOverview::Repository {
+                        repository,
+                        ..
+                    } = overview.as_ref()
+                {
+                    let repository = repository.clone();
+                    m.overview = Some(Arc::new(
+                        octarium_api::observe::resources::GitOverview::Repository {
+                            repository,
+                            status: status.clone(),
+                        },
+                    ));
+                }
+                if let Some(snapshot) = m.snapshot.as_mut() {
+                    Arc::make_mut(snapshot).value.status = status;
+                }
+            })
+        })
+    };
+    ui.update({
+        let set_paths = set_paths;
+        move || {
+            set_paths(vec![path(
+                "src/view/git.rs",
+                GitChange::Unchanged,
+                GitChange::Untracked,
+            )])
+        }
+    });
+    let compressed = ui.text_bounds("git.rs").page.x.0;
+
+    ui.update({
+        let set_paths = set_paths;
+        move || {
+            set_paths(vec![
+                path(
+                    "src/view/git.rs",
+                    GitChange::Unchanged,
+                    GitChange::Untracked,
+                ),
+                path("src/lib.rs", GitChange::Unchanged, GitChange::Untracked),
+            ])
+        }
+    });
+    let split = ui.text_bounds("git.rs").page.x.0;
+    assert!(
+        ((split - compressed) - dimension::GIT_TREE_DEPTH).abs() <= 1.0,
+        "expected one more guide after parent chain split, got {compressed} -> {split}"
+    );
+}
+
+#[test]
 fn mounted_group_title_sits_next_to_its_disclosure_icon() {
     let ui = Mounted::new();
     let group = ui

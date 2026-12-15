@@ -1508,32 +1508,22 @@ fn commit_detail(
                 move |row, _| {
                     let files = files.clone();
                     let folded = folded;
-                    let (scope, _, target, entry): (
-                        GitScope,
-                        u64,
-                        GitCommitTarget,
-                        changes::ChangeRow,
-                    ) = row.get_untracked();
-                    let key = entry.key.clone();
-                    let name = entry.name.clone();
-                    let directory = entry.directory;
                     let expanded = move || row.with(|entry| entry.3.expanded);
-                    let change = entry.change;
-                    // The row already carries the file's position; a press
-                    // never rescans the list by path.
-                    let file = entry.file.and_then(|index| {
-                        model.with_untracked(|m| {
-                            m.changes
-                                .as_ref()
-                                .and_then(|changes| changes.files.get(index).cloned())
-                        })
-                    });
+                    let (scope, target, key) =
+                        row.with(|entry| (entry.0.clone(), entry.2.clone(), entry.3.key.clone()));
                     let identity = Rc::new(HistoryIdentity(scope.clone(), target.clone()));
                     let available = {
                         let identity = identity.clone();
-                        let file = file.clone();
                         move || {
-                            file.clone().is_some_and(|candidate| {
+                            let index = row.with(|entry| entry.3.file);
+                            let candidate = index.and_then(|index| {
+                                model.with(|m| {
+                                    m.changes
+                                        .as_ref()
+                                        .and_then(|changes| changes.files.get(index).cloned())
+                                })
+                            });
+                            candidate.is_some_and(|candidate| {
                                 model.with(|m| {
                                     file_available(m, &FileIdentity((*identity).clone(), candidate))
                                 })
@@ -1550,55 +1540,72 @@ fn commit_detail(
                         .items_center()
                         .min_w(px(0.0))
                         .h(px(dimension::FILE_TREE_ROW_HEIGHT))
-                        .child(dynamic(move || style::git_tree_guides(entry.depth)))
+                        .child(dynamic(move || style::git_tree_guides(row.get().3.depth)))
                         .child(
                             style::files_tree_row()
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .role(AccessibilityRole::Button)
-                                .accessibility_state(move || nsh_core::AccessibilityState {
-                                    expanded: directory.then(expanded),
-                                    ..nsh_core::AccessibilityState::default()
+                                .accessibility_state(move || {
+                                    let entry = row.get();
+                                    nsh_core::AccessibilityState {
+                                        expanded: entry.3.directory.then_some(entry.3.expanded),
+                                        ..nsh_core::AccessibilityState::default()
+                                    }
                                 })
-                                .label(move || match change {
-                                    Some(change) if !directory => format!(
-                                        "{} · {}",
-                                        tr(copy, status::change_label(change)),
-                                        label
-                                    ),
-                                    _ => label.clone(),
+                                .label(move || {
+                                    let entry = row.get();
+                                    match entry.3.change {
+                                        Some(change) if !entry.3.directory => format!(
+                                            "{} · {}",
+                                            tr(copy, status::change_label(change)),
+                                            entry.3.key
+                                        ),
+                                        _ => entry.3.key,
+                                    }
                                 })
                                 .disabled_style(move |s| {
                                     s.opacity(move || {
+                                        let directory = row.with(|entry| entry.3.directory);
                                         style::availability_opacity(
                                             unavailable.get() || (!directory && !style_enabled()),
                                             1.0,
                                         )
                                     })
                                 })
-                                .disabled(move || disabled.get() || (!directory && !enabled()))
+                                .disabled(move || {
+                                    disabled.get()
+                                        || (row.with(|entry| !entry.3.directory) && !enabled())
+                                })
                                 .on_press({
                                     let files = files.clone();
-                                    let scope = scope.clone();
-                                    let target = target.clone();
-                                    let key = key.clone();
-                                    let file = file.clone();
+                                    let folded = folded;
+                                    let label = label.clone();
                                     move || {
                                         if disabled.get_untracked() {
                                             return;
                                         }
-                                        if directory {
+                                        let current_row = row.get_untracked();
+                                        let entry = &current_row.3;
+                                        if entry.directory {
+                                            let key = label.clone();
                                             let mut next = folded.get_untracked();
                                             if !next.remove(&key) {
-                                                next.insert(key.clone());
+                                                next.insert(key);
                                             }
                                             folded.set(next);
                                             return;
                                         }
                                         let current = model.with_untracked(|m| m.clone());
-                                        let Some(candidate) = file.clone() else {
+                                        let Some(candidate) = entry.file.and_then(|index| {
+                                            current.changes.as_ref().and_then(|changes| {
+                                                changes.files.get(index).cloned()
+                                            })
+                                        }) else {
                                             return;
                                         };
+                                        let scope = current_row.0.clone();
+                                        let target = current_row.2.clone();
                                         if current.scope.as_ref() != Some(&scope)
                                             || current.target.as_ref() != Some(&target)
                                             || !file_available(
@@ -1623,7 +1630,7 @@ fn commit_detail(
                                     }
                                 })
                                 .child(when(
-                                    move || directory,
+                                    move || row.with(|entry| entry.3.directory),
                                     move || {
                                         style::icon(if expanded() {
                                             "folder-open"
@@ -1635,12 +1642,19 @@ fn commit_detail(
                                         .text_color(style::color(ColorRole::Quiet))
                                     },
                                 ))
-                                .child(when(move || !directory, changed_file_icon))
+                                .child(when(
+                                    move || row.with(|entry| !entry.3.directory),
+                                    changed_file_icon,
+                                ))
                                 .child(
-                                    text(move || name.clone())
+                                    text(move || row.with(|entry| entry.3.name.clone()))
                                         .text_color(move || {
+                                            let entry = row.get();
                                             style::color(
-                                                change.map_or(style::ColorRole::Text, status::tone),
+                                                entry
+                                                    .3
+                                                    .change
+                                                    .map_or(style::ColorRole::Text, status::tone),
                                             )
                                         })
                                         .flex_1()
@@ -1648,8 +1662,12 @@ fn commit_detail(
                                         .truncate(),
                                 )
                                 .child(when(
-                                    move || entry.lines.is_some(),
-                                    move || line_counts(entry.lines.unwrap_or_default()),
+                                    move || row.with(|entry| entry.3.lines.is_some()),
+                                    move || {
+                                        reactive_line_counts(move || {
+                                            row.with(|entry| entry.3.lines)
+                                        })
+                                    },
                                 )),
                         )
                 },
@@ -1838,20 +1856,27 @@ fn commit_line_totals(
 }
 
 fn line_counts(lines: octarium_api::git::GitLineStats) -> impl IntoElement {
+    reactive_line_counts(move || Some(lines))
+}
+
+fn reactive_line_counts(
+    lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
+) -> impl IntoElement {
     // Line totals sit beside names and secondary metadata, so they carry that
     // same type role instead of inheriting whatever the row happens to use.
+    let value = move || lines().unwrap_or_default();
     view()
         .flex_row()
         .gap(px(space::XS))
         .flex_none()
         .child(
-            text(format!("+{}", lines.added))
+            text(move || format!("+{}", value().added))
                 .modern_type(style::typography::SECONDARY)
                 .tabular_nums()
                 .text_color(style::color(style::ColorRole::GitAdded)),
         )
         .child(
-            text(format!("−{}", lines.removed))
+            text(move || format!("−{}", value().removed))
                 .modern_type(style::typography::SECONDARY)
                 .tabular_nums()
                 .text_color(style::color(style::ColorRole::GitDeleted)),

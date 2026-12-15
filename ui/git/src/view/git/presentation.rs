@@ -96,13 +96,12 @@ fn status_row(
     folded: Signal<std::collections::BTreeSet<String>>,
     copy: GitCopy,
 ) -> impl IntoElement {
-    let depth = row.get_untracked().depth;
     view()
         .flex_row()
         .items_center()
         .min_w(px(0.0))
         .h(px(dimension::FILE_TREE_ROW_HEIGHT))
-        .child(dynamic(move || style::git_tree_guides(depth)))
+        .child(dynamic(move || style::git_tree_guides(row.get().depth)))
         .child(when(move || row.get().directory, {
             move || {
                 // A folder is tinted with the strongest status below it, so a

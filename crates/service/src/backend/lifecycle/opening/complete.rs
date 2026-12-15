@@ -514,7 +514,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         == opening.catalog_context
                             });
                     if !eligible {
-                        if self
+                        let matching_attempt = self
                             .state
                             .sessions
                             .opening
@@ -525,14 +525,28 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     && opening.catalog == token
                                     && self.state.sessions.sessions[&key.session].settings.context
                                         == opening.catalog_context
-                            })
-                            && self
-                                .state
-                                .services
-                                .runtime
-                                .generation(&key.session)
-                                .is_none()
+                            });
+                        if self
+                            .state
+                            .services
+                            .runtime
+                            .generation(&key.session)
+                            .is_some()
                         {
+                            if self
+                                .state
+                                .sessions
+                                .opening
+                                .sessions
+                                .get(&key.session)
+                                .is_some_and(|opening| {
+                                    opening.incarnation == incarnation && opening.catalog == token
+                                })
+                                && let Some(resource) = self.state.sessions.get_mut(&key.session)
+                            {
+                                resource.settings.catalog_loading = false;
+                            }
+                        } else if matching_attempt {
                             self.state.sessions.sessions.get_mut(&key.session).expect("resource").settings.fail(SettingsFailureKind::Read, "Settings load interrupted by session transition; Retry after returning to the session");
                             changed.push(key.session.clone());
                         }

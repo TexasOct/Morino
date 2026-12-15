@@ -689,16 +689,44 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let source = self.state.sessions.sessions[&id].prompt_history_revision();
             let queue_source = self.state.sessions.sessions[&id].queue_source_revision();
             let generation = self.state.services.runtime.generation(&id);
-            let bootstrap = generation.is_none()
-                && self
-                    .state
-                    .services
-                    .runtime
-                    .session_profile(&id)
-                    .is_some_and(|profile| {
-                        profile.settings_discovery()
-                            == octarium_agent_protocol::SettingsDiscovery::Session
-                    });
+            let session_discovery = self
+                .state
+                .services
+                .runtime
+                .session_profile(&id)
+                .is_some_and(|profile| {
+                    profile.settings_discovery()
+                        == octarium_agent_protocol::SettingsDiscovery::Session
+                });
+            let bootstrap = if !session_discovery {
+                None
+            } else if generation.is_none() {
+                Some(PromptBootstrap {
+                    attached: None,
+                    history: None,
+                })
+            } else if let Some(attached_gen) = generation {
+                let resource = &self.state.sessions.sessions[&id];
+                let active_initial_bootstrap = !resource.settings.synchronized
+                    && resource
+                        .settings
+                        .bootstrap_read
+                        .as_ref()
+                        .is_some_and(|(bg, bc, _)| {
+                            *bg == attached_gen && *bc == resource.settings.context
+                        })
+                    && resource
+                        .settings
+                        .operation
+                        .as_ref()
+                        .is_some_and(|op| !op.history_done);
+                active_initial_bootstrap.then_some(PromptBootstrap {
+                    attached: Some((attached_gen, resource.settings.context)),
+                    history: None,
+                })
+            } else {
+                None
+            };
             let slot = self
                 .state
                 .sessions
@@ -708,10 +736,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             slot.source = Some(source);
             slot.queue_source = Some(queue_source);
             slot.generation = generation;
-            slot.bootstrap = bootstrap.then_some(PromptBootstrap {
-                attached: None,
-                history: None,
-            });
+            slot.bootstrap = bootstrap;
             slot.deadline
                 .get_or_insert(now + crate::sessions::service::START_TIMEOUT);
             self.state

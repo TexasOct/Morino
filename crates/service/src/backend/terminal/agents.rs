@@ -310,7 +310,8 @@ impl Run {
 
     fn reduce(&mut self, observation: TerminalAgentObservation) -> bool {
         use TerminalAgentObservation as O;
-        if self.settled() && !matches!(observation, O::SessionName { .. }) {
+        if self.settled() && !matches!(observation, O::SessionName { .. } | O::ResumeLocator { .. })
+        {
             return false;
         }
         let before = self.state.clone();

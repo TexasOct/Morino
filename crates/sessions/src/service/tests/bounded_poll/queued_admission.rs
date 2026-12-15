@@ -105,6 +105,21 @@ fn end(id: &SessionId, producer: &str, body: &str) -> RuntimeEvent {
     )
 }
 
+fn end_with_sparse(id: &SessionId, producer: &str, body: &str, sparse: &str) -> RuntimeEvent {
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Text(body.into()),
+            ContentBlock::Text(String::new()),
+            ContentBlock::Text(String::new()),
+            ContentBlock::Text(sparse.into()),
+        ],
+        json!({"fixture":"queued-admission"}),
+    );
+    message.producer_message_id = Some(producer.into());
+    envelope(id, SessionEvent::MessageEnd { message })
+}
+
 fn response(id: &SessionId) -> RuntimeEvent {
     RuntimeEvent {
         observation: AgentObservation::synthetic(),
@@ -331,7 +346,7 @@ fn count_pressure_keeps_the_whole_batch_and_retries_after_outside_release() {
     // Controlled prerequisite only: capacity is freed outside this queue by a
     // known End applied directly to the resource. This is not a FIFO bypass,
     // canonical release or production control path.
-    let released = end(&id, "p127", "body-127");
+    let released = end_with_sparse(&id, "p127", "body-127", "sparse-127");
     assert_eq!(
         resource.try_route_runtime_event(released).unwrap(),
         RoutedEvent::Applied

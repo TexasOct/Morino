@@ -86,6 +86,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: &SessionKey,
     ) -> Result<CommandResult, BackendError> {
+        let session_discovery = self
+            .state
+            .services
+            .runtime
+            .session_profile(&key.session)
+            .is_some_and(|profile| {
+                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
+            });
         let result = self.refresh_attached_settings(key)?;
         if let Some(generation) = self.state.services.runtime.generation(&key.session) {
             let context = self.state.sessions.sessions[&key.session].settings.context;
@@ -97,6 +105,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(&key.session)
                 .expect("retained session")
                 .settings;
+            if session_discovery {
+                settings.catalog_loading = false;
+            }
             if let Some(operation) = settings.operation.as_mut() {
                 operation.history_done = false;
             }

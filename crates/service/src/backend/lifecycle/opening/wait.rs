@@ -52,6 +52,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(&key.session)
             .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "opening is not retained"))?;
+        let session_discovery = self
+            .state
+            .services
+            .runtime
+            .session_profile(&key.session)
+            .is_some_and(|profile| {
+                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
+            });
         let settings = &self.state.sessions.sessions[&key.session].settings;
         if let Some(error) = &opening.history_error {
             return Err(error.clone());
@@ -59,7 +67,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Some(detail) = &settings.catalog_error {
             return Err(session_error(key, ErrorCode::ReadFailed, detail.clone()));
         }
-        if opening.history_loading || settings.catalog_loading {
+        let catalog_waiting = settings.catalog_loading
+            && !(session_discovery
+                && self
+                    .state
+                    .services
+                    .runtime
+                    .generation(&key.session)
+                    .is_some());
+        if opening.history_loading || catalog_waiting {
             return Ok(false);
         }
         if let Some(failure) = &settings.failure
@@ -71,7 +87,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 failure.detail.clone(),
             ));
         }
-        if !settings.catalog_loaded {
+        if !settings.catalog_loaded && !session_discovery {
             return Err(session_error(
                 key,
                 ErrorCode::ReadFailed,

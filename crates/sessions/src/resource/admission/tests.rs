@@ -99,13 +99,24 @@ fn text_end(resource: &SessionResource, index: usize, content: &str) -> AgentEnv
     )
 }
 
-fn end(resource: &SessionResource, producer: &str, body: &str) -> AgentEnvelope {
-    envelope(
-        resource,
-        SessionEvent::MessageEnd {
-            message: message(MessageRole::Assistant, producer, body),
-        },
-    )
+fn end_with_sparse(
+    resource: &SessionResource,
+    producer: &str,
+    body: &str,
+    sparse: &str,
+) -> AgentEnvelope {
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Text(body.into()),
+            ContentBlock::Text(String::new()),
+            ContentBlock::Text(String::new()),
+            ContentBlock::Text(sparse.into()),
+        ],
+        json!({"fixture":"preview-admission"}),
+    );
+    message.producer_message_id = Some(producer.into());
+    envelope(resource, SessionEvent::MessageEnd { message })
 }
 
 /// Committed revisions plus summary and conversation state.
@@ -270,7 +281,7 @@ fn count_pressure_returns_the_exact_envelope_and_retries_after_matching_end() {
     assert_eq!(retry.unwrap_err().required, required);
     assert_eq!(state(&resource), before);
 
-    let released = end(&resource, "p127", &body(127));
+    let released = end_with_sparse(&resource, "p127", &body(127), &sparse(127));
     assert_eq!(
         resource.try_route_runtime_event(released).unwrap(),
         RoutedEvent::Applied

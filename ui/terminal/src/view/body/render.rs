@@ -317,8 +317,13 @@ pub fn terminal_body(
         .flex_col()
         .flex_none()
         .gap(px(space::SM))
+        .mx(px(space::SM))
+        .mt(px(space::SM))
         .p(px(space::MD))
-        .modern_inset()
+        .rounded(px(octarium_ui_kit::style::shape::DRAWER_GROUP))
+        .bg(octarium_ui_kit::style::wash_surface())
+        .border(px(octarium_ui_kit::style::dimension::BORDER))
+        .border_color(octarium_ui_kit::style::line_border())
         .style_when(
             move || external_confirmation || confirmation.get().is_none(),
             |s| s.hidden(),
@@ -446,6 +451,11 @@ pub fn terminal_body(
                 .flex_row()
                 .items_center()
                 .gap(px(space::SM))
+                .px(px(space::MD))
+                .py(px(space::SM))
+                .bg(octarium_ui_kit::style::wash_surface())
+                .border_b(px(octarium_ui_kit::style::dimension::BORDER))
+                .border_color(octarium_ui_kit::style::line_border())
                 .style_when(
                     move || external_input_recovery || failure_id.get().is_none(),
                     |s| s.hidden(),

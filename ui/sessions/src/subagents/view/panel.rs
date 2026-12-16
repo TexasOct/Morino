@@ -428,7 +428,7 @@ impl Panel {
                     })
                     .child(
                         style::icon("chevron-right")
-                            .rotate(move || if expanded.get() { 90.0_f32 } else { 0.0_f32 })
+                            .rotate(move || deg(if expanded.get() { 90.0 } else { 0.0 }))
                             .style_when(style::animations_active, |s| {
                                 s.transition()
                                     .duration(style::motion::FEEDBACK_MS)

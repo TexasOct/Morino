@@ -54,6 +54,7 @@ pub fn branch_filter_chip(
     .flex_none()
     .gap(px(space::XS))
     .px(px(space::SM))
+    .rounded_full()
     .bg(move || style::tint(role(), if selected() { 0.20 } else { 0.10 }))
     .border(px(style::dimension::BORDER))
     .border_color(move || {

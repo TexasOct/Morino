@@ -330,7 +330,7 @@ pub(super) fn mode_bar(
         .px(px(dimension::FILE_MODE_INSET_X))
         .py(px(dimension::FILE_MODE_INSET_Y))
         .border_b(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::line_border())
         // Metadata yields width before the actions do, keeping one compact
         // header even in a narrow pane. The tab still owns file identity.
         .child(

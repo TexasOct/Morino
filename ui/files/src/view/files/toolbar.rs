@@ -23,28 +23,28 @@ fn tool() -> nsh_core::element::View {
     style::menu_trigger()
         .role(AccessibilityRole::Button)
         .justify_center()
-        .w(px(24.0))
-        .h(px(24.0))
+        .w(px(style::dimension::COMPACT_CONTROL_HEIGHT))
+        .h(px(style::dimension::COMPACT_CONTROL_HEIGHT))
         .px(px(0.0))
         .rounded(px(style::shape::CONTROL))
         .bg(clear)
         .outline(px(0.0))
-        .hover(|s| s.bg(clear).text_color(style::color(ColorRole::Text)))
+        .hover(|s| {
+            s.bg(style::wash_surface())
+                .text_color(style::color(ColorRole::Text))
+        })
         .active(|s| {
-            s.bg(style::color(ColorRole::Raised))
-                .text_color(style::color(ColorRole::Accent))
+            s.bg(style::raised_surface())
+                .text_color(style::color(ColorRole::Text))
         })
         .selected(|s| {
-            s.bg(style::tint(
-                ColorRole::Accent,
-                style::surface::ACCENT_SELECTED,
-            ))
-            .text_color(style::color(ColorRole::Accent))
+            s.bg(style::color(ColorRole::SelectedRow))
+                .text_color(style::color(ColorRole::Link))
         })
         .text_color(style::color(ColorRole::Muted))
 }
 fn small(name: &str) -> impl IntoElement {
-    style::icon(name).w(px(14.0)).h(px(14.0))
+    style::icon(name).size(px(style::dimension::FILE_TREE_ICON))
 }
 
 type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
@@ -145,6 +145,7 @@ pub(super) fn toolbar(
                                     .flex_none()
                                     .w(auto())
                                     .px(px(space::SM))
+                                    .bg(style::wash_surface())
                                     .label(move || {
                                         format!(
                                             "{}: {}",
@@ -307,12 +308,13 @@ pub(super) fn toolbar(
                             .style_when(
                                 move || preferences().show_hidden,
                                 |s| {
-                                    s.rounded(px(style::shape::COMPOSER_CONTROL))
-                                        .bg(style::tint(
-                                            ColorRole::Accent,
-                                            style::surface::INSPECTOR_ACCENT_FILL,
-                                        ))
-                                        .text_color(style::color(ColorRole::Accent))
+                                    s.rounded(px(style::shape::CONTROL))
+                                        .bg(style::color(ColorRole::SelectedRow))
+                                        .text_color(style::color(ColorRole::Link))
+                                        .shadow(style::selected_row_shadows())
+                                        .style_when(dark, |s| {
+                                            s.shadow(style::selected_row_shadows_for(true))
+                                        })
                                 },
                             )
                             .disabled_style(move |s| {
@@ -337,7 +339,14 @@ pub(super) fn toolbar(
                     .child(
                         tool()
                             .flex_none()
-                            .active(|s| s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT))
+                            .hover(|s| {
+                                s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
+                                    .text_color(style::color(ColorRole::Text))
+                            })
+                            .active(|s| {
+                                s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
+                                    .text_color(style::color(ColorRole::Link))
+                            })
                             .label(refresh_label)
                             .disabled_style(move |s| {
                                 s.opacity(move || {

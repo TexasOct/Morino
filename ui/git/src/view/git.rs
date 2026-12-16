@@ -72,11 +72,13 @@ fn git_field_frame<T: ModernStyled>(element: T) -> T {
     let height = git_field_height();
     element
         .h(move || px(height()))
+        .min_w(px(0.0))
         .modern_type(typography::TAB)
         .text_color(style::color(ColorRole::Body))
-        .modern_inset()
+        .bg(style::wash_surface())
+        .rounded(px(style::shape::PICKER_SEARCH))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::line_border())
         .px(px(space::SM))
 }
 
@@ -727,7 +729,7 @@ pub fn git_panel_localized(
                             })
                             .px(px(0.0))
                             .selected(selected)
-                            .selected_style(|s| s.bg(style::color(style::ColorRole::Inset)))
+                            .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
                             .focus_visible(|s| s.bg(style::tint(style::ColorRole::Focus, 0.15)))
                             .on_press(move || {
                                 let row = commit.get_untracked();
@@ -794,7 +796,7 @@ pub fn git_panel_localized(
                                                         if head_commit() {
                                                             style::color(style::ColorRole::Accent)
                                                         } else {
-                                                            style::color(style::ColorRole::Chrome)
+                                                            style::color(style::ColorRole::Pane)
                                                         }
                                                     }),
                                             ),
@@ -809,20 +811,18 @@ pub fn git_panel_localized(
                                             .px(px(space::SM))
                                             .py(px(space::XS))
                                             .rounded(px(style::shape::CONTROL))
-                                            .bg(move || {
-                                                style::color(if selected() {
-                                                    style::ColorRole::Selection
-                                                } else {
-                                                    style::ColorRole::Inset
-                                                })
-                                            })
+                                            .bg(style::wash_surface())
                                             .border(px(dimension::BORDER))
-                                            .border_color(move || {
-                                                style::color(if selected() {
-                                                    style::ColorRole::SelectionBorder
-                                                } else {
-                                                    style::ColorRole::SoftBorder
-                                                })
+                                            .border_color(style::line_border())
+                                            .style_when(selected, |s| {
+                                                s.bg(style::color(style::ColorRole::SelectedRow))
+                                                    .border_color(style::selection_border())
+                                                    .shadow(style::selected_row_shadows())
+                                                    .style_when(dark, |s| {
+                                                        s.shadow(style::selected_row_shadows_for(
+                                                            true,
+                                                        ))
+                                                    })
                                             })
                                             .child(
                                                 view()
@@ -843,12 +843,13 @@ pub fn git_panel_localized(
                                                             tr(copy, MessageId::GitHeadTag)
                                                         })
                                                         .modern_type(style::typography::SECONDARY)
+                                                        .font_weight(style::weight::SELECTED_ROW)
                                                         .text_color(style::color(
-                                                            style::ColorRole::Muted,
+                                                            style::ColorRole::Link,
                                                         ))
                                                         .px(px(space::XS))
-                                                        .rounded(px(space::XS))
-                                                        .bg(style::color(style::ColorRole::Raised))
+                                                        .rounded(px(style::shape::BRANCH))
+                                                        .bg(style::tile_surface())
                                                         .flex_none()
                                                     })),
                                             )
@@ -885,8 +886,9 @@ pub fn git_panel_localized(
                                                             )
                                                         })
                                                         .modern_type(style::typography::SECONDARY)
+                                                        .font_family("monospace")
                                                         .text_color(style::color(
-                                                            style::ColorRole::Accent,
+                                                            style::ColorRole::Link,
                                                         ))
                                                         .tabular_nums()
                                                         .flex_none(),
@@ -996,7 +998,7 @@ pub fn git_panel_localized(
             view()
                 .flex_col()
                 .border_b(px(dimension::BORDER))
-                .border_color(style::color(style::ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .child(
                     view()
                         .flex_row()
@@ -1008,7 +1010,7 @@ pub fn git_panel_localized(
                             move || displayed_repository(&model),
                             move || {
                                 style::icon("git-branch")
-                                    .text_color(style::color(style::ColorRole::Muted))
+                                    .text_color(style::color(style::ColorRole::Link))
                             },
                         ))
                         .child(
@@ -1020,6 +1022,7 @@ pub fn git_panel_localized(
                                 }
                             })
                             .modern_type(style::typography::UI)
+                            .font_weight(style::weight::EMPHASIS)
                             .text_color(style::color(style::ColorRole::Text))
                             .flex_1()
                             .min_w(px(0.0))
@@ -1131,7 +1134,7 @@ pub fn git_panel_localized(
                             move || {
                                 let tile = tile.clone();
                                 tiled::icon_action("git-branch", copy, MessageId::GitTileGraph)
-                                    .text_color(style::color(ColorRole::Accent))
+                                    .text_color(style::color(ColorRole::Link))
                                     .disabled(move || !repository(&model))
                                     .on_press(move || {
                                         if !model.with_untracked(|m| {
@@ -1192,6 +1195,19 @@ pub fn git_panel_localized(
                                     .child(
                                         compact_git_segment("files")
                                             .selected(move || active_tab.get() == GitTab::Changes)
+                                            .style_when(
+                                                move || active_tab.get() == GitTab::Changes,
+                                                |s| {
+                                                    s.shadow(style::selected_row_shadows())
+                                                        .style_when(dark, |s| {
+                                                            s.shadow(
+                                                                style::selected_row_shadows_for(
+                                                                    true,
+                                                                ),
+                                                            )
+                                                        })
+                                                },
+                                            )
                                             .disabled_style(|s| s.opacity(1.0))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1211,6 +1227,19 @@ pub fn git_panel_localized(
                                     .child(
                                         compact_git_segment("clock")
                                             .selected(move || active_tab.get() == GitTab::Log)
+                                            .style_when(
+                                                move || active_tab.get() == GitTab::Log,
+                                                |s| {
+                                                    s.shadow(style::selected_row_shadows())
+                                                        .style_when(dark, |s| {
+                                                            s.shadow(
+                                                                style::selected_row_shadows_for(
+                                                                    true,
+                                                                ),
+                                                            )
+                                                        })
+                                                },
+                                            )
                                             .disabled_style(|s| s.opacity(1.0))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1277,7 +1306,7 @@ pub fn git_panel_localized(
                                                 "arrow-up",
                                             )
                                             .modern_type(typography::TAB)
-                                            .text_color(style::color(ColorRole::Accent))
+                                            .text_color(style::color(ColorRole::Link))
                                             .disabled_style(|s| s.opacity(1.0))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
@@ -1534,6 +1563,17 @@ fn commit_detail(
                     let enabled = available.clone();
                     let style_enabled = available.clone();
                     let label = key.clone();
+                    let diff_key = key.clone();
+                    let is_selected = computed(move || {
+                        row.with(|entry| {
+                            !entry.3.directory
+                                && model.with(|m| {
+                                    m.diff.as_ref().is_some_and(|diff| {
+                                        diff.file.path.as_bytes() == diff_key.as_bytes()
+                                    })
+                                })
+                        })
+                    });
 
                     view()
                         .flex_row()
@@ -1545,10 +1585,32 @@ fn commit_detail(
                             style::files_tree_row()
                                 .flex_1()
                                 .min_w(px(0.0))
+                                .style_when(
+                                    move || is_selected.get(),
+                                    |s| {
+                                        s.bg(style::color(ColorRole::SelectedRow))
+                                            .text_color(style::color(ColorRole::Text))
+                                            .font_weight(style::weight::SELECTED_ROW)
+                                            .shadow(style::selected_row_shadows())
+                                            .style_when(dark, |s| {
+                                                s.shadow(style::selected_row_shadows_for(true))
+                                            })
+                                    },
+                                )
+                                .hover(move |s| {
+                                    s.bg(move || {
+                                        if is_selected.get() {
+                                            style::color(ColorRole::SelectedRow).into()
+                                        } else {
+                                            style::hover_surface()
+                                        }
+                                    })
+                                })
                                 .role(AccessibilityRole::Button)
                                 .accessibility_state(move || {
                                     let entry = row.get();
                                     nsh_core::AccessibilityState {
+                                        selected: is_selected.get(),
                                         expanded: entry.3.directory.then_some(entry.3.expanded),
                                         ..nsh_core::AccessibilityState::default()
                                     }
@@ -1579,7 +1641,6 @@ fn commit_detail(
                                 })
                                 .on_press({
                                     let files = files.clone();
-                                    let folded = folded;
                                     let label = label.clone();
                                     move || {
                                         if disabled.get_untracked() {
@@ -1629,17 +1690,26 @@ fn commit_detail(
                                         });
                                     }
                                 })
+                                .child(style::tree_disclosure_slot().child(when(
+                                    move || row.with(|entry| entry.3.directory),
+                                    move || style::tree_disclosure_chevron(expanded),
+                                )))
                                 .child(when(
                                     move || row.with(|entry| entry.3.directory),
                                     move || {
-                                        style::icon(if expanded() {
-                                            "folder-open"
-                                        } else {
-                                            "folder"
+                                        nsh_core::element::svg(move || {
+                                            nsh_core::element::ImageSrc::svg_markup(
+                                                octarium_ui_kit::icons::markup(if expanded() {
+                                                    "folder-open"
+                                                } else {
+                                                    "folder"
+                                                })
+                                                .unwrap_or_default(),
+                                            )
                                         })
                                         .size(px(dimension::FILE_TREE_ICON))
                                         .flex_none()
-                                        .text_color(style::color(ColorRole::Quiet))
+                                        .text_color(style::color(ColorRole::Link))
                                     },
                                 ))
                                 .child(when(
@@ -1693,6 +1763,9 @@ fn commit_detail(
     let (toolbar, patch, has_diff) =
         patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header);
     let diff = octarium_ui_kit::surface::code_box()
+        .bg(style::wash_surface())
+        .border_color(style::line_border())
+        .rounded(px(style::shape::DRAWER_GROUP))
         .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
     let diff = if preview {
         diff.flex_1()
@@ -1704,7 +1777,7 @@ fn commit_detail(
                     .px(px(space::SM))
                     .py(px(space::XS))
                     .border_b(px(dimension::BORDER))
-                    .border_color(style::color(style::ColorRole::SoftBorder)),
+                    .border_color(style::line_border()),
             )
             .child(
                 style::quiet_scroll().flex_1().min_h(px(0.0)).child(
@@ -1781,9 +1854,10 @@ fn commit_detail(
                         },
                     )
                     .style_when(move || !preview && !show_files.get(), |s| s.hidden())
-                    .modern_inset()
+                    .bg(style::wash_surface())
+                    .rounded(px(style::shape::DRAWER_GROUP))
                     .border(px(dimension::BORDER))
-                    .border_color(style::color(style::ColorRole::SoftBorder))
+                    .border_color(style::line_border())
                     .p(px(space::SM))
                     .style_when(move || preview, |s| s.rounded(px(0.0)))
                     .child(
@@ -1891,7 +1965,7 @@ fn rail_segment(lower: bool) -> impl IntoElement {
         .w(px(dimension::BORDER))
         .h(px(HISTORY_ROW_HEIGHT / 2.0))
         .pointer_events(nsh_core::PointerEvents::None)
-        .bg(style::color(style::ColorRole::SoftBorder))
+        .bg(style::line_border())
 }
 
 fn read_button() -> nsh_base::ButtonElement {

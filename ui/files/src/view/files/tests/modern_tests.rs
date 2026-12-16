@@ -353,3 +353,127 @@ fn new_model_fields_remain_optional_for_existing_adapters() {
     assert_eq!(model.active_file(), None::<&WorkspaceFileId>);
     assert!(!model.files_composing());
 }
+
+#[test]
+fn empty_root_renders_empty_state_and_selected_row_uses_dia_selected_surface() {
+    use nsh_core::{
+        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, element::Root,
+    };
+
+    thread_local! {
+        static TEST_MODEL: std::cell::RefCell<Option<Signal<FilesModel>>> = const { std::cell::RefCell::new(None) };
+        static TEST_STEP: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[component]
+    fn EmptyAndSelectedFixture() -> impl IntoElement {
+        let mut model = fixture();
+        model.files.tree.as_mut().unwrap().children.clear();
+        let state = signal_with(FilesModel::from(&model), SignalEquals::Never);
+        TEST_MODEL.with(|slot| *slot.borrow_mut() = Some(state));
+        let prop: Prop<FilesModel> = state.into();
+        let copy = signal_with(
+            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+                octarium_domain::settings::locale::SupportedLocale::EnUs,
+            ))),
+            SignalEquals::Never,
+        );
+        view()
+            .w_full()
+            .h_full()
+            .child(files_panel(
+                prop,
+                Rc::new(|_| Ok(())),
+                Rc::new(|_, _| Ok(())),
+                Rc::new(|_, _| Ok(())),
+                computed(|| true),
+                copy.read_only(),
+            ))
+            .child(style::action().label("Test step").on_press(|| {
+                TEST_STEP.with(|slot| {
+                    if let Some(step) = slot.borrow_mut().take() {
+                        step();
+                    }
+                });
+            }))
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(420.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<EmptyAndSelectedFixture>(|| ()));
+    let mut labels = std::collections::HashMap::new();
+    let mut texts = std::collections::HashSet::new();
+    let mut styles = std::collections::HashMap::new();
+    let collect =
+        |core: &mut Core<ApproxTextEngine>,
+         labels: &mut std::collections::HashMap<String, nsh_core::NodeId>,
+         texts: &mut std::collections::HashSet<String>,
+         styles: &mut std::collections::HashMap<nsh_core::NodeId, nsh_core::ViewStyle>| {
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(label) = props.accessibility.label {
+                                labels.insert(label.to_string(), id);
+                            }
+                        }
+                        MountItem::Text { text, .. } => {
+                            texts.insert(text.text.clone());
+                        }
+                        MountItem::ViewStyle { id, style } => {
+                            styles.insert(id, *style);
+                        }
+                        MountItem::Delete { id } => {
+                            styles.remove(&id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        };
+    collect(&mut core, &mut labels, &mut texts, &mut styles);
+    assert!(texts.contains("Empty folder"));
+    assert!(labels.contains_key("New file"));
+
+    TEST_STEP.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(|| {
+            TEST_MODEL.with(|slot| {
+                slot.borrow().unwrap().update(|model| {
+                    let path = FilesTreePath::entry("src").unwrap();
+                    model
+                        .files
+                        .tree
+                        .as_mut()
+                        .unwrap()
+                        .children
+                        .push(TreeProjectionItem {
+                            key: TreeProjectionKey::Node(path.clone()),
+                            path,
+                            name: "src".into(),
+                            kind: TreeProjectionKind::Directory,
+                            is_symlink: false,
+                            expanded: false,
+                            children: vec![],
+                        });
+                });
+            });
+        }));
+    });
+    assert!(core.component_event(labels["Test step"], EventKind::Press, &EventPayload::None));
+    texts.clear();
+    collect(&mut core, &mut labels, &mut texts, &mut styles);
+    assert!(!texts.contains("Empty folder"));
+
+    let dir_id = labels["Toggle directory src"];
+    assert!(core.component_event(dir_id, EventKind::Press, &EventPayload::None));
+    collect(&mut core, &mut labels, &mut texts, &mut styles);
+    let selected_pair = octarium_ui_kit::design::color(style::ColorRole::SelectedRow);
+    assert_eq!(
+        styles[&dir_id].background_color,
+        nsh_core::color::rgb(selected_pair.light).into(),
+    );
+    TEST_MODEL.with(|slot| *slot.borrow_mut() = None);
+}

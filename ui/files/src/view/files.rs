@@ -162,6 +162,12 @@ fn contents(
                     && model.files().loading.as_ref() == Some(&crate::FilesTreePath::Root)
             })
     });
+    let empty_root = computed(move || {
+        tree.with(|tree| {
+            tree.as_ref()
+                .is_some_and(|(_, root)| root.children.is_empty())
+        })
+    });
     view()
         .flex_col()
         .flex_1()
@@ -275,7 +281,21 @@ fn contents(
                                     .children(rename_slot)
                                     .children(input)
                             },
-                        ))),
+                        )))
+                        .child(when(
+                            move || empty_root.get() && !loading_root.get(),
+                            move || {
+                                octarium_ui_kit::surface::empty_state(
+                                    "folder",
+                                    move || {
+                                        copy.with(|i18n| {
+                                            i18n.borrow_mut().tr(MessageId::FileEmptyFolder, &[])
+                                        })
+                                    },
+                                    String::new,
+                                )
+                            },
+                        )),
                 ),
         )
 }
@@ -492,16 +512,24 @@ fn tree_row(
                 })
                 .bg(move || {
                     if selected.get() {
-                        style::color(ColorRole::Selection).into()
+                        style::color(ColorRole::SelectedRow).into()
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }
                 })
-                .selected(|style| style.bg(style::color(ColorRole::Selection)))
+                .style_when(
+                    move || selected.get(),
+                    |s| {
+                        s.shadow(style::selected_row_shadows())
+                            .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                            .font_weight(style::weight::SELECTED_ROW)
+                    },
+                )
+                .selected(|style| style.bg(style::color(ColorRole::SelectedRow)))
                 .hover(move |style| {
                     style.bg(move || {
                         if selected.get() {
-                            style::color(ColorRole::Selection).into()
+                            style::color(ColorRole::SelectedRow).into()
                         } else {
                             style::hover_surface()
                         }
@@ -563,6 +591,10 @@ fn tree_row(
                         refused(result);
                     }
                 })
+                .child(style::tree_disclosure_slot().child(when(
+                    move || directory.get(),
+                    move || style::tree_disclosure_chevron(move || row.get().1.expanded),
+                )))
                 .child(
                     nsh_core::element::svg(move || {
                         let item = row.get().1;
@@ -583,12 +615,19 @@ fn tree_row(
                     .text_color(move || {
                         row.with(|row| {
                             style::color(if core_folder(&row.1) {
-                                ColorRole::Accent
+                                ColorRole::Link
                             } else {
                                 icons::color_role(&row.1.kind)
                             })
                         })
                     })
+                    .style_when(
+                        move || {
+                            matches!(row.get().1.kind, TreeProjectionKind::Loading)
+                                && style::animations_active()
+                        },
+                        |s| s.animate_spin(),
+                    )
                     .opacity(move || dot_entry_opacity(&row.get().1.name))
                     .flex_none(),
                 )

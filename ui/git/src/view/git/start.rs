@@ -124,6 +124,7 @@ pub(super) fn body(
         .child(
             text(move || heading(&model, &requested, copy))
                 .modern_type(style::typography::AGENT_DETAIL_HEADING)
+                .font_weight(style::weight::EMPHASIS)
                 .text_color(style::color(ColorRole::Text))
                 .w_full(),
         )
@@ -676,14 +677,25 @@ fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElem
         .child(when(
             move || model.with(|m| m.diagnostic.is_some()),
             move || {
-                text(move || {
-                    let detail = model.with(|m| m.diagnostic.clone());
-                    detail.map_or_else(
-                        || tr(copy, MessageId::GitSetupDetails),
-                        |detail| format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails)),
+                view()
+                    .w_full()
+                    .p(px(space::SM))
+                    .rounded(px(style::shape::CONTROL))
+                    .bg(style::wash_surface())
+                    .border(px(dimension::BORDER))
+                    .border_color(style::line_border())
+                    .child(
+                        text(move || {
+                            let detail = model.with(|m| m.diagnostic.clone());
+                            detail.map_or_else(
+                                || tr(copy, MessageId::GitSetupDetails),
+                                |detail| {
+                                    format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails))
+                                },
+                            )
+                        })
+                        .modern_secondary(),
                     )
-                })
-                .modern_secondary()
             },
         ))
         .child(when(

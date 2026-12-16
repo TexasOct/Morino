@@ -134,8 +134,8 @@ fn surface() -> View {
         .min_w(px(0.0))
         .rounded(px(style::shape::CARD))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .bg(style::color(ColorRole::Chrome))
+        .border_color(style::line_border())
+        .bg(style::wash_surface())
 }
 
 fn heading(copy: GitCopy, id: MessageId) -> impl IntoElement {
@@ -407,17 +407,26 @@ pub(super) fn panel(
                     .w_full()
                     .p(px(space::SM))
                     .bg(move || {
-                        style::color(if chosen.get() {
-                            ColorRole::Raised
-                        } else {
-                            ColorRole::Chrome
-                        })
-                    })
-                    .border_color(move || {
                         if chosen.get() {
-                            style::tint(role, 0.58)
+                            style::color(ColorRole::SelectedRow).into()
                         } else {
-                            style::color(ColorRole::SoftBorder)
+                            style::wash_surface()
+                        }
+                    })
+                    .style_when(
+                        move || chosen.get(),
+                        |s| {
+                            s.shadow(style::selected_row_shadows())
+                                .style_when(dark, |s| {
+                                    s.shadow(style::selected_row_shadows_for(true))
+                                })
+                        },
+                    )
+                    .border_color(move || -> AdaptiveColor {
+                        if chosen.get() {
+                            style::tint(role, 0.58).into()
+                        } else {
+                            style::line_border()
                         }
                     })
                     // A tinted edge marks the open branch without changing the
@@ -859,7 +868,7 @@ pub(super) fn panel(
                             .child(octarium_ui_kit::badge::icon_circle(
                                 "git-branch",
                                 BadgeTone::Neutral,
-                                24.0,
+                                dimension::COMPACT_CONTROL_HEIGHT,
                                 dimension::COMPACT_ICON,
                             ))
                             .child(
@@ -940,10 +949,10 @@ pub(super) fn panel(
                         .gap(px(space::XS))
                         .px(px(space::SM))
                         .py(px(space::XS))
-                        .modern_inset()
+                        .bg(style::wash_surface())
                         .rounded(px(style::shape::CONTROL))
                         .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
+                        .border_color(style::line_border())
                         .child(
                             style::icon("worktree")
                                 .flex_none()
@@ -1218,7 +1227,7 @@ fn rail_heading(copy: GitCopy, refreshing: Memo<bool>) -> View {
         .gap(px(space::XXS))
         .p(px(space::MD))
         .border_b(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::line_border())
         .child(
             view()
                 .flex_row()
@@ -1411,7 +1420,7 @@ fn divergence_meter(ahead: u64, behind: u64, width: Option<f32>, height: f32) ->
         .h(px(height))
         .rounded_full()
         .overflow_hidden()
-        .bg(style::color(ColorRole::SoftBorder))
+        .bg(style::tile_surface())
         .child(
             view()
                 .h_full()
@@ -1495,7 +1504,7 @@ fn timeline_row(
                         .left(px(inset))
                         .size(px(dot))
                         .rounded_full()
-                        .bg(style::color(if tip { role } else { ColorRole::Chrome }))
+                        .bg(style::color(if tip { role } else { ColorRole::Pane }))
                         .border(px(border))
                         .border_color(style::color(role)),
                 ),
@@ -1504,7 +1513,7 @@ fn timeline_row(
             jump_row()
                 .flex_1()
                 .rounded(px(style::shape::CONTROL))
-                .style_when(move || fork, |s| s.bg(style::color(ColorRole::Raised)))
+                .style_when(move || fork, |s| s.bg(style::tile_surface()))
                 .on_press(move || open(target.clone()))
                 .child(
                     view()

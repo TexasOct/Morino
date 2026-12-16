@@ -627,16 +627,27 @@ pub fn files_tree_row() -> View {
         .rounded(px(dimension::FILE_TREE_ROW_RADIUS))
         .modern_type(typography::FILE_TREE_LABEL)
         .font_family(typography::FILE_TREE_FAMILY)
-        .selected(|style| style.bg(surface_tint()))
-        .hover(|style| {
+        .selected(|style| {
             style
-                .bg(hover_surface())
-                .selected(|style| style.bg(surface_tint()))
+                .bg(color(ColorRole::SelectedRow))
+                .text_color(color(ColorRole::Text))
+                .font_weight(weight::SELECTED_ROW)
+        })
+        .hover(|style| {
+            style.bg(hover_surface()).selected(|style| {
+                style
+                    .bg(color(ColorRole::SelectedRow))
+                    .text_color(color(ColorRole::Text))
+                    .font_weight(weight::SELECTED_ROW)
+            })
         })
         .active(|style| {
-            style
-                .bg(raised_surface())
-                .selected(|style| style.bg(surface_tint()))
+            style.bg(raised_surface()).selected(|style| {
+                style
+                    .bg(color(ColorRole::SelectedRow))
+                    .text_color(color(ColorRole::Text))
+                    .font_weight(weight::SELECTED_ROW)
+            })
         })
 }
 
@@ -663,7 +674,7 @@ pub fn git_tree_guides(depth: usize) -> View {
                         .bottom(px(0.0))
                         .left(px(dimension::GIT_TREE_GUIDE_X))
                         .w(px(dimension::BORDER))
-                        .bg(neutral(surface::TREE_GUIDE))
+                        .bg(line_border())
                         .pointer_events(PointerEvents::None),
                 )
         }))
@@ -671,6 +682,31 @@ pub fn git_tree_guides(depth: usize) -> View {
 
 pub fn files_tree_guides(depth: usize) -> View {
     tree_guides(depth, dimension::FILE_TREE_DEPTH)
+}
+
+/// Rotating Dia disclosure chevron (`chevron-right`, 0° -> 90° on expand)
+/// shared by Files and Git drawer trees.
+pub fn tree_disclosure_chevron(expanded: impl Fn() -> bool + Copy + 'static) -> Svg {
+    icon("chevron-right")
+        .size(px(dimension::COMPACT_ICON))
+        .flex_none()
+        .text_color(color(ColorRole::Quiet))
+        .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
+        .style_when(animations_active, |s| {
+            s.transition().duration(motion::FEEDBACK_MS).ease_out()
+        })
+        .accessibility_elements_hidden(true)
+}
+
+/// Fixed-width leading disclosure slot so folders (with a chevron) and leaf
+/// files (empty slot) align their icons and labels on the same vertical spine.
+pub fn tree_disclosure_slot() -> View {
+    view()
+        .size(px(dimension::COMPACT_ICON))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .accessibility_elements_hidden(true)
 }
 
 fn tree_guides(depth: usize, step: f32) -> View {
@@ -684,7 +720,7 @@ fn tree_guides(depth: usize, step: f32) -> View {
                 .h_full()
                 .flex_none()
                 .border_r(px(dimension::FILE_TREE_GUIDE_WIDTH))
-                .border_color(color(ColorRole::SoftBorder))
+                .border_color(line_border())
         }))
 }
 
@@ -828,6 +864,14 @@ pub fn toolbar_icon_action(
         .w(px(dimension::COMPACT_CONTROL_HEIGHT))
         .h(px(dimension::COMPACT_CONTROL_HEIGHT))
         .accessibility_label(move || Some(label().into()))
+        .hover(|style| style.bg(wash_surface()).text_color(color(ColorRole::Text)))
+        .selected_style(|style| {
+            style
+                .bg(color(ColorRole::SelectedRow))
+                .text_color(color(ColorRole::Link))
+                .shadow(selected_row_shadows())
+                .style_when(dark, |s| s.shadow(selected_row_shadows_for(true)))
+        })
         .child(
             view()
                 .w_full()

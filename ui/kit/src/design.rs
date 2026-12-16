@@ -405,6 +405,9 @@ pub mod surface {
     pub const DANGER_GHOST: f32 = 0.14;
     pub const ACCENT_SELECTED: f32 = 0.14;
     pub const FIELD_FOCUS: f32 = 0.70;
+    pub const DIFF_ADD_FILL_ALPHA: f32 = 0.11;
+    pub const DIFF_HEADER_FILL_ALPHA: f32 = 0.12;
+    pub const DIFF_INLINE_HIGHLIGHT_ALPHA: f32 = 0.24;
     pub const SELECTION_FILL_ALPHA: f32 = 0.14;
     pub const SELECTION_BORDER_ALPHA: f32 = 0.36;
 
@@ -1010,16 +1013,18 @@ pub mod dimension {
     /// Compact Files-content geometry; the inspector shell stays Modern.
     pub const FILE_TREE_ROW_HEIGHT: f32 = 26.0;
     pub const FILE_TREE_ROW_INSET_X: f32 = 7.0;
-    pub const FILE_TREE_ROW_RADIUS: f32 = 6.0;
+    pub const FILE_TREE_ROW_RADIUS: f32 = super::shape::WORKSPACE_ROW;
     pub const FILE_TREE_ICON: f32 = 14.0;
     /// Room for a sign and common three- to four-digit change counts.
     pub const GIT_STAT_COLUMN: f32 = 42.0;
     pub const FILE_TREE_DEPTH: f32 = 14.0;
-    /// Git trees are read, not navigated: a level costs less than in the Files
-    /// tree, where the deep path is the destination.
-    pub const GIT_TREE_DEPTH: f32 = 16.0;
-    pub const GIT_TREE_GUIDE_X: f32 = FILE_TREE_ROW_INSET_X + (FILE_TREE_ICON - BORDER) / 2.0;
+    pub const GIT_TREE_DEPTH: f32 = FILE_TREE_DEPTH;
+    pub const GIT_TREE_GUIDE_X: f32 = GIT_TREE_DEPTH - BORDER;
     pub const FILE_TREE_GUIDE_WIDTH: f32 = 0.5;
+    pub const DIFF_ROW_HEIGHT: f32 = 22.0;
+    pub const DIFF_LINE_NUMBER_WIDTH: f32 = 40.0;
+    pub const DIFF_PREVIEW_HEIGHT: f32 = 200.0;
+    pub const DIFF_INSPECTOR_HEIGHT: f32 = 420.0;
     pub const FILE_ROW_INSET: f32 = 9.0;
     pub const FILE_ROW_GAP: f32 = 7.5;
     pub const FILE_MODE_INSET_X: f32 = 15.0;
@@ -1499,5 +1504,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn tool_tree_metrics_are_unified_across_files_and_git() {
+        assert_eq!(dimension::GIT_TREE_DEPTH, dimension::FILE_TREE_DEPTH);
+        assert_eq!(dimension::FILE_TREE_DEPTH, 14.0);
+        assert_eq!(dimension::FILE_TREE_ROW_RADIUS, shape::WORKSPACE_ROW);
+        assert_eq!(dimension::FILE_TREE_ROW_RADIUS, 8.0);
     }
 }

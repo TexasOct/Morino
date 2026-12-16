@@ -113,6 +113,9 @@ impl Grid {
             .min_w(px(0.0))
             .h(px(dimension::TOUCH_TARGET))
             .flex_none()
+            .px(px(space::XS))
+            .border_t(px(dimension::BORDER))
+            .border_color(style::line_border())
             .bg(style::surface_fill(SurfaceRole::Card))
             .child(
                 row.child(

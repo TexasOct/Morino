@@ -284,74 +284,94 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
             },
         ));
     let tab_type = style::ui_type(style::typography::TAB);
-    let tabs =
-        octarium_ui_kit::control::segmented_track()
-            .test_id("git-view-selector")
-            .gap(px(dimension::SEGMENTED_GROUP_GAP))
-            .min_w(px(0.0))
-            .max_w(move || {
-                // Keep the same room for labels when the UI font is enlarged.
-                px(dimension::GIT_VIEW_SELECTOR_WIDTH
-                    * (tab_type().size / style::typography::TAB.size))
-            })
-            .flex_1()
-            .p(px(space::XXS))
-            .bg(style::color(ColorRole::Inset))
-            .border_color(style::color(ColorRole::SoftBorder))
-            .child(
-                compact_git_segment("files")
-                    .accessibility_label(move || Some(tr(copy, MessageId::GitTileCommit).into()))
-                    .selected(move || detail.get())
-                    .on_press({
-                        let open = controls.open.clone();
-                        let pane = pane.clone();
-                        move || {
-                            if let (Some(tile), Some(target)) =
-                                (scoped.get_untracked(), detail_target.get_untracked())
-                            {
-                                let selectable = model.with_untracked(|m| {
-                                    m.knows_commit(&target) || m.target_authority_matches(&target)
+    let tabs = octarium_ui_kit::control::segmented_track()
+        .test_id("git-view-selector")
+        .gap(px(dimension::SEGMENTED_GROUP_GAP))
+        .min_w(px(0.0))
+        .max_w(move || {
+            // Keep the same room for labels when the UI font is enlarged.
+            px(
+                dimension::GIT_VIEW_SELECTOR_WIDTH
+                    * (tab_type().size / style::typography::TAB.size),
+            )
+        })
+        .flex_1()
+        .p(px(space::XXS))
+        .child(
+            compact_git_segment("files")
+                .accessibility_label(move || Some(tr(copy, MessageId::GitTileCommit).into()))
+                .selected(move || detail.get())
+                .style_when(
+                    move || detail.get(),
+                    |s| {
+                        s.shadow(style::selected_row_shadows())
+                            .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                    },
+                )
+                .on_press({
+                    let open = controls.open.clone();
+                    let pane = pane.clone();
+                    move || {
+                        if let (Some(tile), Some(target)) =
+                            (scoped.get_untracked(), detail_target.get_untracked())
+                        {
+                            let selectable = model.with_untracked(|m| {
+                                m.knows_commit(&target) || m.target_authority_matches(&target)
+                            });
+                            if selectable {
+                                open(tile.scope, Some(target));
+                            } else {
+                                pane.update(|pane| {
+                                    pane.selected = Some(target);
+                                    pane.view = GitPaneView::Detail;
                                 });
-                                if selectable {
-                                    open(tile.scope, Some(target));
-                                } else {
-                                    pane.update(|pane| {
-                                        pane.selected = Some(target);
-                                        pane.view = GitPaneView::Detail;
-                                    });
-                                }
                             }
                         }
-                    })
-                    .disabled(move || detail_target.get().is_none())
-                    .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
-            )
-            .child(
-                compact_git_segment("git-branch")
-                    .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
-                    .selected(move || graph_open.get())
-                    .on_press({
-                        let pane = pane.clone();
-                        move || {
-                            pane.update(|pane| pane.view = GitPaneView::Graph);
+                    }
+                })
+                .disabled(move || detail_target.get().is_none())
+                .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
+        )
+        .child(
+            compact_git_segment("git-branch")
+                .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
+                .selected(move || graph_open.get())
+                .style_when(
+                    move || graph_open.get(),
+                    |s| {
+                        s.shadow(style::selected_row_shadows())
+                            .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                    },
+                )
+                .on_press({
+                    let pane = pane.clone();
+                    move || {
+                        pane.update(|pane| pane.view = GitPaneView::Graph);
+                    }
+                })
+                .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
+        )
+        .child(
+            compact_git_segment("worktree")
+                .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
+                .selected(move || topology_open.get())
+                .style_when(
+                    move || topology_open.get(),
+                    |s| {
+                        s.shadow(style::selected_row_shadows())
+                            .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                    },
+                )
+                .on_press({
+                    let pane = pane.clone();
+                    move || {
+                        if scoped.get_untracked().is_some() {
+                            pane.update(|pane| pane.view = GitPaneView::Topology);
                         }
-                    })
-                    .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
-            )
-            .child(
-                compact_git_segment("worktree")
-                    .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
-                    .selected(move || topology_open.get())
-                    .on_press({
-                        let pane = pane.clone();
-                        move || {
-                            if scoped.get_untracked().is_some() {
-                                pane.update(|pane| pane.view = GitPaneView::Topology);
-                            }
-                        }
-                    })
-                    .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
-            );
+                    }
+                })
+                .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
+        );
     let detail_files = computed(move || {
         model.with(|m| {
             m.changes
@@ -377,9 +397,10 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                     view()
                         .flex_col()
                         .gap(px(space::XS))
-                        .modern_inset()
+                        .bg(style::wash_surface())
+                        .rounded(px(style::shape::DRAWER_GROUP))
                         .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
+                        .border_color(style::line_border())
                         .px(px(space::MD))
                         .py(px(space::SM))
                         .child(
@@ -526,9 +547,9 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 .py(px(space::XXS))
                 .min_w(px(0.0))
                 .justify_between()
-                .bg(style::color(ColorRole::Chrome))
+                .bg(style::wash_surface())
                 .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .child(tabs)
                 .child(
                     view()
@@ -545,18 +566,22 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                                 .flex_shrink(1.0)
                                 .min_w(px(0.0))
                                 .gap(px(space::XS))
-                                .modern_inset()
+                                .bg(style::wash_surface())
+                                .rounded_full()
                                 .border(px(dimension::BORDER))
                                 .border_color(move || {
-                                    style::color(if active.get() {
-                                        ColorRole::InputBorder
+                                    if active.get() {
+                                        style::focus_border()
                                     } else {
-                                        ColorRole::SoftBorder
-                                    })
+                                        style::line_border()
+                                    }
                                 })
                                 .px(px(space::SM))
                                 .py(px(space::XXS))
-                                .child(git_field_icon("git-branch"))
+                                .child(
+                                    git_field_icon("git-branch")
+                                        .text_color(style::color(ColorRole::Link)),
+                                )
                                 .child(
                                     text(move || head::title(model, copy))
                                         .modern_secondary()
@@ -1129,7 +1154,7 @@ fn graph(
                         .style_when(move || table.get(), |s| s.rounded(px(0.0)))
                         .items_center()
                         .flex_row()
-                        .hover(|s| s.bg(style::color(ColorRole::Hover)))
+                        .hover(|s| s.bg(style::wash_surface()))
                         .optional_label(move || {
                             entry.with(|(_, target)| {
                                 Some(
@@ -1145,8 +1170,12 @@ fn graph(
                         .style_when(
                             move || preview.with(|p| p.as_ref() == Some(&entry.get().1)),
                             |s| {
-                                s.bg(style::selection_surface())
+                                s.bg(style::color(ColorRole::SelectedRow))
                                     .border_color(style::selection_border())
+                                    .shadow(style::selected_row_shadows())
+                                    .style_when(dark, |s| {
+                                        s.shadow(style::selected_row_shadows_for(true))
+                                    })
                             },
                         )
                         .on_press(move |_: &nsh_core::element::PressEvent| {
@@ -1220,7 +1249,7 @@ fn graph(
                                                         p.as_ref() == Some(&entry.get().1)
                                                     })
                                                 },
-                                                |s| s.text_color(style::color(ColorRole::Accent)),
+                                                |s| s.text_color(style::color(ColorRole::Link)),
                                             ),
                                         ),
                                 )
@@ -1248,7 +1277,7 @@ fn graph(
                                                     .flex_none()
                                                     .modern_secondary()
                                                     .tabular_nums()
-                                                    .text_color(style::color(ColorRole::Accent)),
+                                                    .text_color(style::color(ColorRole::Link)),
                                                 ),
                                         )
                                         .child(
@@ -1343,9 +1372,8 @@ fn graph(
                 .gap(px(space::XS))
                 .px(px(space::SM))
                 .py(px(space::XS))
-                .bg(style::color(ColorRole::Chrome))
                 .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .child(
                     style::menu_select(dimension::GIT_GRAPH_FILTER_POPUP)
                         .align(Align::Start)
@@ -1469,11 +1497,18 @@ fn graph(
                         .flex_none()
                         .gap(px(dimension::SEGMENTED_GROUP_GAP))
                         .p(px(space::XXS))
-                        .bg(style::color(ColorRole::Inset))
-                        .border_color(style::color(ColorRole::SoftBorder))
                         .child(
                             icon_action("git-branch", copy, MessageId::GitGraphAllParents)
                                 .selected(move || !linear.get())
+                                .style_when(
+                                    move || !linear.get(),
+                                    |s| {
+                                        s.shadow(style::selected_row_shadows())
+                                            .style_when(dark, |s| {
+                                                s.shadow(style::selected_row_shadows_for(true))
+                                            })
+                                    },
+                                )
                                 .on_press({
                                     let pane = pane.clone();
                                     move || {
@@ -1484,6 +1519,15 @@ fn graph(
                         .child(
                             icon_action("list", copy, MessageId::GitTileLinear)
                                 .selected(move || linear.get())
+                                .style_when(
+                                    move || linear.get(),
+                                    |s| {
+                                        s.shadow(style::selected_row_shadows())
+                                            .style_when(dark, |s| {
+                                                s.shadow(style::selected_row_shadows_for(true))
+                                            })
+                                    },
+                                )
                                 .on_press({
                                     let pane = pane.clone();
                                     move || {
@@ -1505,9 +1549,8 @@ fn graph(
                 .items_center()
                 .px(px(space::SM))
                 .py(px(space::XS))
-                .bg(style::color(ColorRole::Chrome))
                 .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .child(
                     style::quiet_scroll_x()
                         .flex_row()
@@ -1665,7 +1708,7 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: GitCopy) -> impl IntoElement
         .px(px(space::XS))
         .gap(px(space::SM))
         .border_b(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::line_border())
         .child(graph_cell(label(MessageId::GitGraphLanes), move || {
             columns.get().rail
         }))
@@ -1787,7 +1830,7 @@ fn paint(row: &LaneRow, merge: bool, head: bool, step: f32) -> Painter {
             .arc(origin, center, radius, 0., std::f32::consts::TAU)
     };
     // Mask the underlying edge so merge nodes read as hollow rings.
-    let background: AdaptiveColor = style::color(ColorRole::Overlay).into();
+    let background: AdaptiveColor = style::color(ColorRole::Pane).into();
     let fill = if merge {
         if dark() {
             background.dark

@@ -84,9 +84,10 @@ pub fn collapsible_header(
     label: impl Fn() -> String + Copy + 'static,
     on_toggle: impl Fn() + 'static,
 ) -> ButtonElement {
-    button(ButtonTone::Ghost, ButtonSize::Default)
+    button(ButtonTone::Ghost, ButtonSize::Dense)
         .w_full()
         .justify_start()
+        .px(px(space::XS))
         .min_w(px(0.0))
         .accessibility_label(move || Some(label().into()))
         .on_press(on_toggle)
@@ -94,15 +95,20 @@ pub fn collapsible_header(
             style::icon("chevron-right")
                 .w(px(dimension::COMPACT_ICON))
                 .h(px(dimension::COMPACT_ICON))
-                .text_color(style::color(ColorRole::Muted))
+                .text_color(style::color(ColorRole::Quiet))
                 .rotate(move || deg(if open() { 90.0 } else { 0.0 }))
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
+                .style_when(style::animations_active, |s| {
+                    s.transition().duration(motion::FEEDBACK_MS).ease_out()
+                })
                 .accessibility_elements_hidden(true),
         )
-        .child(text(label).modern_secondary().flex_1().truncate())
+        .child(
+            text(label)
+                .modern_secondary()
+                .font_weight(weight::SELECTED_ROW)
+                .flex_1()
+                .truncate(),
+        )
 }
 
 /// Standard pane top toolbar strip with bottom hairline separator.
@@ -114,5 +120,5 @@ pub fn pane_toolbar() -> View {
         .items_center()
         .gap(px(space::XS))
         .border_b(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::line_border())
 }

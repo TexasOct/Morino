@@ -265,7 +265,13 @@ pub(super) fn patch_parts(
                     .style_when(move || fills.get(), |s| s.flex_1().min_h(px(0.0)))
                     .style_when(
                         move || !fills.get(),
-                        |s| s.h(px(if preview { 200.0 } else { 420.0 })),
+                        |s| {
+                            s.h(px(if preview {
+                                dimension::DIFF_PREVIEW_HEIGHT
+                            } else {
+                                dimension::DIFF_INSPECTOR_HEIGHT
+                            }))
+                        },
                     )
                     .test_id("git-diff-native")
                     .w_full()
@@ -326,7 +332,7 @@ pub(super) fn patch_parts(
                 },
             )
             .viewport(ListViewport::Parent)
-            .estimated_item_size(px(22.0))
+            .estimated_item_size(px(dimension::DIFF_ROW_HEIGHT))
             .w_full(),
         );
     (toolbar, body, has_patch)
@@ -336,12 +342,12 @@ fn patch_row(row: &Row) -> impl IntoElement + use<> {
     let ink = match row.kind {
         Kind::Add => ColorRole::GitAdded,
         Kind::Delete => ColorRole::GitDeleted,
-        Kind::Header => ColorRole::Accent,
+        Kind::Header => ColorRole::Link,
         Kind::Context | Kind::Note => ColorRole::Text,
     };
     let background = match row.kind {
-        Kind::Add | Kind::Delete => style::tint(ink, 0.10),
-        Kind::Header => style::tint(ink, 0.12),
+        Kind::Add | Kind::Delete => style::tint(ink, style::surface::DIFF_ADD_FILL_ALPHA),
+        Kind::Header => style::tint(ink, style::surface::DIFF_HEADER_FILL_ALPHA),
         _ => style::tint(ink, 0.0),
     };
     let label = |line: Option<u64>| {
@@ -349,8 +355,8 @@ fn patch_row(row: &Row) -> impl IntoElement + use<> {
             .modern_type(style::typography::CODE)
             .font_family("monospace")
             .tabular_nums()
-            .text_color(style::color(ColorRole::Muted))
-            .w(px(40.0))
+            .text_color(style::color(ColorRole::Quiet))
+            .w(px(dimension::DIFF_LINE_NUMBER_WIDTH))
             .flex_none()
     };
     let mut pieces = Vec::new();
@@ -363,7 +369,12 @@ fn patch_row(row: &Row) -> impl IntoElement + use<> {
     // Shape one paragraph so whitespace at the boundary of an inline highlight
     // retains its advance, rather than becoming trailing space of a flex child.
     let piece = |value: &str, changed: bool| {
-        text(value.replace('\t', "    ")).when(changed, |s| s.bg(style::tint(ink, 0.22)))
+        text(value.replace('\t', "    ")).when(changed, |s| {
+            s.bg(style::tint(
+                ink,
+                style::surface::DIFF_INLINE_HIGHLIGHT_ALPHA,
+            ))
+        })
     };
     if !prefix.is_empty() {
         pieces.push(piece(prefix, false));
@@ -392,7 +403,7 @@ fn patch_row(row: &Row) -> impl IntoElement + use<> {
         .items_center()
         .overflow_hidden()
         .w_full()
-        .h(px(22.0))
+        .h(px(dimension::DIFF_ROW_HEIGHT))
         .bg(background)
         .child(label(row.old))
         .child(label(row.new))

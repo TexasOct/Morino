@@ -2,7 +2,7 @@
 use nsh_core::prelude::*;
 use octarium_api::git::GitDiffContent;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ModernStyled, dimension, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::status::{self, Group};
 use super::{GitCopy, GitView, changed_file_icon, changes, count, head, tr};
@@ -110,13 +110,8 @@ fn status_row(
             move || {
                 // A folder is tinted with the strongest status below it, so a
                 // folded folder still tells the reader it holds changes.
-                let tone = move || {
-                    style::color(
-                        row.get()
-                            .change
-                            .map_or(style::ColorRole::Text, status::tone),
-                    )
-                };
+                let tone =
+                    move || style::color(row.get().change.map_or(ColorRole::Link, status::tone));
                 style::files_tree_row()
                     .flex_1()
                     .min_w(px(0.0))
@@ -126,10 +121,19 @@ fn status_row(
                         ..nsh_core::AccessibilityState::default()
                     })
                     .child(
-                        style::icon(if row.get().expanded {
-                            "folder-open"
-                        } else {
-                            "folder"
+                        style::tree_disclosure_slot()
+                            .child(style::tree_disclosure_chevron(move || row.get().expanded)),
+                    )
+                    .child(
+                        nsh_core::element::svg(move || {
+                            nsh_core::element::ImageSrc::svg_markup(
+                                octarium_ui_kit::icons::markup(if row.get().expanded {
+                                    "folder-open"
+                                } else {
+                                    "folder"
+                                })
+                                .unwrap_or_default(),
+                            )
                         })
                         .size(px(dimension::FILE_TREE_ICON))
                         .text_color(tone)
@@ -172,6 +176,7 @@ fn status_row(
                             row.key
                         )
                     })
+                    .child(style::tree_disclosure_slot())
                     .child(changed_file_icon())
                     .child(
                         text(move || row.get().name.clone())
@@ -219,7 +224,7 @@ fn line_stats(
             |s| s.hidden(),
         )
         .child(side('+', style::ColorRole::GitAdded, |n| n.added))
-        .child(side('-', style::ColorRole::GitDeleted, |n| n.removed))
+        .child(side('−', style::ColorRole::GitDeleted, |n| n.removed))
 }
 
 pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {

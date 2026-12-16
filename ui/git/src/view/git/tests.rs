@@ -1056,6 +1056,7 @@ struct Mounted {
     labels: HashMap<NodeId, String>,
     texts: HashMap<NodeId, String>,
     test_ids: HashMap<String, NodeId>,
+    accessibility: HashMap<NodeId, nsh_core::Accessibility>,
     scroll_content: HashMap<NodeId, nsh_core::Size<Points>>,
     vertical_scrolls: Vec<NodeId>,
     load_more_lists: Vec<NodeId>,
@@ -1083,6 +1084,7 @@ impl Mounted {
             labels: HashMap::new(),
             texts: HashMap::new(),
             test_ids: HashMap::new(),
+            accessibility: HashMap::new(),
             scroll_content: HashMap::new(),
             vertical_scrolls: Vec::new(),
             load_more_lists: Vec::new(),
@@ -1120,6 +1122,7 @@ impl Mounted {
             for item in batch.items {
                 match item {
                     MountItem::ViewProps { id, props } => {
+                        self.accessibility.insert(id, props.accessibility.clone());
                         if let Some(label) = props.accessibility.label {
                             self.labels.insert(id, label.to_string());
                         }
@@ -1159,6 +1162,7 @@ impl Mounted {
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
                         self.texts.remove(&id);
+                        self.accessibility.remove(&id);
                         self.test_ids.retain(|_, node| *node != id);
                         self.scroll_content.remove(&id);
                         self.vertical_scrolls.retain(|scroll| *scroll != id);
@@ -1577,7 +1581,6 @@ fn mounted_status_tree_depth_tracks_parent_compression_after_refresh() {
         })
     };
     ui.update({
-        let set_paths = set_paths;
         move || {
             set_paths(vec![path(
                 "src/view/git.rs",
@@ -1589,7 +1592,6 @@ fn mounted_status_tree_depth_tracks_parent_compression_after_refresh() {
     let compressed = ui.text_bounds("git.rs").page.x.0;
 
     ui.update({
-        let set_paths = set_paths;
         move || {
             set_paths(vec![
                 path(
@@ -2244,4 +2246,62 @@ fn tiled_topology_timeline_loads_older_pages_on_scroll() {
         .component_event(timeline_list, EventKind::LoadMore, &EventPayload::None);
     ui.commit();
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+}
+
+#[test]
+fn changes_tree_unifies_depth_with_files_and_toggles_directory_disclosure() {
+    assert_eq!(dimension::GIT_TREE_DEPTH, dimension::FILE_TREE_DEPTH);
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let head = m
+                    .overview
+                    .as_ref()
+                    .and_then(|o| o.status())
+                    .map(|s| s.head.clone())
+                    .expect("fixture head");
+                let mut modified = path("src/a.rs", GitChange::Unchanged, GitChange::Modified);
+                modified.worktree_lines = Some(GitLineStats {
+                    added: 3,
+                    removed: 1,
+                });
+                let added = path("src/b.rs", GitChange::Unchanged, GitChange::Added);
+                let status = GitStatus {
+                    head,
+                    paths: vec![modified, added],
+                };
+                if let Some(overview) = m.overview.as_ref()
+                    && let octarium_api::observe::resources::GitOverview::Repository {
+                        repository,
+                        ..
+                    } = overview.as_ref()
+                {
+                    m.overview = Some(Arc::new(
+                        octarium_api::observe::resources::GitOverview::Repository {
+                            repository: repository.clone(),
+                            status: status.clone(),
+                        },
+                    ));
+                }
+                if let Some(snapshot) = m.snapshot.as_mut() {
+                    Arc::make_mut(snapshot).value.status = status;
+                }
+            });
+        });
+    });
+    assert!(ui.has("a.rs"));
+    assert!(ui.has("b.rs"));
+    assert!(ui.has("+3"));
+    assert!(ui.has("−1"));
+    let dir_id = ui
+        .accessibility
+        .iter()
+        .find(|(_, acc)| acc.state.expanded == Some(true))
+        .map(|(&id, _)| id)
+        .expect("expanded src directory");
+    ui.press(dir_id);
+    assert!(!ui.has("a.rs"));
+    ui.press(dir_id);
+    assert!(ui.has("a.rs"));
 }

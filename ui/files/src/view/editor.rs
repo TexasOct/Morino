@@ -485,10 +485,11 @@ fn loaded_document_surface(
             let handled = handled.clone();
             let ready = ready.clone();
             after_answer(move || {
-                if !handled.get() && (saved.x != 0.0 || saved.y != 0.0) {
-                    if let Some(api) = reference.api::<nsh_base::editor::EditorApi>() {
-                        api.set_scroll_offset(point(px(saved.x), px(saved.y)));
-                    }
+                if !handled.get()
+                    && (saved.x != 0.0 || saved.y != 0.0)
+                    && let Some(api) = reference.api::<nsh_base::editor::EditorApi>()
+                {
+                    api.set_scroll_offset(point(px(saved.x), px(saved.y)));
                 }
                 ready.set(true);
             });
@@ -540,7 +541,7 @@ fn loaded_document_surface(
                 .items_center()
                 .gap(px(space::SM))
                 .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .pb(px(space::SM))
                 .child(
                     view()
@@ -781,7 +782,7 @@ fn loaded_document_surface(
             let restore_state = view_state.clone();
             let effect_generation = generation.clone();
             let effect_ready = ready.clone();
-            let effect_ref = preview_ref.clone();
+            let effect_ref = preview_ref;
             effect(move || {
                 let next = effect_generation.get().wrapping_add(1);
                 effect_generation.set(next);
@@ -791,7 +792,7 @@ fn loaded_document_surface(
                 }
                 let state = restore_state.clone();
                 let ready = effect_ready.clone();
-                let reference = effect_ref.clone();
+                let reference = effect_ref;
                 let generation = effect_generation.clone();
                 after_answer(move || {
                     if generation.get() != next {
@@ -936,7 +937,7 @@ fn loaded_document_surface(
                 .items_center()
                 .gap(px(space::SM))
                 .border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .py(px(space::SM))
                 .child(
                     text(move || detected.get().unwrap_or_default())
@@ -1061,7 +1062,7 @@ fn image_document_surface(
                 .items_center()
                 .gap(px(space::SM))
                 .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .pb(px(space::SM))
                 .child(
                     view()
@@ -1125,18 +1126,9 @@ fn image_document_surface(
         .child(when(
             move || row.get().deleted,
             move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(space::SM))
-                    .p(px(space::SM))
-                    .child(
-                        text(move || {
-                            copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[]))
-                        })
-                        .modern_secondary(),
-                    )
+                octarium_ui_kit::surface::banner_strip(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[]))
+                })
             },
         ))
         .child(each(

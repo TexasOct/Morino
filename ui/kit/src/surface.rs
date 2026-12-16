@@ -100,7 +100,14 @@ pub fn banner_strip(message: impl Fn() -> String + 'static) -> View {
         .flex_row()
         .flex_wrap()
         .items_center()
+        .w_full()
+        .min_w(px(0.0))
         .gap(px(space::SM))
+        .px(px(dimension::FILE_MODE_INSET_X))
+        .py(px(space::SM))
+        .bg(style::wash_surface())
+        .border_b(px(dimension::BORDER))
+        .border_color(style::line_border())
         .child(text(message).modern_secondary().flex_1().min_w(px(0.0)))
 }
 
@@ -114,10 +121,12 @@ pub fn pane_notice(tone: ColorRole, message: impl Fn() -> String + 'static) -> V
             view()
                 .flex_row()
                 .items_center()
+                .min_w(px(0.0))
                 .gap(px(space::SM))
                 .px(px(space::MD))
                 .py(px(space::SM))
-                .modern_inset()
+                .bg(style::wash_surface())
+                .rounded(px(shape::DRAWER_GROUP))
                 .border(px(dimension::BORDER))
                 .border_color(style::tint(tone, 0.28))
                 .child(
@@ -171,7 +180,14 @@ pub fn loading_state(label: impl Fn() -> String + 'static) -> View {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .gap(px(space::SM))
         .p(px(space::SM))
+        .child(
+            view()
+                .flex_none()
+                .text_color(style::color(ColorRole::Muted))
+                .child(spinner(dimension::ICON)),
+        )
         .child(text(label).modern_secondary().text_center())
 }
 
@@ -180,7 +196,7 @@ pub fn spinner(size: f32) -> impl IntoElement {
     style::icon("loader-circle")
         .w(px(size))
         .h(px(size))
-        .style_when(|| !reduce_motion(), |s| s.animate_spin())
+        .style_when(style::animations_active, |s| s.animate_spin())
         .accessibility_elements_hidden(true)
 }
 

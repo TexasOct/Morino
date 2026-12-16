@@ -1,6 +1,6 @@
 //! Unified section headings, key-value rows, responsive settings rows, collapsible headers, and toolbars.
 
-use crate::style::{self, ColorRole, ModernStyled, dimension, space, typography, weight};
+use crate::style::{self, ColorRole, ModernStyled, dimension, motion, space, typography, weight};
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 
@@ -98,7 +98,7 @@ pub fn collapsible_header(
                 .rotate(move || deg(if open() { 90.0 } else { 0.0 }))
                 .style_when(
                     || !reduce_motion(),
-                    |s| s.transition().duration(140.0).ease_out(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                 )
                 .accessibility_elements_hidden(true),
         )

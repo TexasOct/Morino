@@ -239,5 +239,6 @@ pub fn overlay_card() -> View {
         .border(px(dimension::BORDER))
         .border_color(style::color(ColorRole::Border))
         .rounded(px(shape::COMPLETION))
-        .shadow_md()
+        .shadow(style::popover_shadows())
+        .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
 }

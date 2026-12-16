@@ -149,6 +149,7 @@ pub fn card(width: f32) -> View {
         .border_color(style::surface_edge(SurfaceRole::Modal))
         .rounded(px(shape::DIALOG))
         .shadow(style::popover_shadows())
+        .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
         .overflow_hidden()
 }
 

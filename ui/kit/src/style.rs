@@ -19,9 +19,10 @@ pub use preset::{RoleColor, install_preset};
 pub use progress::progress_ring;
 pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
-    appkit_shell_fill, canvas_opacity, canvas_shadows, current_canvas_opacity,
-    install_canvas_opacity, install_surface_mode, popover_shadows, surface_edge, surface_fill,
-    vibrancy_active,
+    appkit_shell_fill, canvas_opacity, canvas_shadows, canvas_shadows_for, composer_shadows,
+    composer_shadows_for, current_canvas_opacity, install_canvas_opacity, install_surface_mode,
+    popover_shadows, popover_shadows_for, selected_row_shadows, selected_row_shadows_for,
+    shell_sky_bottom, shell_sky_top, surface_edge, surface_fill, vibrancy_active,
 };
 
 pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
@@ -204,6 +205,21 @@ fn translucent(light_alpha: f32, dark_alpha: f32) -> AdaptiveColor {
             .to_hsla()
             .alpha(dark_alpha),
     )
+}
+
+/// Dia `--wash` translucent fill over any surface.
+pub fn wash_surface() -> AdaptiveColor {
+    translucent(surface::WASH[0], surface::WASH[1])
+}
+
+/// Dia `--tile` translucent surface for segmented tracks and pill controls.
+pub fn tile_surface() -> AdaptiveColor {
+    translucent(surface::TILE[0], surface::TILE[1])
+}
+
+/// Dia `--line` hairline separator and group border.
+pub fn line_border() -> AdaptiveColor {
+    translucent(surface::LINE[0], surface::LINE[1])
 }
 
 /// Subtle translucent fill for pill controls and chips, blended over any surface.
@@ -465,12 +481,28 @@ pub trait ModernStyled: Styled + Sized {
             .border_color(surface_edge(SurfaceRole::Popover))
             .rounded(px(shape::CARD))
             .shadow(popover_shadows())
+            .style_when(dark, |s| s.shadow(popover_shadows_for(true)))
     }
     /// An inset surface inside a pane (code, tool payloads, fields).
     fn modern_inset(self) -> Self {
         self.min_w(px(0.0))
             .bg(color(ColorRole::Inset))
             .rounded(px(shape::INPUT))
+    }
+
+    /// Dia floating composer card with elevated input surface and soft drop shadow.
+    fn dia_composer_surface(self) -> Self {
+        self.min_w(px(0.0))
+            .bg(surface_fill(SurfaceRole::InputActive))
+            .border(px(dimension::BORDER))
+            .border_color(color(ColorRole::ComposerBorder))
+            .rounded(px(shape::COMPOSER))
+            .shadow(composer_shadows())
+            .style_when(dark, |s| s.shadow(composer_shadows_for(true)))
+            .style_when(
+                || !reduce_motion(),
+                |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+            )
     }
 }
 
@@ -512,7 +544,7 @@ fn glass_control(fill: AdaptiveColor, edge: AdaptiveColor) -> nsh_base::ButtonEl
                 .text_color(color(ColorRole::Text))
         })
         .focus_visible(|s| {
-            s.outline(px(dimension::BORDER))
+            s.outline(px(dimension::FOCUS_RING))
                 .outline_color(color(ColorRole::Focus))
         })
 }
@@ -863,7 +895,7 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::Butt
                     .text_color(color(ColorRole::ReplyActionHover))
             })
             .focus_visible(|s| {
-                s.outline(px(dimension::BORDER))
+                s.outline(px(dimension::FOCUS_RING))
                     .outline_color(color(ColorRole::Focus))
             }),
         dimension::COMPACT_ICON,
@@ -901,7 +933,7 @@ fn copy_feedback(
                 .scale(move || if copied.get() { 0.6_f32 } else { 1.0_f32 })
                 .style_when(
                     || !reduce_motion(),
-                    |s| s.transition().duration(160.0).ease_out(),
+                    |s| s.transition().duration(motion::FAST_MS).ease_out(),
                 ),
         )
         .child(
@@ -915,7 +947,7 @@ fn copy_feedback(
                 .scale(move || if copied.get() { 1.0_f32 } else { 0.6_f32 })
                 .style_when(
                     || !reduce_motion(),
-                    |s| s.transition().duration(160.0).ease_out(),
+                    |s| s.transition().duration(motion::FAST_MS).ease_out(),
                 ),
         );
     let glyphs: AnyElement = match hint {
@@ -926,7 +958,7 @@ fn copy_feedback(
             .items_center()
             .justify_center()
             .tooltip(crate::occlusion::TooltipWithDelay(
-                text(move || hint()).modern_secondary().into_element(),
+                text(hint).modern_secondary().into_element(),
                 350.0,
             ))
             .child(glyphs)
@@ -1181,11 +1213,11 @@ pub fn tab() -> nsh_base::ButtonElement {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
-                .selected(|style| style.bg(neutral(surface::ACTIVE_TAB)))
+                .selected(|style| style.bg(color(ColorRole::SelectedRow)))
         })
         .selected_style(|style| {
             style
-                .bg(neutral(surface::ACTIVE_TAB))
+                .bg(color(ColorRole::SelectedRow))
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -1222,11 +1254,11 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
-                .selected(|style| style.bg(neutral(surface::ACTIVE_TAB)))
+                .selected(|style| style.bg(color(ColorRole::SelectedRow)))
         })
         .selected_style(|style| {
             style
-                .bg(neutral(surface::ACTIVE_TAB))
+                .bg(color(ColorRole::SelectedRow))
                 .border_color(neutral(surface::GROOVE_EDGE))
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
@@ -1466,7 +1498,7 @@ pub fn ghost_icon(name: &str) -> nsh_base::ButtonElement {
         })
         .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
         .focus_visible(|s| {
-            s.outline(px(dimension::BORDER))
+            s.outline(px(dimension::FOCUS_RING))
                 .outline_color(color(ColorRole::Focus))
         })
         .child(icon(name))

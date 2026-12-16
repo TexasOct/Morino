@@ -1,18 +1,19 @@
 //! Popup motion shares NSH's presence lifecycle and Reduced Motion handling.
 use nsh_core::{element::StyleRefinement, prelude::*};
 
+use crate::design::motion::POPUP_TRAVEL;
+
 const ENTER: &str = "transition duration-150 ease-out";
 const START: &str = "transition-none";
 const EXIT: &str = "duration-100 ease-in";
-const TRAVEL: f32 = 4.0;
 
 /// Move from/toward the anchor, not toward the edge where the popup landed.
 fn offset(side: Option<Placement>) -> (f32, f32) {
     match side {
-        Some(Placement::Top) => (0.0, TRAVEL),
-        Some(Placement::Bottom) => (0.0, -TRAVEL),
-        Some(Placement::Left) => (TRAVEL, 0.0),
-        Some(Placement::Right) => (-TRAVEL, 0.0),
+        Some(Placement::Top) => (0.0, POPUP_TRAVEL),
+        Some(Placement::Bottom) => (0.0, -POPUP_TRAVEL),
+        Some(Placement::Left) => (POPUP_TRAVEL, 0.0),
+        Some(Placement::Right) => (-POPUP_TRAVEL, 0.0),
         None => (0.0, 0.0),
     }
 }

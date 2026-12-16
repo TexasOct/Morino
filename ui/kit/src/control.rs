@@ -62,9 +62,7 @@ pub fn segmented_track() -> View {
         .flex_row()
         .items_center()
         .gap(px(dimension::SEGMENTED_GROUP_GAP))
-        .p(px(space::XXS))
-        .rounded(px(shape::CONTROL + space::XXS))
-        .bg(style::color(ColorRole::Inset))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .p(px(dimension::SEGMENTED_TRACK_INSET))
+        .rounded(px(shape::SEGMENTED_TRACK))
+        .bg(style::tile_surface())
 }

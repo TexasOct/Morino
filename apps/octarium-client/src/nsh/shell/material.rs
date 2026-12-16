@@ -126,7 +126,8 @@ fn surface_mode(enabled: Memo<bool>) -> Memo<SurfaceMode> {
 /// Decorative full-window fill. AppKit samples behind it; GPUI Fast already
 /// owns the backdrop at the window level.
 pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
-    let fill: Box<dyn Fn() -> _> = if host == Host::AppKit {
+    let appkit = host == Host::AppKit;
+    let fill: Box<dyn Fn() -> _> = if appkit {
         Box::new(style::appkit_shell_fill())
     } else {
         Box::new(style::surface_fill(SurfaceRole::Shell))
@@ -136,7 +137,7 @@ pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
         .inset_0()
         .pointer_events(PointerEvents::None)
         .macos_backdrop(move || {
-            (host == Host::AppKit && mode.get() == SurfaceMode::Vibrancy).then(|| {
+            (appkit && mode.get() == SurfaceMode::Vibrancy).then(|| {
                 let mut backdrop = MacOsBackdrop::default();
                 backdrop.material = MacOsBackdropMaterial::UnderWindowBackground;
                 backdrop.blending = MacOsBackdropBlending::BehindWindow;
@@ -145,6 +146,11 @@ pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
             })
         })
         .bg(fill)
+        .bg_linear(deg(162.0))
+        .gradient_from(style::shell_sky_top(appkit))
+        .gradient_via(AdaptiveColor::TRANSPARENT)
+        .gradient_via_position(percentage(0.55))
+        .gradient_to(style::shell_sky_bottom(appkit))
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -402,6 +408,32 @@ mod tests {
             assert_eq!(frame.origin.x, Points::ZERO);
             assert_eq!(frame.origin.y, Points::ZERO);
             assert_eq!(frame.size, Size::new(px(1200.0), px(800.0)));
+        }
+    }
+
+    #[test]
+    fn shell_background_attaches_dia_sky_gradient_across_modes_and_appearances() {
+        let mut app = Harness::new(&Root::new::<MaterialFixture>(|| ()), 1200.0, 800.0);
+        let shell = app.labels["Shell material"];
+        for dark in [false, true] {
+            app.core
+                .set_environment(environment(WindowMode::Normal, dark));
+            app.settle();
+            app.press("Allow transparency");
+            let vibrant_images = app.styles[&shell]
+                .effects
+                .as_ref()
+                .map(|effects| effects.background_images.len())
+                .unwrap_or(0);
+            assert_eq!(vibrant_images, 1, "vibrancy shell keeps Dia sky gradient");
+            app.press("Reduce transparency");
+            let solid_images = app.styles[&shell]
+                .effects
+                .as_ref()
+                .map(|effects| effects.background_images.len())
+                .unwrap_or(0);
+            assert_eq!(solid_images, 1, "solid shell keeps Dia sky gradient");
+            assert_eq!(app.labels["Shell material"], shell);
         }
     }
 }

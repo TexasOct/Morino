@@ -784,3 +784,46 @@ fn scrim_tokens_dim_both_light_and_dark_surfaces() {
     assert!(modal.light.l < 0.2 && modal.dark.l < 0.05);
     assert!(viewer.light.l < 0.2 && viewer.dark.l < 0.05);
 }
+
+#[test]
+fn dia_kit_primitives_and_presets_resolve_cleanly() {
+    use octarium_domain::settings::appearance::ThemePreset;
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = nsh_core::element::reactive::create_root(|| {
+        let _ = crate::surface::composer_column().into_element();
+        let _ = crate::surface::composer_frame().into_element();
+        let _ = crate::surface::sidebar_group_card(|| true).into_element();
+        let _ = crate::surface::sidebar_group_card(|| false).into_element();
+        let _ = view().dia_composer_surface().into_element();
+        let _ = crate::button::pill_button(
+            crate::button::ButtonTone::Primary,
+            crate::button::ButtonSize::Dense,
+        )
+        .into_element();
+        assert_ne!(wash_surface().light, tile_surface().light);
+        assert_ne!(line_border().dark, wash_surface().dark);
+        assert_eq!(composer_shadows().len(), 2);
+        assert_eq!(selected_row_shadows().len(), 1);
+        assert_ne!(
+            composer_shadows_for(false)[0].color,
+            composer_shadows_for(true)[0].color
+        );
+        assert_ne!(
+            popover_shadows_for(false)[0].color,
+            popover_shadows_for(true)[0].color
+        );
+    });
+    owner.dispose();
+
+    for preset in ThemePreset::ALL {
+        let palette = preset.palette();
+        let rgb = |hex: &str| u32::from_str_radix(&hex[1..], 16).unwrap();
+        let link = crate::style::preset::pair(ColorRole::Link, Some(preset));
+        assert_eq!(link.light, rgb(palette.light[0]));
+        assert_eq!(link.dark, rgb(palette.dark[0]));
+        let selected_row = crate::style::preset::pair(ColorRole::SelectedRow, Some(preset));
+        assert_eq!(selected_row, crate::design::color(ColorRole::SelectedRow));
+    }
+}

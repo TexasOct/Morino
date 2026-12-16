@@ -100,6 +100,7 @@ pub(super) fn pair(role: ColorRole, preset: Option<ThemePreset>) -> ColorPair {
         ColorRole::Accent | ColorRole::SelectionBorder | ColorRole::Focus => {
             (palette.light[0], palette.dark[0])
         }
+        ColorRole::Link => (palette.light[0], palette.dark[0]),
         ColorRole::AccentHover => (palette.light[1], palette.dark[1]),
         ColorRole::OnAccent => {
             return ColorPair {

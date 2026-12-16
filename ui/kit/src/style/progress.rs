@@ -29,7 +29,7 @@ pub fn progress_ring(
         )
 }
 
-const TRACK: &str = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>"#;
+const TRACK: &str = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>"#;
 const EMPTY: &str = r#"<svg viewBox="0 0 24 24"/>"#;
 
 fn ring(ratio: Option<f64>) -> String {
@@ -41,7 +41,7 @@ fn ring(ratio: Option<f64>) -> String {
             let (x, y) = (12.0 + 9.0 * sin, 12.0 - 9.0 * cos);
             let large = u8::from(ratio > 0.5);
             format!(
-                r#"<svg viewBox="0 0 24 24"><path d="M 12 3 A 9 9 0 {large} 1 {x} {y}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
+                r#"<svg viewBox="0 0 24 24"><path d="M 12 3 A 9 9 0 {large} 1 {x} {y}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>"#
             )
         }
         _ => EMPTY.into(),

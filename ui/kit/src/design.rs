@@ -1,7 +1,7 @@
-//! Modern visual contract: neutral palette/metrics plus NSH font weights.
+//! Dia visual contract: palette, surfaces, metrics, motion tokens, and NSH font weights.
 //!
-//! Values come from the migration design and `docs/previews/modern.html`, not
-//! framework defaults. RGB roles are opaque fallback colors; material alpha
+//! Values come from `DESIGN.md` and `docs/previews/dia-style-redesign-prototype.html`,
+//! not framework defaults. RGB roles are opaque fallback colors; material alpha
 //! applies only to background fills, never foreground subtrees. Native decoration,
 //! application state, persisted appearance choices and layout selection are
 //! deliberately outside this module. The GPUI compatibility palette is not
@@ -57,6 +57,7 @@ pub enum ColorRole {
     Inset,
     Raised,
     Hover,
+    SelectedRow,
     Text,
     Body,
     ReadingHeading,
@@ -73,6 +74,7 @@ pub enum ColorRole {
     InputBorder,
     Accent,
     AccentHover,
+    Link,
     OnAccent,
     Selection,
     SelectionBorder,
@@ -116,60 +118,62 @@ pub enum ColorRole {
 /// The preview's semantic palette, with no per-feature color literals.
 pub const fn color(role: ColorRole) -> ColorPair {
     let (light, dark) = match role {
-        ColorRole::Shell => (0xeceef2, 0x1b1d23),
-        ColorRole::Pane => (0xffffff, 0x111317),
-        ColorRole::Chrome => (0xf7f8fa, 0x1e2128),
-        ColorRole::Inset => (0xf4f6fa, 0x17191f),
-        ColorRole::Raised => (0xe8ebf0, 0x292d37),
-        ColorRole::Hover => (0xeef1f6, 0x20232b),
-        ColorRole::Text => (0x0f141e, 0xffffff),
-        ColorRole::Body => (0x161c28, 0xffffff),
-        ColorRole::ReadingHeading | ColorRole::TabActive => (0x0f141e, 0xffffff),
-        ColorRole::InlineCode | ColorRole::ReplyActionHover => (0x161c28, 0xffffff),
-        ColorRole::ReplyAction | ColorRole::TabInactive | ColorRole::SidebarGroup => {
-            (0x686e7a, 0xffffff)
-        }
-        ColorRole::Muted => (0x6c727e, 0xffffff),
-        ColorRole::Quiet => (0x0f172a, 0xffffff),
-        ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x0f172a, 0xffffff),
-        ColorRole::Accent => (0x0a5ca8, 0x9bbfe0),
-        // CSS filter:brightness(1.08). NSH's native effect only darkens.
-        ColorRole::AccentHover => (0x0b63b5, 0xa7cef2),
-        ColorRole::OnAccent => (0xffffff, 0x14232c),
-        ColorRole::Selection => (0xe8eef4, 0x273b46),
-        ColorRole::SelectionBorder => (0xa9c2d8, 0x4f6a7c),
-        ColorRole::Focus => (0x0a5ca8, 0x9bbfe0),
-        ColorRole::Success => (0x1f6a3a, 0x9bc79d),
-        ColorRole::SuccessSurface => (0xe7f1e8, 0x253b2b),
-        ColorRole::Warning => (0x8a5a00, 0xe0b25a),
-        ColorRole::Danger => (0xb03a30, 0xff9993),
-        ColorRole::OnDanger => (0xffffff, 0x111317),
-        ColorRole::DangerSurface => (0xfbe9e6, 0x462c2c),
-        ColorRole::DangerWash => (0xdc2626, 0xef4444),
-        ColorRole::StopMark => (0x161c28, 0xffffff),
+        ColorRole::Shell => (0xcde3f0, 0x213443),
+        ColorRole::Pane => (0xf4f8fc, 0x19252d),
+        ColorRole::Chrome => (0xf1f7fc, 0x253440),
+        ColorRole::Inset => (0xe8f0f6, 0x1f2d37),
+        ColorRole::Hover => (0xe4edf4, 0x283844),
+        ColorRole::Raised => (0xdbe7f0, 0x334552),
+        ColorRole::SelectedRow => (0xf6faff, 0x455965),
+        ColorRole::Text | ColorRole::ReadingHeading | ColorRole::TabActive => (0x242729, 0xeef4f7),
+        ColorRole::Body
+        | ColorRole::InlineCode
+        | ColorRole::ReplyActionHover
+        | ColorRole::SecondaryControl
+        | ColorRole::StopMark => (0x242729, 0xeef4f7),
+        ColorRole::Muted
+        | ColorRole::ReplyAction
+        | ColorRole::TabInactive
+        | ColorRole::SidebarGroup => (0x59646b, 0xb1bfc8),
+        ColorRole::Quiet => (0x647781, 0xa0b7c6),
+        ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x183245, 0xd3ebff),
+        ColorRole::Accent => (0x338fc6, 0x56aaff),
+        ColorRole::AccentHover => (0x1677af, 0x72b9ff),
+        ColorRole::Link => (0x096a9b, 0x91d3fa),
+        ColorRole::OnAccent => (0xffffff, 0x0f1f2b),
+        ColorRole::Selection => (0xe2eff9, 0x2a4559),
+        ColorRole::SelectionBorder => (0x94c2e0, 0x4b7491),
+        ColorRole::Focus => (0x096a9b, 0x56aaff),
+        ColorRole::Success => (0x1a7f49, 0x45c985),
+        ColorRole::SuccessSurface => (0xe3f3ea, 0x1e3a2f),
+        ColorRole::Warning => (0x935e00, 0xe5b55c),
+        ColorRole::Danger => (0xa6433b, 0xffaaa1),
+        ColorRole::OnDanger => (0xffffff, 0x152330),
+        ColorRole::DangerSurface => (0xf8e7e6, 0x43292d),
+        ColorRole::DangerWash => (0xc83a32, 0xf2645a),
         // Git tints are their own family: a changed path stays legible on Pane,
-        // Inset and Hover in both appearances, and the four kinds read apart at
+        // Inset and Hover in both appearances, and the five kinds read apart at
         // a glance instead of collapsing into one amber warning.
-        ColorRole::GitAdded => (0x14723c, 0x52c47c),
-        ColorRole::GitModified => (0x905906, 0xe2b969),
-        ColorRole::GitDeleted => (0xb8323e, 0xe4757e),
-        ColorRole::GitRenamed => (0x673ab7, 0xc4a7f7),
-        ColorRole::GitConflict => (0xb83c0c, 0xf2915f),
+        ColorRole::GitAdded => (0x14723c, 0x4ed48e),
+        ColorRole::GitModified => (0x8a5600, 0xe8ba62),
+        ColorRole::GitDeleted => (0xa63a33, 0xff9d94),
+        ColorRole::GitRenamed => (0x6236b0, 0xc8acf9),
+        ColorRole::GitConflict => (0xb0380a, 0xf59969),
         ColorRole::GitLaneBlue => (0x32649c, 0x8db6e2),
         ColorRole::GitLaneViolet => (0x704b9e, 0xbb9ce3),
         ColorRole::GitLaneGreen => (0x33704f, 0x86c4a2),
         ColorRole::GitLaneAmber => (0x975a26, 0xe1ad78),
         ColorRole::GitLaneCyan => (0x287482, 0x7cc6ce),
         ColorRole::GitLaneRose => (0x974b70, 0xd9a0bc),
-        ColorRole::Overlay => (0xffffff, 0x1e2128),
-        ColorRole::WindowEdge => (0xdce0e8, 0x323640),
-        ColorRole::UserMessage | ColorRole::UserMessageBorder => (0x0f172a, 0xffffff),
-        ColorRole::SecondaryControl => (0x161c28, 0xffffff),
-        ColorRole::AttachmentRemove => (0x0c0e12, 0x0c0e12),
+        ColorRole::Overlay => (0xf1f7fc, 0x253440),
+        ColorRole::WindowEdge => (0xc1d5e2, 0x344959),
+        ColorRole::UserMessage => (0xa9c9e4, 0x365b78),
+        ColorRole::UserMessageBorder => (0x183245, 0xd3ebff),
+        ColorRole::AttachmentRemove => (0x142430, 0x142430),
         ColorRole::AttachmentRemoveInk => (0xffffff, 0xffffff),
-        ColorRole::AttachmentRemoveHover => (0x292d35, 0x292d35),
-        ColorRole::Composer => (0xffffff, 0x17191f),
-        ColorRole::ComposerBorder => (0xd2d7e0, 0x363a44),
+        ColorRole::AttachmentRemoveHover => (0x243b4d, 0x243b4d),
+        ColorRole::Composer => (0xffffff, 0x34424c),
+        ColorRole::ComposerBorder => (0xd0dfe9, 0x465a68),
     };
     ColorPair { light, dark }
 }
@@ -177,24 +181,21 @@ pub const fn color(role: ColorRole) -> ColorPair {
 /// Existing `Muted` is secondary ink; `Quiet` is reserved for placeholders and hints.
 pub const fn opacity(role: ColorRole) -> [f32; 2] {
     match role {
-        ColorRole::Text => [1.0, 0.92],
-        ColorRole::Body => [1.0, 0.85],
-        ColorRole::ReadingHeading => [1.0, 0.95],
-        ColorRole::InlineCode => [1.0, 0.90],
-        ColorRole::ReplyAction => [1.0, 0.48],
-        ColorRole::ReplyActionHover => [1.0, 0.88],
-        ColorRole::TabActive => [1.0, 0.93],
-        ColorRole::TabInactive => [1.0, 0.52],
-        ColorRole::SidebarGroup => [1.0, 0.46],
-        ColorRole::Muted => [1.0, 0.56],
-        ColorRole::Quiet => [0.38, 0.33],
-        ColorRole::Border | ColorRole::SoftBorder => [0.08, 0.06],
-        ColorRole::InputBorder => [0.11, 0.09],
-        ColorRole::UserMessage => [0.06, 0.075],
-        ColorRole::UserMessageBorder => [0.08, 0.08],
-        ColorRole::SecondaryControl => [1.0, 0.82],
-        ColorRole::AttachmentRemove => [0.82, 0.82],
-        ColorRole::StopMark => [1.0, 0.88],
+        ColorRole::Text | ColorRole::ReadingHeading | ColorRole::TabActive => [1.0, 1.0],
+        ColorRole::Body | ColorRole::InlineCode => [1.0, 0.94],
+        ColorRole::ReplyAction => [0.88, 0.72],
+        ColorRole::ReplyActionHover => [1.0, 1.0],
+        ColorRole::TabInactive => [0.86, 0.74],
+        ColorRole::SidebarGroup => [0.92, 0.76],
+        ColorRole::Muted => [1.0, 1.0],
+        ColorRole::Quiet => [0.86, 0.80],
+        ColorRole::Border | ColorRole::SoftBorder => [0.09, 0.13],
+        ColorRole::InputBorder => [0.13, 0.16],
+        ColorRole::UserMessage => [1.0, 1.0],
+        ColorRole::UserMessageBorder => [0.08, 0.12],
+        ColorRole::SecondaryControl => [1.0, 0.90],
+        ColorRole::AttachmentRemove => [0.84, 0.84],
+        ColorRole::StopMark => [1.0, 0.92],
         _ => [1.0, 1.0],
     }
 }
@@ -244,36 +245,36 @@ pub mod surfaces {
             Canvas, Card, DialogField, InputActive, InputInactive, Modal, Popover, Shell, ToolGroup,
         };
         let (light, dark) = match (mode, role) {
-            (Solid, Shell) => (paint(0xeceef2, 1.0), paint(0x1b1d23, 1.0)),
-            (Solid, Canvas) => (paint(0xffffff, 1.0), paint(0x111317, 1.0)),
-            (Solid, Card) => (paint(0xf6f7f9, 1.0), paint(0x17191f, 1.0)),
-            (Solid, Popover | Modal) => (paint(0xffffff, 1.0), paint(0x1e2128, 1.0)),
-            (Solid, DialogField) => (paint(0xf5f6f8, 1.0), paint(0x14161b, 1.0)),
-            (Vibrancy, DialogField) => (paint(INK_LIGHT, 0.035), paint(INK_DARK, 0.04)),
-            (Solid, ToolGroup) => (paint(0xf8f9fb, 1.0), paint(0x15171d, 1.0)),
-            (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.025), paint(INK_DARK, 0.03)),
-            (Solid, InputActive) => (paint(0xffffff, 1.0), paint(0x17191f, 1.0)),
-            (Vibrancy, InputActive) => (paint(0xffffff, 0.94), paint(INK_DARK, 0.038)),
-            (Solid, InputInactive) => (paint(0xf8f9fb, 1.0), paint(0x14161b, 1.0)),
-            (Vibrancy, InputInactive) => (paint(0xf8f9fc, 0.72), paint(INK_DARK, 0.02)),
+            (Solid, Shell) => (paint(0xcde3f0, 1.0), paint(0x213443, 1.0)),
+            (Solid, Canvas) => (paint(0xf4f8fc, 1.0), paint(0x19252d, 1.0)),
+            (Solid, Card) => (paint(0xeaf1f7, 1.0), paint(0x202f3a, 1.0)),
+            (Solid, Popover | Modal) => (paint(0xf1f7fc, 1.0), paint(0x253440, 1.0)),
+            (Solid, DialogField) => (paint(0xe8f0f6, 1.0), paint(0x1e2c36, 1.0)),
+            (Vibrancy, DialogField) => (paint(INK_LIGHT, 0.055), paint(INK_DARK, 0.055)),
+            (Solid, ToolGroup) => (paint(0xedf4f9, 1.0), paint(0x1e2b35, 1.0)),
+            (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.04), paint(INK_DARK, 0.045)),
+            (Solid, InputActive) => (paint(0xffffff, 1.0), paint(0x34424c, 1.0)),
+            (Vibrancy, InputActive) => (paint(0xffffff, 0.94), paint(0x34424c, 0.90)),
+            (Solid, InputInactive) => (paint(0xf6fafe, 1.0), paint(0x2b3842, 1.0)),
+            (Vibrancy, InputInactive) => (paint(0xf6fafe, 0.84), paint(0x2b3842, 0.78)),
             (Vibrancy, Shell) => {
                 let alpha = super::material::shell_opacity(tint);
-                (paint(0xf0f2f6, alpha), paint(0x22242a, alpha))
+                (paint(0xcde3f0, alpha), paint(0x213443, alpha))
             }
-            (Vibrancy, Canvas) => (paint(0xffffff, 0.88), paint(0x101216, 0.84)),
+            (Vibrancy, Canvas) => (paint(0xf6fafe, 0.88), paint(0x17242e, 0.84)),
             (Vibrancy, Card) => (paint(INK_LIGHT, 0.03), paint(INK_DARK, 0.035)),
-            (Vibrancy, Popover) => (paint(0xffffff, 0.95), paint(0x17191f, 0.90)),
-            (Vibrancy, Modal) => (paint(0xffffff, 0.98), paint(0x1e2128, 0.96)),
+            (Vibrancy, Popover) => (paint(0xf1f7fc, 0.95), paint(0x253440, 0.92)),
+            (Vibrancy, Modal) => (paint(0xf4f9fd, 0.98), paint(0x253440, 0.96)),
         };
         let (light_edge, dark_edge) = match (mode, role) {
             (_, Shell) => (0.0, 0.0),
-            (_, Canvas) => (0.10, 0.085),
-            (_, Card) => (0.08, 0.06),
-            (_, Popover | Modal) => (0.10, 0.11),
-            (_, DialogField) => (0.11, 0.09),
-            (_, ToolGroup) => (0.08, 0.065),
-            (_, InputActive) => (0.22, 0.16),
-            (_, InputInactive) => (0.09, 0.065),
+            (_, Canvas) => (0.10, 0.11),
+            (_, Card) => (0.09, 0.11),
+            (_, Popover | Modal) => (0.12, 0.15),
+            (_, DialogField) => (0.11, 0.13),
+            (_, ToolGroup) => (0.09, 0.10),
+            (_, InputActive) => (0.14, 0.18),
+            (_, InputInactive) => (0.09, 0.11),
         };
         Palette {
             fill: [light, dark],
@@ -325,65 +326,77 @@ pub mod material {
 pub mod surface {
     use super::ColorPair;
 
-    pub const INK_LIGHT: u32 = 0x0f172a;
-    pub const INK_DARK: u32 = 0xffffff;
-    pub const SCRIM_LIGHT: u32 = 0x0f1216;
+    pub const INK_LIGHT: u32 = 0x143149;
+    pub const INK_DARK: u32 = 0xd3ebff;
+    pub const SCRIM_LIGHT: u32 = 0x102638;
     pub const SCRIM_DARK: u32 = 0x000000;
     pub const MODAL_SCRIM_ALPHA: f32 = 0.48;
     pub const VIEWER_SCRIM_LIGHT_ALPHA: f32 = 0.72;
     pub const VIEWER_SCRIM_DARK_ALPHA: f32 = 0.84;
 
-    pub const REST_LIGHT_ALPHA: f32 = 0.045;
-    pub const REST_DARK_ALPHA: f32 = 0.055;
-    pub const HOVER_LIGHT_ALPHA: f32 = 0.048;
-    pub const HOVER_DARK_ALPHA: f32 = 0.055;
-    pub const RAISED_LIGHT_ALPHA: f32 = 0.082;
-    pub const RAISED_DARK_ALPHA: f32 = 0.09;
-    pub const BORDER_LIGHT_ALPHA: f32 = 0.08;
-    pub const BORDER_DARK_ALPHA: f32 = 0.06;
-    pub const FOCUS_LIGHT_ALPHA: f32 = 0.18;
-    pub const FOCUS_DARK_ALPHA: f32 = 0.12;
+    pub const WASH: [f32; 2] = [0.055, 0.055];
+    pub const TILE: [f32; 2] = [0.067, 0.08];
+    pub const LINE: [f32; 2] = [0.09, 0.13];
+    pub const SHADE_SHADOW: u32 = 0x243b4d;
+    pub const FLOAT_SHADOW: u32 = 0x253844;
+    pub const POPOVER_SHADOW: u32 = 0x0b2333;
+    pub const SKY_TOP_LIGHT: u32 = 0xbed7e8;
+    pub const SKY_WARM_LIGHT: u32 = 0xf4eee0;
+    pub const SKY_TOP_DARK: u32 = 0x284154;
+    pub const SKY_WARM_DARK: u32 = 0x323b38;
+    pub const INACTIVE_PANE_HEADER_OPACITY: f32 = 0.68;
 
-    // Adaptive neutral glass: [Light slate, Dark white].
-    pub const GLASS_FILL: [f32; 2] = [0.04, 0.045];
-    pub const GLASS_EDGE: [f32; 2] = [0.085, 0.075];
-    pub const GLASS_ACTIVE: [f32; 2] = [0.09, 0.10];
-    pub const BADGE_FILL: [f32; 2] = [0.04, 0.04];
-    pub const BADGE_EDGE: [f32; 2] = [0.08, 0.07];
-    pub const GROOVE_EDGE: [f32; 2] = [0.08, 0.065];
-    pub const WORKSPACE_SELECTED: [f32; 2] = [0.075, 0.075];
-    pub const WORKSPACE_SELECTED_EDGE: [f32; 2] = [0.105, 0.09];
-    pub const FOOTER_HOVER_EDGE: [f32; 2] = [0.12, 0.11];
-    pub const TAB_EDGE: [f32; 2] = [0.11, 0.095];
-    pub const TAB_INACTIVE_FILL: [f32; 2] = [0.042, 0.05];
-    pub const TAB_INACTIVE_EDGE: [f32; 2] = [0.08, 0.065];
-    pub const DRAWER_TAB_EDGE: [f32; 2] = [0.11, 0.095];
+    pub const REST_LIGHT_ALPHA: f32 = 0.055;
+    pub const REST_DARK_ALPHA: f32 = 0.055;
+    pub const HOVER_LIGHT_ALPHA: f32 = 0.06;
+    pub const HOVER_DARK_ALPHA: f32 = 0.065;
+    pub const RAISED_LIGHT_ALPHA: f32 = 0.095;
+    pub const RAISED_DARK_ALPHA: f32 = 0.12;
+    pub const BORDER_LIGHT_ALPHA: f32 = 0.09;
+    pub const BORDER_DARK_ALPHA: f32 = 0.13;
+    pub const FOCUS_LIGHT_ALPHA: f32 = 0.18;
+    pub const FOCUS_DARK_ALPHA: f32 = 0.16;
+
+    // Adaptive neutral glass: [Light navy-slate, Dark ice].
+    pub const GLASS_FILL: [f32; 2] = [0.055, 0.055];
+    pub const GLASS_EDGE: [f32; 2] = [0.09, 0.13];
+    pub const GLASS_ACTIVE: [f32; 2] = [0.095, 0.13];
+    pub const BADGE_FILL: [f32; 2] = [0.055, 0.055];
+    pub const BADGE_EDGE: [f32; 2] = [0.09, 0.13];
+    pub const GROOVE_EDGE: [f32; 2] = [0.09, 0.13];
+    pub const WORKSPACE_SELECTED: [f32; 2] = [0.09, 0.10];
+    pub const WORKSPACE_SELECTED_EDGE: [f32; 2] = [0.11, 0.13];
+    pub const FOOTER_HOVER_EDGE: [f32; 2] = [0.12, 0.14];
+    pub const TAB_EDGE: [f32; 2] = [0.11, 0.13];
+    pub const TAB_INACTIVE_FILL: [f32; 2] = [0.055, 0.055];
+    pub const TAB_INACTIVE_EDGE: [f32; 2] = [0.09, 0.11];
+    pub const DRAWER_TAB_EDGE: [f32; 2] = [0.11, 0.13];
     pub const CANVAS_RESIZE_HOVER: f32 = 0.36;
     pub const CANVAS_RESIZE_DRAG: f32 = 1.0;
-    pub const INLINE_CODE_FILL: [f32; 2] = [0.055, 0.06];
-    pub const TOOL_HOVER_EDGE: [f32; 2] = [0.105, 0.10];
-    pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.09, 0.065];
-    pub const COMPOSER_FOCUS_EDGE: [f32; 2] = [0.22, 0.16];
-    pub const COMPOSER_ACTION_FILL: [f32; 2] = [0.045, 0.05];
-    pub const COMPOSER_ACTION_EDGE: [f32; 2] = [0.11, 0.085];
+    pub const INLINE_CODE_FILL: [f32; 2] = [0.055, 0.07];
+    pub const TOOL_HOVER_EDGE: [f32; 2] = [0.105, 0.13];
+    pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.09, 0.13];
+    pub const COMPOSER_FOCUS_EDGE: [f32; 2] = [0.24, 0.24];
+    pub const COMPOSER_ACTION_FILL: [f32; 2] = [0.067, 0.08];
+    pub const COMPOSER_ACTION_EDGE: [f32; 2] = [0.10, 0.13];
     pub const COMPOSER_INACTIVE_INK: f32 = 0.55;
     pub const INSPECTOR_ACCENT_FILL: f32 = 0.16;
-    pub const TREE_GUIDE: [f32; 2] = [0.08, 0.065];
+    pub const TREE_GUIDE: [f32; 2] = [0.09, 0.12];
 
-    pub const GHOST_HOVER: [f32; 2] = [0.048, 0.055];
-    pub const GROOVE: [f32; 2] = [0.035, 0.04];
-    pub const ACTION_EDGE: [f32; 2] = [0.08, 0.07];
-    pub const ACTION_HOVER: [f32; 2] = [0.085, 0.09];
-    pub const ACTIVE_TAB: [f32; 2] = [0.082, 0.095];
-    pub const BADGE: [f32; 2] = [0.045, 0.05];
-    pub const TOOL_HOVER: [f32; 2] = [0.04, 0.05];
-    pub const MEDIA_EDGE: [f32; 2] = [0.10, 0.10];
-    pub const PREVIEW_EDGE: [f32; 2] = [0.12, 0.12];
+    pub const GHOST_HOVER: [f32; 2] = [0.055, 0.06];
+    pub const GROOVE: [f32; 2] = [0.055, 0.055];
+    pub const ACTION_EDGE: [f32; 2] = [0.09, 0.13];
+    pub const ACTION_HOVER: [f32; 2] = [0.09, 0.12];
+    pub const ACTIVE_TAB: [f32; 2] = [0.095, 0.12];
+    pub const BADGE: [f32; 2] = [0.055, 0.06];
+    pub const TOOL_HOVER: [f32; 2] = [0.055, 0.06];
+    pub const MEDIA_EDGE: [f32; 2] = [0.10, 0.13];
+    pub const PREVIEW_EDGE: [f32; 2] = [0.12, 0.14];
     pub const REMOVE_EDGE: [f32; 2] = [0.15, 0.15];
-    pub const STOP_FILL: [f32; 2] = [0.06, 0.07];
-    pub const STOP_EDGE: [f32; 2] = [0.09, 0.09];
-    pub const STOP_HOVER: [f32; 2] = [0.09, 0.12];
-    pub const RING_TRACK: [f32; 2] = [0.16, 0.16];
+    pub const STOP_FILL: [f32; 2] = [0.067, 0.08];
+    pub const STOP_EDGE: [f32; 2] = [0.09, 0.13];
+    pub const STOP_HOVER: [f32; 2] = [0.095, 0.13];
+    pub const RING_TRACK: [f32; 2] = [0.12, 0.15];
     pub const DANGER_FILL: f32 = 0.16;
     pub const DANGER_HOVER: f32 = 0.24;
     pub const DANGER_EDGE: f32 = 0.35;
@@ -427,20 +440,20 @@ pub mod space {
 }
 
 pub mod shape {
-    pub const CONTROL: f32 = 7.0;
+    pub const CONTROL: f32 = 8.0;
     pub const INPUT: f32 = CARD;
-    pub const CARD: f32 = 11.0;
-    pub const DIALOG: f32 = 14.0;
+    pub const CARD: f32 = 12.0;
+    pub const DIALOG: f32 = 15.0;
     pub const TAB: f32 = CONTROL;
-    pub const COMPOSER: f32 = 12.0;
-    pub const MOBILE_COMPOSER: f32 = 16.0;
-    pub const COMPOSER_CONTROL: f32 = 6.0;
+    pub const COMPOSER: f32 = 19.0;
+    pub const MOBILE_COMPOSER: f32 = 22.0;
+    pub const COMPOSER_CONTROL: f32 = 8.0;
     pub const INLINE: f32 = 4.5;
     pub const BRANCH: f32 = 6.0;
     pub const WORKSPACE_ROW: f32 = 8.0;
     pub const KEYCAP: f32 = 5.0;
     pub const FULL: f32 = 999.0;
-    pub const MESSAGE: f32 = 11.0;
+    pub const MESSAGE: f32 = 24.0;
     pub const TOOL_GROUP: f32 = 8.0;
     pub const MEDIA: f32 = 8.0;
     pub const STOP_MARK: f32 = 2.0;
@@ -449,11 +462,13 @@ pub mod shape {
     pub const CODE: f32 = CARD;
     pub const TAB_CLOSE: f32 = 3.75;
     pub const SEGMENTED: f32 = CONTROL;
-    pub const COMPLETION: f32 = 6.75;
-    pub const COMPLETION_OPTION: f32 = 4.5;
+    pub const SEGMENTED_TRACK: f32 = 11.0;
+    pub const DRAWER_GROUP: f32 = 12.0;
+    pub const COMPLETION: f32 = 14.0;
+    pub const COMPLETION_OPTION: f32 = 8.0;
     pub const PICKER_SEARCH: f32 = 5.625;
     /// Completion row highlight, distinct from the search field's radius.
-    pub const PICKER_OPTION: f32 = 7.0;
+    pub const PICKER_OPTION: f32 = 8.0;
 }
 
 /// NSH's weight is a public `u16` newtype, so the preview's intermediate
@@ -462,7 +477,9 @@ pub mod weight {
     use nsh_core::element::FontWeight;
 
     pub const REGULAR: FontWeight = FontWeight::NORMAL;
+    pub const USER_MESSAGE: FontWeight = FontWeight(480);
     pub const MEDIUM: FontWeight = FontWeight::MEDIUM;
+    pub const SELECTED_ROW: FontWeight = FontWeight(520);
     pub const EMPHASIS: FontWeight = FontWeight(550);
     pub const STRONG: FontWeight = FontWeight::SEMIBOLD;
     pub const BRAND: FontWeight = FontWeight(650);
@@ -517,8 +534,12 @@ pub mod typography {
         line_height: 22.0,
     };
     pub const BODY: TypeRole = TypeRole {
+        size: 14.5,
+        line_height: 23.2,
+    };
+    pub const USER_MESSAGE: TypeRole = TypeRole {
         size: 13.5,
-        line_height: 22.0,
+        line_height: 21.6,
     };
     pub const CODE: TypeRole = TypeRole {
         size: 13.0,
@@ -558,15 +579,15 @@ pub mod typography {
         line_height: 17.6175,
     };
     pub const COMPOSER: TypeRole = TypeRole {
-        size: 13.95,
-        line_height: 22.32,
+        size: 14.0,
+        line_height: 22.0,
     };
     pub const COMPOSER_HINT: TypeRole = TypeRole {
-        size: 11.0,
-        line_height: 15.0,
+        size: 11.5,
+        line_height: 17.0,
     };
     pub const COMPOSER_PICKER: TypeRole = TypeRole {
-        size: 11.7,
+        size: 12.5,
         line_height: 18.0,
     };
     pub const READING_H1: TypeRole = TypeRole {
@@ -592,7 +613,7 @@ pub mod typography {
     pub const PROJECT: TypeRole = TAB;
     pub const WORKSPACE_METADATA: TypeRole = TypeRole {
         size: 11.5,
-        line_height: 14.0,
+        line_height: 15.0,
     };
     pub const SIDEBAR_FOOTER: TypeRole = TypeRole {
         size: 13.2,
@@ -705,18 +726,23 @@ pub mod dimension {
     pub const EMPTY_STATE_ICON: f32 = 24.0;
     /// Room the titlebar's icon buttons keep above and below them inside the
     /// bar. The bar is their height plus twice this padding.
-    pub const TITLEBAR_ACTION: f32 = 28.0;
+    pub const TITLEBAR_ACTION: f32 = 30.0;
     pub const TITLEBAR_ACTION_PADDING: f32 = 10.0;
     pub const WINDOW_HEADER: f32 = TITLEBAR_ACTION + TITLEBAR_ACTION_PADDING * 2.0;
-    pub const WINDOW_HEADER_COMPACT: f32 = 48.0;
-    pub const PANE_HEADER: f32 = 38.0;
+    pub const WINDOW_HEADER_COMPACT: f32 = 50.0;
+    pub const TITLEBAR_CHIP_HEIGHT: f32 = 31.0;
+    pub const TITLEBAR_ADD_HEIGHT: f32 = 29.0;
+    pub const PANE_HEADER: f32 = 42.0;
     pub const COMPACT_SHEET_HEIGHT: f32 = 0.86;
     pub const CARD_GAP: f32 = 6.0;
-    pub const CANVAS_INSET: f32 = 7.0;
-    pub const READING: f32 = 780.0;
+    pub const CANVAS_INSET: f32 = 5.0;
+    pub const READING: f32 = 620.0;
     /// Compatibility spelling; not deprecated while downstream code migrates
-    /// under `-D warnings`. Both names now resolve to the Modern measure.
+    /// under `-D warnings`. Both names now resolve to the Dia reading measure.
     pub const READING_MAX: f32 = READING;
+    /// Outer composer column limit (`632.0` inner width + `2 * READING_INSET_X`),
+    /// sharing the same reading center axis.
+    pub const COMPOSER_MAX: f32 = 656.0;
     /// Horizontal inset of the reading measure: transcript text and the
     /// composer surface share one left/right boundary.
     pub const READING_INSET_X: f32 = 12.0;
@@ -784,11 +810,11 @@ pub mod dimension {
     pub const DRAWER_TAB_INSET_X: f32 = 10.0;
     pub const STATUS_DOT: f32 = 6.0;
     pub const TAB_STATUS_DOT: f32 = 4.0;
-    pub const COMPOSER_ACTION: f32 = 28.0;
-    pub const COMPOSER_ACTION_GAP: f32 = 8.0;
-    pub const COMPOSER_ACTION_ICON: f32 = 15.0;
-    pub const COMPOSER_AGENT_MARK: f32 = 14.0;
-    pub const COMPOSER_CONTEXT_METER: f32 = 16.0;
+    pub const COMPOSER_ACTION: f32 = 30.0;
+    pub const COMPOSER_ACTION_GAP: f32 = 4.0;
+    pub const COMPOSER_ACTION_ICON: f32 = 16.0;
+    pub const COMPOSER_AGENT_MARK: f32 = 16.0;
+    pub const COMPOSER_CONTEXT_METER: f32 = 17.0;
     pub const COMPOSER_STOP_MARK: f32 = 8.0;
     pub const COMPOSER_REMOVE_TARGET: f32 = 18.0;
     pub const COMPOSER_REMOVE_ICON: f32 = 10.0;
@@ -819,9 +845,9 @@ pub mod dimension {
     pub const TRANSCRIPT_MEDIA_POPUP_HEIGHT: f32 = 320.0;
     // Safety budget for real, arbitrarily long backend failures (not a
     // screenshot-specific fixed height). Text remains readable by scrolling.
-    pub const COMPOSER_INSET_TOP: f32 = 8.5;
-    pub const COMPOSER_INSET_X: f32 = 15.0;
-    pub const COMPOSER_INSET_BOTTOM: f32 = 7.5;
+    pub const COMPOSER_INSET_TOP: f32 = 12.0;
+    pub const COMPOSER_INSET_X: f32 = 14.0;
+    pub const COMPOSER_INSET_BOTTOM: f32 = 11.0;
     /// Native NSTextView has symmetric y insets. A retained NSH wrapper
     /// supplies only this difference, keeping the total textarea budget.
     pub const COMPOSER_NATIVE_TOP: f32 = COMPOSER_INSET_TOP - COMPOSER_INSET_BOTTOM;
@@ -850,8 +876,11 @@ pub mod dimension {
     pub const READING_HEADING_TOP: f32 = 19.0;
     pub const READING_HEADING_BOTTOM: f32 = 7.0;
     pub const GIT_STAT_GAP: f32 = 6.0;
-    pub const PROJECT_ROW_MIN: f32 = 36.0;
-    pub const WORKSPACE_ROW_MIN: f32 = 34.5;
+    pub const PROJECT_ROW_MIN: f32 = 35.0;
+    pub const WORKSPACE_ROW_MIN: f32 = 39.0;
+    pub const SIDEBAR_WORKSPACE_ROW: f32 = 55.0;
+    pub const SIDEBAR_ITEM_ROW: f32 = 39.0;
+    pub const SIDEBAR_SEARCH_HEIGHT: f32 = 35.0;
     /// Trailing actions stay clear of a row's title and metadata.
     pub const SIDEBAR_ROW_ACTION: f32 = 26.0;
     pub const SIDEBAR_ROW_ACTION_RESERVE: f32 = SIDEBAR_ROW_ACTION + 4.5;
@@ -960,6 +989,7 @@ pub mod dimension {
     pub const COMPOSER_THINKING_ICON: f32 = 14.25;
     pub const INSPECTOR_HEADER_INSET_X: f32 = 10.5;
     pub const SEGMENTED_GROUP_GAP: f32 = 2.25;
+    pub const SEGMENTED_TRACK_INSET: f32 = 3.0;
     pub const SEGMENTED_ICON: f32 = 15.0;
     pub const INSPECTOR_TOOLBAR_GAP: f32 = 4.5;
     pub const INSPECTOR_TOOLBAR_INSET_TOP: f32 = 8.25;
@@ -1103,13 +1133,20 @@ pub mod state {
 
 /// Shared motion timings, spring curves and travel distances.
 pub mod motion {
-    pub const INSTANT_MS: f32 = 120.0;
+    pub const FEEDBACK_MS: f32 = 130.0;
+    pub const INSTANT_MS: f32 = FEEDBACK_MS;
     pub const FAST_MS: f32 = 180.0;
+    pub const POPUP_ENTER_MS: f32 = 150.0;
+    pub const POPUP_EXIT_MS: f32 = 100.0;
+    pub const POPUP_TRAVEL: f32 = 4.0;
+    pub const OVERLAY_DRAWER_ENTER_MS: f32 = 165.0;
     pub const DRAWER_ENTER_MS: f32 = 220.0;
     pub const DRAWER_EXIT_MS: f32 = 180.0;
     pub const TAB_INDICATOR_MS: f32 = 240.0;
     pub const TAB_INDICATOR_DAMPING: f32 = 0.88;
     pub const TAB_CONTENT_SLIDE: f32 = 10.0;
+    pub const MESSAGE_ENTER_MS: f32 = 320.0;
+    pub const STREAM_FADE_MS: f32 = 280.0;
 }
 
 #[cfg(test)]
@@ -1189,18 +1226,18 @@ mod tests {
         use super::{ColorRole::*, opacity};
         assert_eq!(
             [Text, Body, Muted, Quiet].map(|role| opacity(role)[1]),
-            [0.92, 0.85, 0.56, 0.33]
+            [1.0, 0.94, 1.0, 0.80]
         );
-        assert_eq!(opacity(Quiet)[0], 0.38);
-        assert_eq!(opacity(SoftBorder), [0.08, 0.06]);
+        assert_eq!(opacity(Quiet)[0], 0.86);
+        assert_eq!(opacity(SoftBorder), [0.09, 0.13]);
         for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
             let modal = palette(mode, SurfaceRole::Popover, 0.72);
-            assert_eq!(modal.edge.map(|paint| paint.alpha), [0.10, 0.11]);
+            assert_eq!(modal.edge.map(|paint| paint.alpha), [0.12, 0.15]);
             assert!(modal.fill.iter().all(|paint| paint.alpha >= 0.90));
             let canvas = palette(mode, SurfaceRole::Canvas, 0.72);
-            assert_eq!(canvas.edge.map(|paint| paint.alpha), [0.10, 0.085]);
+            assert_eq!(canvas.edge.map(|paint| paint.alpha), [0.10, 0.11]);
             let group = palette(mode, SurfaceRole::ToolGroup, 0.72);
-            assert_eq!(group.edge[1].alpha, 0.065);
+            assert_eq!(group.edge[1].alpha, 0.10);
         }
     }
 
@@ -1248,10 +1285,10 @@ mod tests {
     }
 
     #[test]
-    fn modern_geometry_and_compatibility_names_are_explicit() {
-        assert_eq!(dimension::WINDOW_HEADER, 48.0);
-        assert_eq!(dimension::CANVAS_INSET, 7.0);
-        assert_eq!(dimension::WINDOW_HEADER_COMPACT, 48.0);
+    fn dia_geometry_and_motion_tokens_are_explicit() {
+        assert_eq!(dimension::WINDOW_HEADER, 50.0);
+        assert_eq!(dimension::CANVAS_INSET, 5.0);
+        assert_eq!(dimension::WINDOW_HEADER_COMPACT, 50.0);
         assert_eq!(
             dimension::WINDOW_HEADER,
             dimension::TITLEBAR_ACTION + dimension::TITLEBAR_ACTION_PADDING * 2.0,
@@ -1261,10 +1298,11 @@ mod tests {
             dimension::window_control_inset(dimension::WINDOW_HEADER),
             (dimension::WINDOW_HEADER - dimension::WINDOW_CONTROL) / 2.0,
         );
-        assert_eq!(dimension::PANE_HEADER, 38.0);
+        assert_eq!(dimension::PANE_HEADER, 42.0);
         assert_eq!(dimension::CARD_GAP, 6.0);
-        assert_eq!(dimension::READING, 780.0);
+        assert_eq!(dimension::READING, 620.0);
         assert_eq!(dimension::READING_MAX, dimension::READING);
+        assert_eq!(dimension::COMPOSER_MAX, 656.0);
         assert_eq!(dimension::INSPECTOR_OVERLAY_WIDTH, 285.0);
         assert_eq!(dimension::COMPACT_NAVIGATION_WIDTH, 1.0);
         assert_eq!(dimension::COMPOSER_POPUP_MAX, 225.0);
@@ -1279,12 +1317,19 @@ mod tests {
         assert_eq!(dimension::SETTINGS_SWATCH_OPTION, 40.0);
         assert_eq!(dimension::SETTINGS_ROW_INSET_Y, 16.0);
         assert_eq!(dimension::SETTINGS_NAV_ROW_INSET_Y, 8.0);
-        assert_eq!(shape::CARD, 11.0);
-        assert_eq!(shape::TAB, 7.0);
-        assert_eq!(shape::COMPOSER, 12.0);
-        assert_eq!(shape::COMPOSER_CONTROL, 6.0);
-        assert_eq!(shape::MESSAGE, 11.0);
+        assert_eq!(shape::CONTROL, 8.0);
+        assert_eq!(shape::CARD, 12.0);
+        assert_eq!(shape::TAB, 8.0);
+        assert_eq!(shape::SEGMENTED_TRACK, 11.0);
+        assert_eq!(shape::COMPOSER, 19.0);
+        assert_eq!(shape::COMPOSER_CONTROL, 8.0);
+        assert_eq!(shape::MESSAGE, 24.0);
         assert_eq!(shape::PANE, shape::CARD);
+        assert_eq!(super::motion::FEEDBACK_MS, 130.0);
+        assert_eq!(super::motion::INSTANT_MS, super::motion::FEEDBACK_MS);
+        assert_eq!(super::motion::OVERLAY_DRAWER_ENTER_MS, 165.0);
+        assert_ne!(color(ColorRole::SelectedRow), color(ColorRole::Pane));
+        assert_ne!(color(ColorRole::Link), color(ColorRole::Text));
         assert_eq!(
             [
                 breakpoint::COMPACT,
@@ -1357,19 +1402,19 @@ mod tests {
         assert_eq!(
             typography::BODY,
             TypeRole {
-                size: 13.5,
-                line_height: 22.0
+                size: 14.5,
+                line_height: 23.2
             }
         );
         assert_eq!(
             typography::COMPOSER,
             TypeRole {
-                size: 13.95,
-                line_height: 22.32
+                size: 14.0,
+                line_height: 22.0
             }
         );
-        assert_eq!(dimension::COMPOSER_TEXTAREA, 38.32);
-        assert_eq!(dimension::COMPOSER_ACTION, 28.0);
+        assert_eq!(dimension::COMPOSER_TEXTAREA, 45.0);
+        assert_eq!(dimension::COMPOSER_ACTION, 30.0);
         assert_eq!(dimension::STATUS_DOT, 6.0);
         assert_eq!(state::DISABLED_OPACITY, 0.45);
     }

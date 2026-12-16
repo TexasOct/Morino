@@ -10,44 +10,157 @@ pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
 }
 
 pub fn canvas_shadows() -> [nsh_core::element::BoxShadow; 2] {
+    canvas_shadows_for(false)
+}
+
+pub fn canvas_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
     use nsh_core::element::BoxShadow;
-    let ink = crate::design::surface::INK_DARK;
-    let shade = crate::design::surface::SCRIM_DARK;
-    [
-        BoxShadow {
-            offset_y: px(2.0),
-            blur: px(8.0),
-            color: hsla(Paint {
-                rgb: shade,
-                alpha: 0.10,
-            })
-            .into(),
-            ..BoxShadow::default()
-        },
-        BoxShadow {
-            offset_y: px(1.0),
-            inset: true,
-            color: hsla(Paint {
-                rgb: ink,
-                alpha: 0.055,
-            })
-            .into(),
-            ..BoxShadow::default()
-        },
-    ]
+    if dark {
+        [
+            BoxShadow {
+                offset_y: px(2.0),
+                blur: px(6.0),
+                color: hsla(Paint {
+                    rgb: crate::design::surface::SCRIM_DARK,
+                    alpha: 0.56,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                spread: px(0.5),
+                inset: true,
+                color: hsla(Paint {
+                    rgb: crate::design::surface::INK_DARK,
+                    alpha: 0.08,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_y: px(1.0),
+                blur: px(5.0),
+                color: hsla(Paint {
+                    rgb: crate::design::surface::SHADE_SHADOW,
+                    alpha: 0.18,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                spread: px(0.5),
+                inset: true,
+                color: hsla(Paint {
+                    rgb: crate::design::surface::INK_LIGHT,
+                    alpha: 0.06,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+        ]
+    }
 }
 
 pub fn popover_shadows() -> [nsh_core::element::BoxShadow; 2] {
-    [(3.0, 9.0, 0.14), (12.0, 30.0, 0.20)].map(|(y, blur, alpha)| nsh_core::element::BoxShadow {
+    popover_shadows_for(false)
+}
+
+pub fn popover_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
+    let (rgb, stops) = if dark {
+        (
+            crate::design::surface::SCRIM_DARK,
+            [(14.0, 40.0, 0.56), (2.0, 6.0, 0.32)],
+        )
+    } else {
+        (
+            crate::design::surface::POPOVER_SHADOW,
+            [(9.0, 32.0, 0.20), (1.0, 4.0, 0.11)],
+        )
+    };
+    stops.map(|(y, blur, alpha)| nsh_core::element::BoxShadow {
         offset_y: px(y),
         blur: px(blur),
-        color: hsla(Paint {
-            rgb: crate::design::surface::SCRIM_DARK,
-            alpha,
-        })
-        .into(),
+        color: hsla(Paint { rgb, alpha }).into(),
         ..Default::default()
     })
+}
+
+pub fn composer_shadows() -> [nsh_core::element::BoxShadow; 2] {
+    composer_shadows_for(false)
+}
+
+pub fn composer_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
+    use nsh_core::element::BoxShadow;
+    if dark {
+        [
+            BoxShadow {
+                offset_y: px(14.0),
+                blur: px(32.0),
+                spread: px(-6.0),
+                color: hsla(Paint {
+                    rgb: crate::design::surface::SCRIM_DARK,
+                    alpha: 0.55,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                offset_y: px(1.0),
+                blur: px(4.0),
+                color: hsla(Paint {
+                    rgb: crate::design::surface::SCRIM_DARK,
+                    alpha: 0.36,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+        ]
+    } else {
+        [
+            BoxShadow {
+                offset_y: px(12.0),
+                blur: px(28.0),
+                spread: px(-6.0),
+                color: hsla(Paint {
+                    rgb: crate::design::surface::FLOAT_SHADOW,
+                    alpha: 0.17,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                offset_y: px(1.0),
+                blur: px(4.0),
+                color: hsla(Paint {
+                    rgb: crate::design::surface::SHADE_SHADOW,
+                    alpha: 0.08,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+        ]
+    }
+}
+
+pub fn selected_row_shadows() -> [nsh_core::element::BoxShadow; 1] {
+    selected_row_shadows_for(false)
+}
+
+pub fn selected_row_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
+    let (rgb, alpha) = if dark {
+        (crate::design::surface::SCRIM_DARK, 0.38)
+    } else {
+        (crate::design::surface::SHADE_SHADOW, 0.14)
+    };
+    [nsh_core::element::BoxShadow {
+        offset_y: px(1.0),
+        blur: px(4.0),
+        color: hsla(Paint { rgb, alpha }).into(),
+        ..Default::default()
+    }]
 }
 
 #[derive(Clone)]
@@ -111,6 +224,61 @@ pub fn appkit_shell_fill() -> impl Fn() -> AdaptiveColor + 'static {
 
 pub fn surface_edge(role: SurfaceRole) -> impl Fn() -> AdaptiveColor + 'static {
     resolved(role, true, false)
+}
+
+pub fn shell_sky_top(appkit_shell: bool) -> impl Fn() -> AdaptiveColor + 'static {
+    shell_sky_stop(
+        crate::design::surface::SKY_TOP_LIGHT,
+        0.42,
+        crate::design::surface::SKY_TOP_DARK,
+        0.45,
+        appkit_shell,
+    )
+}
+
+pub fn shell_sky_bottom(appkit_shell: bool) -> impl Fn() -> AdaptiveColor + 'static {
+    shell_sky_stop(
+        crate::design::surface::SKY_WARM_LIGHT,
+        0.52,
+        crate::design::surface::SKY_WARM_DARK,
+        0.48,
+        appkit_shell,
+    )
+}
+
+fn shell_sky_stop(
+    light_rgb: u32,
+    light_alpha: f32,
+    dark_rgb: u32,
+    dark_alpha: f32,
+    appkit_shell: bool,
+) -> impl Fn() -> AdaptiveColor + 'static {
+    let material = use_context::<ShellMaterial>();
+    move || {
+        let mode = material
+            .as_ref()
+            .map_or(SurfaceMode::Solid, |m| m.mode.get());
+        let intensity = material.as_ref().map_or(0.72, |m| {
+            crate::design::material::shell_tint(m.intensity.get())
+        });
+        let scale = match (mode, appkit_shell) {
+            (SurfaceMode::Solid, _) => 1.0,
+            (SurfaceMode::Vibrancy, true) => {
+                crate::design::material::appkit_shell_opacity(intensity)
+            }
+            (SurfaceMode::Vibrancy, false) => crate::design::material::shell_opacity(intensity),
+        };
+        AdaptiveColor::new(
+            hsla(Paint {
+                rgb: light_rgb,
+                alpha: light_alpha * scale,
+            }),
+            hsla(Paint {
+                rgb: dark_rgb,
+                alpha: dark_alpha * scale,
+            }),
+        )
+    }
 }
 
 pub fn vibrancy_active() -> impl Fn() -> bool + Clone + 'static {

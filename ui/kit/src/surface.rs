@@ -38,7 +38,7 @@ pub fn item_card() -> View {
         .border_color(style::color(ColorRole::SoftBorder))
 }
 
-/// Centered reading-measure column shared by transcript, preview, and composer wrappers.
+/// Centered reading-measure column shared by transcript, preview, and empty-state wrappers.
 pub fn reading_column() -> View {
     view()
         .flex_col()
@@ -47,6 +47,51 @@ pub fn reading_column() -> View {
         .mx(auto())
         .min_w(px(0.0))
         .px(px(dimension::READING_INSET_X))
+}
+
+/// Centered composer-measure column sharing the reading axis with Dia composer width.
+pub fn composer_column() -> View {
+    view()
+        .flex_col()
+        .w_full()
+        .max_w(px(dimension::COMPOSER_MAX))
+        .mx(auto())
+        .min_w(px(0.0))
+        .px(px(dimension::READING_INSET_X))
+}
+
+/// Dia composer card frame with focus-within border accent highlight.
+pub fn composer_frame() -> View {
+    view()
+        .flex_col()
+        .w_full()
+        .dia_composer_surface()
+        .focus_within(|s| s.border_color(style::tint(ColorRole::Accent, 0.54)))
+}
+
+/// Dia sidebar project group container: translucent wash and hairline when expanded.
+pub fn sidebar_group_card(expanded: impl Fn() -> bool + Copy + 'static) -> View {
+    view()
+        .flex_col()
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(space::XXS))
+        .rounded(px(shape::DRAWER_GROUP))
+        .border(px(dimension::BORDER))
+        .bg(move || {
+            if expanded() {
+                style::wash_surface()
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .border_color(move || {
+            if expanded() {
+                style::line_border()
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
 }
 
 /// Compact inline horizontal action/status strip (conflict notice, recovery banner, etc.).

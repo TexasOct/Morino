@@ -75,8 +75,8 @@ fn corner_svg(bottom: bool, rgba: &str) -> String {
 fn corners_have_mirrored_tangents_and_fade() {
     let top = corner_svg(false, "#12345680");
     let bottom = corner_svg(true, "#12345680");
-    assert!(top.contains("M 0.5 11 A 10.5 10.5 0 0 1 11 0.5"));
-    assert!(bottom.contains("M 0.5 0 A 10.5 10.5 0 0 0 11 10.5"));
+    assert!(top.contains("M 0.5 12 A 11.5 11.5 0 0 1 12 0.5"));
+    assert!(bottom.contains("M 0.5 0 A 11.5 11.5 0 0 0 12 11.5"));
     for arc in [top, bottom] {
         assert!(arc.contains("offset=\"1\" stop-color=\"#123456\" stop-opacity=\"0\""));
     }

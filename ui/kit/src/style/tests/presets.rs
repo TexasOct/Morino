@@ -173,12 +173,45 @@ fn local_startup_answer_barrier_waits_for_queued_tokens_without_a_seeded_host() 
         nsh_core::Size::new(Points(600.0), Points(400.0)),
     );
     core.set_components(nsh_base::registry());
+    core.set_appearance(nsh_core::platform::Appearance::Light);
     core.mount_root(&Root::new::<PresetFixture>(|| ()));
-    core.commit().unwrap();
+    let mut labels = HashMap::new();
+    let mut styles = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    labels.insert(label.to_string(), id);
+                }
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            _ => {}
+        }
+    }
     core.run_component_tasks();
-    core.commit().unwrap();
+    let mut events = Vec::new();
+    core.take_events(&mut events);
+    assert!(
+        core.has_due_answers(),
+        "after_answer barrier should be due after events are taken"
+    );
+    if let Some(batch) = core.commit() {
+        for item in batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                styles.insert(id, *style);
+            }
+        }
+    }
+    assert!(
+        !core.has_due_answers(),
+        "after_answer assertion should drain on commit"
+    );
+    let expected_accent = adaptive(ColorRole::Accent, ThemePreset::Teal);
+    assert_eq!(core.tokens().color("primary"), Some(expected_accent));
     assert_eq!(
-        core.tokens().color("primary"),
-        Some(adaptive(ColorRole::Accent, ThemePreset::Teal))
+        styles[&labels["Token accent"]].background_color,
+        nsh_core::Color::from(expected_accent.light)
     );
 }

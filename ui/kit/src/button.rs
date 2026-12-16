@@ -1,7 +1,8 @@
 //! Unified button, icon-button, disclosure, and tile-trigger primitives.
 
 use crate::style::{
-    self, ColorRole, ModernStyled, TypeRole, dimension, shape, space, state, surface, typography,
+    self, ColorRole, ModernStyled, TypeRole, dimension, motion, shape, space, state, surface,
+    typography,
 };
 use nsh_base::{ButtonElement, button as raw_button};
 use nsh_core::{element::Svg, prelude::*};
@@ -76,10 +77,10 @@ impl ButtonSize {
     }
 }
 
-/// Apply the standard 1px keyboard focus-visible outline.
+/// Apply the standard keyboard focus-visible outline.
 pub(crate) fn focus_ring(element: ButtonElement) -> ButtonElement {
     element.focus_visible(|s| {
-        s.outline(px(dimension::BORDER))
+        s.outline(px(dimension::FOCUS_RING))
             .outline_color(style::color(ColorRole::Focus))
     })
 }
@@ -210,6 +211,10 @@ pub(crate) fn apply_reactive_tone(
                 .opacity(state::DISABLED_OPACITY),
             _ => s.opacity(state::DISABLED_OPACITY),
         })
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
 }
 
 /// Apply static tone colors and interaction states to any `ButtonElement`.
@@ -276,7 +281,7 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
         }),
     };
 
-    match tone {
+    let base = match tone {
         ButtonTone::AccentSoft => base.disabled_style(|s| {
             s.bg(AdaptiveColor::TRANSPARENT)
                 .border_color(style::color(ColorRole::SoftBorder))
@@ -284,7 +289,11 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
                 .opacity(state::DISABLED_OPACITY)
         }),
         _ => base.disabled_style(|s| s.opacity(state::DISABLED_OPACITY)),
-    }
+    };
+    base.style_when(
+        || !reduce_motion(),
+        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+    )
 }
 
 /// Standard button frame with unified tone, sizing, and interaction states.
@@ -300,6 +309,11 @@ pub fn button(tone: ButtonTone, size: ButtonSize) -> ButtonElement {
         .rounded(px(shape::CONTROL))
         .modern_type(size.typography());
     apply_tone(base, tone)
+}
+
+/// Pill-shaped button variant for top-bar primary actions and status chips.
+pub fn pill_button(tone: ButtonTone, size: ButtonSize) -> ButtonElement {
+    button(tone, size).rounded_full()
 }
 
 /// Button with a reactive tone selector (e.g. confirm dialogs switching between Primary/Danger).
@@ -394,7 +408,7 @@ pub fn disclosure_toggle(
                 .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
                 .style_when(
                     || !reduce_motion(),
-                    |s| s.transition().duration(140.0).ease_out(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                 )
                 .accessibility_elements_hidden(true),
         )
@@ -425,7 +439,7 @@ pub fn disclosure_view(
         })
         .active(|s| s.bg(style::raised_surface()))
         .focus_visible(|s| {
-            s.outline(px(dimension::BORDER))
+            s.outline(px(dimension::FOCUS_RING))
                 .outline_color(style::color(ColorRole::Focus))
         })
         .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
@@ -442,7 +456,7 @@ pub fn disclosure_view(
                 .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
                 .style_when(
                     || !reduce_motion(),
-                    |s| s.transition().duration(140.0).ease_out(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                 )
                 .accessibility_elements_hidden(true),
         )

@@ -9,7 +9,7 @@ use crate::frame::{
 use crate::plugin::{
     AddMenuIcon, DragPolicy, HostCommand, InstanceKey, PlacementHint, SurfaceSlot,
 };
-use nsh_base::{HandleEdge, ResizeHandleState, resize_handle};
+use nsh_base::{HandleEdge, resize_handle};
 use nsh_core::{
     AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition, geometry::Axis,
     keymap::When, overlay::Align, prelude::*,
@@ -1940,7 +1940,6 @@ fn drawer_resize_grip(
     revision: ReadSignal<u64>,
     width: Memo<f32>,
 ) -> impl IntoElement {
-    let interaction = signal(ResizeHandleState::Idle);
     let drag_origin = signal(None::<f32>);
     let (sink, locale, guards) = {
         let frame = frame_ref.borrow();
@@ -1982,12 +1981,10 @@ fn drawer_resize_grip(
     let a11y_sink = sink.clone();
     let move_sink = sink.clone();
     let end_sink = sink;
-    let highlighted = move || !blocked.get() && interaction.get() != ResizeHandleState::Idle;
-    let dragging = move || drag_origin.get().is_some();
 
     style::resize_target()
+        .focus_visible(|s| s.bg(style::tint(ColorRole::Focus, 0.15)))
         .disabled_style(|s| s.opacity(1.0))
-        .group_named("drawer-resize")
         .absolute()
         .top(px(0.0))
         .bottom(px(0.0))
@@ -2043,40 +2040,8 @@ fn drawer_resize_grip(
                     resize_handle()
                         .edge(HandleEdge::Leading)
                         .w(px(dimension::DRAWER_RESIZE_TARGET))
-                        .child(
-                            view()
-                                .pointer_events(PointerEvents::None)
-                                .relative()
-                                .w_full()
-                                .h_full()
-                                .justify_center()
-                                .items_start()
-                                .pl(px(2.0))
-                                .child(
-                                    view()
-                                        .w(px(dimension::SPLITTER_REST_THICKNESS))
-                                        .h(px(dimension::SPLITTER_REST_LENGTH))
-                                        .rounded_full()
-                                        .bg(style::line_border())
-                                        .style_when(
-                                            move || highlighted() || dragging(),
-                                            |s| {
-                                                s.w(px(dimension::SPLITTER_HANDLE_THICKNESS))
-                                                    .h(px(dimension::SPLITTER_HANDLE_LENGTH))
-                                                    .bg(style::color(ColorRole::Accent))
-                                            },
-                                        )
-                                        .group_focus_visible_named("drawer-resize", |s| {
-                                            s.bg(style::color(ColorRole::Focus))
-                                                .outline(px(dimension::FOCUS_RING))
-                                                .outline_offset(px(1.0))
-                                                .outline_color(style::color(ColorRole::Focus))
-                                        }),
-                                ),
-                        )
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
-                        .on_state_change(move |state: &ResizeHandleState| interaction.set(*state))
                         .on_drag_start(move || {
                             if !blocked.get_untracked() {
                                 drag_origin.set(Some(width.get_untracked()));

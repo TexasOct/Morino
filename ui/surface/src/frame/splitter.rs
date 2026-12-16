@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, dimension, motion};
+use octarium_ui_kit::style::{self, ColorRole, dimension};
 
 /// Size bounds shared by split projections and their resize controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,21 +86,13 @@ fn build_splitter(
     let gesture = signal(Gesture::default());
     let resize = Rc::new(resize);
     let drag_resize = resize.clone();
-    // The wide grip is invisible; only the stroke answers with a thicker line,
-    // so a state change never paints the whole reach.
-    let hovered = signal(false);
-    let dragged = signal(false);
     let start = move || {
         if !blocked.get_untracked() {
             let current = layout.get_untracked();
             gesture.update(|g| g.begin(current.ratio, current.available));
-            dragged.set(true);
         }
     };
     let update = move |offset: f32, finish: bool| {
-        if finish {
-            dragged.set(false);
-        }
         let mut current = gesture.get_untracked();
         let value = if finish {
             current.finish(offset, !blocked.get_untracked())
@@ -122,12 +114,6 @@ fn build_splitter(
     let focused = signal(false);
     focus.on_focus_in(move || focused.set(true));
     focus.on_focus_out(move || focused.set(false));
-    effect(move || {
-        if blocked.get() {
-            hovered.set(false);
-            dragged.set(false);
-        }
-    });
     let key_step = step.clone();
     effect(move || {
         if focused.get() && !blocked.get() {
@@ -174,11 +160,9 @@ fn build_splitter(
             bounds[3] + if column { 0.0 } else { 2.0 * pad },
         )
     };
-    let active_handle = move || hovered.get() || dragged.get() || focused.get();
-    let handle_thickness = dimension::SPLITTER_HANDLE_THICKNESS;
     style::resize_target()
-        // Keyboard focus is the one state that marks the reach: a pointer needs
-        // no halo, it sees the Dia handle pill light up under it.
+        // Keyboard focus is the one state that marks the reach; pointer hover
+        // and drag keep the boundary free of pill highlight chrome.
         .focus_visible(|s| s.bg(style::tint(ColorRole::Focus, 0.15)))
         // Layout inhibition protects the input, not the divider's appearance.
         .disabled_style(|s| s.opacity(1.0))
@@ -188,8 +172,6 @@ fn build_splitter(
         .top(move || px(layout.get().bounds[1] - if column { 0.0 } else { pad }))
         .w(move || px(grip().0))
         .h(move || px(grip().1))
-        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
-        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_press(move |event: &nsh_core::element::PressEvent| {
             if event.clicks == 2
                 && !blocked.get_untracked()
@@ -220,58 +202,6 @@ fn build_splitter(
                 .h(move || px(if column { grip().1 } else { dimension::BORDER }))
                 .pointer_events(nsh_core::PointerEvents::None)
                 .bg(style::line_border()),
-        )
-        .child(
-            // Centered Dia handle pill: fades in on hover/drag/focus without animating geometry.
-            view()
-                .absolute()
-                .left(move || {
-                    let g = grip();
-                    px(if column {
-                        (g.0 - handle_thickness).max(0.0) / 2.0
-                    } else {
-                        let len = dimension::SPLITTER_HANDLE_LENGTH.min(g.0);
-                        (g.0 - len).max(0.0) / 2.0
-                    })
-                })
-                .top(move || {
-                    let g = grip();
-                    px(if column {
-                        let len = dimension::SPLITTER_HANDLE_LENGTH.min(g.1);
-                        (g.1 - len).max(0.0) / 2.0
-                    } else {
-                        (g.1 - handle_thickness).max(0.0) / 2.0
-                    })
-                })
-                .w(move || {
-                    let g = grip();
-                    px(if column {
-                        handle_thickness
-                    } else {
-                        dimension::SPLITTER_HANDLE_LENGTH.min(g.0)
-                    })
-                })
-                .h(move || {
-                    let g = grip();
-                    px(if column {
-                        dimension::SPLITTER_HANDLE_LENGTH.min(g.1)
-                    } else {
-                        handle_thickness
-                    })
-                })
-                .rounded_full()
-                .pointer_events(nsh_core::PointerEvents::None)
-                .bg(move || {
-                    if active_handle() {
-                        style::color(ColorRole::Accent).into()
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                ),
         )
         .z_index(4)
         .focusable(true)

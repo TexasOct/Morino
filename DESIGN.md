@@ -123,7 +123,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 | 类别与场景 | 触发条件 | 变化属性 | NSH 实现 | 时长与缓动 Token | 中断行为 | 减少动态效果（`reduce_motion`） |
 | --- | --- | --- | --- | --- | --- | --- |
-| 悬停与按压（按钮、图标按钮、列表行、侧栏行、分隔条握柄） | 指针悬停、按下、抬起 | 背景色、前景色、分隔条高亮、按钮轻微按压缩放（不改变邻近布局） | `ui/kit/src/button.rs`、`ui/kit/src/row.rs` 的 `hover()` / `active()` + `.transition()` | `FEEDBACK_MS`（130 ms，当前 120–140 ms）+ `ease_out`；按压落位 `ease_bezier(0.22, 1.0, 0.36, 1.0)` | 移出或拖出取消时从当前值直接反向过渡 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点边框 |
+| 悬停与按压（按钮、图标按钮、列表行、侧栏行） | 指针悬停、按下、抬起 | 背景色、前景色、按钮轻微按压缩放（不改变邻近布局） | `ui/kit/src/button.rs`、`ui/kit/src/row.rs` 的 `hover()` / `active()` + `.transition()` | `FEEDBACK_MS`（130 ms，当前 120–140 ms）+ `ease_out`；按压落位 `ease_bezier(0.22, 1.0, 0.36, 1.0)` | 移出或拖出取消时从当前值直接反向过渡 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点边框 |
 | 图标与状态文案切换（折叠箭头、发送↔停止、复制成功、运行态文案） | 展开/折叠、任务启动/结束、点击复制 | 箭头 `rotate(0°↔90°)`、图标与状态文案切换 | `disclosure_toggle` / `collapsible_header` 的 `.rotate()` + `.transition()`；发送/停止与复制按真实回执切换 | `FEEDBACK_MS` + `ease_out` | 连续点击立即反向插值，不重放业务提交 | 瞬时旋转与切换，保留状态图标与无障碍文案 |
 | 选中项（右抽屉分段控件、侧栏行、标签页） | 切换抽屉分段或选中条目 | 分段滑块 `left` / `width`、选中行背景与边框 | `ui/surface/src/frame/workspace.rs` `drawer-tab-indicator` 布局测量 + 过渡；行/标签选中表面过渡 | `TAB_INDICATOR_MS`（240 ms）/ `TAB_INDICATOR_DAMPING`（0.88）；行选中 `FEEDBACK_MS` + `ease_out` | 快速连续切换直接重定目标，不排队 | 瞬时切换到目标分段与选中行，保留 `selected` 与对比度 |
 | 消息与通知进出（新用户消息上浮、工具折叠组、Toast 通知） | 提交确认落地、展开/折叠工具组、通知发布/关闭 | 用户消息 `translate_y` + `opacity`；工具组裁剪高度；Toast 位移与透明度 | `ui/sessions/src/surface/conversation/flight.rs` + `ui/message/src/view.rs`；工具组 `animate_layout`；`ToastManager::new(ToastMotion::sonner())` | 消息 `MESSAGE_ENTER_MS`（320 ms）+ `ease_out`；工具组 `LayoutCurve::Spring` | 切换或滚离阅读时立即解除未落地 flight，不误动无关消息；通知可打断合并 | 立即就位无飞行与弹簧，完整保留消息正文与通知公告 |

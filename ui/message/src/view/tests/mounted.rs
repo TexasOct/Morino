@@ -519,7 +519,11 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 (top - bottom).abs() < 0.1,
                 "real text gaps: top={top}, bottom={bottom}, multiline={multiline}"
             );
-            assert!(top <= 10.0, "compact real inset, got {top}");
+            assert!(
+                top <= octarium_ui_kit::style::dimension::MESSAGE_BUBBLE_Y
+                    + octarium_ui_kit::style::dimension::BORDER,
+                "compact real inset, got {top}"
+            );
             let copy_label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
             let copy = mount.labels[&copy_label];
             assert!(

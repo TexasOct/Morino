@@ -468,7 +468,8 @@ pub mod shape {
     pub const DRAWER_GROUP: f32 = 12.0;
     pub const COMPLETION: f32 = 14.0;
     pub const COMPLETION_OPTION: f32 = 8.0;
-    pub const PICKER_SEARCH: f32 = 5.625;
+    pub const PICKER_SEARCH: f32 = 9.0;
+    pub const SHELF_CARD: f32 = 13.0;
     /// Completion row highlight, distinct from the search field's radius.
     pub const PICKER_OPTION: f32 = 8.0;
 }
@@ -716,6 +717,7 @@ pub mod dimension {
     pub const FOCUS_RING: f32 = 2.0;
     /// Height of a standard control (button, field, row action).
     pub const CONTROL_HEIGHT: f32 = 32.0;
+    pub const DENSE_CONTROL_HEIGHT: f32 = 28.0;
     pub const TOUCH_TARGET: f32 = 36.0;
     /// Minimum hit area for primary phone controls.
     pub const MOBILE_TOUCH: f32 = 44.0;
@@ -866,16 +868,16 @@ pub mod dimension {
     pub const COMPOSER_TOOLBAR_INSET_TOP: f32 = 4.5;
     pub const COMPOSER_TOOLBAR_INSET_X: f32 = 8.0;
     pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 8.0;
-    pub const USER_MESSAGE_INSET_X: f32 = 14.0;
-    pub const USER_MESSAGE_INSET_Y: f32 = 9.0;
+    pub const USER_MESSAGE_INSET_X: f32 = MESSAGE_BUBBLE_X;
+    pub const USER_MESSAGE_INSET_Y: f32 = MESSAGE_BUBBLE_Y;
     pub const USER_MESSAGE_METADATA_HEIGHT: f32 = COMPACT_CONTROL_HEIGHT;
     pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
     pub const SIDEBAR_GROUP_GAP: f32 = 10.0;
     pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
     pub const SIDEBAR_FOOTER_BUTTON: f32 = 30.0;
     pub const MESSAGE_COPY_TOP: f32 = 8.0;
-    pub const MESSAGE_BUBBLE_X: f32 = 14.0;
-    pub const MESSAGE_BUBBLE_Y: f32 = 8.0;
+    pub const MESSAGE_BUBBLE_X: f32 = 20.0;
+    pub const MESSAGE_BUBBLE_Y: f32 = 12.0;
     pub const USER_PREVIEW_LINES: usize = 8;
     pub const INLINE_CODE_X: f32 = 5.0;
     pub const INLINE_CODE_Y: f32 = 1.0;
@@ -987,9 +989,12 @@ pub mod dimension {
     pub const QUEUE_INSET_X: f32 = 9.0;
     pub const QUEUE_INSET_BOTTOM: f32 = 8.25;
     pub const COMPOSER_PICKER_INSET_X: f32 = 6.75;
+    pub const COMPOSER_PICKER_COMPACT_INSET_X: f32 = 3.0;
     pub const COMPOSER_PICKER_INSET_Y: f32 = 5.25;
     pub const COMPOSER_PICKER_GAP: f32 = 5.0;
     pub const COMPOSER_PICKER_ICON: f32 = COMPACT_ICON;
+    pub const COMPOSER_NARROW_COMPACT: f32 = 450.0;
+    pub const COMPOSER_NARROW_TIGHT: f32 = 349.0;
     pub const COMPOSER_HINT_INSET_TOP: f32 = 5.25;
     pub const COMPOSER_HINT_INSET_X: f32 = COMPOSER_INSET_X;
     pub const COMPOSER_THINKING_ICON: f32 = 14.25;
@@ -1152,6 +1157,8 @@ pub mod motion {
     pub const TAB_INDICATOR_DAMPING: f32 = 0.88;
     pub const TAB_CONTENT_SLIDE: f32 = 10.0;
     pub const MESSAGE_ENTER_MS: f32 = 320.0;
+    pub const MESSAGE_EMERGE_MS: f32 = 250.0;
+    pub const DISCLOSURE_COLLAPSE_MS: f32 = 220.0;
     pub const STREAM_FADE_MS: f32 = 280.0;
 }
 
@@ -1330,6 +1337,10 @@ mod tests {
         assert_eq!(shape::COMPOSER, 19.0);
         assert_eq!(shape::COMPOSER_CONTROL, 8.0);
         assert_eq!(shape::MESSAGE, 24.0);
+        assert_eq!(shape::PICKER_SEARCH, 9.0);
+        assert_eq!(shape::SHELF_CARD, 13.0);
+        assert_eq!(dimension::COMPOSER_NARROW_COMPACT, 450.0);
+        assert_eq!(dimension::COMPOSER_NARROW_TIGHT, 349.0);
         assert_eq!(shape::PANE, shape::CARD);
         assert_eq!(super::motion::FEEDBACK_MS, 130.0);
         assert_eq!(super::motion::INSTANT_MS, super::motion::FEEDBACK_MS);
@@ -1420,6 +1431,7 @@ mod tests {
             }
         );
         assert_eq!(dimension::COMPOSER_TEXTAREA, 45.0);
+        assert_eq!(dimension::DENSE_CONTROL_HEIGHT, 28.0);
         assert_eq!(dimension::COMPOSER_ACTION, 30.0);
         assert_eq!(dimension::STATUS_DOT, 6.0);
         assert_eq!(state::DISABLED_OPACITY, 0.45);

@@ -168,8 +168,14 @@ pub(super) fn status(
                                     // the last action with the toolbar's trailing edge.
                                     .pl(px(dimension::COMPOSER_HINT_INSET_X))
                                     .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
-                                    .rounded(px(style::shape::INPUT))
-                                    .bg(style::color(ColorRole::Composer))
+                                    .rounded(px(style::shape::SHELF_CARD))
+                                    .border(px(dimension::BORDER))
+                                    .border_color(style::line_border())
+                                    .bg(style::color(ColorRole::SelectedRow))
+                                    .shadow(style::selected_row_shadows())
+                                    .style_when(dark, |s| {
+                                        s.shadow(style::selected_row_shadows_for(true))
+                                    })
                                     .hover(|s| s.bg(style::color(ColorRole::Hover)))
                                     .test_id("session-queue-row")
                                     .child(
@@ -1355,11 +1361,11 @@ mod tests {
                     "queue row should resolve {role:?} (dark = {dark})"
                 );
             };
-            assert_fill(&initial, ColorRole::Composer);
+            assert_fill(&initial, ColorRole::SelectedRow);
             core.set_states(row, HOVERED);
             assert_fill(&core.commit().unwrap().items, ColorRole::Hover);
             core.set_states(row, 0);
-            assert_fill(&core.commit().unwrap().items, ColorRole::Composer);
+            assert_fill(&core.commit().unwrap().items, ColorRole::SelectedRow);
         }
         STACK_COUNT.set(None);
     }

@@ -252,10 +252,12 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         .gap(px(space::SM))
         .px(px(dimension::COMPOSER_INSET_X))
         .py(px(space::MD))
-        .rounded(px(style::shape::COMPOSER))
+        .rounded(px(style::shape::SHELF_CARD))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::ComposerBorder))
-        .bg(style::color(ColorRole::Composer))
+        .border_color(style::line_border())
+        .bg(style::color(ColorRole::SelectedRow))
+        .shadow(style::selected_row_shadows())
+        .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
         .min_w(px(0.0))
         .child(operation(title, copy))
         .child(when(
@@ -349,7 +351,7 @@ fn operation(title: impl Fn() -> String + Clone + 'static, copy: Translations) -
             octarium_ui_kit::surface::code_box()
                 .flex_col()
                 .rounded(px(style::shape::CONTROL))
-                .border_color(style::surface_border())
+                .border_color(style::line_border())
                 .child(when(move || expanded.get(), {
                     let title = title.clone();
                     move || {

@@ -557,98 +557,98 @@ fn project_projector_read(
     snapshot: &SessionSnapshot,
     read: TranscriptRead<'_>,
 ) -> Arc<Vec<TranscriptRow>> {
-        let observed = projector.presentation.update_read(read, |_, _| true);
-        let rebuild = observed || projector.dirty;
-        let old_rows = (capture_viewports && rebuild).then(|| projector.rows.clone());
-        if rebuild {
-            // Use the original action-chain owner, not native-side adjacency
-            // heuristics. The UI alone owns open state and measured geometry.
-            projector.dirty = false;
-            projector
-                .groups
-                .rebuild(&projector.presentation.rows, |_| false);
-            let mut by_source = HashMap::new();
-            for row in &projector.groups.rows {
-                for source in &row.sources {
-                    let id = source
-                        .timeline_index
-                        .and_then(|index| read.timeline.get(index))
-                        .and_then(|item| match item {
-                            octarium_domain::TimelineItem::Message(message)
-                            | octarium_domain::TimelineItem::HistoryMessage(message) => {
-                                message.source_entry_id.as_deref()
-                            }
-                            octarium_domain::TimelineItem::Compaction(item) => item.producer_id(),
-                            _ => None,
-                        });
-                    if let Some(id) = id {
-                        by_source.insert((projector.namespace, source.key.0), id.to_owned());
-                    }
+    let observed = projector.presentation.update_read(read, |_, _| true);
+    let rebuild = observed || projector.dirty;
+    let old_rows = (capture_viewports && rebuild).then(|| projector.rows.clone());
+    if rebuild {
+        // Use the original action-chain owner, not native-side adjacency
+        // heuristics. The UI alone owns open state and measured geometry.
+        projector.dirty = false;
+        projector
+            .groups
+            .rebuild(&projector.presentation.rows, |_| false);
+        let mut by_source = HashMap::new();
+        for row in &projector.groups.rows {
+            for source in &row.sources {
+                let id = source
+                    .timeline_index
+                    .and_then(|index| read.timeline.get(index))
+                    .and_then(|item| match item {
+                        octarium_domain::TimelineItem::Message(message)
+                        | octarium_domain::TimelineItem::HistoryMessage(message) => {
+                            message.source_entry_id.as_deref()
+                        }
+                        octarium_domain::TimelineItem::Compaction(item) => item.producer_id(),
+                        _ => None,
+                    });
+                if let Some(id) = id {
+                    by_source.insert((projector.namespace, source.key.0), id.to_owned());
                 }
             }
-            projector.rows = Arc::new(rows::project_reusing(
-                projector.namespace,
-                &projector.groups,
-                &projector.locale,
-                snapshot.conversation.work_started_at,
-                &projector.rows,
-            ));
+        }
+        projector.rows = Arc::new(rows::project_reusing(
+            projector.namespace,
+            &projector.groups,
+            &projector.locale,
+            snapshot.conversation.work_started_at,
+            &projector.rows,
+        ));
 
-            fn collect(
-                rows: &[TranscriptRow],
-                sources: &HashMap<(u64, u64), String>,
-                output: &mut HashMap<rows::RowId, Vec<String>>,
-            ) {
-                for row in rows {
-                    let mut ids = row
-                        .sources
-                        .iter()
-                        .filter_map(|source| sources.get(source).cloned())
-                        .collect::<Vec<_>>();
-                    ids.sort();
-                    ids.dedup();
-                    output.insert(row.id, ids);
-                    collect(&row.children, sources, output);
-                }
-            }
-            projector.entry_ids.clear();
-            collect(&projector.rows, &by_source, &mut projector.entry_ids);
-        }
-        if capture_viewports {
-            let changed_source = !projector
-                .prose_revision
-                .as_ref()
-                .is_some_and(|revision| read.sources.matches(revision));
-            if changed_source {
-                projector.committed_entries = viewport::committed(
-                    read,
-                    snapshot
-                        .conversation
-                        .pending_appended_entries
-                        .iter()
-                        .chain(&snapshot.conversation.pending_history_updates),
-                );
-                projector.prose_revision = Some(read.sources.retain());
-                if !rebuild {
-                    // Even identical display records can have new provenance.
-                    projector.rows = Arc::new(projector.rows.as_ref().clone());
-                }
-            }
-            if changed_source || rebuild {
-                projector.prose.rebuild(
-                    &projector.groups,
-                    read,
-                    &projector.committed_entries,
-                    &projector.rows,
-                    if changed_source {
-                        None
-                    } else {
-                        old_rows.as_deref().map(Vec::as_slice)
-                    },
-                );
+        fn collect(
+            rows: &[TranscriptRow],
+            sources: &HashMap<(u64, u64), String>,
+            output: &mut HashMap<rows::RowId, Vec<String>>,
+        ) {
+            for row in rows {
+                let mut ids = row
+                    .sources
+                    .iter()
+                    .filter_map(|source| sources.get(source).cloned())
+                    .collect::<Vec<_>>();
+                ids.sort();
+                ids.dedup();
+                output.insert(row.id, ids);
+                collect(&row.children, sources, output);
             }
         }
-        projector.rows.clone()
+        projector.entry_ids.clear();
+        collect(&projector.rows, &by_source, &mut projector.entry_ids);
+    }
+    if capture_viewports {
+        let changed_source = !projector
+            .prose_revision
+            .as_ref()
+            .is_some_and(|revision| read.sources.matches(revision));
+        if changed_source {
+            projector.committed_entries = viewport::committed(
+                read,
+                snapshot
+                    .conversation
+                    .pending_appended_entries
+                    .iter()
+                    .chain(&snapshot.conversation.pending_history_updates),
+            );
+            projector.prose_revision = Some(read.sources.retain());
+            if !rebuild {
+                // Even identical display records can have new provenance.
+                projector.rows = Arc::new(projector.rows.as_ref().clone());
+            }
+        }
+        if changed_source || rebuild {
+            projector.prose.rebuild(
+                &projector.groups,
+                read,
+                &projector.committed_entries,
+                &projector.rows,
+                if changed_source {
+                    None
+                } else {
+                    old_rows.as_deref().map(Vec::as_slice)
+                },
+            );
+        }
+    }
+    projector.rows.clone()
 }
 
 #[derive(Hash, PartialEq, Eq)]

@@ -101,7 +101,9 @@ pub(super) fn agent_selector(state: Composer, copy: Translations) -> impl IntoEl
 
 /// Model and thinking choices for the current session.
 pub(super) fn toolbar(state: Composer, copy: Translations) -> impl IntoElement {
-    super::composer_picker_group().child(selector_rows(state, copy))
+    super::composer_picker_group()
+        .child(selector_rows(state.clone(), copy))
+        .child(secondary_overflow(state, copy))
 }
 
 pub(super) fn settings_feedback(state: Composer) -> Memo<String> {
@@ -141,8 +143,10 @@ pub(super) fn settings_feedback(state: Composer) -> Memo<String> {
 
 fn selector_rows(state: Composer, copy: Translations) -> impl IntoElement {
     let rows = state.clone();
+    let density = super::layout::current_density();
     each(
         move || {
+            let tight = density.get() == super::layout::ComposerDensity::Tight;
             rows.current()
                 .get()
                 .map(|row| {
@@ -160,20 +164,22 @@ fn selector_rows(state: Composer, copy: Translations) -> impl IntoElement {
                                 slot: Slot::Model,
                             });
                         }
-                        if let Some(mut control) = row.session_settings.thinking.clone() {
-                            control.loading |= loading;
-                            slots.push(MenuScope {
-                                target: target.clone(),
-                                control,
-                                slot: Slot::Thinking,
-                            });
-                        }
-                        if let Some(control) = row.session_settings.options.clone() {
-                            slots.push(MenuScope {
-                                target,
-                                control,
-                                slot: Slot::Options,
-                            });
+                        if !tight {
+                            if let Some(mut control) = row.session_settings.thinking.clone() {
+                                control.loading |= loading;
+                                slots.push(MenuScope {
+                                    target: target.clone(),
+                                    control,
+                                    slot: Slot::Thinking,
+                                });
+                            }
+                            if let Some(control) = row.session_settings.options.clone() {
+                                slots.push(MenuScope {
+                                    target,
+                                    control,
+                                    slot: Slot::Options,
+                                });
+                            }
                         }
                     }
                     slots
@@ -187,6 +193,181 @@ fn selector_rows(state: Composer, copy: Translations) -> impl IntoElement {
             Slot::Options => 3,
         },
         move |scope, _| selector(state.clone(), scope, copy, false),
+    )
+}
+
+fn secondary_overflow(state: Composer, copy: Translations) -> impl IntoElement {
+    let density = super::layout::current_density();
+    let rows = state.clone();
+    let scopes = computed(move || {
+        if density.get() != super::layout::ComposerDensity::Tight {
+            return Vec::new();
+        }
+        rows.current()
+            .get()
+            .map(|row| {
+                let mut slots = Vec::new();
+                if let Some(target) = row.session_settings.target.clone() {
+                    let loading = row
+                        .session_settings
+                        .model
+                        .as_ref()
+                        .is_some_and(|control| control.loading);
+                    if let Some(mut control) = row.session_settings.thinking.clone() {
+                        control.loading |= loading;
+                        slots.push((
+                            tr(copy, MessageId::WorkspaceDraftThinking, &[]),
+                            MenuScope {
+                                target: target.clone(),
+                                control,
+                                slot: Slot::Thinking,
+                            },
+                        ));
+                    }
+                    if let Some(control) = row.session_settings.options.clone() {
+                        slots.push((
+                            tr(copy, MessageId::SettingsTitle, &[]),
+                            MenuScope {
+                                target,
+                                control,
+                                slot: Slot::Options,
+                            },
+                        ));
+                    }
+                }
+                slots
+            })
+            .unwrap_or_default()
+    });
+    let open = signal(false);
+    let opening = signal(0_u64);
+    let any_loading =
+        computed(move || scopes.with(|items| items.iter().any(|(_, s)| s.control.loading)));
+    when(
+        move || !scopes.with(Vec::is_empty),
+        move || {
+            let state = state.clone();
+            view().flex_none().min_w(px(0.0)).child(
+                picker_menu(|| ComposerPickerKind::Options)
+                    .open(move || Some(open.get() && !any_loading.get()))
+                    .on_open_change(move |event: &nsh_base::MenuEvent| {
+                        if let nsh_base::MenuEvent::OpenChange(value, _) = event {
+                            let next = *value && !any_loading.get();
+                            if next && !open.get_untracked() {
+                                opening.update(|n| *n = n.wrapping_add(1));
+                            }
+                            open.set(next);
+                        }
+                    })
+                    .trigger(
+                        style::menu_trigger()
+                            .test_id("composer-narrow-overflow")
+                            .w(px(dimension::COMPOSER_ACTION))
+                            .h(px(dimension::COMPOSER_ACTION))
+                            .min_h(px(dimension::COMPOSER_ACTION))
+                            .px(px(0.0))
+                            .py(px(0.0))
+                            .justify_center()
+                            .rounded(px(style::shape::COMPOSER_CONTROL))
+                            .text_color(style::color(ColorRole::Muted))
+                            .bg(move || {
+                                if open.get() {
+                                    style::tile_surface()
+                                } else {
+                                    AdaptiveColor::TRANSPARENT
+                                }
+                            })
+                            .hover(|s| {
+                                s.bg(style::wash_surface())
+                                    .text_color(style::color(ColorRole::Text))
+                            })
+                            .accessibility_state(move || AccessibilityState {
+                                disabled: any_loading.get(),
+                                ..AccessibilityState::default()
+                            })
+                            .label(move || tr(copy, MessageId::ComposerMoreOptions, &[]))
+                            .child(
+                                style::icon("ellipsis")
+                                    .w(px(dimension::ICON))
+                                    .h(px(dimension::ICON)),
+                            ),
+                    )
+                    .child(each(
+                        move || vec![opening.get()],
+                        |opening| *opening,
+                        move |_, _| {
+                            let groups = scopes.get();
+                            picker_list(true).child(scrolling_rows(
+                                view().flex_col().w_full().min_w(px(0.0)).children(
+                                    groups.into_iter().map(|(heading, scope)| {
+                                        let choices = scope
+                                            .control
+                                            .choices
+                                            .iter()
+                                            .map(|choice| {
+                                                let command = submission(&scope, choice);
+                                                let enabled_state = state.clone();
+                                                let enabled_command = command.clone();
+                                                let press_state = state.clone();
+                                                let advertised = choice.enabled;
+                                                let enabled = Rc::new(move || {
+                                                    advertised
+                                                        && !enabled_state.session_settings_disabled(
+                                                            &enabled_command,
+                                                        )
+                                                });
+                                                let select = Rc::new(move || {
+                                                    press_state.session_settings(command.clone())
+                                                });
+                                                (choice.clone(), enabled, select)
+                                            })
+                                            .collect::<Vec<_>>();
+                                        view()
+                                            .role(AccessibilityRole::Group)
+                                            .label(heading.clone())
+                                            .child(
+                                                text(heading)
+                                                    .modern_type(typography::PICKER_GROUP)
+                                                    .text_color(style::color(ColorRole::Quiet))
+                                                    .px(px(dimension::PICKER_GROUP_INSET_X))
+                                                    .pt(px(dimension::PICKER_GROUP_INSET_TOP))
+                                                    .pb(px(dimension::PICKER_GROUP_INSET_BOTTOM)),
+                                            )
+                                            .children(choices.into_iter().map(
+                                                |(choice, enabled, select)| {
+                                                    let selected = choice.selected;
+                                                    let aria_label = choice
+                                                        .aria_label
+                                                        .clone()
+                                                        .map(SharedString::from);
+                                                    picker_row_ref(selected, element_ref())
+                                                        .role(Some(
+                                                            AccessibilityRole::MenuItemRadio,
+                                                        ))
+                                                        .accessibility_label(aria_label)
+                                                        .checked(Some(selected))
+                                                        .disabled(move || !enabled())
+                                                        .on_select(move || select())
+                                                        .child(
+                                                            text(choice.label)
+                                                                .min_w(px(0.0))
+                                                                .truncate()
+                                                                .modern_type(
+                                                                    typography::PICKER_OPTION,
+                                                                )
+                                                                .text_color(style::color(
+                                                                    ColorRole::Text,
+                                                                )),
+                                                        )
+                                                },
+                                            ))
+                                    }),
+                                ),
+                            ))
+                        },
+                    )),
+            )
+        },
     )
 }
 
@@ -246,6 +427,11 @@ fn connection_rows(state: Composer, copy: Translations) -> impl IntoElement {
                     })
                     .role(AccessibilityRole::Button)
                     .w(auto())
+                    .px(px(space::MD))
+                    .rounded(px(style::shape::SHELF_CARD))
+                    .bg(style::wash_surface())
+                    .border(px(dimension::BORDER))
+                    .border_color(style::line_border())
                     .disabled_style(move |s| {
                         s.opacity(move || {
                             style::availability_opacity(
@@ -609,11 +795,22 @@ fn picker_with_options(
     let project = move || kind() == ComposerPickerKind::Project;
     let thinking = move || kind() == ComposerPickerKind::Thinking;
     let model = move || kind() == ComposerPickerKind::Model;
+    let options = move || kind() == ComposerPickerKind::Options;
+    let density = super::layout::current_density();
+    let compact_options =
+        move || !pill && options() && density.get() != super::layout::ComposerDensity::Standard;
+    let tight = move || !pill && density.get() == super::layout::ComposerDensity::Tight;
     let open = signal(false);
     let opening = signal(0_u64);
     let trigger = style::menu_trigger()
-        .text_color(style::color(ColorRole::Body))
-        .h(px(dimension::COMPOSER_ACCESSORY))
+        .text_color(move || {
+            style::color(if model() || pill {
+                ColorRole::Text
+            } else {
+                ColorRole::Muted
+            })
+        })
+        .h(px(dimension::COMPOSER_ACTION))
         .accessibility_state(move || AccessibilityState {
             disabled: loading(),
             ..AccessibilityState::default()
@@ -631,23 +828,41 @@ fn picker_with_options(
             .px(px(dimension::COMPOSER_PICKER_INSET_X + 2.0))
             .rounded_full()
             .border(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
+            .border_color(style::line_border())
             .bg(move || {
                 if open.get() {
-                    style::hover_surface()
+                    style::tile_surface()
                 } else {
-                    style::surface_tint()
+                    style::wash_surface()
                 }
+            })
+            .hover(|s| {
+                s.bg(style::tile_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
     } else {
         trigger
             .rounded(px(style::shape::COMPOSER_CONTROL))
             .bg(move || {
                 if open.get() {
-                    style::hover_surface()
+                    style::tile_surface()
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
+            })
+            .hover(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .style_when(
+                move || density.get() != super::layout::ComposerDensity::Standard && !options(),
+                |s| s.px(px(dimension::COMPOSER_PICKER_COMPACT_INSET_X)),
+            )
+            .style_when(tight, |s| s.gap(px(space::XXS)))
+            .style_when(compact_options, |s| {
+                s.w(px(dimension::COMPOSER_ACTION))
+                    .px(px(0.0))
+                    .justify_center()
             })
     };
     let has_leading = leading.is_some();
@@ -690,6 +905,12 @@ fn picker_with_options(
                                 .h(px(dimension::COMPOSER_THINKING_ICON))
                                 .text_color(style::color(ColorRole::Muted))
                         }))
+                        .child(when(compact_options, || {
+                            style::icon("settings-2")
+                                .w(px(dimension::COMPOSER_THINKING_ICON))
+                                .h(px(dimension::COMPOSER_THINKING_ICON))
+                                .text_color(style::color(ColorRole::Muted))
+                        }))
                         .child(
                             text(move || {
                                 let display = value();
@@ -700,16 +921,28 @@ fn picker_with_options(
                                 }
                             })
                             .min_w(px(0.0))
-                            .number_of_lines(2u32)
+                            .number_of_lines(1u32)
+                            .truncate()
                             .modern_type(typography::COMPOSER_PICKER)
-                            .text_color(style::color(ColorRole::Body)),
+                            .font_weight(style::weight::SELECTED_ROW)
+                            .text_color(move || {
+                                style::color(if model() || pill {
+                                    ColorRole::Text
+                                } else {
+                                    ColorRole::Muted
+                                })
+                            })
+                            .style_when(compact_options, |s| s.hidden()),
                         )
                         .child(
                             style::icon("chevron-down")
-                                .style_when(loading, |s| s.hidden())
+                                .style_when(
+                                    move || loading() || tight() || compact_options(),
+                                    |s| s.hidden(),
+                                )
                                 .w(px(dimension::COMPOSER_PICKER_ICON))
                                 .h(px(dimension::COMPOSER_PICKER_ICON))
-                                .text_color(style::color(ColorRole::Muted)),
+                                .text_color(style::color(ColorRole::Quiet)),
                         ),
                 )
                 .child(each(

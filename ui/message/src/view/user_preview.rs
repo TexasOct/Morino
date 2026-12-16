@@ -7,7 +7,8 @@ use octarium_ui_kit::style::{ModernStyled, dimension, space, typography};
 use super::{Disclosures, ViewCopy};
 use crate::rows::{RowPresentation, TranscriptRow, find_row};
 
-const PREVIEW_HEIGHT: f32 = dimension::USER_PREVIEW_LINES as f32 * typography::BODY.line_height;
+const PREVIEW_HEIGHT: f32 =
+    dimension::USER_PREVIEW_LINES as f32 * typography::USER_MESSAGE.line_height;
 
 pub(super) fn body(
     row: ReadSignal<TranscriptRow>,

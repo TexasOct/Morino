@@ -1,7 +1,7 @@
 //! One retained session editor; bounded content and always-visible actions.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 #[cfg(test)]
 use super::source_editor::native_textarea_height;
@@ -22,12 +22,15 @@ pub fn panel<R: IntoElement>(
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     options: super::ComposerOptions,
 ) -> impl IntoElement {
-    let controls = super::controls::controls(state.clone(), copy);
+    let density_host = super::layout::ComposerDensityHost::new();
+    provide_context(density_host);
+    let controls = super::controls::controls(state.clone(), available_height, copy);
     let settings = super::selectors::toolbar(state.clone(), copy);
     // Content-sized hit regions keep the left-aligned agent selector and the
     // centered jump action from intercepting the reading surface.
     let reading_controls = floating_anchor()
         .left(px(dimension::READING_INSET_X))
+        .max_w(percentage(0.42))
         .child(super::selectors::agent_selector(state.clone(), copy));
     let pane_active = use_context::<super::ComposerPaneActive>();
     let pane_focused = move || pane_active.is_none_or(|active| active.0.get());
@@ -36,6 +39,11 @@ pub fn panel<R: IntoElement>(
     let reading_action = centered_anchor()
         .child(reading_action)
         .test_id("session-jump-latest-anchor");
+    let runtime_status = trailing_floating_anchor()
+        .right(px(dimension::READING_INSET_X))
+        .max_w(percentage(0.42))
+        .pointer_events(PointerEvents::None)
+        .child(runtime_status_pill(state.current(), copy));
     let add_attachments = super::attachments::add(state.clone(), copy);
     let attachments = state.clone();
     let measurement = state.clone();
@@ -87,6 +95,21 @@ pub fn panel<R: IntoElement>(
         stop_visible
             .current()
             .with(|current| current.as_ref().is_some_and(|row| row.stop.visible))
+    });
+    let stop_clears_queue = computed(move || {
+        current.with(|current| {
+            current.as_ref().is_some_and(|row| {
+                row.queue.target.is_some()
+                    || !row.queue.cards.is_empty()
+                    || matches!(
+                        row.composer.mode,
+                        Some(
+                            octarium_api::commands::PromptMode::Steer
+                                | octarium_api::commands::PromptMode::FollowUp
+                        )
+                    )
+            })
+        })
     });
     let queue = state.clone();
     let stop = state;
@@ -150,13 +173,18 @@ pub fn panel<R: IntoElement>(
         .unwrap_or_else(element_ref);
     let editor_ref = element_ref();
     let editor = composer_surface()
+        .style_when(
+            move || !focused.get(),
+            |s| s.bg(style::surface_fill(style::SurfaceRole::InputInactive)),
+        )
         .border_color(move || {
-            style::neutral(if focused.get() {
-                style::surface::COMPOSER_FOCUS_EDGE
+            if focused.get() {
+                style::tint(ColorRole::Accent, 0.36).into()
             } else {
-                style::surface::COMPOSER_IDLE_EDGE
-            })
+                style::line_border()
+            }
         })
+        .focus_within(|s| s.border_color(style::tint(ColorRole::Accent, 0.54)))
         .element_ref(&card_ref)
         .child(
             view()
@@ -214,20 +242,41 @@ pub fn panel<R: IntoElement>(
                     move || stop_visible.get(),
                     move || {
                         let stop = stop.clone();
-                        style::stop_action()
-                            .accessibility_label(move || {
-                                Some(
-                                    super::tr(copy, MessageId::SessionStopAccessibility, &[])
-                                        .into(),
-                                )
-                            })
-                            .disabled_style(move |s| {
-                                s.opacity(move || {
-                                    style::availability_opacity(stop_unavailable.get(), 1.0)
-                                })
-                            })
-                            .disabled(move || stop_disabled.get())
-                            .on_press(move || stop.stop_active_work())
+                        let hint_label = move || {
+                            super::tr(
+                                copy,
+                                if stop_clears_queue.get() {
+                                    MessageId::SessionStopClearsQueueHint
+                                } else {
+                                    MessageId::SessionStopAccessibility
+                                },
+                                &[],
+                            )
+                        };
+                        view()
+                            .flex_none()
+                            .hint(hint_label)
+                            .tooltip(octarium_ui_kit::menu::tooltip(hint_label))
+                            .child(
+                                style::stop_action()
+                                    .accessibility_label(move || {
+                                        Some(
+                                            super::tr(
+                                                copy,
+                                                MessageId::SessionStopAccessibility,
+                                                &[],
+                                            )
+                                            .into(),
+                                        )
+                                    })
+                                    .disabled_style(move |s| {
+                                        s.opacity(move || {
+                                            style::availability_opacity(stop_unavailable.get(), 1.0)
+                                        })
+                                    })
+                                    .disabled(move || stop_disabled.get())
+                                    .on_press(move || stop.stop_active_work()),
+                            )
                     },
                 ))
                 .child(
@@ -250,6 +299,7 @@ pub fn panel<R: IntoElement>(
     composer_column()
         .child(reading_controls)
         .child(reading_action)
+        .child(runtime_status)
         .child(
             view()
                 .flex_col()
@@ -343,6 +393,95 @@ fn floating_anchor() -> nsh_core::element::View {
             -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
         ))
         .z_index(1)
+}
+
+fn trailing_floating_anchor() -> nsh_core::element::View {
+    floating_anchor().justify_end()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatusTone {
+    Running,
+    Warning,
+    Error,
+}
+
+fn row_runtime_status(row: &crate::reading::row::SessionRow) -> Option<(StatusTone, MessageId)> {
+    use octarium_domain::RuntimeState;
+    if !row.permissions.is_empty() {
+        return Some((StatusTone::Warning, MessageId::SessionPermissionTitle));
+    }
+    match &row.state {
+        RuntimeState::Running => Some((StatusTone::Running, MessageId::NavigatorStatusRunning)),
+        RuntimeState::Starting => Some((StatusTone::Running, MessageId::SessionRuntimeStarting)),
+        RuntimeState::Compacting => {
+            Some((StatusTone::Running, MessageId::SessionRuntimeCompacting))
+        }
+        RuntimeState::WaitingForInput => {
+            Some((StatusTone::Warning, MessageId::SessionRuntimeWaiting))
+        }
+        RuntimeState::Retrying => Some((StatusTone::Warning, MessageId::SessionRuntimeRetrying)),
+        RuntimeState::Stopping => Some((StatusTone::Warning, MessageId::SessionRuntimeStopping)),
+        RuntimeState::Crashed { .. } => Some((StatusTone::Error, MessageId::SessionRuntimeCrashed)),
+        RuntimeState::Dormant | RuntimeState::Idle => None,
+    }
+}
+
+fn runtime_status_pill(
+    current: Memo<Option<crate::reading::row::SessionRow>>,
+    copy: super::Translations,
+) -> impl IntoElement {
+    let status = computed(move || current.with(|row| row.as_ref().and_then(row_runtime_status)));
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .max_w(percentage(1.0))
+        .min_w(px(0.0))
+        .h(px(dimension::COMPOSER_ACTION))
+        .px(px(space::SM))
+        .gap(px(space::XS))
+        .rounded_full()
+        .bg(style::wash_surface())
+        .border(px(dimension::BORDER))
+        .border_color(style::line_border())
+        .test_id("composer-runtime-status")
+        .style_when(move || status.get().is_none(), |s| s.hidden())
+        .child(
+            view()
+                .flex_none()
+                .w(px(dimension::STATUS_DOT))
+                .h(px(dimension::STATUS_DOT))
+                .rounded_full()
+                .accessibility_elements_hidden(true)
+                .bg(move || {
+                    style::color(match status.get().map(|(tone, _)| tone) {
+                        Some(StatusTone::Running) => ColorRole::Accent,
+                        Some(StatusTone::Warning) => ColorRole::Warning,
+                        Some(StatusTone::Error) => ColorRole::Danger,
+                        None => ColorRole::Muted,
+                    })
+                })
+                .style_when(
+                    move || {
+                        matches!(status.get(), Some((StatusTone::Running, _)))
+                            && style::animations_active()
+                    },
+                    |s| s.animate_pulse(),
+                ),
+        )
+        .child(
+            text(move || {
+                status
+                    .get()
+                    .map(|(_, id)| super::tr(copy, id, &[]))
+                    .unwrap_or_default()
+            })
+            .min_w(px(0.0))
+            .truncate()
+            .modern_type(typography::COMPOSER_HINT)
+            .text_color(style::color(ColorRole::Muted)),
+        )
 }
 
 fn record_height(target: Signal<f32>, bounds: &Bounds<Points>) {
@@ -1011,5 +1150,497 @@ mod tests {
             textarea_height(measured(900.0), Some(599.0), true, 15.0)
                 > textarea_height(measured(900.0), Some(599.0), true, 79.0)
         );
+    }
+
+    mod dia_a3 {
+        use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+        use nsh_core::{
+            ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
+            ViewStyle, element::Root, prelude::*,
+        };
+        use octarium_api::{
+            BackendId, ServiceId, SessionKey, WorkspaceKey,
+            commands::{ModelChoice, PromptMode, SettingsIntent, ThinkingChoice},
+            snapshots::{SettingAction, SettingChoice, SettingControl},
+        };
+        use octarium_domain::{
+            RuntimeState, SessionId,
+            session::{
+                DraftMode,
+                permission::{PermissionOption, PermissionOptionKind, PermissionRequest},
+            },
+            workspace::{ProjectId, WorkspaceId},
+        };
+        use octarium_i18n::{I18n, message::MessageId};
+
+        use crate::{
+            composer::{
+                edits::EditAck,
+                port::SessionPort,
+                state::{Composer, ComposerModel},
+                view::ComposerOptions,
+            },
+            controller::{
+                AgentIntent, AgentTarget, DecisionIntent, DiscoveryIntent, PermissionTarget,
+                PermissionView, RemoveAttachment, SendIntent, SettingsInput, SettingsSlot,
+                SettingsSubmission, StopIntent, StopTarget,
+            },
+            reading::row::{RowRecord, SessionRow},
+        };
+
+        #[derive(Default)]
+        struct TestPort(RefCell<Vec<SettingsSubmission>>);
+        impl SessionPort for TestPort {
+            fn edit(
+                &self,
+                _: SessionKey,
+                _: DraftMode,
+                _: u64,
+                _: u64,
+                _: String,
+            ) -> Result<u64, String> {
+                Err("unused".into())
+            }
+            fn take_applied_edits(&self) -> Vec<EditAck> {
+                Vec::new()
+            }
+            fn acknowledge_binding(
+                &self,
+                _: u64,
+                _: SessionKey,
+                _: u64,
+                _: u64,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn send(&self, _: u64, _: SendIntent) -> Result<(), String> {
+                Err("unused".into())
+            }
+            fn stop_work(&self, _: u64, _: StopIntent) -> Result<(), String> {
+                Err("unused".into())
+            }
+            fn remove_attachment(&self, _: RemoveAttachment) -> Result<(), String> {
+                Err("unused".into())
+            }
+            fn discover_commands(&self, _: u64, _: DiscoveryIntent) -> Result<(), String> {
+                Err("unused".into())
+            }
+            fn decide(&self, _: u64, _: DecisionIntent) -> Result<(), String> {
+                Err("unused".into())
+            }
+            fn new_agent_session(&self, _: u64, _: AgentIntent) -> Result<(), String> {
+                Err("unused".into())
+            }
+            fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String> {
+                self.0.borrow_mut().push(intent);
+                Ok(())
+            }
+        }
+
+        thread_local! {
+            static STATE: RefCell<Option<(Signal<ComposerModel>, Rc<TestPort>)>> = const { RefCell::new(None) };
+            static ACTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        }
+
+        fn make_model_control(label: &str, id: &str) -> SettingControl {
+            let mut choice = SettingChoice::new(
+                format!("session-model-option-{id}"),
+                label,
+                SettingAction::Settings(SettingsIntent::Model(ModelChoice::new("codex", id))),
+            );
+            choice.selected = true;
+            SettingControl::new(label, true, vec![choice])
+        }
+
+        fn make_thinking_control(selected: &str, levels: &[&str]) -> SettingControl {
+            let choices = levels
+                .iter()
+                .map(|level| {
+                    let mut choice = SettingChoice::new(
+                        format!("session-thinking-option-{level}"),
+                        *level,
+                        SettingAction::Settings(SettingsIntent::Thinking(ThinkingChoice(
+                            (*level).to_owned(),
+                        ))),
+                    );
+                    choice.selected = *level == selected;
+                    choice
+                })
+                .collect();
+            SettingControl::new(selected, true, choices)
+        }
+
+        fn make_options_control(selected: &str) -> SettingControl {
+            let mut choice = SettingChoice::new(
+                "session-options-default",
+                selected,
+                SettingAction::Settings(SettingsIntent::Option(
+                    octarium_domain::session::settings::SessionOptionChange::new("mode", "default"),
+                )),
+            );
+            choice.selected = true;
+            SettingControl::new(selected, true, vec![choice])
+        }
+
+        #[component]
+        fn PanelFixture() -> impl IntoElement {
+            let service = ServiceId {
+                backend: BackendId::parse("dia-a3").unwrap(),
+                epoch: 1,
+            };
+            let key = SessionKey {
+                workspace: WorkspaceKey {
+                    backend: service.backend.clone(),
+                    workspace: WorkspaceId::parse("workspace").unwrap(),
+                },
+                session: SessionId::new("session"),
+            };
+            let mut row = SessionRow::from_record(RowRecord {
+                reading_namespace: 0,
+                key: key.clone(),
+                title: "session".into(),
+                state: RuntimeState::Dormant,
+                revision: 1,
+                generation: Some(1),
+                incarnation: Some(1),
+                transcript: Default::default(),
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                recovery_status: String::new(),
+                permissions: vec![],
+                permission_timeout: None,
+                history_error: None,
+            });
+            row.stop.visible = true;
+            row.stop.enabled = true;
+            row.composer.mode = Some(PromptMode::Prompt);
+            row.queue.target = Some(StopTarget {
+                lease: octarium_api::identity::RuntimeLease {
+                    service: service.clone(),
+                    session: key.clone(),
+                    generation: 1,
+                },
+                incarnation: 1,
+            });
+            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            settings.target = Some(AgentTarget {
+                service: service.clone(),
+                session: key.clone(),
+                incarnation: 1,
+                generation: Some(1),
+                revision: 1,
+                connection: 1,
+                project: ProjectId::from_persisted_path(std::path::Path::new("/dia-a3")).unwrap(),
+            });
+            settings.enabled = true;
+            settings.model = Some(make_model_control("Sonnet", "sonnet"));
+            settings.thinking = Some(make_thinking_control("Balanced", &["Balanced", "Deep"]));
+            settings.options = Some(make_options_control("DefaultMode"));
+
+            let model = signal_with(
+                ComposerModel {
+                    request: 1,
+                    connected: true,
+                    workspace: Some(row.key.workspace.clone()),
+                    service: Some(service),
+                    sessions: vec![row],
+                    permission_submission: 0,
+                    error: None,
+                },
+                SignalEquals::Never,
+            );
+            let port = Rc::new(TestPort::default());
+            let composer =
+                Composer::new(model, signal(Some(key)), Some(port.clone()), Rc::new(|| {}));
+            let copy = signal_with(
+                Rc::new(RefCell::new(I18n::new(Default::default()))),
+                SignalEquals::Never,
+            )
+            .read_only();
+            STATE.with(|slot| *slot.borrow_mut() = Some((model, port)));
+            view()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .child(view().label("panel engine action").on_press(|| {
+                    if let Some(action) = ACTION.with(|slot| slot.borrow_mut().take()) {
+                        action();
+                    }
+                }))
+                .child(super::super::panel(
+                    composer,
+                    view(),
+                    signal(400.0),
+                    computed(|| false),
+                    copy,
+                    ComposerOptions {
+                        ui_font_family: computed(|| None),
+                        focus: None,
+                    },
+                ))
+        }
+
+        #[derive(Default)]
+        struct Mounted {
+            labels: HashMap<String, NodeId>,
+            hints: HashMap<NodeId, String>,
+            test_ids: HashMap<String, NodeId>,
+            texts: HashMap<NodeId, String>,
+            styles: HashMap<NodeId, ViewStyle>,
+            parents: HashMap<NodeId, NodeId>,
+        }
+
+        impl Mounted {
+            fn pump(&mut self, core: &mut Core<ApproxTextEngine>) {
+                for _ in 0..8 {
+                    let mut events = Vec::new();
+                    core.take_events(&mut events);
+                    let mut had_events = false;
+                    for event in events {
+                        had_events = true;
+                        match event {
+                            nsh_core::element::JsEvent::LayoutListener {
+                                host,
+                                id,
+                                listener,
+                                frame,
+                            } => {
+                                core.component_layout(host, id, &listener, frame);
+                            }
+                            nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                                core.component_event(id, kind, &payload);
+                            }
+                            _ => {}
+                        }
+                    }
+                    core.run_component_tasks();
+                    let Some(batch) = core.commit() else {
+                        if !had_events {
+                            break;
+                        }
+                        continue;
+                    };
+                    for item in batch.items {
+                        match item {
+                            MountItem::ViewProps { id, props } => {
+                                self.labels.retain(|_, v| *v != id);
+                                self.test_ids.retain(|_, v| *v != id);
+                                if let Some(label) = props.accessibility.label {
+                                    self.labels.insert(label.to_string(), id);
+                                }
+                                if let Some(hint) = props.accessibility.hint {
+                                    self.hints.insert(id, hint.to_string());
+                                } else {
+                                    self.hints.remove(&id);
+                                }
+                                if let Some(test_id) = props.test_id {
+                                    self.test_ids.insert(test_id.to_string(), id);
+                                }
+                            }
+                            MountItem::Text { id, text, .. } => {
+                                self.texts.insert(id, text.text.to_string());
+                            }
+                            MountItem::ViewStyle { id, style } => {
+                                self.styles.insert(id, *style);
+                            }
+                            MountItem::Insert { parent, child, .. } => {
+                                self.parents.insert(child, parent);
+                            }
+                            MountItem::Remove { id } | MountItem::Delete { id } => {
+                                self.labels.retain(|_, v| *v != id);
+                                self.hints.remove(&id);
+                                self.test_ids.retain(|_, v| *v != id);
+                                self.texts.remove(&id);
+                                self.styles.remove(&id);
+                                self.parents.remove(&id);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            fn within(&self, mut node: NodeId, ancestor: NodeId) -> bool {
+                while node != ancestor {
+                    let Some(parent) = self.parents.get(&node) else {
+                        return false;
+                    };
+                    node = *parent;
+                }
+                true
+            }
+        }
+
+        #[test]
+        fn narrow_composer_adapts_pickers_into_accessible_overflow_menu_without_hiding_send_or_stop()
+         {
+            let mut core = Core::new(ApproxTextEngine, Size::new(Points(520.0), Points(400.0)));
+            core.set_components(nsh_base::registry());
+            core.mount_root(&Root::new::<PanelFixture>(|| ()));
+            let mut m = Mounted::default();
+            m.pump(&mut core);
+            let mut i18n = I18n::new(Default::default());
+            let stop_label = i18n.tr(MessageId::SessionStopAccessibility, &[]);
+            let send_label = i18n.tr(MessageId::SessionSendAccessibility, &[]);
+            let more_label = i18n.tr(MessageId::ComposerMoreOptions, &[]);
+
+            // Standard (> 450): Model, Thinking, Options label all visible; overflow absent.
+            assert!(m.labels.contains_key("Choose model: Sonnet"));
+            assert!(m.labels.contains_key("Choose thinking level: Balanced"));
+            assert!(m.labels.contains_key("DefaultMode"));
+            assert!(m.texts.values().any(|t| t == "DefaultMode"));
+            assert!(!m.test_ids.contains_key("composer-narrow-overflow"));
+            assert!(m.labels.contains_key(&stop_label));
+            assert!(m.labels.contains_key(&send_label));
+
+            // Compact (<= 450, > 349): Options label hidden, Model & Thinking still visible.
+            core.set_viewport(Size::new(Points(400.0), Points(400.0)));
+            m.pump(&mut core);
+            assert!(m.labels.contains_key("Choose model: Sonnet"));
+            assert!(m.labels.contains_key("Choose thinking level: Balanced"));
+            assert!(m.labels.contains_key("DefaultMode"));
+            assert!(!m.test_ids.contains_key("composer-narrow-overflow"));
+
+            // Tight (<= 349): Thinking & Options fold into overflow menu; Model, Stop, Send stay.
+            core.set_viewport(Size::new(Points(320.0), Points(400.0)));
+            m.pump(&mut core);
+            assert!(m.labels.contains_key("Choose model: Sonnet"));
+            assert!(!m.labels.contains_key("Choose thinking level: Balanced"));
+            assert!(!m.labels.contains_key("DefaultMode"));
+            assert!(m.labels.contains_key(&stop_label));
+            assert!(m.labels.contains_key(&send_label));
+            let overflow = m.test_ids["composer-narrow-overflow"];
+            assert!(m.labels.get(&more_label) == Some(&overflow));
+
+            core.component_event(overflow, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            let deep = m
+                .texts
+                .iter()
+                .find_map(|(id, text)| (text == "Deep").then_some(*id))
+                .expect("Deep option in narrow overflow menu");
+            let item = m.parents[&deep];
+            core.component_event(item, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+
+            let (_, port) = STATE.with(|slot| slot.borrow().clone().unwrap());
+            let submitted = port.0.borrow();
+            assert_eq!(submitted.len(), 1);
+            let SettingsInput::Choice { slot, choice } = &submitted[0].input else {
+                panic!("expected settings choice submission");
+            };
+            assert_eq!(*slot, SettingsSlot::Thinking);
+            assert_eq!(choice.id, "session-thinking-option-Deep");
+        }
+
+        #[test]
+        fn stop_button_exposes_queue_clear_hint_when_session_supports_queue_without_changing_label()
+        {
+            let mut core = Core::new(ApproxTextEngine, Size::new(Points(520.0), Points(400.0)));
+            core.set_components(nsh_base::registry());
+            core.mount_root(&Root::new::<PanelFixture>(|| ()));
+            let mut m = Mounted::default();
+            m.pump(&mut core);
+            let mut i18n = I18n::new(Default::default());
+            let stop_label = i18n.tr(MessageId::SessionStopAccessibility, &[]);
+            let clear_hint = i18n.tr(MessageId::SessionStopClearsQueueHint, &[]);
+            let stop_btn = m.labels[&stop_label];
+            let wrapper = m.parents[&stop_btn];
+            assert_eq!(
+                m.hints.get(&wrapper).map(String::as_str),
+                Some(clear_hint.as_str())
+            );
+
+            let trigger = m.labels["panel engine action"];
+            let (model, _) = STATE.with(|slot| slot.borrow().clone().unwrap());
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    model.update(|m| {
+                        m.sessions[0].queue.target = None;
+                        m.sessions[0].queue.cards.clear();
+                    });
+                }));
+            });
+            core.component_event(trigger, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert_eq!(
+                m.hints.get(&wrapper).map(String::as_str),
+                Some(stop_label.as_str())
+            );
+        }
+
+        #[test]
+        fn runtime_status_pill_reflects_live_state_and_hides_when_idle() {
+            let mut core = Core::new(ApproxTextEngine, Size::new(Points(520.0), Points(400.0)));
+            core.set_components(nsh_base::registry());
+            core.mount_root(&Root::new::<PanelFixture>(|| ()));
+            let mut m = Mounted::default();
+            m.pump(&mut core);
+            let mut i18n = I18n::new(Default::default());
+            let running = i18n.tr(MessageId::NavigatorStatusRunning, &[]);
+            let permission = i18n.tr(MessageId::SessionPermissionTitle, &[]);
+            let pill = m.test_ids["composer-runtime-status"];
+            assert!(m.styles[&pill].hidden, "hidden when dormant/idle");
+
+            let trigger = m.labels["panel engine action"];
+            let (model, _) = STATE.with(|slot| slot.borrow().clone().unwrap());
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    model.update(|m| m.sessions[0].state = RuntimeState::Running);
+                }));
+            });
+            core.component_event(trigger, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(!m.styles[&pill].hidden);
+            assert!(
+                m.texts
+                    .iter()
+                    .any(|(id, t)| t == &running && m.within(*id, pill))
+            );
+
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    model.update(|m| {
+                        let service = m.service.clone().unwrap();
+                        let key = m.sessions[0].key.clone();
+                        m.sessions[0].permissions.push(PermissionView {
+                            target: PermissionTarget {
+                                service,
+                                session: key,
+                                generation: 1,
+                                incarnation: Some(1),
+                                request: "req-1".into(),
+                            },
+                            request: PermissionRequest::new(
+                                "req-1".into(),
+                                "bash".into(),
+                                "git status".into(),
+                                vec![PermissionOption::new(
+                                    "allow".into(),
+                                    "Allow".into(),
+                                    PermissionOptionKind::AllowOnce,
+                                )],
+                            ),
+                            enabled: true,
+                            status: String::new(),
+                        });
+                    });
+                }));
+            });
+            core.component_event(trigger, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(!m.styles[&pill].hidden);
+            assert!(
+                m.texts
+                    .iter()
+                    .any(|(id, t)| t == &permission && m.within(*id, pill))
+            );
+        }
     }
 }

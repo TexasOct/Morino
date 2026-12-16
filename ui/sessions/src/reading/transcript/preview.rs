@@ -55,7 +55,15 @@ pub fn captured_reading(
                                     |column, block| {
                                         column.child(
                                             text(block.text.to_string())
-                                                .modern_type(typography::BODY)
+                                                .modern_type(if user {
+                                                    typography::USER_MESSAGE
+                                                } else {
+                                                    typography::BODY
+                                                })
+                                                .style_when(
+                                                    move || user,
+                                                    |s| s.font_weight(style::weight::USER_MESSAGE),
+                                                )
                                                 .text_color(style::color(if user {
                                                     ColorRole::Text
                                                 } else {
@@ -88,10 +96,7 @@ pub fn captured_reading(
                                                         .border_color(style::color(
                                                             ColorRole::UserMessageBorder,
                                                         ))
-                                                        .rounded_tl(px(16.0))
-                                                        .rounded_tr(px(16.0))
-                                                        .rounded_bl(px(16.0))
-                                                        .rounded_br(px(5.0))
+                                                        .rounded(px(style::shape::MESSAGE))
                                                 },
                                             )
                                             .child(body),

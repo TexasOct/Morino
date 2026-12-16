@@ -429,7 +429,10 @@ fn model_search_matches_the_reference_inset_field_and_focus_border() {
     let input = app.labels[&state.search_label];
     let field = app.parents[&input];
     let rest = app.styles[&field].clone();
-    assert_eq!(rest.border_radius, Points(5.625));
+    assert_eq!(
+        rest.border_radius,
+        Points(octarium_ui_kit::style::shape::PICKER_SEARCH)
+    );
     assert_ne!(rest.background_color, nsh_core::Color::TRANSPARENT);
     let field_frame = app.core.measure(field).expect("search field layout");
     let input_frame = app.core.measure(input).expect("native search layout");

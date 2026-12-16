@@ -83,11 +83,7 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .py(px(dimension::INLINE_CODE_Y))
                 .rounded(px(shape::INLINE)),
         ),
-        link: part(
-            base()
-                .text_color(style::color(ColorRole::Accent))
-                .underline(),
-        ),
+        link: part(base().text_color(style::color(ColorRole::Link)).underline()),
         blockquote: part(
             base()
                 .ps(px(space::MD))

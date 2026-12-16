@@ -94,7 +94,9 @@ pub(super) fn metadata(
             )
         })
         .child(when(
-            move || row.with(|row| row.activity_visual == ActivityVisual::Tool && row.sent_at.is_some()),
+            move || {
+                row.with(|row| row.activity_visual == ActivityVisual::Tool && row.sent_at.is_some())
+            },
             move || {
                 text(move || {
                     row.with(|row| {
@@ -109,9 +111,7 @@ pub(super) fn metadata(
             },
         ))
         .child(when(
-            move || {
-                row.with(|row| !visible_status(row).is_empty() && !(row.group && !open.get()))
-            },
+            move || row.with(|row| !visible_status(row).is_empty() && !(row.group && !open.get())),
             move || text(move || row.with(|row| visible_status(row).to_owned())),
         ))
         .child(when(

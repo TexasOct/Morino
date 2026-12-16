@@ -213,7 +213,15 @@ fn attachment_tile(
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
-                .border_color(style::neutral(style::surface::PREVIEW_EDGE))
+                .rounded(px(style::shape::SEGMENTED_TRACK))
+                .bg(style::wash_surface())
+                .border_color(move || {
+                    if matches!(attachment().content, AttachmentContent::Failed(_)) {
+                        style::tint(style::ColorRole::Danger, 0.45).into()
+                    } else {
+                        style::line_border()
+                    }
+                })
                 .accessibility_label(move || Some(metadata.get().into()))
                 .on_press(move || open.set(true))
                 .child(dynamic(move || {
@@ -393,8 +401,14 @@ pub(super) fn add_button(
             octarium_ui_kit::button::ButtonSize::Dense,
             "paperclip",
         )
-        .size(px(dimension::COMPOSER_ACCESSORY))
-        .rounded(px(style::shape::COMPOSER_CONTROL)),
+        .size(px(dimension::COMPOSER_ACTION))
+        .rounded_full()
+        .bg(style::wash_surface())
+        .hover(|s| {
+            s.bg(style::tile_surface())
+                .text_color(style::color(style::ColorRole::Text))
+        })
+        .active(|s| s.bg(style::raised_surface())),
         unavailable,
     )
     .accessibility_label(move || Some(tr(copy, label, &[]).into()))

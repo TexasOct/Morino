@@ -1,12 +1,69 @@
 //! Shared composer layout, independent of draft or session state.
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_kit::style::{self, dimension};
+use octarium_ui_kit::style::{self, ColorRole, dimension, space};
 
 use crate::composer::protocol::EditorMeasure;
 
+/// Density tiers driven by each composer card's own measured width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposerDensity {
+    Standard,
+    Compact,
+    Tight,
+}
+
+impl ComposerDensity {
+    pub fn from_width(width: Option<f32>) -> Self {
+        let Some(width) = width.filter(|w| w.is_finite() && *w > 0.0) else {
+            return Self::Standard;
+        };
+        if width <= dimension::COMPOSER_NARROW_TIGHT {
+            Self::Tight
+        } else if width <= dimension::COMPOSER_NARROW_COMPACT {
+            Self::Compact
+        } else {
+            Self::Standard
+        }
+    }
+}
+
+/// Measured width and derived density shared between a composer surface and its toolbars.
+#[derive(Clone, Copy)]
+pub(crate) struct ComposerDensityHost {
+    pub width: Signal<Option<f32>>,
+    pub density: Memo<ComposerDensity>,
+}
+
+impl ComposerDensityHost {
+    pub(crate) fn new() -> Self {
+        let width = signal(None);
+        let density = computed(move || ComposerDensity::from_width(width.get()));
+        Self { width, density }
+    }
+
+    pub fn record(self, bounds: &Bounds<Points>) {
+        let width = bounds.size.width.0;
+        if width.is_finite()
+            && width > 0.0
+            && self
+                .width
+                .get_untracked()
+                .is_none_or(|prev| (prev - width).abs() > 0.5)
+        {
+            self.width.set(Some(width));
+        }
+    }
+}
+
+pub(super) fn current_density() -> Memo<ComposerDensity> {
+    use_context::<ComposerDensityHost>()
+        .map(|host| host.density)
+        .unwrap_or_else(|| computed(|| ComposerDensity::Standard))
+}
+
 /// Reading-width column surrounding the composer surface.
 pub fn composer_column() -> View {
-    octarium_ui_kit::surface::reading_column()
+    octarium_ui_kit::surface::composer_column()
         .flex_none()
         // No band above the surface: the input starts where the stream's
         // viewport ends, and the floating controls hang over the stream.
@@ -18,26 +75,26 @@ pub fn composer_column() -> View {
 
 /// Card surface shared by draft and active session.
 pub fn composer_surface() -> View {
-    view()
-        .flex_col()
+    let base = octarium_ui_kit::surface::composer_frame()
         .flex_none()
-        .w_full()
-        .min_w(px(0.0))
-        .bg(style::surface_fill(style::SurfaceRole::Card))
-        .border(px(dimension::BORDER))
-        .border_color(style::neutral(style::surface::COMPOSER_FOCUS_EDGE))
-        .rounded(px(style::shape::COMPOSER))
+        .border_color(style::tint(ColorRole::Accent, 0.36))
         .style_when(
             || window().width.0 <= octarium_ui_kit::design::breakpoint::COMPACT,
             |s| {
                 s.rounded(px(style::shape::MOBILE_COMPOSER))
                     .border_color(style::surface_edge(style::SurfaceRole::Card))
             },
-        )
+        );
+    if let Some(host) = use_context::<ComposerDensityHost>() {
+        base.on_layout(move |bounds: &Bounds<Points>| host.record(bounds))
+    } else {
+        base
+    }
 }
 
 /// Toolbar geometry below the native text area.
 pub fn composer_toolbar() -> View {
+    let density = current_density();
     view()
         .flex_row()
         .flex_none()
@@ -47,17 +104,29 @@ pub fn composer_toolbar() -> View {
         .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
         .px(px(dimension::COMPOSER_TOOLBAR_INSET_X))
         .pb(px(dimension::COMPOSER_TOOLBAR_INSET_BOTTOM))
+        .style_when(
+            move || density.get() == ComposerDensity::Tight,
+            |s| s.gap(px(space::XXS)).px(px(space::XS)),
+        )
 }
 
-/// Wrap whole picker chips when the available width is narrow.
+/// Wrap whole picker chips when width allows; keep Tight toolbars on a single strip.
 pub fn composer_picker_group() -> View {
+    let density = current_density();
     view()
         .flex_row()
-        .flex_wrap()
         .items_center()
         .min_w(px(0.0))
         .flex_1()
         .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+        .style_when(
+            move || density.get() != ComposerDensity::Tight,
+            |s| s.flex_wrap(),
+        )
+        .style_when(
+            move || density.get() == ComposerDensity::Tight,
+            |s| s.gap(px(space::XXS)),
+        )
 }
 
 /// Extra height from wrapped picker chips above the built-in one-row allowance.

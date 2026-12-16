@@ -468,7 +468,7 @@ mod option_tests {
         .with_details(None, Some("mode".into()));
         let mut settings = SettingsSnapshot::default();
         settings.controls.options =
-            octarium_api::snapshots::offline_options_control(&[option.clone()], &[]);
+            octarium_api::snapshots::offline_options_control(std::slice::from_ref(&option), &[]);
         let discovered = ProjectAgentSettings::new(
             vec![AgentOption::new("pi", "Pi", true, None)],
             "pi",

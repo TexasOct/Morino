@@ -374,65 +374,65 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 m.collect(core);
             };
             let header_titles = ["item 2", "item 3", "item 4", "item 5"];
-                let mut cursor_y = 0.0_f32;
-                for (index, title) in header_titles.iter().enumerate() {
-                    scroll_group(&mut core, &mut m, cursor_y);
-                    let header = m.header(title);
-                    assert_eq!(
-                        m.expanded[&header],
-                        Some(false),
-                        "opening group does not open children"
-                    );
-                    let surface = m.surface(header);
-                    assert!(
-                        m.styles
-                            .get(&surface)
-                            .is_none_or(|s| s.background_color.is_transparent())
-                    );
-                    press(&mut core, &mut m, header);
-                    let header_y = (m.origin(header).1 - m.origin(group_scroll).1).max(0.0);
-                    cursor_y = header_y;
-                    scroll_group(&mut core, &mut m, cursor_y);
-                    let header = m.header(title);
-                    let surface = m.surface(header);
-                    assert_eq!(m.expanded[&header], Some(true));
-                    assert!(!m.focusable[&header]);
-                    let s = &m.styles[&surface];
-                    assert_eq!(s.background_color, color(ColorRole::Inset, dark));
-                    assert_eq!(
-                        s.borders.uniform(),
-                        Some((
-                            Points(dimension::BORDER),
-                            color(ColorRole::SoftBorder, dark)
-                        ))
-                    );
-                    assert_eq!(s.border_radius.0, style::shape::CODE);
-                    assert_eq!(
-                        divider_count(&m, surface),
-                        if index == 0 { 2 } else { 1 },
-                        "one header/body divider plus one between payload blocks"
-                    );
-                    assert!(!s.overflow_hidden, "focus ring must not be clipped");
-                    assert!(
-                        m.origin(surface).0 + m.frames[&surface].size.width.0 <= width + 0.2,
-                        "expanded surface stays inside reading edge"
-                    );
-                    for (&id, nested) in &m.styles {
-                        if m.within(id, surface) {
-                            assert!(
-                                nested.background_color != color(ColorRole::Inset, dark),
-                                "no nested inset: node={id}, header={header}"
-                            );
-                            assert!(
-                                !nested.borders.is_visible() || nested.borders.uniform().is_none(),
-                                "no nested frame {id}"
-                            );
-                        }
-                    }
-                    if index + 1 < header_titles.len() {
-                        cursor_y = (cursor_y + m.frames[&surface].size.height.0).max(0.0);
+            let mut cursor_y = 0.0_f32;
+            for (index, title) in header_titles.iter().enumerate() {
+                scroll_group(&mut core, &mut m, cursor_y);
+                let header = m.header(title);
+                assert_eq!(
+                    m.expanded[&header],
+                    Some(false),
+                    "opening group does not open children"
+                );
+                let surface = m.surface(header);
+                assert!(
+                    m.styles
+                        .get(&surface)
+                        .is_none_or(|s| s.background_color.is_transparent())
+                );
+                press(&mut core, &mut m, header);
+                let header_y = (m.origin(header).1 - m.origin(group_scroll).1).max(0.0);
+                cursor_y = header_y;
+                scroll_group(&mut core, &mut m, cursor_y);
+                let header = m.header(title);
+                let surface = m.surface(header);
+                assert_eq!(m.expanded[&header], Some(true));
+                assert!(!m.focusable[&header]);
+                let s = &m.styles[&surface];
+                assert_eq!(s.background_color, color(ColorRole::Inset, dark));
+                assert_eq!(
+                    s.borders.uniform(),
+                    Some((
+                        Points(dimension::BORDER),
+                        color(ColorRole::SoftBorder, dark)
+                    ))
+                );
+                assert_eq!(s.border_radius.0, style::shape::CODE);
+                assert_eq!(
+                    divider_count(&m, surface),
+                    if index == 0 { 2 } else { 1 },
+                    "one header/body divider plus one between payload blocks"
+                );
+                assert!(!s.overflow_hidden, "focus ring must not be clipped");
+                assert!(
+                    m.origin(surface).0 + m.frames[&surface].size.width.0 <= width + 0.2,
+                    "expanded surface stays inside reading edge"
+                );
+                for (&id, nested) in &m.styles {
+                    if m.within(id, surface) {
+                        assert!(
+                            nested.background_color != color(ColorRole::Inset, dark),
+                            "no nested inset: node={id}, header={header}"
+                        );
+                        assert!(
+                            !nested.borders.is_visible() || nested.borders.uniform().is_none(),
+                            "no nested frame {id}"
+                        );
                     }
                 }
+                if index + 1 < header_titles.len() {
+                    cursor_y = (cursor_y + m.frames[&surface].size.height.0).max(0.0);
+                }
+            }
             // Inspect tail items while scrolled near the end of the virtualized group.
             assert_type(&m, "thinking paragraph", typography::TOOL_COMMAND);
             assert_type(&m, "quoted thought", typography::TOOL_COMMAND);

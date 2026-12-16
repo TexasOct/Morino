@@ -258,7 +258,7 @@ impl Details {
             .px(px(dimension::AGENT_DETAIL_INSET_X))
             .py(px(dimension::AGENT_DETAIL_INSET_Y))
             .border_t(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
+            .border_color(style::line_border())
             .modern_type(typography::AGENT_DETAIL)
             .style_when(move || self.current.get().is_none(), |style| style.hidden())
             .child(
@@ -287,10 +287,10 @@ impl Details {
                     .my(px(dimension::AGENT_DETAIL_GAP))
                     .px(px(style::space::MD))
                     .py(px(style::space::XS))
-                    .bg(style::color(ColorRole::Chrome))
+                    .bg(style::wash_surface())
                     .border(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::SoftBorder))
-                    .rounded(px(style::shape::CONTROL + style::space::XXS))
+                    .border_color(style::line_border())
+                    .rounded(px(style::shape::DRAWER_GROUP))
                     .child(self.fact(copy, MessageId::SubagentsDetailRole))
                     .child(self.fact(copy, MessageId::SubagentsDetailSource))
                     .child(self.fact(copy, MessageId::SubagentsDetailModel))
@@ -342,6 +342,18 @@ impl Details {
                                 .h(px(dimension::DISCLOSURE_ICON))
                                 .text_color(style::color(if state == SubagentState::Complete {
                                     ColorRole::Success
+                                } else if attention
+                                    || matches!(
+                                        state,
+                                        SubagentState::Failed | SubagentState::Rejected
+                                    )
+                                {
+                                    ColorRole::Danger
+                                } else if matches!(
+                                    state,
+                                    SubagentState::Running | SubagentState::Queued
+                                ) {
+                                    ColorRole::Link
                                 } else {
                                     ColorRole::Muted
                                 }))

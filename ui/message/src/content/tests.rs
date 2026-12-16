@@ -228,7 +228,12 @@ fn json_content_defers_formatted_copy_until_section_display_request() {
     assert!(content.formatted().is_none());
 
     let section = crate::rows::Section {
-        key: (crate::rows::RowId::new(1, crate::presentation::DisplayKey(1)), None, 0, 0),
+        key: (
+            crate::rows::RowId::new(1, crate::presentation::DisplayKey(1)),
+            None,
+            0,
+            0,
+        ),
         presentation: crate::rows::SectionPresentation::Code,
         streaming: false,
         label: String::new(),

@@ -147,7 +147,7 @@ impl ModelSearch {
             .px(px(dimension::PICKER_SEARCH_INSET_X))
             .py(px(dimension::PICKER_SEARCH_INSET_Y))
             .rounded(px(style::shape::PICKER_SEARCH))
-            .bg(style::color(ColorRole::Inset))
+            .bg(style::wash_surface())
             .border(px(dimension::BORDER))
             .border_color(AdaptiveColor::TRANSPARENT)
             .style_when(

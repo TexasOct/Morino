@@ -8,7 +8,7 @@ use nsh_core::{
 };
 use octarium_ui_kit::style::{self, ColorRole};
 
-const FADE_DURATION_MS: f32 = 280.0;
+const FADE_DURATION_MS: f32 = style::motion::STREAM_FADE_MS;
 const FRAME_STEP_MS: u64 = 16;
 const BASE_CPS: f32 = 95.0;
 const BACKLOG_CATCHUP_RATE: f32 = 5.5;

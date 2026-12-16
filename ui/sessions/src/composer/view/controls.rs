@@ -1,12 +1,23 @@
 //! The shelf above the native editor and actions: control and permission rows
 //! that size themselves, so nothing here is hidden behind a scroll area.
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::space;
+use octarium_ui_kit::style::{self, space};
 
 use super::{Translations, permissions, selectors};
 use crate::composer::state::Composer;
 
-pub(super) fn controls(state: Composer, copy: Translations) -> impl IntoElement {
+fn shelf_max_height(available_height: f32) -> f32 {
+    if !available_height.is_finite() || available_height <= 0.0 {
+        return 240.0;
+    }
+    (available_height * 0.28).clamp(150.0, 240.0)
+}
+
+pub(super) fn controls(
+    state: Composer,
+    available_height: Signal<f32>,
+    copy: Translations,
+) -> impl IntoElement {
     let current = state.current();
     let feedback = selectors::settings_feedback(state.clone());
     super::observe_feedback(move || {
@@ -56,13 +67,22 @@ pub(super) fn controls(state: Composer, copy: Translations) -> impl IntoElement 
             |s| s.hidden(),
         )
         .child(
-            view()
-                .flex_col()
+            style::quiet_scroll()
+                .flex_none()
+                .w_full()
                 .min_w(px(0.0))
-                .gap(px(space::XS))
-                .px(px(space::XS))
-                .pb(px(space::XS))
-                .child(selectors::session_controls(state.clone(), copy))
-                .child(permissions::permissions(state, copy)),
+                .min_h(px(0.0))
+                .max_h(move || px(shelf_max_height(available_height.get())))
+                .child(
+                    view()
+                        .flex_col()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(space::XS))
+                        .px(px(space::XS))
+                        .pb(px(space::XS))
+                        .child(selectors::session_controls(state.clone(), copy))
+                        .child(permissions::permissions(state, copy)),
+                ),
         )
 }

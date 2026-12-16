@@ -237,7 +237,7 @@ fn transcript_copy_has_bilingual_matching_arguments() {
 
 #[component]
 fn ModernStylesProbe() -> impl IntoElement {
-    let styles = reading::styles_in_context(false);
+    let styles = reading::styles_in_context(false, false);
     assert!(styles.root.is_some());
     assert!(styles.heading1.is_some());
     assert!(styles.heading2.is_some());

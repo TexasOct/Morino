@@ -34,7 +34,7 @@ impl ButtonSize {
     pub const fn height(self) -> f32 {
         match self {
             Self::Compact => dimension::COMPACT_CONTROL_HEIGHT,
-            Self::Dense => dimension::COMPOSER_ACTION,
+            Self::Dense => dimension::DENSE_CONTROL_HEIGHT,
             Self::Medium => dimension::SIDEBAR_FOOTER_BUTTON,
             Self::Default => dimension::CONTROL_HEIGHT,
             Self::Touch => dimension::TOUCH_TARGET,

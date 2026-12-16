@@ -51,18 +51,16 @@ fn TwoAssistantRowsNoFooterCopyOnFirst() -> impl IntoElement {
     );
     let reading = Reading::new(current);
     let first_signal = computed(move || rows.with(|r| r[0].clone()));
-    view().child(
-        reading.message_row(
-            // Drive with a ReadSignal for the first row; message_row validates non-header prose.
-            {
-                let sig = signal(first_signal.get_untracked());
-                sig.read_only()
-            },
-            disclosures,
-            RowStyle::Session,
-            copy.read_only(),
-        ),
-    )
+    view().child(reading.message_row(
+        // Drive with a ReadSignal for the first row; message_row validates non-header prose.
+        {
+            let sig = signal(first_signal.get_untracked());
+            sig.read_only()
+        },
+        disclosures,
+        RowStyle::Session,
+        copy.read_only(),
+    ))
 }
 
 fn mount_count(root: Root) -> (Core<ApproxTextEngine>, Mount) {

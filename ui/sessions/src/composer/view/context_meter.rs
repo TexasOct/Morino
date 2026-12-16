@@ -75,7 +75,7 @@ fn meter_from_usage(
                         .child(style::progress_ring(
                             ratio,
                             dimension::COMPOSER_CONTEXT_METER,
-                            || ColorRole::Accent,
+                            move || status_color(ratio()),
                         )),
                 ),
         )
@@ -211,7 +211,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 .gap(px(space::XS))
                 .pt(px(space::SM))
                 .border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
+                .border_color(style::line_border())
                 .child(
                     view()
                         .flex_row()
@@ -334,7 +334,7 @@ fn breakdown_chip(
 ) -> impl IntoElement {
     octarium_ui_kit::badge::chip(octarium_ui_kit::badge::BadgeTone::Neutral)
         .gap(px(space::XXS))
-        .bg(style::color(ColorRole::Inset))
+        .bg(style::wash_surface())
         .border(px(0.0))
         .child(
             text(move || tr(copy, label, &[]))

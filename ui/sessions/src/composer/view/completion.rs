@@ -83,7 +83,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
                                         .on_press(move || accept.accept_completion(&intent.get()))
                                         .bg(move || {
                                             if selected.completion_selected(&intent.get()) {
-                                                style::color(ColorRole::Hover).into()
+                                                style::tile_surface()
                                             } else {
                                                 AdaptiveColor::TRANSPARENT
                                             }
@@ -112,6 +112,8 @@ fn preview(selection: Memo<Option<Intent>>) -> View {
                     .unwrap_or_default()
             })
             .modern_type(typography::COMPLETION)
+            .font_weight(style::weight::MEDIUM)
+            .text_color(style::color(ColorRole::Text))
             .text_left()
             .w_full()
             .truncate(),
@@ -148,6 +150,8 @@ fn option(intent: Memo<Intent>) -> View {
         .child(
             text(move || format!("/{}", intent.get().command))
                 .modern_type(typography::COMPLETION)
+                .font_weight(style::weight::MEDIUM)
+                .text_color(style::color(ColorRole::Text))
                 .max_w(percentage(0.65))
                 .flex_shrink(0.0)
                 .text_left()

@@ -442,12 +442,11 @@ fn standard_message(
                 .as_ref()
                 .map(|anchor| Rc::clone(&anchor.scroll_to_end));
             let started = std::time::Instant::now();
-            const COLLAPSE_MS: f32 = 220.0;
             *task_slot.borrow_mut() = Some(spawn(async move {
                 loop {
                     nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
                     let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
-                    let t = (elapsed_ms / COLLAPSE_MS).clamp(0.0, 1.0);
+                    let t = (elapsed_ms / style::motion::DISCLOSURE_COLLAPSE_MS).clamp(0.0, 1.0);
                     let eased = 1.0 - (1.0 - t).powi(3);
                     let height = (h0 * (1.0 - eased)).max(0.0);
                     if t >= 1.0 {
@@ -553,9 +552,7 @@ fn standard_message(
                         copy,
                     ))
                     .child(when(
-                        move || {
-                            reply_selection.with(|s| s.as_ref().is_some_and(|s| s.footer))
-                        },
+                        move || reply_selection.with(|s| s.as_ref().is_some_and(|s| s.footer)),
                         move || reply::render_copy(reply_selection, current, copy, true),
                     ))
             },
@@ -627,15 +624,16 @@ fn standard_message(
                                     });
                                     row.with(|row| {
                                         let mut position = 0usize;
-                                        let mut seen_count = 0usize;
                                         let mut last_key = None;
-                                        for s in
-                                            row.sections.iter().filter(|s| has_section_content(s))
+                                        for (seen_count, s) in row
+                                            .sections
+                                            .iter()
+                                            .filter(|s| has_section_content(s))
+                                            .enumerate()
                                         {
                                             if s.key == key {
                                                 position = seen_count;
                                             }
-                                            seen_count += 1;
                                             last_key = Some(s.key);
                                         }
                                         let payload = is_code_text
@@ -689,6 +687,7 @@ fn standard_message(
                                         compact,
                                         last,
                                         allow_initial_fade,
+                                        false,
                                     ))
                             },
                         );
@@ -697,12 +696,16 @@ fn standard_message(
                             .min_w(px(0.0))
                             .w_full()
                             .style_when(
-                                move || !row.with(|row| row.sections.iter().any(has_section_content)),
+                                move || {
+                                    !row.with(|row| row.sections.iter().any(has_section_content))
+                                },
                                 |s| s.hidden(),
                             )
                             .style_when(move || compact.get(), |s| s.gap(px(0.0)))
                             .style_when(
-                                move || row.with(|row| row.activity_visual == ActivityVisual::Thinking),
+                                move || {
+                                    row.with(|row| row.activity_visual == ActivityVisual::Thinking)
+                                },
                                 |s| s.text_color(style::color(ColorRole::Muted)),
                             )
                             .child(sections)
@@ -1078,7 +1081,11 @@ fn user_message(
                 .opacity(move || if settled.get() { 1.0_f32 } else { 0.0_f32 })
                 .style_when(
                     move || settled.get(),
-                    |s| s.transition().duration(320.0).ease_out(),
+                    |s| {
+                        s.transition()
+                            .duration(style::motion::MESSAGE_ENTER_MS)
+                            .ease_out()
+                    },
                 )
             },
         )
@@ -1089,7 +1096,7 @@ fn user_message(
                     .scale(move || if emerged.get() { 1.0_f32 } else { 0.94_f32 })
                     .opacity(move || if emerged.get() { 1.0_f32 } else { 0.0_f32 })
                     .transition()
-                    .duration(250.0)
+                    .duration(style::motion::MESSAGE_EMERGE_MS)
                     .ease_out()
             },
         )
@@ -1115,6 +1122,8 @@ fn user_message(
                             .bg(style::color(ColorRole::UserMessage))
                             .border(px(dimension::BORDER))
                             .border_color(style::color(ColorRole::UserMessageBorder))
+                            .modern_type(typography::USER_MESSAGE)
+                            .font_weight(style::weight::USER_MESSAGE)
                             .text_color(style::color(ColorRole::Text))
                             .rounded(px(style::shape::MESSAGE))
                             .style_when(
@@ -1154,6 +1163,7 @@ fn user_message(
                                             computed(|| false),
                                             computed(|| true),
                                             false,
+                                            true,
                                         ))
                                     },
                                 ),
@@ -1212,6 +1222,7 @@ fn section_body(
     compact: Memo<bool>,
     last: Memo<bool>,
     allow_initial_fade: bool,
+    user_bubble: bool,
 ) -> AnyElement {
     let key = section.get_untracked().key;
     let wrap = signal(true);
@@ -1273,6 +1284,7 @@ fn section_body(
         image_host,
         prose,
         stream_fade,
+        user_bubble,
         copy,
     );
     let images = media::image(section, None, copy);
@@ -1376,11 +1388,7 @@ fn section_body(
             .otherwise(move || {
                 when(
                     move || !section.with(|s| s.label.is_empty()),
-                    move || {
-                        text(title)
-                            .modern_secondary()
-                            .min_w(px(0.0))
-                    },
+                    move || text(title).modern_secondary().min_w(px(0.0)),
                 )
             }),
         )
@@ -1611,6 +1619,7 @@ fn reading_with_code_actions(
     image_host: Option<ImageSourceHost>,
     prose: Memo<bool>,
     stream_fade: Option<(Memo<bool>, bool)>,
+    user_bubble: bool,
     copy: ViewCopy,
 ) -> AnyElement {
     let has_file_host = file_host.is_some();
@@ -1770,7 +1779,7 @@ fn reading_with_code_actions(
                     active_image.set(Some(ActiveImage(seq, request)));
                 }
             })
-            .styles(move || reading::styles_in_context(compact.get()));
+            .styles(move || reading::styles_in_context(compact.get(), user_bubble));
         view()
             .flex_col()
             .w_full()

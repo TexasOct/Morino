@@ -1865,6 +1865,7 @@ pub fn jump_latest(
         octarium_ui_kit::button::ButtonSize::Dense,
         "arrow-down",
     )
+    .size(px(dimension::COMPOSER_ACTION))
     .style_when(
         move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
         |s| s.hidden(),

@@ -1,16 +1,16 @@
 //! Per-message overrides for technical payloads and local file links.
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography, weight};
 use octarium_ui_text::markdown::reading_styles;
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
     Some(nsh_core::element::Style::from(style).into())
 }
 
-/// Technical group payloads share their row's single inset. This is local to
-/// that reading participant, never a global Markdown/code typography override.
-pub(super) fn styles_in_context(compact: bool) -> TextViewStyles {
+/// Technical group payloads share their row's single inset, while user message
+/// bubbles use the compact Dia message role (`USER_MESSAGE`).
+pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewStyles {
     let mut styles = reading_styles();
     if compact {
         let base = StyleRefinement::default;
@@ -55,6 +55,16 @@ pub(super) fn styles_in_context(compact: bool) -> TextViewStyles {
                 .modern_type(typography::TOOL_COMMAND)
                 .text_color(style::color(ColorRole::Body))
                 .p(px(0.0)),
+        );
+    } else if user_bubble {
+        styles.root = part(
+            StyleRefinement::default()
+                .w_full()
+                .min_w(px(0.0))
+                .modern_type(typography::USER_MESSAGE)
+                .font_weight(weight::USER_MESSAGE)
+                .text_color(style::color(ColorRole::Text))
+                .gap(px(0.0)),
         );
     }
     styles

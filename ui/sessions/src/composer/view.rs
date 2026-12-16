@@ -23,9 +23,10 @@ pub use attachments::{
     attachment_paste_sources, composer_attachment_tile, composer_attachment_tray,
 };
 pub use draft_panel::{DraftAttachment, DraftComposerPanel, draft_panel, draft_panel_with_ref};
+pub(crate) use layout::ComposerDensityHost;
 pub use layout::{
-    composer_column, composer_picker_group, composer_surface, composer_textarea_height,
-    composer_toolbar,
+    ComposerDensity, composer_column, composer_picker_group, composer_surface,
+    composer_textarea_height, composer_toolbar,
 };
 pub use panel::panel;
 pub use selectors::{

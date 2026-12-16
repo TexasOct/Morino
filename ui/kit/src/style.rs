@@ -691,12 +691,13 @@ fn tree_guides(depth: usize, step: f32) -> View {
 /// Agent inventory command root: Hover and Selection follow the clean sidebar row palette.
 pub fn agent_row() -> View {
     row()
+        .rounded(px(shape::WORKSPACE_ROW))
         .hover(|style| {
             style
                 .bg(hover_surface())
-                .selected(|style| style.bg(selection_surface()))
+                .selected(|style| style.bg(color(ColorRole::SelectedRow)))
         })
-        .selected(|style| style.bg(selection_surface()))
+        .selected(|style| style.bg(color(ColorRole::SelectedRow)))
 }
 /// Settings category navigation reserves its filled state for the active
 /// section; hovering another entry only emphasizes its label.

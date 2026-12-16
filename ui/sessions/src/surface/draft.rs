@@ -478,6 +478,8 @@ fn editor(
             (text, entries, doc.settings(&host))
         }
     };
+    let density_host = crate::composer::view::ComposerDensityHost::new();
+    provide_context(density_host);
     let agent = settings.picker(ComposerPickerKind::Agent);
     let registration = local.as_ref().map(|doc| doc.registration(&host, settings));
     let adding = registration.as_ref().map(|r| r.active);

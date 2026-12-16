@@ -427,12 +427,13 @@ impl Panel {
                         }
                     })
                     .child(
-                        style::icon("chevron-down")
-                            .style_when(move || !expanded.get(), |style| style.hidden()),
-                    )
-                    .child(
                         style::icon("chevron-right")
-                            .style_when(move || expanded.get(), |style| style.hidden()),
+                            .rotate(move || if expanded.get() { 90.0_f32 } else { 0.0_f32 })
+                            .style_when(style::animations_active, |s| {
+                                s.transition()
+                                    .duration(style::motion::FEEDBACK_MS)
+                                    .ease_out()
+                            }),
                     ),
             )
             .child(
@@ -446,6 +447,15 @@ impl Panel {
                     .px(px(dimension::AGENT_ROW_INSET_X))
                     .py(px(space::SM))
                     .gap(px(dimension::AGENT_TITLE_GAP))
+                    .style_when(
+                        move || selected.get(),
+                        |s| {
+                            s.shadow(style::selected_row_shadows())
+                                .style_when(dark, |s| {
+                                    s.shadow(style::selected_row_shadows_for(true))
+                                })
+                        },
+                    )
                     .role(AccessibilityRole::Button)
                     .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || composing.get())
@@ -480,6 +490,10 @@ impl Panel {
                         text(move || row.get().label)
                             .modern_type(typography::AGENT_TITLE)
                             .font_weight(style::weight::MEDIUM)
+                            .style_when(
+                                move || selected.get(),
+                                |s| s.font_weight(style::weight::SELECTED_ROW),
+                            )
                             .text_color(style::color(ColorRole::Text)),
                     )
                     .child(
@@ -490,9 +504,11 @@ impl Panel {
                             .modern_type(typography::AGENT_META)
                             .text_color(style::color(ColorRole::Muted))
                             .child(dynamic(move || {
+                                let row = row.get();
                                 style::icon(state_icon.get())
                                     .w(px(dimension::AGENT_STEP_ICON))
                                     .h(px(dimension::AGENT_STEP_ICON))
+                                    .text_color(style::color(state_tone(row.state, row.attention)))
                             }))
                             .child(text(move || {
                                 let row = row.get();
@@ -535,6 +551,20 @@ impl Panel {
                     .text_color(style::color(ColorRole::Muted))
                     .style_when(move || !expanded.get(), |style| style.hidden()),
             )
+    }
+}
+
+fn state_tone(state: SubagentState, attention: bool) -> ColorRole {
+    if attention || matches!(state, SubagentState::Failed | SubagentState::Rejected) {
+        return ColorRole::Danger;
+    }
+    match state {
+        SubagentState::Running | SubagentState::Queued => ColorRole::Link,
+        SubagentState::Complete => ColorRole::Success,
+        SubagentState::Partial | SubagentState::Paused | SubagentState::Stopped => {
+            ColorRole::Warning
+        }
+        SubagentState::Failed | SubagentState::Rejected => ColorRole::Danger,
     }
 }
 

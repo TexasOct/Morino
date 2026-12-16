@@ -1596,8 +1596,9 @@ fn native_payload_frame(kind: &ReadingKind, ansi: bool) -> bool {
 #[cfg(test)]
 mod tests;
 
-/// Keep native document updates and link routing. A code action submits a
-/// clipboard write without claiming confirmation or binding state to a row slot.
+/// Keep native document updates and link routing. Code blocks use NSH's
+/// built-in copy action, which writes the clipboard and shows its temporary
+/// check feedback without binding state to a row slot.
 #[allow(clippy::too_many_arguments)] // Keep rendering inputs and actions explicit.
 fn reading_with_code_actions(
     key: String,
@@ -1660,7 +1661,7 @@ fn reading_with_code_actions(
     .otherwise(move || {
         use nsh_base::text_view::{
             Block, CodeBlock, Document, Image as DocumentImage, TextViewCodeAction,
-            TextViewCodeActionEvent, TextViewImageContext,
+            TextViewImageContext,
         };
         use nsh_core::element::InContext;
 
@@ -1740,19 +1741,7 @@ fn reading_with_code_actions(
                     return Vec::new();
                 }
                 let label = copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyCode, &[]));
-                vec![TextViewCodeAction::new("octarium-copy-code").with_label(label)]
-            })
-            .render_code_block_action(|_: &TextViewCodeAction| {
-                style::icon("copy")
-                    .size(px(14.0))
-                    .text_color(style::color(ColorRole::Muted))
-            })
-            .on_code_block_action(|event: &TextViewCodeActionEvent| {
-                if event.id.as_ref() == "octarium-copy-code" {
-                    drop(nsh_core::element::set_clipboard_text(
-                        event.code.code.clone(),
-                    ));
-                }
+                vec![TextViewCodeAction::new("copy").with_label(label)]
             })
             .render_image(
                 move |InContext(image_node, _): &InContext<DocumentImage, TextViewImageContext>| {

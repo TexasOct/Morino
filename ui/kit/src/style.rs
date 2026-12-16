@@ -827,7 +827,27 @@ pub fn copy_action_button(
     compact: bool,
     on_copy: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
-    copy_feedback(icon_action_base(), compact, on_copy)
+    let icon_size = if compact {
+        dimension::COMPACT_ICON
+    } else {
+        dimension::ICON
+    };
+    copy_feedback(icon_action_base(), icon_size, None, on_copy)
+}
+
+/// Compact toolbar copy command: the shared toolbar tooltip, label and size
+/// around the same copy → check → copy feedback as every other copy button.
+pub fn toolbar_copy_action(
+    icon_size: f32,
+    hint: impl Fn() -> String + Clone + 'static,
+    on_copy: impl Fn() -> bool + 'static,
+) -> nsh_base::ButtonElement {
+    let label = hint.clone();
+    let base = icon_action_base()
+        .w(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .accessibility_label(move || Some(label().into()));
+    copy_feedback(base, icon_size, Some(Box::new(hint)), on_copy)
 }
 
 pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::ButtonElement {
@@ -846,21 +866,18 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::Butt
                 s.outline(px(dimension::BORDER))
                     .outline_color(color(ColorRole::Focus))
             }),
-        true,
+        dimension::COMPACT_ICON,
+        None,
         on_copy,
     )
 }
 
 fn copy_feedback(
     base: nsh_base::ButtonElement,
-    compact: bool,
+    icon_size: f32,
+    hint: Option<Box<dyn Fn() -> String>>,
     on_copy: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
-    let icon_size = if compact {
-        dimension::COMPACT_ICON
-    } else {
-        dimension::ICON
-    };
     let copied = signal(false);
     let reset_task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -870,6 +887,52 @@ fn copy_feedback(
             handle.cancel();
         }
     });
+    let glyphs = view()
+        .relative()
+        .w(px(icon_size))
+        .h(px(icon_size))
+        .items_center()
+        .justify_center()
+        .child(
+            icon("copy")
+                .w(px(icon_size))
+                .h(px(icon_size))
+                .opacity(move || if copied.get() { 0.0_f32 } else { 1.0_f32 })
+                .scale(move || if copied.get() { 0.6_f32 } else { 1.0_f32 })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(160.0).ease_out(),
+                ),
+        )
+        .child(
+            icon("check")
+                .absolute()
+                .inset(px(0.0))
+                .w(px(icon_size))
+                .h(px(icon_size))
+                .text_color(color(ColorRole::Success))
+                .opacity(move || if copied.get() { 1.0_f32 } else { 0.0_f32 })
+                .scale(move || if copied.get() { 1.0_f32 } else { 0.6_f32 })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(160.0).ease_out(),
+                ),
+        );
+    let glyphs: AnyElement = match hint {
+        Some(hint) => view()
+            .w_full()
+            .h_full()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .tooltip(crate::occlusion::TooltipWithDelay(
+                text(move || hint()).modern_secondary().into_element(),
+                350.0,
+            ))
+            .child(glyphs)
+            .into_element(),
+        None => glyphs.into_element(),
+    };
     base.style_when(move || copied.get(), |s| s.opacity(1.0_f32))
         .on_press(move || {
             if on_copy() {
@@ -883,39 +946,7 @@ fn copy_feedback(
                 }));
             }
         })
-        .child(
-            view()
-                .relative()
-                .w(px(icon_size))
-                .h(px(icon_size))
-                .items_center()
-                .justify_center()
-                .child(
-                    icon("copy")
-                        .w(px(icon_size))
-                        .h(px(icon_size))
-                        .opacity(move || if copied.get() { 0.0_f32 } else { 1.0_f32 })
-                        .scale(move || if copied.get() { 0.6_f32 } else { 1.0_f32 })
-                        .style_when(
-                            || !reduce_motion(),
-                            |s| s.transition().duration(160.0).ease_out(),
-                        ),
-                )
-                .child(
-                    icon("check")
-                        .absolute()
-                        .inset(px(0.0))
-                        .w(px(icon_size))
-                        .h(px(icon_size))
-                        .text_color(color(ColorRole::Success))
-                        .opacity(move || if copied.get() { 1.0_f32 } else { 0.0_f32 })
-                        .scale(move || if copied.get() { 1.0_f32 } else { 0.6_f32 })
-                        .style_when(
-                            || !reduce_motion(),
-                            |s| s.transition().duration(160.0).ease_out(),
-                        ),
-                ),
-        )
+        .child(glyphs)
 }
 
 /// A disclosure uses the same icon geometry, but exposes `expanded` on its

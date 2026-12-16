@@ -159,15 +159,20 @@ pub(super) fn patch_parts(
                 .flex_none()
                 .gap(px(space::XS))
                 .style_when(move || preview && !has_patch.get(), |s| s.hidden())
-                .child(
-                    icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
+                .child(style::toolbar_copy_action(
+                    dimension::GIT_TOOLBAR_ICON,
+                    move || tr(copy, MessageId::GitDiffCopyPath),
+                    move || {
                         if let Some(diff) = input.get_untracked() {
                             drop(nsh_core::element::set_clipboard_text(
                                 String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
                             ));
+                            true
+                        } else {
+                            false
                         }
-                    }),
-                )
+                    },
+                ))
                 .child(
                     icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
                         .selected(move || ignore.get())

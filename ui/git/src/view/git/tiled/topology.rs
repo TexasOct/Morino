@@ -807,13 +807,14 @@ pub(super) fn panel(
                                 ))
                                 .child(labels::status_chip(move || tr(copy, state), tone)),
                         )
-                        .child(
-                            icon_action("copy", copy, MessageId::GitCopyBranch).on_press(
-                                move || {
-                                    drop(nsh_core::element::set_clipboard_text(copy_name.clone()));
-                                },
-                            ),
-                        )
+                        .child(style::toolbar_copy_action(
+                            dimension::GIT_TOOLBAR_ICON,
+                            move || tr(copy, MessageId::GitCopyBranch),
+                            move || {
+                                drop(nsh_core::element::set_clipboard_text(copy_name.clone()));
+                                true
+                            },
+                        ))
                         .child(
                             icon_action("git-branch", copy, MessageId::GitTopologyFilter)
                                 .bg(style::tint(ColorRole::Accent, 0.14))

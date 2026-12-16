@@ -672,13 +672,18 @@ fn detail_metadata(
                 .gap(px(space::XS))
                 .child(navigate("arrow-up", MessageId::GitNewerCommit, false))
                 .child(navigate("arrow-down", MessageId::GitOlderCommit, true))
-                .child(
-                    icon_action("copy", copy, MessageId::GitCopyCommitSha).on_press(move || {
+                .child(style::toolbar_copy_action(
+                    dimension::GIT_TOOLBAR_ICON,
+                    move || tr(copy, MessageId::GitCopyCommitSha),
+                    move || {
                         if let Some(target) = selected.get_untracked() {
                             drop(nsh_core::element::set_clipboard_text(target.commit.oid));
+                            true
+                        } else {
+                            false
                         }
-                    }),
-                )
+                    },
+                ))
                 .child(
                     text(move || {
                         changes.with(|c| {

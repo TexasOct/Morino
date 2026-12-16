@@ -90,11 +90,38 @@ pub(super) fn resolve_hex_rgba(role: ColorRole, alpha: f32) -> String {
     format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
 }
 
+pub(super) fn current_preset() -> Option<ThemePreset> {
+    use_context::<AccentPreset>().map(|preset| preset.0.get())
+}
+
+pub(crate) fn current_pair(role: ColorRole) -> ColorPair {
+    pair(role, current_preset())
+}
+
 pub(super) fn pair(role: ColorRole, preset: Option<ThemePreset>) -> ColorPair {
     let fallback = crate::design::color(role);
     let Some(preset) = preset else {
         return fallback;
     };
+    let surfaces = crate::design::surface_palette(Some(preset));
+    match role {
+        ColorRole::Shell => return surfaces.shell,
+        ColorRole::Pane => return surfaces.pane,
+        ColorRole::Chrome | ColorRole::Overlay => return surfaces.chrome,
+        ColorRole::Inset => return surfaces.inset,
+        ColorRole::Hover => return surfaces.hover,
+        ColorRole::Raised => return surfaces.raised,
+        ColorRole::SelectedRow => return surfaces.selected_row,
+        ColorRole::WindowEdge => return surfaces.window_edge,
+        ColorRole::UserMessage => return surfaces.user_message,
+        ColorRole::Border
+        | ColorRole::SoftBorder
+        | ColorRole::InputBorder
+        | ColorRole::UserMessageBorder => return surfaces.ink,
+        ColorRole::Composer => return surfaces.input_active,
+        ColorRole::ComposerBorder => return surfaces.composer_border,
+        _ => {}
+    }
     let palette = preset.palette();
     let (light, dark) = match role {
         ColorRole::Accent | ColorRole::SelectionBorder | ColorRole::Focus => {

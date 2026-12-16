@@ -3,7 +3,7 @@
 use nsh_core::{element::AdaptiveColor, prelude::*};
 use octarium_domain::settings::material::MaterialIntensity;
 
-use crate::design::surfaces::{Paint, SurfaceMode, SurfaceRole, palette};
+use crate::design::surfaces::{Paint, SurfaceMode, SurfaceRole, palette, palette_for};
 
 pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
     palette(mode, SurfaceRole::Canvas, 0.0).fill[usize::from(dark)].alpha
@@ -197,7 +197,7 @@ fn resolved(
         let intensity = material.as_ref().map_or(0.72, |m| {
             crate::design::material::shell_tint(m.intensity.get())
         });
-        let pair = palette(mode, role, intensity);
+        let pair = palette_for(super::preset::current_preset(), mode, role, intensity);
         let [light, dark] = if border { pair.edge } else { pair.fill };
         let color = |mut paint: Paint| {
             if appkit_shell && mode == SurfaceMode::Vibrancy {
@@ -226,30 +226,23 @@ pub fn surface_edge(role: SurfaceRole) -> impl Fn() -> AdaptiveColor + 'static {
     resolved(role, true, false)
 }
 
+#[derive(Clone, Copy)]
+enum SkyStop {
+    Top,
+    Bottom,
+}
+
 pub fn shell_sky_top(appkit_shell: bool) -> impl Fn() -> AdaptiveColor + 'static {
-    shell_sky_stop(
-        crate::design::surface::SKY_TOP_LIGHT,
-        0.42,
-        crate::design::surface::SKY_TOP_DARK,
-        0.45,
-        appkit_shell,
-    )
+    shell_sky_stop(SkyStop::Top, 0.42, 0.45, appkit_shell)
 }
 
 pub fn shell_sky_bottom(appkit_shell: bool) -> impl Fn() -> AdaptiveColor + 'static {
-    shell_sky_stop(
-        crate::design::surface::SKY_WARM_LIGHT,
-        0.52,
-        crate::design::surface::SKY_WARM_DARK,
-        0.48,
-        appkit_shell,
-    )
+    shell_sky_stop(SkyStop::Bottom, 0.52, 0.48, appkit_shell)
 }
 
 fn shell_sky_stop(
-    light_rgb: u32,
+    stop: SkyStop,
     light_alpha: f32,
-    dark_rgb: u32,
     dark_alpha: f32,
     appkit_shell: bool,
 ) -> impl Fn() -> AdaptiveColor + 'static {
@@ -268,13 +261,18 @@ fn shell_sky_stop(
             }
             (SurfaceMode::Vibrancy, false) => crate::design::material::shell_opacity(intensity),
         };
+        let sp = crate::design::surface_palette(super::preset::current_preset());
+        let pair = match stop {
+            SkyStop::Top => sp.sky_top,
+            SkyStop::Bottom => sp.sky_warm,
+        };
         AdaptiveColor::new(
             hsla(Paint {
-                rgb: light_rgb,
+                rgb: pair.light,
                 alpha: light_alpha * scale,
             }),
             hsla(Paint {
-                rgb: dark_rgb,
+                rgb: pair.dark,
                 alpha: dark_alpha * scale,
             }),
         )

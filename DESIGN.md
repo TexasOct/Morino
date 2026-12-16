@@ -42,7 +42,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 | 要改的内容 | 入口 |
 | --- | --- |
 | 语义颜色角色与取值 | `ui/kit/src/design.rs` 的 `ColorRole` / `color()` |
-| 预设与强调色映射 | `ui/kit/src/style/preset.rs` + `domain::settings::appearance::ThemePreset` |
+| 预设与主题色板映射 | `ui/kit/src/design.rs`、`ui/kit/src/style/surfaces.rs`、`ui/kit/src/style/preset.rs` + `domain::settings::appearance::ThemePreset` |
 | 间距、圆角、字号、字重 | `ui/kit/src/design.rs` 的 spacing / radius / `TypeRole` / weight |
 | 样式适配与常用控件配方 | `ui/kit/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
 | 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
@@ -64,9 +64,9 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 - 视图里不出现原始 hex、`rgb`、`rgba`、`hsla`。缺一个重复使用的角色时，在主题层加语义角色。
 - 语法高亮、图片和颜色数据沿用各自的数据 owner，不强行映射为界面色。
 - 八套预设（`Teal`、`Cyan`、`Blue`、`Indigo`、`Violet`、`Rose`、`Amber`、`Green`）
-  只影响强调色，不改变表面层级。
+  按 Dia 模型统一染色外窗外壳/天空渐变、圆角容器层级（`Pane` / `Canvas` / `Card` / `Popover` / `Modal` / `SelectedRow` / `UserMessage`）、边框与强调色，浅深色与 Solid / Vibrancy 模式协同变化，同时保持文字对比度及语义状态/Git 色彩不变。
 - 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。强度改变外壳底色覆盖率，不改变系统模糊半径。AppKit 原生背板保留系统染色，因此全窗外壳在低档和中档使用更低的覆盖率；两宿主满档都为实色，中央画布的对比度单独维持。
-- Dia 表面层级：浅色外壳以冰蓝略暖为基调，深色外壳为蓝灰基调，色彩连贯穿过标题栏与侧栏；面板圆角 12 带轻微边缘阴影，停靠抽屉与正文面板同高同材质；非活动分栏弱化标题但保持正文可读对比度；Composer 以亮色输入面与柔和浮影抬高输入层，聚焦时边缘清晰。
+- Dia 表面层级：浅色以当前主题预设的微暖/通透基调穿过标题栏与侧栏，深色为对应低饱和深灰基调；`Blue` 预设对应冰蓝基调原型；面板圆角 12 带轻微边缘阴影，停靠抽屉与正文面板同高同材质；非活动分栏弱化标题但保持正文可读对比度；Composer 以亮色输入面与柔和浮影抬高输入层，聚焦时边缘清晰。
 
 ## 4. 间距、圆角、文字与尺寸
 

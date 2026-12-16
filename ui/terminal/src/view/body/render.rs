@@ -192,7 +192,9 @@ pub fn terminal_body(
                     serde_json::json!(background.map_or(1.0, |opacity| opacity.get()))
                 })
                 .prop("theme", move || {
-                    let theme = super::super::presentation::Theme::new(nsh_core::element::dark());
+                    let theme = super::super::presentation::Theme::for_current_preset(
+                        nsh_core::element::dark(),
+                    );
                     controller.set_default_colors(theme.foreground, theme.background);
                     serde_json::to_value(theme).expect("terminal theme")
                 })

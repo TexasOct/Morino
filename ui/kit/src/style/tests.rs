@@ -827,6 +827,9 @@ fn dia_kit_primitives_and_presets_resolve_cleanly() {
         assert_eq!(link.light, rgb(palette.light[0]));
         assert_eq!(link.dark, rgb(palette.dark[0]));
         let selected_row = crate::style::preset::pair(ColorRole::SelectedRow, Some(preset));
-        assert_eq!(selected_row, crate::design::color(ColorRole::SelectedRow));
+        assert_eq!(
+            selected_row,
+            crate::design::surface_palette(Some(preset)).selected_row
+        );
     }
 }

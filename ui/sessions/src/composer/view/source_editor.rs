@@ -362,7 +362,7 @@ fn input_color(role: ColorRole) -> Hsla {
 #[cfg(target_os = "macos")]
 fn native_color(role: ColorRole) -> serde_json::Value {
     let dark = dark();
-    let pair = octarium_ui_kit::design::color(role);
+    let pair = octarium_ui_kit::style::resolved_rgb(role);
     serde_json::json!({
         "rgb": if dark { pair.dark } else { pair.light },
         "alpha": octarium_ui_kit::design::opacity(role)[usize::from(dark)],

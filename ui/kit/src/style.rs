@@ -27,8 +27,8 @@ pub use surfaces::{
 
 pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
 pub use crate::design::{
-    ColorRole, TypeRole, dimension, material, motion, shape, space, state, surface, typography,
-    weight,
+    ColorPair, ColorRole, TypeRole, dimension, material, motion, shape, space, state, surface,
+    typography, weight,
 };
 
 /// Native scrolling with no scrollbar chrome. This changes indicators only;
@@ -189,6 +189,11 @@ pub const fn git_lane(index: usize) -> ColorRole {
 /// Resolve a Modern color role to `#rrggbbaa` for inline text styling.
 pub fn role_hex_rgba(role: ColorRole, alpha: f32) -> String {
     preset::resolve_hex_rgba(role, alpha)
+}
+
+/// Resolve a color role to its active light/dark RGB pair for the installed `ThemePreset`.
+pub fn resolved_rgb(role: ColorRole) -> ColorPair {
+    preset::current_pair(role)
 }
 
 /// One Modern role with its alpha reduced (material tints only, never foreground).

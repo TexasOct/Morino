@@ -200,9 +200,205 @@ pub const fn opacity(role: ColorRole) -> [f32; 2] {
     }
 }
 
+/// Per-preset Dia surface hierarchy and container palette for light and dark appearances.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SurfacePalette {
+    pub sky_top: ColorPair,
+    pub shell: ColorPair,
+    pub sky_warm: ColorPair,
+    pub pane: ColorPair,
+    pub pane_vib: ColorPair,
+    pub chrome: ColorPair,
+    pub tool_group: ColorPair,
+    pub card: ColorPair,
+    pub inset: ColorPair,
+    pub hover: ColorPair,
+    pub raised: ColorPair,
+    pub selected_row: ColorPair,
+    pub input_active: ColorPair,
+    pub input_inactive: ColorPair,
+    pub composer_border: ColorPair,
+    pub window_edge: ColorPair,
+    pub user_message: ColorPair,
+    pub ink: ColorPair,
+}
+
+const fn cp(light: u32, dark: u32) -> ColorPair {
+    ColorPair { light, dark }
+}
+
+/// Resolves the coherent Dia surface palette for `preset` (`None` uses Dia Blue).
+pub(crate) const fn surface_palette(
+    preset: Option<octarium_domain::settings::appearance::ThemePreset>,
+) -> SurfacePalette {
+    use octarium_domain::settings::appearance::ThemePreset;
+    match preset {
+        Some(ThemePreset::Teal) => SurfacePalette {
+            sky_top: cp(0xc1e5e3, 0x2a504e),
+            shell: cp(0xcfeceb, 0x23413f),
+            sky_warm: cp(0xf3efe2, 0x343a35),
+            pane: cp(0xf5fbfa, 0x1a2c2b),
+            pane_vib: cp(0xf7fdfc, 0x192c2b),
+            chrome: cp(0xf2fafa, 0x263e3d),
+            tool_group: cp(0xeef7f7, 0x203332),
+            card: cp(0xebf6f5, 0x223837),
+            inset: cp(0xeaf4f4, 0x213534),
+            hover: cp(0xe5f2f1, 0x2a4241),
+            raised: cp(0xdceeed, 0x35504e),
+            selected_row: cp(0xf8fdfd, 0x466362),
+            input_active: cp(0xffffff, 0x354b4a),
+            input_inactive: cp(0xf7fdfc, 0x2c4140),
+            composer_border: cp(0xd2e7e6, 0x476665),
+            window_edge: cp(0xc5e1df, 0x365655),
+            user_message: cp(0xb5e1df, 0x316360),
+            ink: cp(0x1a4240, 0xd8faf8),
+        },
+        Some(ThemePreset::Cyan) => SurfacePalette {
+            sky_top: cp(0xc1dee7, 0x294951),
+            shell: cp(0xcfe7ee, 0x223b41),
+            sky_warm: cp(0xf4eee1, 0x333b37),
+            pane: cp(0xf5fafb, 0x1a282c),
+            pane_vib: cp(0xf7fbfd, 0x18282c),
+            chrome: cp(0xf2f9fb, 0x263a3f),
+            tool_group: cp(0xeef6f8, 0x1f2f34),
+            card: cp(0xebf4f6, 0x213339),
+            inset: cp(0xe9f2f5, 0x203136),
+            hover: cp(0xe5f0f3, 0x293d43),
+            raised: cp(0xdceaee, 0x344a50),
+            selected_row: cp(0xf7fcfe, 0x455d64),
+            input_active: cp(0xffffff, 0x34464b),
+            input_inactive: cp(0xf7fbfd, 0x2c3d41),
+            composer_border: cp(0xd2e3e8, 0x466067),
+            window_edge: cp(0xc4dce2, 0x355057),
+            user_message: cp(0xb3d8e3, 0x335f6b),
+            ink: cp(0x183a44, 0xd7f3fb),
+        },
+        Some(ThemePreset::Blue) | None => SurfacePalette {
+            sky_top: cp(0xbed7e8, 0x284154),
+            shell: cp(0xcde3f0, 0x213443),
+            sky_warm: cp(0xf4eee0, 0x323b38),
+            pane: cp(0xf4f8fc, 0x19252d),
+            pane_vib: cp(0xf6fafe, 0x17242e),
+            chrome: cp(0xf1f7fc, 0x253440),
+            tool_group: cp(0xedf4f9, 0x1e2b35),
+            card: cp(0xeaf1f7, 0x202f3a),
+            inset: cp(0xe8f0f6, 0x1f2d37),
+            hover: cp(0xe4edf4, 0x283844),
+            raised: cp(0xdbe7f0, 0x334552),
+            selected_row: cp(0xf6faff, 0x455965),
+            input_active: cp(0xffffff, 0x34424c),
+            input_inactive: cp(0xf6fafe, 0x2b3842),
+            composer_border: cp(0xd0dfe9, 0x465a68),
+            window_edge: cp(0xc1d5e2, 0x344959),
+            user_message: cp(0xa9c9e4, 0x365b78),
+            ink: cp(0x143149, 0xd3ebff),
+        },
+        Some(ThemePreset::Indigo) => SurfacePalette {
+            sky_top: cp(0xccd2e9, 0x2b3250),
+            shell: cp(0xdadef0, 0x242940),
+            sky_warm: cp(0xf3ede6, 0x36363c),
+            pane: cp(0xf5f6fb, 0x1b1e2b),
+            pane_vib: cp(0xf7f8fd, 0x191d2b),
+            chrome: cp(0xf2f4fa, 0x272c3e),
+            tool_group: cp(0xeef0f7, 0x202433),
+            card: cp(0xebedf6, 0x222638),
+            inset: cp(0xeaecf4, 0x212535),
+            hover: cp(0xe5e8f2, 0x2a2f42),
+            raised: cp(0xdce0ee, 0x353b4f),
+            selected_row: cp(0xf8f9fd, 0x474c63),
+            input_active: cp(0xffffff, 0x35394a),
+            input_inactive: cp(0xf7f8fd, 0x2d3141),
+            composer_border: cp(0xd2d6e7, 0x484e66),
+            window_edge: cp(0xc5cbe1, 0x373d56),
+            user_message: cp(0xc3cae7, 0x3d4876),
+            ink: cp(0x1a2242, 0xd9dffa),
+        },
+        Some(ThemePreset::Violet) => SurfacePalette {
+            sky_top: cp(0xd7ceeb, 0x362b50),
+            shell: cp(0xe3dcf2, 0x2c2440),
+            sky_warm: cp(0xf5ecee, 0x3a323b),
+            pane: cp(0xf7f5fb, 0x201b2b),
+            pane_vib: cp(0xf8f7fd, 0x1f192b),
+            chrome: cp(0xf4f2fa, 0x2e273e),
+            tool_group: cp(0xf1eef8, 0x262033),
+            card: cp(0xeeebf6, 0x292238),
+            inset: cp(0xede9f4, 0x272135),
+            hover: cp(0xe9e5f2, 0x312a42),
+            raised: cp(0xe1dcee, 0x3d354f),
+            selected_row: cp(0xf9f7fd, 0x4f4763),
+            input_active: cp(0xffffff, 0x3c354a),
+            input_inactive: cp(0xf8f7fd, 0x332d41),
+            composer_border: cp(0xd8d2e7, 0x514866),
+            window_edge: cp(0xcec5e1, 0x403756),
+            user_message: cp(0xcfc5e8, 0x4f3d78),
+            ink: cp(0x261943, 0xe2d9fa),
+        },
+        Some(ThemePreset::Rose) => SurfacePalette {
+            sky_top: cp(0xe9ccd5, 0x4f2b36),
+            shell: cp(0xf0dae0, 0x40242c),
+            sky_warm: cp(0xf7efe4, 0x3d3330),
+            pane: cp(0xfbf5f7, 0x2b1b20),
+            pane_vib: cp(0xfdf7f9, 0x2b191f),
+            chrome: cp(0xfaf2f4, 0x3e272e),
+            tool_group: cp(0xf7eef1, 0x332026),
+            card: cp(0xf6ebee, 0x372229),
+            inset: cp(0xf4eaed, 0x352127),
+            hover: cp(0xf2e5e9, 0x422a31),
+            raised: cp(0xeedce2, 0x4f363d),
+            selected_row: cp(0xfdf8f9, 0x62474f),
+            input_active: cp(0xffffff, 0x4a353c),
+            input_inactive: cp(0xfdf7f9, 0x402d33),
+            composer_border: cp(0xe7d2d9, 0x664851),
+            window_edge: cp(0xe1c5ce, 0x563740),
+            user_message: cp(0xe7c5cf, 0x703b4b),
+            ink: cp(0x421a26, 0xf9d9e3),
+        },
+        Some(ThemePreset::Amber) => SurfacePalette {
+            sky_top: cp(0xe6d7c3, 0x4f402b),
+            shell: cp(0xede1d1, 0x403424),
+            sky_warm: cp(0xf8f3e3, 0x3a372f),
+            pane: cp(0xfbf8f5, 0x2b241b),
+            pane_vib: cp(0xfdfaf7, 0x2b2419),
+            chrome: cp(0xfaf7f2, 0x3e3427),
+            tool_group: cp(0xf7f4ee, 0x332b20),
+            card: cp(0xf6f1eb, 0x372f23),
+            inset: cp(0xf4f0ea, 0x352d22),
+            hover: cp(0xf2ede5, 0x41382b),
+            raised: cp(0xeee6dc, 0x4f4436),
+            selected_row: cp(0xfdfbf8, 0x625747),
+            input_active: cp(0xffffff, 0x4a4136),
+            input_inactive: cp(0xfdfaf7, 0x40382d),
+            composer_border: cp(0xe7ded2, 0x655948),
+            window_edge: cp(0xe1d5c5, 0x554938),
+            user_message: cp(0xe2d1b8, 0x614e33),
+            ink: cp(0x42311a, 0xf9ecd9),
+        },
+        Some(ThemePreset::Green) => SurfacePalette {
+            sky_top: cp(0xc6e4c3, 0x2e4f2b),
+            shell: cp(0xd3ecd1, 0x274024),
+            sky_warm: cp(0xf4f1e2, 0x363a31),
+            pane: cp(0xf6fbf5, 0x1c2b1b),
+            pane_vib: cp(0xf7fcf7, 0x1b2b19),
+            chrome: cp(0xf3faf2, 0x293e27),
+            tool_group: cp(0xeff7ee, 0x223320),
+            card: cp(0xedf5ec, 0x243723),
+            inset: cp(0xebf4ea, 0x233522),
+            hover: cp(0xe7f2e6, 0x2d412b),
+            raised: cp(0xdeeddd, 0x384f36),
+            selected_row: cp(0xf8fdf8, 0x496247),
+            input_active: cp(0xffffff, 0x374a36),
+            input_inactive: cp(0xf7fcf7, 0x2f402d),
+            composer_border: cp(0xd5e6d3, 0x4b6548),
+            window_edge: cp(0xc8e0c6, 0x3a5538),
+            user_message: cp(0xbde1ba, 0x376133),
+            ink: cp(0x1e411b, 0xdcf9d9),
+        },
+    }
+}
+
 /// Shell, canvas, card and floating-panel paints, independent of interaction ink.
 pub mod surfaces {
-    use super::surface::{INK_DARK, INK_LIGHT};
+    use octarium_domain::settings::appearance::ThemePreset;
 
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum SurfaceMode {
@@ -240,31 +436,56 @@ pub mod surfaces {
     }
 
     pub(crate) const fn palette(mode: SurfaceMode, role: SurfaceRole, tint: f32) -> Palette {
+        palette_for(None, mode, role, tint)
+    }
+
+    pub(crate) const fn palette_for(
+        preset: Option<ThemePreset>,
+        mode: SurfaceMode,
+        role: SurfaceRole,
+        tint: f32,
+    ) -> Palette {
         use SurfaceMode::{Solid, Vibrancy};
         use SurfaceRole::{
             Canvas, Card, DialogField, InputActive, InputInactive, Modal, Popover, Shell, ToolGroup,
         };
+        let p = super::surface_palette(preset);
         let (light, dark) = match (mode, role) {
-            (Solid, Shell) => (paint(0xcde3f0, 1.0), paint(0x213443, 1.0)),
-            (Solid, Canvas) => (paint(0xf4f8fc, 1.0), paint(0x19252d, 1.0)),
-            (Solid, Card) => (paint(0xeaf1f7, 1.0), paint(0x202f3a, 1.0)),
-            (Solid, Popover | Modal) => (paint(0xf1f7fc, 1.0), paint(0x253440, 1.0)),
-            (Solid, DialogField) => (paint(0xe8f0f6, 1.0), paint(0x1e2c36, 1.0)),
-            (Vibrancy, DialogField) => (paint(INK_LIGHT, 0.055), paint(INK_DARK, 0.055)),
-            (Solid, ToolGroup) => (paint(0xedf4f9, 1.0), paint(0x1e2b35, 1.0)),
-            (Vibrancy, ToolGroup) => (paint(INK_LIGHT, 0.04), paint(INK_DARK, 0.045)),
-            (Solid, InputActive) => (paint(0xffffff, 1.0), paint(0x34424c, 1.0)),
-            (Vibrancy, InputActive) => (paint(0xffffff, 0.94), paint(0x34424c, 0.90)),
-            (Solid, InputInactive) => (paint(0xf6fafe, 1.0), paint(0x2b3842, 1.0)),
-            (Vibrancy, InputInactive) => (paint(0xf6fafe, 0.84), paint(0x2b3842, 0.78)),
+            (Solid, Shell) => (paint(p.shell.light, 1.0), paint(p.shell.dark, 1.0)),
+            (Solid, Canvas) => (paint(p.pane.light, 1.0), paint(p.pane.dark, 1.0)),
+            (Solid, Card) => (paint(p.card.light, 1.0), paint(p.card.dark, 1.0)),
+            (Solid, Popover | Modal) => (paint(p.chrome.light, 1.0), paint(p.chrome.dark, 1.0)),
+            (Solid, DialogField) => (paint(p.inset.light, 1.0), paint(p.inset.dark, 1.0)),
+            (Vibrancy, DialogField) => (paint(p.ink.light, 0.055), paint(p.ink.dark, 0.055)),
+            (Solid, ToolGroup) => (
+                paint(p.tool_group.light, 1.0),
+                paint(p.tool_group.dark, 1.0),
+            ),
+            (Vibrancy, ToolGroup) => (paint(p.ink.light, 0.04), paint(p.ink.dark, 0.045)),
+            (Solid, InputActive) => (
+                paint(p.input_active.light, 1.0),
+                paint(p.input_active.dark, 1.0),
+            ),
+            (Vibrancy, InputActive) => (
+                paint(p.input_active.light, 0.94),
+                paint(p.input_active.dark, 0.90),
+            ),
+            (Solid, InputInactive) => (
+                paint(p.input_inactive.light, 1.0),
+                paint(p.input_inactive.dark, 1.0),
+            ),
+            (Vibrancy, InputInactive) => (
+                paint(p.input_inactive.light, 0.84),
+                paint(p.input_inactive.dark, 0.78),
+            ),
             (Vibrancy, Shell) => {
                 let alpha = super::material::shell_opacity(tint);
-                (paint(0xcde3f0, alpha), paint(0x213443, alpha))
+                (paint(p.shell.light, alpha), paint(p.shell.dark, alpha))
             }
-            (Vibrancy, Canvas) => (paint(0xf6fafe, 0.88), paint(0x17242e, 0.84)),
-            (Vibrancy, Card) => (paint(INK_LIGHT, 0.03), paint(INK_DARK, 0.035)),
-            (Vibrancy, Popover) => (paint(0xf1f7fc, 0.95), paint(0x253440, 0.92)),
-            (Vibrancy, Modal) => (paint(0xf4f9fd, 0.98), paint(0x253440, 0.96)),
+            (Vibrancy, Canvas) => (paint(p.pane_vib.light, 0.88), paint(p.pane_vib.dark, 0.84)),
+            (Vibrancy, Card) => (paint(p.ink.light, 0.03), paint(p.ink.dark, 0.035)),
+            (Vibrancy, Popover) => (paint(p.chrome.light, 0.95), paint(p.chrome.dark, 0.92)),
+            (Vibrancy, Modal) => (paint(p.pane.light, 0.98), paint(p.chrome.dark, 0.96)),
         };
         let (light_edge, dark_edge) = match (mode, role) {
             (_, Shell) => (0.0, 0.0),
@@ -278,7 +499,7 @@ pub mod surfaces {
         };
         Palette {
             fill: [light, dark],
-            edge: [paint(INK_LIGHT, light_edge), paint(INK_DARK, dark_edge)],
+            edge: [paint(p.ink.light, light_edge), paint(p.ink.dark, dark_edge)],
         }
     }
 }
@@ -326,9 +547,9 @@ pub mod material {
 pub mod surface {
     use super::ColorPair;
 
-    pub const INK_LIGHT: u32 = 0x143149;
-    pub const INK_DARK: u32 = 0xd3ebff;
-    pub const SCRIM_LIGHT: u32 = 0x102638;
+    pub const INK_LIGHT: u32 = 0x161a20;
+    pub const INK_DARK: u32 = 0xf0f4f8;
+    pub const SCRIM_LIGHT: u32 = 0x12161c;
     pub const SCRIM_DARK: u32 = 0x000000;
     pub const MODAL_SCRIM_ALPHA: f32 = 0.48;
     pub const VIEWER_SCRIM_LIGHT_ALPHA: f32 = 0.72;
@@ -339,13 +560,9 @@ pub mod surface {
     pub const WASH: [f32; 2] = [0.055, 0.055];
     pub const TILE: [f32; 2] = [0.067, 0.08];
     pub const LINE: [f32; 2] = [0.09, 0.13];
-    pub const SHADE_SHADOW: u32 = 0x243b4d;
-    pub const FLOAT_SHADOW: u32 = 0x253844;
-    pub const POPOVER_SHADOW: u32 = 0x0b2333;
-    pub const SKY_TOP_LIGHT: u32 = 0xbed7e8;
-    pub const SKY_WARM_LIGHT: u32 = 0xf4eee0;
-    pub const SKY_TOP_DARK: u32 = 0x284154;
-    pub const SKY_WARM_DARK: u32 = 0x323b38;
+    pub const SHADE_SHADOW: u32 = 0x161a20;
+    pub const FLOAT_SHADOW: u32 = 0x161a20;
+    pub const POPOVER_SHADOW: u32 = 0x0e1217;
     pub const INACTIVE_PANE_HEADER_OPACITY: f32 = 0.68;
 
     pub const REST_LIGHT_ALPHA: f32 = 0.055;
@@ -1512,5 +1729,110 @@ mod tests {
         assert_eq!(dimension::FILE_TREE_DEPTH, 14.0);
         assert_eq!(dimension::FILE_TREE_ROW_RADIUS, shape::WORKSPACE_ROW);
         assert_eq!(dimension::FILE_TREE_ROW_RADIUS, 8.0);
+    }
+
+    #[test]
+    fn all_theme_presets_have_distinct_dia_surfaces_and_wcag_contrast() {
+        use std::collections::HashSet;
+
+        use octarium_domain::settings::appearance::ThemePreset;
+
+        use super::surfaces::{SurfaceMode, SurfaceRole, palette_for};
+
+        fn luminance(hex: u32) -> f32 {
+            let channel = |shift: u32| {
+                let value = ((hex >> shift) & 0xff) as f32 / 255.0;
+                if value <= 0.039_28 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        fn contrast(a: u32, b: u32) -> f32 {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+
+        let mut light_shells = HashSet::new();
+        let mut dark_shells = HashSet::new();
+        let mut light_panes = HashSet::new();
+        let mut dark_panes = HashSet::new();
+        let git_roles = [
+            ColorRole::GitAdded,
+            ColorRole::GitModified,
+            ColorRole::GitDeleted,
+            ColorRole::GitRenamed,
+            ColorRole::GitConflict,
+        ];
+
+        for preset in ThemePreset::ALL {
+            let surfaces = super::surface_palette(Some(preset));
+            light_shells.insert(surfaces.shell.light);
+            dark_shells.insert(surfaces.shell.dark);
+            light_panes.insert(surfaces.pane.light);
+            dark_panes.insert(surfaces.pane.dark);
+
+            for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
+                let [shell, canvas, card, popover] = [
+                    SurfaceRole::Shell,
+                    SurfaceRole::Canvas,
+                    SurfaceRole::Card,
+                    SurfaceRole::Popover,
+                ]
+                .map(|role| palette_for(Some(preset), mode, role, 0.72));
+                for appearance in 0..2 {
+                    assert_ne!(shell.fill[appearance], canvas.fill[appearance]);
+                    assert_ne!(canvas.fill[appearance], card.fill[appearance]);
+                    assert_ne!(card.fill[appearance], popover.fill[appearance]);
+                }
+            }
+            assert_ne!(surfaces.selected_row, surfaces.pane);
+            assert_ne!(surfaces.selected_row, surfaces.shell);
+
+            assert!(
+                contrast(color(ColorRole::Muted).light, surfaces.shell.light) >= 4.5,
+                "{preset:?} light muted-on-shell contrast too low"
+            );
+            assert!(
+                contrast(color(ColorRole::Muted).dark, surfaces.shell.dark) >= 5.5,
+                "{preset:?} dark muted-on-shell contrast too low"
+            );
+            assert!(
+                contrast(color(ColorRole::Text).light, surfaces.user_message.light) >= 8.0,
+                "{preset:?} light user bubble contrast too low"
+            );
+            assert!(
+                contrast(color(ColorRole::Text).dark, surfaces.user_message.dark) >= 6.0,
+                "{preset:?} dark user bubble contrast too low"
+            );
+
+            for role in git_roles {
+                let tint = color(role);
+                for (surface_l, surface_d) in [
+                    (surfaces.pane.light, surfaces.pane.dark),
+                    (surfaces.inset.light, surfaces.inset.dark),
+                    (surfaces.hover.light, surfaces.hover.dark),
+                ] {
+                    assert!(
+                        contrast(tint.light, surface_l) >= 4.5,
+                        "{preset:?} light {role:?} contrast < 4.5"
+                    );
+                    assert!(
+                        contrast(tint.dark, surface_d) >= 4.5,
+                        "{preset:?} dark {role:?} contrast < 4.5"
+                    );
+                }
+            }
+        }
+        assert_eq!(light_shells.len(), ThemePreset::ALL.len());
+        assert_eq!(dark_shells.len(), ThemePreset::ALL.len());
+        assert_eq!(light_panes.len(), ThemePreset::ALL.len());
+        assert_eq!(dark_panes.len(), ThemePreset::ALL.len());
+        assert_eq!(
+            super::surface_palette(None),
+            super::surface_palette(Some(ThemePreset::Blue))
+        );
     }
 }

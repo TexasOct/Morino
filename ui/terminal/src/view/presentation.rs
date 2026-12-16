@@ -16,8 +16,16 @@ pub struct Theme {
 }
 impl Theme {
     pub fn new(dark: bool) -> Self {
+        Self::from_resolver(dark, design::color)
+    }
+
+    pub fn for_current_preset(dark: bool) -> Self {
+        Self::from_resolver(dark, octarium_ui_kit::style::resolved_rgb)
+    }
+
+    fn from_resolver(dark: bool, resolver: fn(ColorRole) -> design::ColorPair) -> Self {
         let resolve = |role| {
-            let pair = design::color(role);
+            let pair = resolver(role);
             let rgb = if dark { pair.dark } else { pair.light };
             [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
         };

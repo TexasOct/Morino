@@ -750,12 +750,12 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .bg(fixed(ColorRole::Pane, dark))
+            .bg(move || fixed(ColorRole::Pane, dark))
             .child(
                 view()
                     .w(percentage(0.25))
                     .h_full()
-                    .bg(fixed(ColorRole::Shell, dark)),
+                    .bg(move || fixed(ColorRole::Shell, dark)),
             )
             .child(
                 view()
@@ -767,15 +767,15 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
                         view()
                             .h(px(4.0))
                             .rounded(px(shape::INLINE))
-                            .bg(fixed(ColorRole::Raised, dark)),
+                            .bg(move || fixed(ColorRole::Raised, dark)),
                     )
                     .child(
                         view()
                             .flex_1()
                             .rounded(px(shape::INLINE))
-                            .bg(fixed(ColorRole::Chrome, dark))
+                            .bg(move || fixed(ColorRole::Chrome, dark))
                             .border(px(dimension::BORDER))
-                            .border_color(fixed(ColorRole::Border, dark)),
+                            .border_color(move || fixed(ColorRole::Border, dark)),
                     ),
             )
     };

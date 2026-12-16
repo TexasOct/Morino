@@ -3,12 +3,11 @@ use octarium_domain::settings::appearance::ThemePreset;
 use super::*;
 
 fn adaptive(role: ColorRole, preset: ThemePreset) -> AdaptiveColor {
-    let pair = crate::style::preset::pair(role, Some(preset));
-    AdaptiveColor::rgb(pair.light, pair.dark)
+    crate::style::preset::adaptive(role, Some(preset), 1.0)
 }
 
 #[test]
-fn all_presets_project_accents_without_recoloring_neutral_or_status_roles() {
+fn all_presets_project_accents_and_dia_surfaces_without_recoloring_text_or_status() {
     for preset in ThemePreset::ALL {
         let palette = preset.palette();
         for (role, light, dark) in [
@@ -30,18 +29,39 @@ fn all_presets_project_accents_without_recoloring_neutral_or_status_roles() {
                 "{preset:?} {role:?}"
             );
         }
+        let surfaces = crate::design::surface_palette(Some(preset));
+        for (role, expected) in [
+            (ColorRole::Shell, surfaces.shell),
+            (ColorRole::Pane, surfaces.pane),
+            (ColorRole::Chrome, surfaces.chrome),
+            (ColorRole::Inset, surfaces.inset),
+            (ColorRole::Hover, surfaces.hover),
+            (ColorRole::Raised, surfaces.raised),
+            (ColorRole::SelectedRow, surfaces.selected_row),
+            (ColorRole::UserMessage, surfaces.user_message),
+            (ColorRole::WindowEdge, surfaces.window_edge),
+            (ColorRole::Composer, surfaces.input_active),
+            (ColorRole::ComposerBorder, surfaces.composer_border),
+        ] {
+            assert_eq!(
+                crate::style::preset::pair(role, Some(preset)),
+                expected,
+                "{preset:?} {role:?}"
+            );
+        }
         for role in [
-            ColorRole::Shell,
-            ColorRole::Pane,
             ColorRole::Text,
+            ColorRole::Body,
             ColorRole::Danger,
             ColorRole::OnDanger,
             ColorRole::Success,
+            ColorRole::Warning,
         ] {
             let pair = crate::design::color(role);
             assert_eq!(
-                adaptive(role, preset),
-                AdaptiveColor::rgb(pair.light, pair.dark)
+                crate::style::preset::pair(role, Some(preset)),
+                pair,
+                "{preset:?} {role:?}"
             );
         }
     }
@@ -74,7 +94,30 @@ fn PresetFixture() -> impl IntoElement {
                 .label("Token accent")
                 .bg(|| nsh_core::element::tokens().color("primary").unwrap()),
         )
-        .child(view().label("Neutral pane").bg(color(ColorRole::Pane)))
+        .child(view().label("Preset shell").bg(color(ColorRole::Shell)))
+        .child(view().label("Preset pane").bg(color(ColorRole::Pane)))
+        .child(
+            view()
+                .label("Preset user bubble")
+                .bg(color(ColorRole::UserMessage)),
+        )
+        .child(
+            view()
+                .label("Surface shell")
+                .bg(surface_fill(SurfaceRole::Shell)),
+        )
+        .child(
+            view()
+                .label("Surface canvas")
+                .bg(surface_fill(SurfaceRole::Canvas)),
+        )
+        .child(
+            view()
+                .label("Surface card")
+                .bg(surface_fill(SurfaceRole::Card)),
+        )
+        .child(view().label("Sky top").bg(shell_sky_top(false)))
+        .child(view().label("Status danger").bg(color(ColorRole::Danger)))
         .child(view().label("Selection").bg(color(ColorRole::Selection)))
         .child(
             nsh_base::button()
@@ -113,7 +156,10 @@ fn preset_changes_update_direct_closure_and_token_bindings_without_remounts() {
             _ => {}
         }
     }
-    let neutral = styles[&labels["Neutral pane"]].background_color;
+    let danger = styles[&labels["Status danger"]].background_color;
+    let initial_shell = styles[&labels["Preset shell"]].background_color;
+    let initial_pane = styles[&labels["Preset pane"]].background_color;
+    let initial_sky = styles[&labels["Sky top"]].background_color;
     let assert_palette = |styles: &HashMap<NodeId, ViewStyle>, preset, dark| {
         let accent = adaptive(ColorRole::Accent, preset);
         let selection = adaptive(ColorRole::Selection, preset);
@@ -130,6 +176,54 @@ fn preset_changes_update_direct_closure_and_token_bindings_without_remounts() {
         assert_eq!(
             styles[&labels["Selection"]].background_color,
             concrete(selection)
+        );
+        let surfaces = crate::design::surface_palette(Some(preset));
+        for (label, pair) in [
+            ("Preset shell", surfaces.shell),
+            ("Preset pane", surfaces.pane),
+            ("Preset user bubble", surfaces.user_message),
+        ] {
+            let expected =
+                nsh_core::color::rgb(if dark { pair.dark } else { pair.light }).to_packed();
+            assert_eq!(
+                styles[&labels[label]].background_color, expected,
+                "{label} {preset:?} dark={dark}"
+            );
+        }
+        for (label, role) in [
+            ("Surface shell", SurfaceRole::Shell),
+            ("Surface canvas", SurfaceRole::Canvas),
+            ("Surface card", SurfaceRole::Card),
+        ] {
+            let p = crate::design::surfaces::palette_for(
+                Some(preset),
+                crate::design::surfaces::SurfaceMode::Solid,
+                role,
+                0.72,
+            );
+            let paint = p.fill[usize::from(dark)];
+            let expected: nsh_core::Color = nsh_core::color::rgb(paint.rgb)
+                .to_hsla()
+                .alpha(paint.alpha)
+                .into();
+            assert_eq!(
+                styles[&labels[label]].background_color, expected,
+                "{label} {preset:?} dark={dark}"
+            );
+        }
+        let sky_rgb = if dark {
+            surfaces.sky_top.dark
+        } else {
+            surfaces.sky_top.light
+        };
+        let sky_alpha = if dark { 0.45 } else { 0.42 };
+        let expected_sky: nsh_core::Color = nsh_core::color::rgb(sky_rgb)
+            .to_hsla()
+            .alpha(sky_alpha)
+            .into();
+        assert_eq!(
+            styles[&labels["Sky top"]].background_color, expected_sky,
+            "Sky top {preset:?} dark={dark}"
         );
     };
     assert_palette(&styles, ThemePreset::Teal, false);
@@ -159,7 +253,16 @@ fn preset_changes_update_direct_closure_and_token_bindings_without_remounts() {
         }
         assert_palette(&styles, preset, dark);
         if !dark {
-            assert_eq!(styles[&labels["Neutral pane"]].background_color, neutral);
+            assert_eq!(styles[&labels["Status danger"]].background_color, danger);
+            assert_ne!(
+                styles[&labels["Preset shell"]].background_color,
+                initial_shell
+            );
+            assert_ne!(
+                styles[&labels["Preset pane"]].background_color,
+                initial_pane
+            );
+            assert_ne!(styles[&labels["Sky top"]].background_color, initial_sky);
         }
         // The shell releases the daemon gate at this answer boundary, not a timer.
         core.commit();

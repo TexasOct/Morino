@@ -1,32 +1,40 @@
 # Octarium 预览
 
-浏览用的静态 HTML 原型。Modern 是 [DESIGN.md](../../DESIGN.md) 采用的当前视觉参考，
+浏览用的静态 HTML 原型。[Dia 桌面交互稿](dia-style-redesign-prototype.html)是 [DESIGN.md](../../DESIGN.md) 采用的当前视觉参考，
 **不是**原生验收或行为契约；演示交互不证明生产能力已经接入。
+
+## 当前视觉参考
 
 | 入口 | 内容 |
 | --- | --- |
-| [index.html](index.html) | 历史 Quiet 工作区，只读视觉参考 |
-| [modern.html](modern.html) | 当前视觉参考：紧凑标题栏、面板卡片与外壳材质示意；匹配规则见 [DESIGN.md](../../DESIGN.md) |
-| [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置重设计提案：仅内存演示，不修改真实偏好 |
-| [git-panel-redesign-prototype.html](git-panel-redesign-prototype.html) | Git 面板重设计提案：现状对照 + 有变更／冲突／干净／加载／失败各态，仅内存演示 |
-| [task-planning.md](task-planning.md) | 规划与导入的**提案**：尚无生产实现，不构成行为契约 |
-| [style-optimization-preview.html](style-optimization-preview.html) | 样式优化对照 |
-| [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 窄屏布局探索 |
-| [multi-host-workspace-preview.html](multi-host-workspace-preview.html) | 多主机工作区布局预览 |
+| [dia-style-redesign-prototype.html](dia-style-redesign-prototype.html) | 当前目标桌面交互稿：支持 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；分阶段改造与验收顺序见 [Dia 改造计划](../dia-redesign-plan.md) |
+| [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 移动端三屏并列对照稿（内嵌加载桌面主稿的窄屏示例），供后续移动端专项探索，不作为本轮桌面交付定稿条件 |
 
-被替代的旧预览已直接删除，不保留兼容层或跳转页。视觉参考随 [DESIGN.md](../../DESIGN.md) 更新；不复刻源码里不存在的视觉语言。
+## 历史稿与专项提案（已撤下当前视觉入口）
+
+以下旧稿已从当前桌面视觉入口撤下，不参与本轮 Dia 视觉验收；清理前核对源码注释与文档引用后再行删除，避免断链：
+
+| 入口 | 内容 | 清理前保留原因 |
+| --- | --- | --- |
+| [modern.html](modern.html) | 历史 Modern 视觉参考 | A1–A2 迁移完成前，`ui/kit/src/design.rs` 与 `ui/settings/src/view/panel.rs` 注释仍提及此文件；`assets/modern-landscape.svg` 仅供本文件使用 |
+| [index.html](index.html) | 历史 Quiet 工作区 | [task-planning.md](task-planning.md) 仍链接本文件；`quiet-*.mjs` 与 `assets/tag-layout.svg` 仅供本系列文件使用 |
+| [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置重设计提案（仅内存演示） | 独立提案存档 |
+| [git-panel-redesign-prototype.html](git-panel-redesign-prototype.html) | Git 面板重设计提案（仅内存演示） | 独立提案存档 |
+| [task-planning.md](task-planning.md) | 规划与导入的**提案**（尚无生产实现） | 独立提案存档 |
+| [style-optimization-preview.html](style-optimization-preview.html) | 历史样式优化对照 | 历史参考存档 |
+| [multi-host-workspace-preview.html](multi-host-workspace-preview.html) | 历史多主机工作区布局预览 | 历史参考存档 |
+
+视觉参考随 [DESIGN.md](../../DESIGN.md) 更新；不复刻源码里不存在的视觉语言。
 
 ## 运行
 
-脚本统一为 ESM `.mjs`，无需安装依赖或构建。浏览器通常不允许 `file://` 加载 ESM，
-从仓库根目录启动本地服务：
+脚本统一为 ESM `.mjs`，无需安装依赖或构建。`dia-style-redesign-prototype.html` 与 `mobile-workspace-prototype.html` 可直接在浏览器打开，或从仓库根目录启动本地服务：
 
 ```sh
 python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 ```
 
-访问 <http://127.0.0.1:4186/>。`?theme=light|dark|system` 指定初始外观（默认浅色）。
-设置只写入浏览器偏好。
+访问 <http://127.0.0.1:4186/dia-style-redesign-prototype.html?theme=light&drawer=on>（以及 `?theme=light&drawer=off`、`?theme=dark&drawer=on`）。设置只写入浏览器偏好。
 
 设置重设计原型也可直接双击 `settings-redesign-prototype.html` 打开，无外部依赖。
 使用 `?theme=dark|light|system` 指定初始外观，

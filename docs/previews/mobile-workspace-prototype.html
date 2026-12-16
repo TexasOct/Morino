@@ -2,214 +2,32 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#fcfbf7">
-<title>Octarium · 手机工作区样板</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Octarium · 移动工作区</title>
 <style>
-/* Mirrors the Modern preview roles; inline to keep this sample usable via file://. */
-:root{
-  color-scheme:light;
-  --shell:#eeece7;--surface:#fcfbf7;--chrome:#f8f7f2;--inset:#f1efe8;--hover:#ebe8df;
-  --text:#1d1e1b;--body:#3b3d38;--muted:#5f635c;--line:#d8d5ca;--soft-line:#e6e3d9;
-  --window-edge:#cecbc0;--accent:#0a5ca8;--accent-surface:#e8eef4;--accent-border:#a9c2d8;--focus:#0a5ca8;
-  --on-accent:#ffffff;--success:#1f6a3a;--success-surface:#e7f1e8;--danger:#b03a30;--danger-surface:#fbe9e6;
-  --warning:#8a5a00;--message-surface:#f0ece1;--message-border:#e0dbcd;--composer-surface:#fffefb;--composer-border:#ccc8bc;
-  --warning-surface:#f7efd9;
-  --r-small:.375rem;--r-medium:.5rem;--r-large:.8rem;--composer-radius:.9rem;--touch:48px;
-  --mono:ui-monospace,'SFMono-Regular',Menlo,monospace;
-  font:15px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
-  font-synthesis:none;
-}
-:root[data-theme="dark"]{
-  color-scheme:dark;
-  --shell:#191b1c;--surface:#101214;--chrome:#1d2022;--inset:#24282a;--hover:#272c2f;
-  --text:#f0f1ef;--body:#d6d9d7;--muted:#b2b7b4;--line:#3b4145;--soft-line:#2a2f32;
-  --window-edge:#383e42;--accent:#9bbfe0;--accent-surface:#273b46;--accent-border:#4f6a7c;--focus:#9bbfe0;
-  --on-accent:#14232c;--success:#9bc79d;--success-surface:#253b2b;--danger:#ff9993;--danger-surface:#462c2c;
-  --warning:#e0b25a;--message-surface:#272b2e;--message-border:#3a4044;--composer-surface:#1a1e20;--composer-border:#3e4549;
-  --warning-surface:#31281b;
-}
-*,*::before,*::after{box-sizing:border-box}body{margin:0;color:var(--text);background:var(--shell)}button,textarea{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.48}button:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible,[tabindex="-1"]:focus-visible{outline:2px solid var(--focus);outline-offset:3px}button,summary{-webkit-tap-highlight-color:transparent}h1,h2,h3,p{margin:0}svg{display:block}.symbols{position:absolute;width:0;height:0;overflow:hidden}.brand-mark{stroke:none}.ico{width:21px;height:21px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.arr{width:16px;height:16px;color:var(--muted)}.mono{font-family:var(--mono);font-size:12px}.muted{color:var(--muted)}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-[hidden]{display:none!important}
-/* Review chrome is outside the app and disappears on phones. */
-.review-top{height:62px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 38px;gap:1rem}.wordmark,.review-meta{display:flex;align-items:center;gap:11px}.wordmark{font-weight:660;letter-spacing:-.025em;font-size:16px}.wordmark .ico{color:var(--accent)}.review-meta,.kicker{font:11px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}.review-meta::before{content:'';width:7px;height:7px;background:var(--accent);border-radius:50%}
-.review{width:min(1170px,100%);margin:auto;display:grid;grid-template-columns:minmax(185px,1fr) minmax(330px,420px) minmax(185px,1fr);justify-content:center;gap:clamp(24px,5vw,76px);padding:25px 34px}.rail{align-self:start;padding-top:44px}.rail h2{font-size:27px;letter-spacing:-.035em;margin:10px 0 8px}.rail p{font-size:13px;color:var(--muted)}.steps{margin-top:25px;border-top:1px solid var(--line)}.step{width:100%;min-height:55px;display:grid;grid-template-columns:26px 1fr 16px;align-items:center;gap:8px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;padding:7px 8px;font-size:14px}.step .mono{color:var(--muted)}.step[aria-current]{color:var(--accent);font-weight:650;background:var(--accent-surface)}.step:hover,.review-action:hover{background:var(--hover)}.annotation{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.annotation h3{font-size:17px;margin-bottom:8px}.annotation p+p{margin-top:10px}.review-action{min-height:46px;width:100%;margin-top:18px;display:flex;align-items:center;gap:8px;text-align:left;border:1px solid var(--line);border-radius:8px;background:transparent;padding:7px 10px;font-size:13px}.review-action .ico{width:16px;height:16px}.rail .fine{margin-top:12px;font-size:12px}
-.phone{min-width:0;height:clamp(620px,calc(100dvh - 113px),860px);background:var(--surface);border:1px solid var(--window-edge);border-radius:30px;overflow:hidden;box-shadow:0 8px 25px #20281d12;display:grid;grid-template-rows:34px minmax(0,1fr)}.statusbar{display:flex;align-items:center;justify-content:space-between;padding:2px 24px 0;font:600 12px/1 var(--mono);background:var(--surface)}.statusbar svg{width:55px;height:15px}#screen{min-height:0;display:flex;flex-direction:column}.top{min-height:62px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line)}.top h1{font-size:16px;line-height:1.35}.top .sub{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.top .title{min-width:0;flex:1}.top .title h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.top .brand{display:flex;align-items:center;gap:8px;font-weight:680;letter-spacing:-.03em}.brand .ico{color:var(--accent)}.empty-icon{width:48px;flex:none}.icon-btn{display:grid;place-items:center;width:var(--touch);height:var(--touch);flex:none;border:0;border-radius:10px;background:none}.icon-btn:hover,.icon-btn[aria-expanded=true]{background:var(--inset)}.icon-btn.context{width:auto;min-width:58px;gap:2px;align-content:center;font-size:10px;color:var(--accent);background:var(--accent-surface)}.icon-btn.context .ico{width:17px;height:17px}.scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:20px 20px max(24px,env(safe-area-inset-bottom))}.page-head{margin:1px 0 19px}.page-head h2{font-size:28px;line-height:1.28;letter-spacing:-.035em}.page-head p{font-size:13px;color:var(--muted);margin-top:5px}.label{font-size:12px;color:var(--muted);font-weight:640;margin-bottom:8px}.section{margin-top:23px}.section:first-child{margin-top:0}.action{min-height:var(--touch);display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:1px solid var(--line);border-radius:var(--r-medium);padding:8px 14px;font-weight:630;text-decoration:none}.action:hover:not(:disabled){background:var(--inset)}.primary,.action.primary:hover:not(:disabled){color:var(--on-accent);background:var(--accent);border-color:var(--accent)}.primary:hover:not(:disabled){filter:brightness(.92)}.plain{border-color:transparent;color:var(--accent)}.wide{width:100%}.pill{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;width:max-content;border-radius:var(--r-small);background:var(--inset);color:var(--muted);padding:3px 7px;font-size:11px;font-weight:650}.pill.wait{background:var(--warning-surface);color:var(--warning)}.pill.live{background:var(--success-surface);color:var(--success)}.pill.run{background:var(--accent-surface);color:var(--accent)}.dot{display:inline-block;vertical-align:middle;width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}.group{border-top:1px solid var(--line)}.row{display:flex;width:100%;min-height:68px;align-items:center;gap:11px;padding:10px 0;background:none;border:0;border-bottom:1px solid var(--line);text-align:left}.row:hover{background:var(--inset)}.row.static:hover{background:none}.row.static{cursor:default}.row-icon{width:34px;height:34px;flex:none;display:grid;place-items:center;background:var(--inset);border-radius:8px;color:var(--muted)}.row-icon.blue{background:var(--accent-surface);color:var(--accent)}.row-icon .ico{width:18px;height:18px}.row-content{min-width:0;flex:1}.row-content strong,.row-content small{display:block;overflow-wrap:anywhere}.row-content strong{font-size:14px;font-weight:650}.row-content small{color:var(--muted);font-size:12px;margin-top:3px}.row-end{display:flex;align-items:center;gap:5px;flex-shrink:0}.host{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--chrome);width:100%;min-height:62px;display:flex;align-items:center;gap:10px;text-align:left}.host:hover{background:var(--inset)}.notice{padding:10px 12px;border-radius:8px;background:var(--warning-surface);color:var(--warning);font-size:13px;margin-bottom:14px}.notice:last-child{margin-bottom:0}.empty{padding:25px 0;color:var(--muted);font-size:13px}
-.ico.brand-mark{stroke:none}.entry textarea{caret-color:var(--accent)}.entry textarea::placeholder{color:var(--muted)}.entry:has(textarea:focus-visible){outline:1px solid var(--focus);outline-offset:2px}
-/* Onboarding */
-.welcome{display:flex;flex-direction:column;padding:20px 22px 14px;gap:17px}.hero{width:100%;min-height:115px;max-height:182px;aspect-ratio:2.13;border:1px solid var(--accent-border);border-radius:15px;background:var(--accent-surface);color:var(--accent)}.intro h2{font-size:clamp(27px,6.8vw,34px);line-height:1.24;letter-spacing:-.047em;margin:7px 0 8px}.intro p{font-size:14px;color:var(--muted);max-width:29em}.feature-list{border-top:1px solid var(--line)}.feature{display:flex;gap:10px;align-items:center;min-height:45px;font-size:13px;border-bottom:1px solid var(--line)}.feature .ico{width:17px;height:17px;color:var(--accent)}.welcome-actions,.bottom{flex:none;padding:9px 22px max(14px,env(safe-area-inset-bottom));background:var(--surface)}.welcome-actions .plain{margin-top:3px}.welcome-actions p{text-align:center;color:var(--muted);font-size:11px;margin-top:3px}.pair-steps{list-style:none;padding:0;margin:16px 0;counter-reset:pair}.pair-steps li{counter-increment:pair;display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}.pair-steps li::before{content:counter(pair);font:12px var(--mono);display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--accent-surface);color:var(--accent);flex:none}
-/* Conversation */
-.thread{padding-top:14px}.thread-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.thread-top .mono{color:var(--muted);overflow-wrap:anywhere}.date{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:11px;margin:14px 0 17px}.date::before,.date::after{content:'';height:1px;background:var(--line);flex:1}.msg{margin:0 0 18px;overflow-wrap:anywhere}.by{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:660;margin-bottom:7px}.time{font-size:11px;font-weight:400;color:var(--muted)}.msg p{font-size:14px;color:var(--body);line-height:1.65;white-space:pre-wrap}.msg.me{margin-left:28px;text-align:right}.msg .bubble{color:var(--text);display:inline-block;text-align:left;padding:10px 12px;background:var(--message-surface);border:1px solid var(--message-border);border-radius:var(--r-large)}.msg.me .by{justify-content:flex-end}.agent{display:grid;place-items:center;background:var(--inset);border-radius:5px;width:23px;height:23px;color:var(--accent)}.agent .ico{width:15px;height:15px}.tool-link{width:100%;padding:8px 10px;display:flex;align-items:center;gap:8px;text-align:left;border-radius:8px;border:1px solid var(--line);background:var(--chrome);min-height:46px;margin-top:9px;font-size:12px}.tool-link:hover{background:var(--inset)}.tool-link span{flex:1}.tool-link .ico{width:16px;height:16px}.permission{padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--warning-surface);margin-top:12px;color:var(--text)}.permission h3{font-size:14px}.permission p{font-size:12px;margin-top:4px;color:var(--muted)}.permission code{display:block;font:12px/1.5 var(--mono);padding:6px 8px;background:var(--inset);border-radius:5px;margin-top:8px;overflow-wrap:anywhere}.permission .buttons{display:flex;gap:8px;margin-top:9px}.permission .buttons>*{flex:1}.permission .action{font-size:13px;padding-inline:6px}.resolved{font-size:13px;color:var(--success);background:var(--success-surface);padding:9px 10px;border-radius:8px}.composer{padding:8px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface)}.entry{display:flex;align-items:flex-end;gap:6px;padding:4px;background:var(--composer-surface);border:1px solid var(--composer-border);border-radius:var(--composer-radius)}.entry:focus-within{border-color:var(--focus)}.entry textarea{min-width:0;width:100%;resize:none;display:block;background:none;border:0;min-height:var(--touch);max-height:104px;padding:11px 7px;line-height:1.4;font-size:16px;outline:none}.entry textarea:focus-visible{outline:none}.send{width:var(--touch);height:var(--touch);color:var(--on-accent);background:var(--accent);border:0;border-radius:50%;display:grid;place-items:center;flex:none}.send:disabled{color:var(--muted);opacity:1;background:var(--inset)}.compose-note{color:var(--muted);font-size:11px;margin:4px 1px 0}.away{margin:8px 12px 0}.offline-top{padding:0 20px}.failed{color:var(--warning)}
-/* Context details */
-.overview{padding:13px;background:var(--accent-surface);border-radius:11px;border:1px solid var(--accent-border)}.overview .branch{display:flex;align-items:center;gap:6px;color:var(--accent);margin-top:6px;overflow-wrap:anywhere}.overview .ico{height:16px;width:16px}.overview p{font-size:13px;color:var(--muted);margin-top:6px}.changes{font:11px var(--mono);color:var(--success)}.diff{overflow:auto;font:12px/1.65 var(--mono);border:1px solid var(--line);background:var(--chrome);border-radius:9px;padding:8px 0}.diff span{display:block;padding:2px 10px;min-width:max-content}.diff .add{background:var(--success-surface);color:var(--success)}.diff .del{background:var(--danger-surface);color:var(--danger)}.diff .hunk{color:var(--muted);background:var(--inset)}
-@media(max-width:970px) and (min-width:721px){.review{grid-template-columns:minmax(175px,225px) minmax(330px,420px);gap:30px}.notes{grid-column:1/-1;padding-top:0;max-width:600px}.notes .review-action{width:auto}}
-@media(max-width:720px){body{background:var(--surface)}.review-top,.rail,.statusbar{display:none}.review{display:block;padding:0}.phone{height:100dvh;min-height:0;width:100%;border-radius:0;border:0;box-shadow:none;display:flex;padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}#screen{width:100%;flex:1}.scroll{padding-inline:clamp(15px,5vw,28px)}}
-@media(max-height:680px){.welcome{gap:11px}.hero{max-height:132px}.feature{min-height:38px}.intro h2{font-size:27px}}
+*{box-sizing:border-box}
+body{min-height:100dvh;display:flex;justify-content:safe center;align-items:center;
+  margin:0;padding:20px;gap:clamp(14px,2.2vw,46px);background:#edf2f5}
+body.dark{background:#101a24;color-scheme:dark}
+iframe{flex:none;width:clamp(350px,30vw,402px);height:clamp(560px,100dvh - 40px,874px);
+  border:0;border-radius:28px;box-shadow:0 12px 30px #14314a16,0 0 0 1px #48668022}
 </style>
 </head>
 <body>
-<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-<!-- Repository brand marks and vendored Tabler paths are inlined for offline review. -->
-<symbol id="brand" viewBox="0 0 256 256"><rect width="256" height="256" rx="48" fill="#202833"/><text x="128" y="178" text-anchor="middle" font-family="sans-serif" font-size="180" fill="#e8edf4">π</text></symbol>
-<symbol id="pi" viewBox="0 0 800 800"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></symbol>
-<symbol id="back" viewBox="0 0 24 24"><path d="M15 6l-6 6l6 6" /></symbol>
-<symbol id="next" viewBox="0 0 24 24"><path d="M9 6l6 6l-6 6" /></symbol>
-<symbol id="right" viewBox="0 0 24 24"><path d="M5 12l14 0" /><path d="M13 18l6 -6" /><path d="M13 6l6 6" /></symbol>
-<symbol id="desk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
-<symbol id="folder" viewBox="0 0 24 24"><path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2" /></symbol>
-<symbol id="chat" viewBox="0 0 24 24"><path d="M8 9h8" /><path d="M8 13h6" /><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12" /></symbol>
-<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
-<symbol id="panel" viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" /><path d="M15 4l0 16" /></symbol>
-<symbol id="branch" viewBox="0 0 24 24"><path d="M5 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" /><path d="M5 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" /><path d="M15 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" /><path d="M7 8l0 8" /><path d="M9 18h6a2 2 0 0 0 2 -2v-5" /><path d="M14 14l3 -3l3 3" /></symbol>
-<symbol id="file" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" /></symbol>
-<symbol id="terminal" viewBox="0 0 24 24"><path d="M5 7l5 5l-5 5" /><path d="M12 19l7 0" /></symbol>
-<symbol id="send" viewBox="0 0 24 24"><path d="M12 5l0 14" /><path d="M18 11l-6 -6" /><path d="M6 11l6 -6" /></symbol>
-<symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" /><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" /></symbol>
-<symbol id="scan" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m2-3h12"/></symbol>
-<symbol id="wifi" viewBox="0 0 24 24"><path d="M3 9a14 14 0 0 1 18 0m-15 3a9 9 0 0 1 12 0m-9 3a4 4 0 0 1 6 0m-3 4h.01"/></symbol>
-</svg>
-<header class="review-top"><span class="wordmark"><svg class="ico brand-mark" aria-hidden="true"><use href="#brand"/></svg>Octarium <span class="muted">/</span> Mobile</span><span class="review-meta">Interaction prototype · 01</span></header>
-<div class="review">
-<aside class="rail index"><span class="kicker">Design review</span><h2>手机工作区</h2><p>四个画面，一条主线。左、右代表桌面上的职责，手机上不同时显示三栏。</p><nav class="steps" aria-label="样板画面">
-<button class="step" data-jump="welcome"><span class="mono">01</span>首次打开<span aria-hidden="true">↗</span></button>
-<button class="step" data-jump="workspaces"><span class="mono">02</span>左侧 · 工作区<span aria-hidden="true">↗</span></button>
-<button class="step" data-jump="session"><span class="mono">03</span>主要 · 会话<span aria-hidden="true">↗</span></button>
-<button class="step" data-jump="context"><span class="mono">04</span>右侧 · 会话上下文<span aria-hidden="true">↗</span></button>
-</nav><p class="fine">左侧索引是评审工具，不属于手机 App。</p></aside>
-<div class="phone" aria-label="Octarium 手机样板">
-  <div class="statusbar" aria-hidden="true"><span>9:41</span><svg viewBox="0 0 58 16" fill="none"><path d="M2 12v-3m4 3V7m4 5V5m4 7V3m6 4a8 8 0 0 1 11 0m-9 2a5 5 0 0 1 7 0m-5 2a2 2 0 0 1 3 0m12-8h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H39a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm18 4v2" stroke="currentColor" stroke-linecap="round" stroke-width="1.35"/><rect x="39" y="5" width="14" height="6" rx="1" fill="currentColor"/></svg></div>
-  <main id="screen" aria-label="手机 App 内容"></main>
-</div>
-<aside class="rail notes"><span class="kicker">Interaction notes</span><div class="annotation" id="annotation"></div><button class="review-action" data-do="network" aria-pressed="false" hidden><svg class="ico" aria-hidden="true"><use href="#wifi"/></svg><span>模拟断线</span></button><p class="fine">仅使用示例数据。刷新重置，不连接开发机、不运行命令。</p></aside>
-</div>
-<template id="hero-art">
-<svg class="hero" viewBox="0 0 380 172" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-<defs><pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".85" fill="var(--accent-border)"/></pattern></defs>
-<rect x="12" y="12" width="356" height="148" rx="9" fill="url(#dots)"/>
-<path d="M137 76h85" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 5"/>
-<path d="m181 68 8 8-8 8-8-8Z" fill="var(--accent-surface)" stroke="var(--accent)"/>
-<g stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="46" y="40" width="91" height="67" rx="9" fill="var(--surface)"/><path d="M46 53h91m-56 66h20m-10-12v12m-26-52 8 7-8 7m16 0h16" fill="none"/><circle cx="55" cy="47" r="1" fill="currentColor"/><circle cx="61" cy="47" r="1" fill="currentColor"/><rect x="224" y="26" width="66" height="107" rx="13" fill="var(--surface)"/><path d="M250 35h14m-14 89h14"/><rect x="234" y="51" width="46" height="29" rx="5" fill="var(--accent-surface)" stroke="var(--accent-border)"/><path d="M242 61h28m-28 8h16m-8 26h26m-26 8h17" fill="none"/><circle cx="243" cy="96" r="2" fill="var(--success)" stroke="none"/></g>
-<g fill="var(--muted)" font-family="monospace" font-size="9" text-anchor="middle" letter-spacing="1.1"><text x="91" y="147">DEV MACHINE</text><text x="257" y="147">MOBILE</text></g>
-<path d="M316 55h18m-9-9v18m-49 72h.01" stroke="var(--accent-border)" stroke-width="1.5" stroke-linecap="round"/>
-</svg>
-</template>
 <script>
-(() => {
-'use strict';
-const $ = (q) => document.querySelector(q);
-const appearance = new URLSearchParams(location.search).get('theme');
-const systemTheme = matchMedia('(prefers-color-scheme: dark)');
-function applyTheme() {
-  const dark = appearance === 'dark' || (appearance === 'system' && systemTheme.matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $('meta[name=theme-color]').content = dark ? '#101214' : '#fcfbf7';
+const target=new URL('dia-style-redesign-prototype.html'+location.search,location.href);
+if(matchMedia('(max-width:760px)').matches){
+  location.replace(target);
+}else{
+  document.body.classList.toggle('dark',target.searchParams.get('theme')==='dark');
+  for(const [screen,label] of Object.entries({projects:'项目与工作区',chats:'会话',tools:'工具抽屉'})){
+    const frame=document.createElement('iframe');
+    target.searchParams.set('screen',screen);
+    frame.src=target.href;
+    frame.title=label;
+    document.body.append(frame);
+  }
 }
-applyTheme();
-if (appearance === 'system') systemTheme.addEventListener('change', applyTheme);
-const screen = $('#screen');
-const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const icon = (id, cls = '') => `<svg class="ico ${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
-const arrow = () => icon('next','arr');
-const pill = (text, kind='') => `<span class="pill ${kind}"><i class="dot" aria-hidden="true"></i>${text}</span>`;
-const btn = (label, action, cls='', extra='') => `<button type="button" class="action ${cls}" data-do="${action}" ${extra}>${label}</button>`;
-const back = () => `<button type="button" class="icon-btn" data-do="back" aria-label="返回">${icon('back')}</button>`;
-const bar = (title, subtitle='', end='', leading=back()) => `<header class="top">${leading}<div class="title"><h1 tabindex="-1">${title}</h1>${subtitle?`<span class="sub">${subtitle}</span>`:''}</div>${end||'<span class="empty-icon" aria-hidden="true"></span>'}</header>`;
-const scroller = (body, cls='') => `<div class="scroll ${cls}" data-scroll>${body}</div>`;
-const head = (title, desc) => `<div class="page-head"><h2>${title}</h2><p>${desc}</p></div>`;
-const row = ({title,sub,kind='chat',action,end='',blue=false}) => {
-  const tag=action?'button':'div';
-  return `<${tag} class="row ${action?'':'static'}" ${action?`type="button" data-do="${action}"`:''}><span class="row-icon ${blue?'blue':''}">${icon(kind)}</span><span class="row-content"><strong>${title}</strong>${sub?`<small>${sub}</small>`:''}</span><span class="row-end">${end}${action?arrow():''}</span></${tag}>`;
-};
-const projects={app:{name:'Octarium',branch:'feat/mobile-resume',sessions:['resume','review']},kit:{name:'UI Kit',branch:'main',sessions:['theme']},notes:{name:'Lab Notes',branch:'main',sessions:[]}};
-const conversations={resume:{title:'修复会话恢复',summary:'正在等你确认运行测试',status:'等待授权',kind:'wait',project:'app'},review:{title:'检查错误提示',summary:'已整理断线后的提示文案',status:'已完成',kind:'',project:'app'},theme:{title:'核对深色主题取值',summary:'正在对照现有控件规范',status:'运行中',kind:'run',project:'kit'}};
-const files=[{name:'session.rs',path:'src/session.rs',stats:'+8 −2',old:'let cursor = start_cursor();',next:['let cursor = saved_cursor','    .unwrap_or_else(start_cursor);']},{name:'session_test.rs',path:'tests/session_test.rs',stats:'+12 −0',old:'',next:['assert_eq!(restored.cursor, saved.cursor);','assert_eq!(restored.draft, "继续检查");']}];
-const drafts={}, sent={}, positions={};
-let offline=false, decision='', lastSession='', trail=[{id:'welcome'}];
-const current=()=>trail.at(-1);
-const active=(id)=>conversations[id];
-const appStatus=(id)=>id==='resume'&&decision?pill(decision==='allow'?'运行中':'等待回复',decision==='allow'?'run':'wait'):pill(active(id).status,active(id).kind);
-const remember=()=>{const sc=$('#screen [data-scroll]');if(sc)positions[key(current())]=sc.scrollTop;};
-const key=(p)=>`${p.id}:${p.w||''}:${p.s||''}:${p.file??''}`;
-const go=(p)=>{remember();trail=[...trail,p];syncHistory();render(true);};
-function syncHistory(replace=false){
-  const previous=replace?history.state?.previous:history.state?.octarium;
-  history[replace?'replaceState':'pushState']({octarium:trail,previous},'',`#${current().id}`);
-}
-function jump(id, replace=false){
-  remember();
-  const w={id:'workspaces'},s={id:'sessions',w:'app'},t={id:'session',w:'app',s:'resume'},c={id:'context',w:'app',s:'resume'};
-  trail=({welcome:[{id:'welcome'}],pair:[{id:'welcome'},{id:'pair'}],workspaces:[w],sessions:[w,s],session:[w,s,t],context:[w,s,t,c],file:[w,s,t,c,{id:'file',w:'app',s:'resume',file:0}],agent:[w,s,t,c,{id:'agent',w:'app',s:'resume'}],device:[w,{id:'device'}]})[id]||[{id:'welcome'}];
-  syncHistory(replace);render(!replace);
-}
-// UI Back pops the in-app stack, including when the reviewer jumped straight to a screen.
-function goBack(){
-  if(trail.length<2)return;
-  const parent=trail.slice(0,-1);
-  if(JSON.stringify(history.state?.previous)===JSON.stringify(parent)){history.back();return;}
-  remember();trail=parent;syncHistory(true);render(true);
-}
-window.addEventListener('popstate',(e)=>{if(e.state?.octarium){remember();trail=e.state.octarium;render(true);}else{jump(location.hash.slice(1),true);}});
-const sessionButton=(id)=>row({title:active(id).title,sub:id==='resume'&&decision?(decision==='allow'?'已授权运行测试':'已拒绝测试请求'):active(id).summary,action:`session:${id}`,end:appStatus(id),blue:id==='resume'});
-const offlineNotice=()=>offline?'<div class="notice" role="status">连接已断开 · 以下是上次同步的内容</div>':'';
-const hostButton=()=>`<button type="button" class="host" data-do="device"><span class="row-icon blue">${icon('desk')}</span><span class="row-content"><strong>Studio Mac</strong><small>示例开发机</small></span>${offline?pill('连接断开','wait'):pill('已连接','live')}${arrow()}</button>`;
-function welcome(){return bar(`<span class="brand">${icon('brand','brand-mark')}Octarium</span>`,'','<span class="pill">交互样板</span>','')+scroller(`${$('#hero-art').innerHTML}<div class="intro"><span class="kicker">桌面会话 · 手机接续</span><h2>开发机上的会话，<br>手机也能接着做。</h2><p>连接一台开发机，打开已有工作区。查看进展、回复消息，或处理在等你的授权请求。</p></div><div class="feature-list"><div class="feature">${icon('chat')}继续桌面上已有的会话</div><div class="feature">${icon('shield')}查看并处理待授权请求</div></div>`,'welcome')+`<footer class="welcome-actions">${btn(`连接开发机 ${icon('right')}`,'pair','primary wide')}${btn('先看看示例','enter','plain wide')}<p>样板不会请求相机权限或连接真实设备</p></footer>`;}
-function pair(){return bar('连接开发机','首次使用')+scroller(`${head('从桌面端发起配对','配对入口为设计示意，当前样板不会连接设备。')}<ol class="pair-steps"><li>在开发机上打开 Octarium。</li><li>在桌面端打开「移动设备」配对页。</li><li>用手机扫描桌面显示的配对码。</li></ol><p class="notice">此版本仅演示配对引导，不调用相机。</p>`)+`<footer class="bottom">${btn(`${icon('scan')} 模拟配对成功`,'enter','primary wide')}</footer>`;}
-function workspaces(){return bar(`<span class="brand">${icon('brand','brand-mark')}Octarium</span>`,'','<span class="pill">演示环境</span>','')+scroller(`${head('工作区','选择一个工作区，继续开发机上的会话。')}${hostButton()}${!offline&&!decision?`<section class="section"><h3 class="label">待你处理</h3><div class="group">${row({title:'修复会话恢复',sub:'Octarium · 等待运行测试的授权',kind:'shield',blue:true,action:'session:resume',end:pill('1 条','wait')})}</div></section>`:''}${lastSession?`<section class="section"><h3 class="label">上次打开</h3><div class="group">${sessionButton(lastSession)}</div></section>`:''}<section class="section"><h3 class="label">所有工作区</h3><div class="group">${Object.entries(projects).map(([id,p])=>row({title:p.name,kind:'folder',sub:`${p.branch} · ${p.sessions.length} 个会话`,action:`sessions:${id}`})).join('')}</div></section>`);}
-function sessions({w}){const p=projects[w];return bar(p.name,'工作区')+scroller(`${offlineNotice()}${head('会话列表',p.branch)}${p.sessions.length?`<div class="group">${p.sessions.map(sessionButton).join('')}</div>`:'<p class="empty">这个工作区还没有会话。可先在开发机上发起任务。</p>'}`);}
-function device(){return bar('开发机','连接状态')+scroller(`${head('Studio Mac',offline?'连接已断开，远端任务状态未知。':'示例设备 · 已连接')}${offlineNotice()}<div class="group">${row({title:'远端执行',sub:'返回页面、关闭 App 或断线不会发送停止指令。',kind:'desk'})}</div><div class="section">${btn(`${icon(offline?'refresh':'wifi')} ${offline?'模拟重新连接':'模拟断线'}`,'network','wide')}</div>`);}
-function userMessage(text,label='你 · 桌面',time='09:38'){return `<article class="msg me"><div class="by">${label} <span class="time">${time}</span></div><p class="bubble">${esc(text)}</p></article>`;}
-function agentMessage(text){return `<article class="msg"><div class="by"><span class="agent">${icon('pi','brand-mark')}</span>Pi <span class="time">09:40</span></div><p>${text}</p></article>`;}
-function permission(){if(decision)return `<p class="resolved" role="status">${decision==='allow'?'已确认 · 本次测试已授权':'已确认 · 本次测试已拒绝'}</p>`;
-  return `<section class="permission" aria-label="待授权请求"><h3>允许在 Studio Mac 上运行测试？</h3><p>将在 Octarium 工作区运行会话相关用例，仅对此次请求生效。</p><code>cargo test -p octarium-client --lib session</code>${offline?'<p>恢复连接后才能提交此请求。</p>':''}<div class="buttons">${btn('拒绝','deny','',offline?'disabled':'')}${btn('允许这一次','allow','primary',offline?'disabled':'')}</div></section>`;
-}
-function conversation({s,w}){const data=active(s);
-  const intro=s==='resume'?userMessage('检查重连后会话是否能从断开前的位置继续。')+agentMessage('已找到原因：重连时没有沿用上次的读取位置。修复已写好，我想跑一下相关测试。')+`<button class="tool-link" type="button" data-do="context">${icon('file')} <span>查看这次修改 · 2 个文件</span>${arrow()}</button>`+permission():s==='review'?userMessage('整理重连失败时的界面提示。')+agentMessage('已区分连接断开、正在重连和暂时无法恢复三种提示。'):userMessage('检查深色主题下的强调色。')+agentMessage('正在对照控件规范，先检查主要按钮和焦点描边。');
-  const entries=(sent[s]||[]).map(m=>userMessage(m.text,'你 · 手机','已发送')).join('');
-  return bar(data.title,projects[w].name,`<button class="icon-btn context" type="button" data-do="context" aria-label="会话上下文">${icon('panel')}上下文</button>`)+scroller(`${offlineNotice()}<div class="thread-top">${appStatus(s)}<span class="mono">${projects[w].branch}</span></div><div class="date">今天</div>${intro}${entries}`,'thread')+`<form class="composer" id="composer"><div class="entry"><label class="sr" for="draft">回复这条会话</label><textarea id="draft" rows="1" placeholder="回复这条会话…">${esc(drafts[s]||'')}</textarea><button class="send" type="submit" aria-label="发送" ${offline||!drafts[s]?.trim()?'disabled':''}>${icon('send')}</button></div><p class="compose-note">${offline?'离线草稿 · 重连后可发送':'回车换行 · 点击箭头发送'}</p></form>`;
-}
-function context({s,w}){const hasChanges=s==='resume';return bar('会话上下文',active(s).title)+scroller(`${offlineNotice()}<section class="overview">${appStatus(s)}<div class="branch mono">${icon('branch')}${projects[w].branch}</div><p>${projects[w].name} · Studio Mac</p></section><section class="section"><h2 class="label">改动文件${hasChanges?' · 2':''}</h2><div class="group">${hasChanges?files.map((f,i)=>row({title:f.name,sub:f.path,kind:'file',action:`file:${i}`,end:`<span class="changes">${f.stats}</span>`})).join(''):'<p class="empty">这条会话暂未记录文件改动。</p>'}</div></section><section class="section"><h2 class="label">子代理</h2><div class="group">${hasChanges?row({title:'回归检查',sub:'已确认恢复游标的覆盖范围',kind:'chat',action:'agent',end:pill('已完成','live')}):'<p class="empty">没有子代理活动。</p>'}</div></section><section class="section"><h2 class="label">其他</h2><div class="group">${row({title:'终端',sub:'暂未接入手机端，不提供远程输入。',kind:'terminal'})}</div></section>`);}
-function file({file:i}){const f=files[i];return bar(f.name,'改动预览 · 只读')+scroller(`<p class="label mono">${f.path}</p><pre class="diff" aria-label="统一差异"><span class="hunk">@@ 恢复会话示例 @@</span>${f.old?`<span class="del">− ${esc(f.old)}</span>`:''}${f.next.map(l=>`<span class="add">+ ${esc(l)}</span>`).join('')}</pre><p class="muted">窄屏使用单列差异。此页为示例片段，不能编辑。</p>`);}
-function agent(){return bar('回归检查','子代理')+scroller(`<div class="page-head"><h2>检查已完成</h2><p>由「修复会话恢复」发起</p></div><div class="group">${row({title:'恢复游标',sub:'确认应该从上次同步位置继续读取。',kind:'branch',end:pill('已检查','live')})}${row({title:'发送回执',sub:'未确认的发送需要查询原请求，不能自动重发。',kind:'chat',end:pill('已检查','live')})}</div>`);}
-const pages={welcome,pair,workspaces,sessions,session:conversation,context,file,agent,device};
-const notes={welcome:['01 / 首次打开','先说明能做什么','主按钮开启配对引导；「先看看示例」让用户不连接设备也能逛完整流程。'],workspaces:['02 / 左侧内容','工作区导航独占一屏','开发机及连接状态放在最上方，再看待处理会话和工作区列表。选择工作区才展开会话，避免在窄屏展示多级树。'],session:['03 / 主要内容','让消息和输入占满屏幕','设备和分支只作轻量提示。需要处理的授权留在会话现场；右上角「上下文」打开辅助内容，回来保留阅读位置和草稿。'],context:['04 / 右侧内容','把检查器变成详情页','先看当前会话状态，再看改动文件和子代理。单列差异可横向滚动；无远程输入能力时不展示假终端。']};
-function stage(id){return ['pair','welcome'].includes(id)?'welcome':['workspaces','sessions','device'].includes(id)?'workspaces':id==='session'?'session':'context';}
-function render(focus=false){
-  const p=current();if(p.id==='session') lastSession=p.s;
-  screen.innerHTML=pages[p.id](p);
-  const view=stage(p.id), [number,title,desc]=notes[view];
-  document.querySelectorAll('[data-jump]').forEach(b=>b.dataset.jump===view?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current'));
-  $('#annotation').innerHTML=`<span class="kicker">${number}</span><h3>${title}</h3><p>${desc}</p>`;
-  const network=$('.review-action');network.hidden=view==='welcome';network.setAttribute('aria-pressed',String(offline));network.querySelector('span').textContent=offline?'模拟重新连接':'模拟断线';
-  if(focus)screen.querySelector('h1')?.focus({preventScroll:true});
-  const sc=screen.querySelector('[data-scroll]');if(sc)sc.scrollTop=positions[key(p)]??0;
-  fitInput();
-}
-function fitInput(){const d=$('#draft');if(d){d.style.height='auto';d.style.height=Math.min(d.scrollHeight,104)+'px';}}
-function openSession(s){
-  const w=active(s).project;
-  if(current().id==='workspaces'){
-    remember();trail=[...trail,{id:'sessions',w},{id:'session',s,w}];syncHistory();render(true);
-  }else go({id:'session',s,w});
-}
-function refreshHere(){remember();render();}
-document.addEventListener('click',(e)=>{
-  const jumpTo=e.target.closest('[data-jump]');if(jumpTo){jump(jumpTo.dataset.jump);return;}
-  const el=e.target.closest('[data-do]');if(!el||el.disabled)return;
-  const [cmd,arg]=el.dataset.do.split(':'),p=current();
-  if(cmd==='back') goBack();
-  else if(cmd==='enter')jump('workspaces');
-  else if(cmd==='pair'||cmd==='device')go({id:cmd});
-  else if(cmd==='sessions')go({id:cmd,w:arg});
-  else if(cmd==='session')openSession(arg);
-  else if(cmd==='context'||cmd==='agent')go({id:cmd,w:p.w,s:p.s});
-  else if(cmd==='file')go({id:cmd,w:p.w,s:p.s,file:Number(arg)});
-  else if((cmd==='allow'||cmd==='deny')&&!offline){decision=cmd;refreshHere();screen.querySelector('.resolved')?.scrollIntoView({block:'nearest'});}
-  else if(cmd==='network'){offline=!offline;refreshHere();}
-});
-screen.addEventListener('input',(e)=>{if(e.target.id!=='draft')return;const p=current();drafts[p.s]=e.target.value;$('#composer .send').disabled=offline||!e.target.value.trim();fitInput();});
-screen.addEventListener('submit',(e)=>{if(e.target.id!=='composer')return;e.preventDefault();const p=current(),text=drafts[p.s]?.trim();if(offline||!text)return;(sent[p.s]??=[]).push({text});drafts[p.s]='';refreshHere();const sc=$('[data-scroll]');sc.scrollTop=sc.scrollHeight;$('#draft')?.focus({preventScroll:true});});
-jump(location.hash.slice(1),true);
-})();
 </script>
 </body>
 </html>

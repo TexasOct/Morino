@@ -21,6 +21,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
 | 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/octarium-client/src/nsh`、`ui/surface`、功能 crate | 文档中的模块与原生宿主验证 |
 | 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/kit`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |
+| 执行 Dia 桌面改造 | [美术与工作区布局计划](dia-redesign-plan.md) | 按计划分阶段派工 | 先验收美术，再验收布局与恢复 |
 
 ## 目录
 

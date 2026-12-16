@@ -1,11 +1,18 @@
 # Octarium 设计规范
 
-本文是界面设计与样式的入口：新增界面、改样式、做 UI 评审时先读这里。视觉参考以
-[Modern preview](docs/previews/modern.html) 为准（`python3 -m http.server 4186 --directory
-docs/previews`），但预览是参考，不是行为契约；状态、身份、权限、持久化与生命周期一律以
+本文是界面设计与样式的入口：新增界面、改样式、做 UI 评审时先读这里。当前视觉目标以
+[Dia 桌面交互稿](docs/previews/dia-style-redesign-prototype.html)为准（对照 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；窄屏对照见[移动端对照稿](docs/previews/mobile-workspace-prototype.html)，本地服务 `python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews`），改造顺序见[Dia 改造计划](docs/dia-redesign-plan.md)。预览只作视觉参考，不是行为契约；状态、身份、权限、持久化与生命周期一律以
 [docs/](docs/README.md) 与源码为准。
 
 取值只由 `ui/kit` 提供，页面不复制数字或颜色。
+
+### 当前落地与待迁移范围
+
+- **已落地基础（继续有效）**：隐藏系统标题栏与原生窗控对齐、AppKit / GPUI Fast 双宿主窗口级材质与降级策略、语义 `ColorRole` 与 8 套强调色预设、原生多行 Composer 与终端保留层、V2 `FrameLayoutDocument` 持久化、无障碍、键盘路径、本地化与既有业务规则。
+- **阶段 A 待迁移（先在现有布局上完成美术）**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
+- **阶段 B 待迁移（工作区布局与恢复系统）**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
+- **阶段 C 后续排期**：移动端触控密度、软键盘安全区与手势专项。
+- **旧稿说明**：`modern.html`、`index.html` 等历史稿已从当前验收入口撤下，不参与本轮 Dia 视觉验收。
 
 ## 1. 设计方向
 
@@ -39,6 +46,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 | 间距、圆角、字号、字重 | `ui/kit/src/design.rs` 的 spacing / radius / `TypeRole` / weight |
 | 样式适配与常用控件配方 | `ui/kit/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
 | 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
+| 动效时长、缓动与弹层进出 | `ui/kit/src/design.rs` 的 `motion`、`ui/kit/src/occlusion/menu_motion.rs` 与 `ui/kit/src/style.rs` |
 | 产品图标族 | `ui/kit/src/icons.rs` + `assets/icons/` |
 | 窗口材质、遮挡与降级 | `ui/kit/src/occlusion/`、`ui/kit/src/native.rs`；`nsh/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `UnderWindowBackground`，GPUI Fast 保留窗口级模糊 |
 | 页面分栏、内容宽度、滚动区 | 各功能 crate 的视图 |
@@ -58,6 +66,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 - 八套预设（`Teal`、`Cyan`、`Blue`、`Indigo`、`Violet`、`Rose`、`Amber`、`Green`）
   只影响强调色，不改变表面层级。
 - 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。强度改变外壳底色覆盖率，不改变系统模糊半径。AppKit 原生背板保留系统染色，因此全窗外壳在低档和中档使用更低的覆盖率；两宿主满档都为实色，中央画布的对比度单独维持。
+- Dia 表面层级：浅色外壳以冰蓝略暖为基调，深色外壳为蓝灰基调，色彩连贯穿过标题栏与侧栏；面板圆角 12 带轻微边缘阴影，停靠抽屉与正文面板同高同材质；非活动分栏弱化标题但保持正文可读对比度；Composer 以亮色输入面与柔和浮影抬高输入层，聚焦时边缘清晰。
 
 ## 4. 间距、圆角、文字与尺寸
 
@@ -95,10 +104,39 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 和 `pane_notice`，由组件提供对齐和留白。需要引导下一步的空状态使用 `empty_state`，
 并与该面板的内容对齐。
 
-## 8. 修改与验收
+## 8. 动效清单（Motion Inventory）
+
+所有动态效果服务于状态说明与空间连续性，不作无意义的装饰动画。写屏幕代码与校验界面前遵循以下规则：
+
+- **Token 单一来源**：时长、缓动、位移与弹簧参数集中定义在 `ui/kit/src/design.rs` 的 `motion` 模块，页面不散落裸毫秒值或硬编码曲线。
+- **拖动即跟手**：分栏分隔条与抽屉边缘拖动时 1:1 实时更新几何位置，零过渡动画，正文不追赶动画。
+- **降低动态效果（`reduce_motion()`）**：关闭位移、缩放、旋转、波浪、文字渐显与布局补间，瞬时切换到目标态；完整保留焦点环、选中态表面、状态图标、状态文案与无障碍属性。
+
+### 动效 Token 约定
+
+当前基线保留现有值，阶段 A1 统一收口到 `ui/kit/src/design.rs` 的 `motion` 模块：
+
+- **时长**：`FEEDBACK_MS`（目标 130 ms，对应 Dia `--feedback: 130ms`，A1 统一现有 `INSTANT_MS = 120.0` 及按钮/行 `140.0`）、`FAST_MS`（180 ms）、`OVERLAY_DRAWER_ENTER_MS`（165 ms，覆盖式抽屉入场参考）、`DRAWER_ENTER_MS`（220 ms，停靠抽屉布局弹性）、`DRAWER_EXIT_MS`（180 ms，退出不慢于进入）、`POPUP_ENTER_MS`（150 ms）、`POPUP_EXIT_MS`（100 ms）、`POPUP_TRAVEL`（4 pt）、`TAB_INDICATOR_MS`（240 ms）、`TAB_INDICATOR_DAMPING`（0.88）、`TAB_CONTENT_SLIDE`（10 pt）、`MESSAGE_ENTER_MS`（320 ms）、`STREAM_FADE_MS`（280 ms）。
+- **缓动与弹簧**：`ease_out`（进入与颜色反馈）、`ease_in`（弹层退出）、`ease_in_out`（滑块位移与波浪点）、`ease_bezier(0.22, 1.0, 0.36, 1.0)`（柔顺落位，用于按压与覆盖抽屉滑入）、`LayoutCurve::FittedSpring { damping_ratio: 1.0 }`（停靠抽屉与工具组布局展开）、`Spring::new(220.0)`（侧栏拖拽释放归位）。
+
+### 状态变化清单
+
+| 类别与场景 | 触发条件 | 变化属性 | NSH 实现 | 时长与缓动 Token | 中断行为 | 减少动态效果（`reduce_motion`） |
+| --- | --- | --- | --- | --- | --- | --- |
+| 悬停与按压（按钮、图标按钮、列表行、侧栏行、分隔条握柄） | 指针悬停、按下、抬起 | 背景色、前景色、分隔条高亮、按钮轻微按压缩放（不改变邻近布局） | `ui/kit/src/button.rs`、`ui/kit/src/row.rs` 的 `hover()` / `active()` + `.transition()` | `FEEDBACK_MS`（130 ms，当前 120–140 ms）+ `ease_out`；按压落位 `ease_bezier(0.22, 1.0, 0.36, 1.0)` | 移出或拖出取消时从当前值直接反向过渡 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点边框 |
+| 图标与状态文案切换（折叠箭头、发送↔停止、复制成功、运行态文案） | 展开/折叠、任务启动/结束、点击复制 | 箭头 `rotate(0°↔90°)`、图标与状态文案切换 | `disclosure_toggle` / `collapsible_header` 的 `.rotate()` + `.transition()`；发送/停止与复制按真实回执切换 | `FEEDBACK_MS` + `ease_out` | 连续点击立即反向插值，不重放业务提交 | 瞬时旋转与切换，保留状态图标与无障碍文案 |
+| 选中项（右抽屉分段控件、侧栏行、标签页） | 切换抽屉分段或选中条目 | 分段滑块 `left` / `width`、选中行背景与边框 | `ui/surface/src/frame/workspace.rs` `drawer-tab-indicator` 布局测量 + 过渡；行/标签选中表面过渡 | `TAB_INDICATOR_MS`（240 ms）/ `TAB_INDICATOR_DAMPING`（0.88）；行选中 `FEEDBACK_MS` + `ease_out` | 快速连续切换直接重定目标，不排队 | 瞬时切换到目标分段与选中行，保留 `selected` 与对比度 |
+| 消息与通知进出（新用户消息上浮、工具折叠组、Toast 通知） | 提交确认落地、展开/折叠工具组、通知发布/关闭 | 用户消息 `translate_y` + `opacity`；工具组裁剪高度；Toast 位移与透明度 | `ui/sessions/src/surface/conversation/flight.rs` + `ui/message/src/view.rs`；工具组 `animate_layout`；`ToastManager::new(ToastMotion::sonner())` | 消息 `MESSAGE_ENTER_MS`（320 ms）+ `ease_out`；工具组 `LayoutCurve::Spring` | 切换或滚离阅读时立即解除未落地 flight，不误动无关消息；通知可打断合并 | 立即就位无飞行与弹簧，完整保留消息正文与通知公告 |
+| 菜单与抽屉（Menu/Popover、Select、停靠抽屉、覆盖抽屉、窄屏 BottomSheet） | 打开/关闭、点击遮罩、按 Esc、切换工具 | 菜单 `opacity` + 朝锚点 `POPUP_TRAVEL`（4 pt）位移；Select `opacity`；停靠抽屉宽布局弹性；覆盖/底抽屉 `translate_x`/`translate_y` + 遮罩 `opacity` | `ui/kit/src/occlusion/menu_motion.rs`；`ui/surface/src/frame/workspace.rs`（覆盖/底抽屉退出期间保留内容至动画结束后发 `FinishCloseDrawer`） | 菜单入 `POPUP_ENTER_MS`（150 ms）`ease_out` / 出 `POPUP_EXIT_MS`（100 ms）`ease_in`；停靠 `FittedSpring(1.0)` `DRAWER_ENTER_MS`（220 ms）/ `EaseOut` `DRAWER_EXIT_MS`（180 ms）；覆盖参考 `OVERLAY_DRAWER_ENTER_MS`（165 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)` | 退出中重新打开立即取消关闭定时并反向滑入；切换工作区（`layout_generation` 变化）瞬时快照不跨区播放 | 瞬时显隐与卸载，保留遮罩阻断与焦点归还 |
+| 侧栏折叠（桌面侧栏收起/展开、窄屏目录切换） | 点击侧栏开关或快捷键 | 侧栏显隐与主画布宽度重新分配 | `ui/kit/src/style.rs` `animate_disclosure()`（`animate_layout`） | create 170 ms `EaseOut` / update 190 ms `EaseInEaseOut` / delete 130 ms `EaseOut` | 连续切换从当前帧重算布局；窗口缩放不触发此动画 | 跳过 `animate_layout` 瞬时切换，保留焦点转移 |
+| 拖放释放与分隔条拖动（侧栏重排、标签拖放、分隔条与抽屉边缘调宽） | 拖动、释放或取消 | **分隔条与抽屉边缘拖动中 1:1 跟手（零过渡），正文不追赶动画**；侧栏释放邻行归位；标签拖放仅显示目标边框 | `apps/octarium-client/src/nsh/sidebar.rs` `translate_y` + `transition_transform`；分隔条/抽屉边缘直接写几何值 | 拖动中 `0 ms`；侧栏释放 `Spring::new(220.0)` | 再次按下立即接管当前位置；取消拖动立即还原 | 释放瞬时归位，保留拖放目标高亮与焦点环 |
+| 加载进度（圆环加载器、上下文用量环/进度条） | 连接、读历史、读附件、上下文用量变化 | 图标旋转、用量弧/条比例变化 | `ui/kit/src/surface.rs` `spinner`（`.animate_spin()`）、`progress_ring`、`progress_bar` | 连续旋转或比例跟随真实进度 | 完成或取消立即停止旋转与后台定时 | 停止旋转，保留静态图标、数值与状态文字 |
+| 持续流式输出（三点波浪、流式 Markdown 逐字渐显） | Agent 运行与流式字符到达 | 三点 `translate_y`/`scale`/`opacity`；流式字符 `alpha` 0.04→1.0 | `ui/kit/src/style.rs` `wave_dots`（受 `animations_active()` 门控）；`ui/message/src/view/stream_fade.rs` | 波浪 180 ms 节拍 + 170 ms `ease_in_out`；流式渐显 16 ms 步进 + `STREAM_FADE_MS`（280 ms） | 隐藏标签或非活动工作区通过 `AnimationActive` 暂停；停止/完成立即收敛至终态 | 暂停波浪与渐显，文本直接不透明渲染，保留运行状态图标与耗时文案 |
+
+## 9. 修改与验收
 
 1. 先确认改动属于哪一类：token 取值、共享配方、某个视图的布局、还是交互状态。
 2. 只有真实重复的规则才上移到共享层；一次性差异留在视图。
 3. 跑该 crate 的 `cargo nextest run -p <crate> --lib`；样式层改动至少覆盖全色板与浅深两套。
-4. 原生交互与视觉效果必须人工验收：无头测试、截图和预览页面都不构成验收。
+4. 原生交互与视觉效果必须人工验收：无头测试、截图和预览页面都不构成验收。改 UI 时在 AppKit 与 GPUI Fast 实窗的浅色/深色模式下逐项核对第 8 节动效清单与 NSH Finishing Checklist（圆角、排版、间距、对齐、颜色、悬停、按压、状态、动效）。
 5. 视觉参考更新时同步 `docs/previews/`；预览不得引入源码里不存在的视觉语言。

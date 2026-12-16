@@ -307,11 +307,7 @@ fn transcript_inner<Feedback: IntoElement>(
         .as_ref()
         .and_then(|navigation| navigation.state.get_untracked())
     {
-        set_follow(
-            intents,
-            captured.clone(),
-            saved.following && handoff.is_none(),
-        );
+        set_follow(intents, captured.clone(), saved.following);
     }
     // New sources follow initially; returning to a paused source never silently
     // resumes. These are intents only, not a claim of restored reading geometry.
@@ -912,6 +908,7 @@ fn transcript_inner<Feedback: IntoElement>(
                         restored.set(true);
                     }
                 } else if !jump
+                    && !saved.following
                     && let Some(anchor) = handoff
                     && let Some(index) =
                         rows.with_untracked(|rows| rows.iter().position(|row| row.id == anchor.row))
@@ -1340,6 +1337,59 @@ fn transcript_inner<Feedback: IntoElement>(
     let mutation_env = env_for.clone();
     let mutation_commands = apply_commands.clone();
     let mutation_source = captured.clone();
+    let tail_scheduled = Rc::new(std::cell::Cell::new(false));
+    let tail_dirty = Rc::new(std::cell::Cell::new(false));
+    let schedule_tail = {
+        let scheduled = tail_scheduled.clone();
+        let dirty = tail_dirty.clone();
+        let controller = controller.clone();
+        let env_for = env_for.clone();
+        let commands = apply_commands.clone();
+        let active = active.clone();
+        let follow = follow.clone();
+        let source = source.clone();
+        let expected_source = captured.clone();
+        let owner = reading_owner;
+        Rc::new(move || {
+            dirty.set(true);
+            if scheduled.replace(true) {
+                return;
+            }
+            let scheduled = scheduled.clone();
+            let dirty = dirty.clone();
+            let controller = controller.clone();
+            let env_for = env_for.clone();
+            let commands = commands.clone();
+            let active = active.clone();
+            let follow = follow.clone();
+            let source = source.clone();
+            let expected_source = expected_source.clone();
+            owner.run(|| {
+                spawn(async move {
+                    // Let the list layout and measure the new rows before
+                    // pinning the tail. Scrolling to an unmeasured row's
+                    // estimate first overshoots and is clamped back upward
+                    // when its real, shorter height lands.
+                    nsh_core::element::next_frame().await;
+                    scheduled.set(false);
+                    if !dirty.replace(false) {
+                        return;
+                    }
+                    if !active.get_untracked()
+                        || source.get_untracked().as_ref() != Some(&expected_source)
+                        || !follow.get_untracked()
+                    {
+                        return;
+                    }
+                    let env = env_for(Instant::now());
+                    let command = controller.borrow_mut().on_rows_mutated(&env, true);
+                    if let Some(command) = command {
+                        commands(&[command]);
+                    }
+                });
+            });
+        })
+    };
     effect(move || {
         let is_active = active.get();
         let is_following = follow.get();
@@ -1382,12 +1432,13 @@ fn transcript_inner<Feedback: IntoElement>(
             return;
         }
         // A row mutation, stream growth or becoming the active followed
-        // reading requests one tail pin; other re-renders only observe layout.
-        let command = if mutated || became_active_following {
-            mutation_controller.borrow_mut().on_rows_mutated(&env, true)
-        } else {
-            mutation_controller.borrow_mut().on_layout(&env)
-        };
+        // reading requests one tail pin after the next frame has measured the
+        // new rows; other re-renders only observe layout.
+        if mutated || became_active_following {
+            schedule_tail();
+            return;
+        }
+        let command = mutation_controller.borrow_mut().on_layout(&env);
         if let Some(command) = command {
             mutation_commands(&[command]);
         }
@@ -1535,8 +1586,10 @@ fn transcript_inner<Feedback: IntoElement>(
     let momentum_start_controller = controller.clone();
     let momentum_end_controller = controller.clone();
     let scroll_end_controller = controller.clone();
+    let scroll_end_env = env_for.clone();
+    let scroll_end_commands = apply_commands.clone();
     let layout_geometry = last_geometry;
-    let initial_following = follow.get_untracked() && handoff.is_none();
+    let initial_following = follow.get_untracked();
     let wheel_restored = restored.clone();
 
     let stream = list(
@@ -1565,6 +1618,7 @@ fn transcript_inner<Feedback: IntoElement>(
     .min_h(px(0.0))
     .min_w(px(0.0))
     .scrollbar(true)
+    .bounces(false)
     .focusable(true)
     .element_ref(&list_ref)
     .key_at(move |index| rows.with(|rows| rows.get(index).map(|row| row.id)))
@@ -1760,9 +1814,10 @@ fn transcript_inner<Feedback: IntoElement>(
                 .momentum_end(Instant::now());
         })
         .on_scroll_end(move |_: &Point<Points>| {
-            scroll_end_controller
-                .borrow_mut()
-                .scroll_end(Instant::now());
+            let env = scroll_end_env(Instant::now());
+            if let Some(command) = scroll_end_controller.borrow_mut().scroll_end(&env) {
+                scroll_end_commands(&[command]);
+            }
         });
     let stream = {
         let stream = stream;

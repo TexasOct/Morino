@@ -39,11 +39,6 @@ pub fn panel<R: IntoElement>(
     let reading_action = centered_anchor()
         .child(reading_action)
         .test_id("session-jump-latest-anchor");
-    let runtime_status = trailing_floating_anchor()
-        .right(px(dimension::READING_INSET_X))
-        .max_w(percentage(0.42))
-        .pointer_events(PointerEvents::None)
-        .child(runtime_status_pill(state.current(), copy));
     let add_attachments = super::attachments::add(state.clone(), copy);
     let attachments = state.clone();
     let measurement = state.clone();
@@ -299,7 +294,6 @@ pub fn panel<R: IntoElement>(
     composer_column()
         .child(reading_controls)
         .child(reading_action)
-        .child(runtime_status)
         .child(
             view()
                 .flex_col()
@@ -393,95 +387,6 @@ fn floating_anchor() -> nsh_core::element::View {
             -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
         ))
         .z_index(1)
-}
-
-fn trailing_floating_anchor() -> nsh_core::element::View {
-    floating_anchor().justify_end()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StatusTone {
-    Running,
-    Warning,
-    Error,
-}
-
-fn row_runtime_status(row: &crate::reading::row::SessionRow) -> Option<(StatusTone, MessageId)> {
-    use octarium_domain::RuntimeState;
-    if !row.permissions.is_empty() {
-        return Some((StatusTone::Warning, MessageId::SessionPermissionTitle));
-    }
-    match &row.state {
-        RuntimeState::Running => Some((StatusTone::Running, MessageId::NavigatorStatusRunning)),
-        RuntimeState::Starting => Some((StatusTone::Running, MessageId::SessionRuntimeStarting)),
-        RuntimeState::Compacting => {
-            Some((StatusTone::Running, MessageId::SessionRuntimeCompacting))
-        }
-        RuntimeState::WaitingForInput => {
-            Some((StatusTone::Warning, MessageId::SessionRuntimeWaiting))
-        }
-        RuntimeState::Retrying => Some((StatusTone::Warning, MessageId::SessionRuntimeRetrying)),
-        RuntimeState::Stopping => Some((StatusTone::Warning, MessageId::SessionRuntimeStopping)),
-        RuntimeState::Crashed { .. } => Some((StatusTone::Error, MessageId::SessionRuntimeCrashed)),
-        RuntimeState::Dormant | RuntimeState::Idle => None,
-    }
-}
-
-fn runtime_status_pill(
-    current: Memo<Option<crate::reading::row::SessionRow>>,
-    copy: super::Translations,
-) -> impl IntoElement {
-    let status = computed(move || current.with(|row| row.as_ref().and_then(row_runtime_status)));
-    view()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .max_w(percentage(1.0))
-        .min_w(px(0.0))
-        .h(px(dimension::COMPOSER_ACTION))
-        .px(px(space::SM))
-        .gap(px(space::XS))
-        .rounded_full()
-        .bg(style::wash_surface())
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .test_id("composer-runtime-status")
-        .style_when(move || status.get().is_none(), |s| s.hidden())
-        .child(
-            view()
-                .flex_none()
-                .w(px(dimension::STATUS_DOT))
-                .h(px(dimension::STATUS_DOT))
-                .rounded_full()
-                .accessibility_elements_hidden(true)
-                .bg(move || {
-                    style::color(match status.get().map(|(tone, _)| tone) {
-                        Some(StatusTone::Running) => ColorRole::Accent,
-                        Some(StatusTone::Warning) => ColorRole::Warning,
-                        Some(StatusTone::Error) => ColorRole::Danger,
-                        None => ColorRole::Muted,
-                    })
-                })
-                .style_when(
-                    move || {
-                        matches!(status.get(), Some((StatusTone::Running, _)))
-                            && style::animations_active()
-                    },
-                    |s| s.animate_pulse(),
-                ),
-        )
-        .child(
-            text(move || {
-                status
-                    .get()
-                    .map(|(_, id)| super::tr(copy, id, &[]))
-                    .unwrap_or_default()
-            })
-            .min_w(px(0.0))
-            .truncate()
-            .modern_type(typography::COMPOSER_HINT)
-            .text_color(style::color(ColorRole::Muted)),
-        )
 }
 
 fn record_height(target: Signal<f32>, bounds: &Bounds<Points>) {
@@ -1572,74 +1477,6 @@ mod tests {
             assert_eq!(
                 m.hints.get(&wrapper).map(String::as_str),
                 Some(stop_label.as_str())
-            );
-        }
-
-        #[test]
-        fn runtime_status_pill_reflects_live_state_and_hides_when_idle() {
-            let mut core = Core::new(ApproxTextEngine, Size::new(Points(520.0), Points(400.0)));
-            core.set_components(nsh_base::registry());
-            core.mount_root(&Root::new::<PanelFixture>(|| ()));
-            let mut m = Mounted::default();
-            m.pump(&mut core);
-            let mut i18n = I18n::new(Default::default());
-            let running = i18n.tr(MessageId::NavigatorStatusRunning, &[]);
-            let permission = i18n.tr(MessageId::SessionPermissionTitle, &[]);
-            let pill = m.test_ids["composer-runtime-status"];
-            assert!(m.styles[&pill].hidden, "hidden when dormant/idle");
-
-            let trigger = m.labels["panel engine action"];
-            let (model, _) = STATE.with(|slot| slot.borrow().clone().unwrap());
-            ACTION.with(|slot| {
-                *slot.borrow_mut() = Some(Box::new(move || {
-                    model.update(|m| m.sessions[0].state = RuntimeState::Running);
-                }));
-            });
-            core.component_event(trigger, EventKind::Press, &EventPayload::None);
-            m.pump(&mut core);
-            assert!(!m.styles[&pill].hidden);
-            assert!(
-                m.texts
-                    .iter()
-                    .any(|(id, t)| t == &running && m.within(*id, pill))
-            );
-
-            ACTION.with(|slot| {
-                *slot.borrow_mut() = Some(Box::new(move || {
-                    model.update(|m| {
-                        let service = m.service.clone().unwrap();
-                        let key = m.sessions[0].key.clone();
-                        m.sessions[0].permissions.push(PermissionView {
-                            target: PermissionTarget {
-                                service,
-                                session: key,
-                                generation: 1,
-                                incarnation: Some(1),
-                                request: "req-1".into(),
-                            },
-                            request: PermissionRequest::new(
-                                "req-1".into(),
-                                "bash".into(),
-                                "git status".into(),
-                                vec![PermissionOption::new(
-                                    "allow".into(),
-                                    "Allow".into(),
-                                    PermissionOptionKind::AllowOnce,
-                                )],
-                            ),
-                            enabled: true,
-                            status: String::new(),
-                        });
-                    });
-                }));
-            });
-            core.component_event(trigger, EventKind::Press, &EventPayload::None);
-            m.pump(&mut core);
-            assert!(!m.styles[&pill].hidden);
-            assert!(
-                m.texts
-                    .iter()
-                    .any(|(id, t)| t == &permission && m.within(*id, pill))
             );
         }
     }

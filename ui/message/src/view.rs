@@ -1125,7 +1125,10 @@ fn user_message(
                             .modern_type(typography::USER_MESSAGE)
                             .font_weight(style::weight::USER_MESSAGE)
                             .text_color(style::color(ColorRole::Text))
-                            .rounded(px(style::shape::MESSAGE))
+                            .rounded_tl(px(style::shape::MESSAGE))
+                            .rounded_tr(px(style::shape::MESSAGE))
+                            .rounded_bl(px(style::shape::MESSAGE))
+                            .rounded_br(px(style::shape::MESSAGE_TAIL))
                             .style_when(
                                 move || style_kind == RowStyle::Session,
                                 |s| {

@@ -479,15 +479,24 @@ impl ScrollController {
         }
     }
 
-    pub(super) fn scroll_end(&mut self, now: Instant) {
+    pub(super) fn scroll_end(&mut self, env: &ScrollEnv) -> Option<ScrollCommand> {
         self.phase.interrupted();
-        self.phase.mark_user_input(now);
+        self.phase.mark_user_input(env.now);
         self.reset_anchor_attempts();
         if !self.at_start {
             self.leave_earlier_edge();
         }
         if !self.at_newer_edge {
             self.leave_downward_edge();
+        }
+        // A native bounce or momentum end can leave a following reader short
+        // of the tail after the extent grew. Resume the tail now that the
+        // gesture guards are clear; an explicit upward move already paused
+        // follow, so this cannot fight a reader who meant to leave the end.
+        if env.active && env.following && !env.detached && self.remaining() > space::XS {
+            self.request_tail(env, false)
+        } else {
+            None
         }
     }
 
@@ -837,6 +846,12 @@ impl ScrollController {
         let content_delta = previous_geometry.map_or(0.0, |previous| {
             geometry.content.height.0 - previous.content.height.0
         });
+        // A coasting reader who is still following has not sent an upward
+        // wheel/key input (that pauses follow immediately). An upward offset
+        // move here is the platform's rebound or compensation returning from
+        // past the end, not a reader leaving the tail.
+        let platform_rebound =
+            self.phase.coasting && !self.phase.dragging && delta_y < 0.0 && env.following;
         let now_at_start = offset.y.0 <= (geometry.viewport.height.0 * 0.75).max(space::LG * 4.0);
         // A revision this reader did not ask for replaced rows under it: the
         // following offset report is NSH re-pinning them, not the reader moving
@@ -876,7 +891,8 @@ impl ScrollController {
         // A negative offset delta without shrinking content is a reader move,
         // not a stale tail target or a shrink clamp. Never let an outstanding
         // auto-tail request swallow real upward input.
-        let tail_auto = auto_tail_report && !(delta_y < 0.0 && content_delta >= -0.5);
+        let tail_auto =
+            auto_tail_report && !(delta_y < 0.0 && content_delta >= -0.5 && !platform_rebound);
         if !tail_auto {
             tail = TailScroll::Idle;
         }
@@ -895,6 +911,7 @@ impl ScrollController {
         let geometric_user_move =
             paging::is_user_scroll_move(previous_geometry, geometry, old_offset.y.0, offset.y.0)
                 && !tail_auto
+                && !platform_rebound
                 && (pending_page.is_none() || before_splice)
                 && self.programmatic.get() == 0;
         let pending_command = self.anchor_settling
@@ -1423,6 +1440,56 @@ mod tests {
         let outcome = controller.on_scroll(&spliced, offset(200.0), geometry(1000.0, 400.0));
         assert!(outcome.invalidate_navigation);
         assert!(!controller.spliced_underneath());
+    }
+
+    #[test]
+    fn coasting_rebound_keeps_follow_and_retails_when_the_gesture_ends() {
+        let now = Instant::now();
+        let env = env_at(now, true);
+        let mut controller = ScrollController::new(0);
+        controller.on_scroll(&env, offset(600.0), geometry(1000.0, 400.0));
+
+        // Trackpad gesture lands at the end, the stream grows, and the native
+        // spring returns from past the end to the old edge: the reported
+        // offset decreases while we are still following.
+        controller.drag_start(now);
+        controller.drag_end(now);
+        // The extended content re-pins the offset from the old edge (600 to
+        // 700, pure layout compensation), then the spring returns to the old
+        // edge while the new extent stays taller (700 to 640).
+        let outcome = controller.on_scroll(&env, offset(700.0), geometry(1100.0, 400.0));
+        assert!(outcome.follow.is_none());
+        assert!(!outcome.invalidate_navigation);
+        let outcome = controller.on_scroll(&env, offset(640.0), geometry(1100.0, 400.0));
+        assert!(outcome.follow.is_none());
+        assert!(!outcome.invalidate_navigation);
+
+        // Once the rebound settles at ScrollEnd, the still-following reading
+        // requests the tail again instead of staying short of the end.
+        let command = controller.scroll_end(&env);
+        assert!(matches!(command, Some(ScrollCommand::ToEnd)));
+    }
+
+    #[test]
+    fn genuine_upward_move_without_coasting_still_pauses_follow() {
+        let now = Instant::now();
+        let env = env_at(now, true);
+        let mut controller = ScrollController::new(0);
+        controller.on_scroll(&env, offset(600.0), geometry(1000.0, 400.0));
+        let outcome = controller.on_scroll(&env, offset(560.0), geometry(1100.0, 400.0));
+        assert_eq!(outcome.follow, Some(false));
+    }
+
+    #[test]
+    fn shrinking_content_at_the_tail_retains_follow() {
+        let now = Instant::now();
+        let env = env_at(now, true);
+        let mut controller = ScrollController::new(0);
+        controller.on_scroll(&env, offset(600.0), geometry(1000.0, 400.0));
+        let outcome = controller.on_scroll(&env, offset(540.0), geometry(940.0, 400.0));
+        assert!(outcome.follow.is_none());
+        assert!(!outcome.invalidate_navigation);
+        assert!(controller.at_latest());
     }
 
     #[test]

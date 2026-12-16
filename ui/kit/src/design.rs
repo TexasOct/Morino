@@ -676,6 +676,8 @@ pub mod shape {
     pub const KEYCAP: f32 = 5.0;
     pub const FULL: f32 = 999.0;
     pub const MESSAGE: f32 = 24.0;
+    /// The trailing corner that gives a right-aligned user bubble its direction.
+    pub const MESSAGE_TAIL: f32 = 6.0;
     pub const TOOL_GROUP: f32 = 8.0;
     pub const MEDIA: f32 = 8.0;
     pub const STOP_MARK: f32 = 2.0;

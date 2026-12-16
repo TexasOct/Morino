@@ -509,6 +509,19 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
                 .find(|(_, s)| s.background_color == color)
                 .expect("user bubble")
                 .0;
+            let corners = mount.styles[&bubble].corner_radius;
+            for radius in [corners.top_left, corners.top_right, corners.bottom_left] {
+                assert_eq!(
+                    radius.map(|r| r.0),
+                    Some(style::shape::MESSAGE),
+                    "user bubble keeps the rounded body corners"
+                );
+            }
+            assert_eq!(
+                corners.bottom_right.map(|r| r.0),
+                Some(style::shape::MESSAGE_TAIL),
+                "right-aligned user bubble points toward its trailing edge"
+            );
             let (_, text_y) = mount.origin(text_id);
             let (_, bubble_y) = mount.origin(bubble);
             let top = text_y - bubble_y;

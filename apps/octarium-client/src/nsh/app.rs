@@ -204,7 +204,18 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                         .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
                         .overflow_hidden()
                         .bg(style::surface_fill(SurfaceRole::Canvas))
-                        .shadow_md()
+                        .style_when(
+                            move || !compact.get(),
+                            |s| {
+                                s.border(px(dimension::BORDER))
+                                    .border_color(style::surface_edge(SurfaceRole::Canvas))
+                                    .shadow(style::canvas_shadows())
+                            },
+                        )
+                        .style_when(
+                            move || !compact.get() && dark.get(),
+                            |s| s.shadow(style::canvas_shadows_for(true)),
+                        )
                         .child(state.mount())
                         .child(when(
                             move || {

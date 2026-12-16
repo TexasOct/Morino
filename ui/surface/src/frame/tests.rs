@@ -3434,6 +3434,62 @@ fn docked_drawer_open_and_close_animate_layout_and_keep_drawer_mounted_while_exi
 }
 
 #[test]
+fn overlay_drawer_uses_translucent_scrim_and_popover_surface() {
+    use nsh_core::{Core, MountItem, Points, Size};
+
+    #[component]
+    fn OverlayScrimHarness() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 800.0, 600.0],
+        );
+        open(
+            &mut state,
+            "mock.inline",
+            "doc-1",
+            PlacementHint::ActivePane,
+        );
+        state
+            .apply_command(None, HostCommand::ShowDrawer("mock.drawer.a"))
+            .unwrap();
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let revision = signal(0_u64);
+        crate::frame::WorkspaceFrame::mount(frame, revision.read_only())
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(800.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<OverlayScrimHarness>(|| ()));
+    core.run_component_tasks();
+    let mut scrim_id = None;
+    let mut styles = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if props.test_id.as_deref() == Some("drawer-backdrop-scrim") {
+                    scrim_id = Some(id);
+                }
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            _ => {}
+        }
+    }
+    let scrim = scrim_id.expect("drawer-backdrop-scrim mounted");
+    let alpha = styles[&scrim].background_color.0 & 0xff;
+    assert!(
+        alpha > 0 && alpha < 255,
+        "overlay scrim must be translucent rather than opaque, got alpha={alpha}"
+    );
+}
+
+#[test]
 fn retained_slot_drop_outside_runtime_does_not_panic() {
     let runtime = Runtime::default();
     let entered = runtime.enter();

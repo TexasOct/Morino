@@ -4,7 +4,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::menu::tooltip;
 use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, StatusLight, dimension, space, typography, weight,
+    self, ColorRole, ModernStyled, StatusLight, dimension, motion, space, typography, weight,
 };
 
 use super::{
@@ -63,16 +63,16 @@ pub(super) fn section_heading(row: ReadSignal<Row>, copy: Locale) -> impl IntoEl
         .flex_row()
         .items_center()
         .gap(px(dimension::SIDEBAR_ROW_GAP))
-        .pt(px(14.0))
-        .pb(px(5.0))
+        .pt(px(space::MD))
+        .pb(px(space::XS))
         .pl(px(dimension::SIDEBAR_ROW_INSET_X + dimension::SELECTED_MARK))
-        .text_color(style::color(ColorRole::Quiet))
+        .text_color(style::color(ColorRole::Muted))
         .child(dynamic(move || {
             let (icon, tone) = match status() {
                 StatusLight::Error => ("triangle-alert", ColorRole::Danger),
                 StatusLight::Running => ("circle-gauge", ColorRole::Accent),
                 StatusLight::Done => ("circle-check-big", ColorRole::Success),
-                StatusLight::Normal => ("circle-check", ColorRole::Quiet),
+                StatusLight::Normal => ("circle-check", ColorRole::Muted),
             };
             view()
                 .w(px(dimension::ICON))
@@ -80,8 +80,8 @@ pub(super) fn section_heading(row: ReadSignal<Row>, copy: Locale) -> impl IntoEl
                 .justify_center()
                 .child(
                     style::icon(icon)
-                        .w(px(13.0))
-                        .h(px(13.0))
+                        .w(px(dimension::DISCLOSURE_ICON))
+                        .h(px(dimension::DISCLOSURE_ICON))
                         .text_color(style::color(tone)),
                 )
         }))
@@ -98,7 +98,7 @@ pub(super) fn new_workspace_row(copy: Locale) -> impl IntoElement {
         .child(
             style::icon("plus")
                 .flex_none()
-                .text_color(style::color(ColorRole::Accent)),
+                .text_color(style::color(ColorRole::Link)),
         )
         .child(
             text(move || tr(copy, MessageId::WorkspaceDraftOpen))
@@ -122,19 +122,24 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                 .items_center()
                 .gap(px(7.0))
                 .child(if project {
-                    dynamic(move || {
-                        let icon = if row.with(|row| row.expanded) {
-                            "folder-open"
-                        } else {
-                            "folder"
-                        };
-                        style::icon(icon)
-                            .w(px(14.0))
-                            .h(px(14.0))
-                            .flex_none()
-                            .text_color(style::color(ColorRole::Quiet))
-                    })
-                    .into_element()
+                    style::icon("chevron-right")
+                        .w(px(dimension::DISCLOSURE_ICON))
+                        .h(px(dimension::DISCLOSURE_ICON))
+                        .flex_none()
+                        .text_color(style::color(ColorRole::Muted))
+                        .rotate(move || {
+                            deg(if row.with(|row| row.expanded) {
+                                90.0
+                            } else {
+                                0.0
+                            })
+                        })
+                        .style_when(
+                            || !reduce_motion(),
+                            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                        )
+                        .accessibility_elements_hidden(true)
+                        .into_element()
                 } else {
                     view().hidden().into_element()
                 })

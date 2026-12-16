@@ -21,7 +21,8 @@ use octarium_ui_kit::{
 use octarium_ui_kit::{
     occlusion::region,
     style::{
-        self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
+        weight,
     },
 };
 
@@ -246,6 +247,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     .font_weight(weight::MEDIUM)
                                     .h(px(dimension::TITLEBAR_ACTION))
                                     .min_h(px(dimension::TITLEBAR_ACTION))
+                                    .rounded(px(shape::CONTROL))
+                                    .hover(|s| {
+                                        s.bg(style::wash_surface())
+                                            .text_color(style::color(ColorRole::Text))
+                                    })
                                     .style_when(
                                         move || compact.get(),
                                         |s| {
@@ -268,7 +274,8 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     })
                                     .selected(move || in_draft.get())
                                     .selected_style(|s| {
-                                        s.text_color(style::color(ColorRole::Accent))
+                                        s.bg(style::color(ColorRole::SelectedRow))
+                                            .text_color(style::color(ColorRole::Link))
                                     })
                                     .on_press(move || {
                                         open_draft.draft();
@@ -433,32 +440,38 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     .text_color(style::color(if is_project {
                                         ColorRole::SidebarGroup
                                     } else {
-                                        ColorRole::Muted
+                                        ColorRole::Body
                                     }))
                                     .hover(|s| {
-                                        s.bg(style::hover_surface())
+                                        s.bg(style::wash_surface())
                                             .text_color(style::color(ColorRole::Text))
                                             .selected(|s| {
-                                                s.bg(style::neutral(
-                                                    style::surface::WORKSPACE_SELECTED,
-                                                ))
-                                                .border_color(style::neutral(
-                                                    style::surface::WORKSPACE_SELECTED_EDGE,
-                                                ))
-                                                .text_color(style::color(ColorRole::Text))
+                                                s.bg(style::color(ColorRole::SelectedRow))
+                                                    .border_color(style::line_border())
+                                                    .text_color(style::color(ColorRole::Text))
                                             })
                                     })
-                                    .active(|s| s.bg(style::raised_surface()))
+                                    .active(|s| s.bg(style::line_border()))
                                     .disabled_style(|s| s.opacity(1.0))
                                     .selected(move || !in_draft.get() && row.get().selected)
                                     .selected_style(|s| {
-                                        s.bg(style::neutral(style::surface::WORKSPACE_SELECTED))
-                                            .border_color(style::neutral(
-                                                style::surface::WORKSPACE_SELECTED_EDGE,
-                                            ))
+                                        s.bg(style::color(ColorRole::SelectedRow))
+                                            .border_color(style::line_border())
                                             .text_color(style::color(ColorRole::Text))
-                                            .font_weight(weight::EMPHASIS)
+                                            .font_weight(weight::SELECTED_ROW)
                                     })
+                                    .style_when(
+                                        move || !in_draft.get() && row.get().selected,
+                                        |s| s.shadow(style::selected_row_shadows()),
+                                    )
+                                    .style_when(
+                                        move || !in_draft.get() && row.get().selected && dark(),
+                                        |s| s.shadow(style::selected_row_shadows_for(true)),
+                                    )
+                                    .style_when(
+                                        || !reduce_motion(),
+                                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                                    )
                                     .accessibility_label(move || {
                                         Some(row_label(&row.get(), copy).into())
                                     })

@@ -91,23 +91,21 @@ pub(super) fn resize_edge_grip(
                                 .pr(px(2.0))
                                 .child(
                                     view()
-                                        .w(px(2.0))
-                                        .h(px(24.0))
+                                        .w(px(dimension::SPLITTER_REST_THICKNESS))
+                                        .h(px(dimension::SPLITTER_REST_LENGTH))
                                         .rounded_full()
-                                        .bg(style::tint(ColorRole::Text, 0.14))
-                                        .style_when(highlighted, |s| {
-                                            s.w(px(3.0))
-                                                .h(px(32.0))
-                                                .bg(style::tint(ColorRole::Text, 0.45))
-                                        })
-                                        .style_when(dragging, |s| {
-                                            s.w(px(3.5))
-                                                .h(px(40.0))
-                                                .bg(style::color(ColorRole::Accent))
-                                        })
+                                        .bg(style::line_border())
+                                        .style_when(
+                                            move || highlighted() || dragging(),
+                                            |s| {
+                                                s.w(px(dimension::SPLITTER_HANDLE_THICKNESS))
+                                                    .h(px(dimension::SPLITTER_HANDLE_LENGTH))
+                                                    .bg(style::color(ColorRole::Accent))
+                                            },
+                                        )
                                         .group_focus_visible_named("sidebar-resize", |s| {
                                             s.bg(style::color(ColorRole::Focus))
-                                                .outline(px(dimension::BORDER))
+                                                .outline(px(dimension::FOCUS_RING))
                                                 .outline_offset(px(1.0))
                                                 .outline_color(style::color(ColorRole::Focus))
                                         }),

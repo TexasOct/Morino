@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::style::{
-    self, ModernStyled, SurfaceRole, dimension, shape, space, typography,
+    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
 };
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button as ui_button, with_availability},
@@ -65,6 +65,10 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 archive_unavailable,
             )
             .selected(move || archive_modal.open.get())
+            .selected_style(|s| {
+                s.bg(style::color(ColorRole::SelectedRow))
+                    .text_color(style::color(ColorRole::Text))
+            })
             .accessibility_label(move || Some(tr(copy, MessageId::NavigatorDaemonArchives).into()))
             .on_press(move || {
                 if archive_modal.open.get_untracked() {
@@ -89,6 +93,10 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 )
                 .disabled_style(|s| s.opacity(1.0))
                 .selected(move || settings_active.get())
+                .selected_style(|s| {
+                    s.bg(style::color(ColorRole::SelectedRow))
+                        .text_color(style::color(ColorRole::Text))
+                })
                 .accessibility_label(move || Some(tr(copy, MessageId::SettingsTitle).into()))
                 .disabled(move || settings_blocked.blocked())
                 .on_press(move || settings.settings()),
@@ -97,7 +105,7 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
         .flex_col()
         .flex_none()
         .border_t(px(dimension::BORDER))
-        .border_color(style::surface_border())
+        .border_color(style::line_border())
         .child(
             view()
                 .flex_col()
@@ -147,12 +155,13 @@ pub(super) fn view_switcher(
     compact: Memo<bool>,
     copy: Locale,
 ) -> impl IntoElement {
-    const INSET: f32 = space::XXS + dimension::BORDER;
     let option = move |value, icon, label| {
         view().tooltip(tooltip(move || tr(copy, label))).child(
             style::ghost_icon(icon)
                 .w(px(dimension::DIALOG_CLOSE))
-                .h(px(dimension::TITLEBAR_ACTION - 2.0 * INSET))
+                .h(px(
+                    dimension::TITLEBAR_ACTION - 2.0 * dimension::SEGMENTED_TRACK_INSET
+                ))
                 .style_when(
                     move || compact.get(),
                     |s| {
@@ -160,8 +169,20 @@ pub(super) fn view_switcher(
                             .h(px(dimension::MOBILE_TOUCH))
                     },
                 )
-                .rounded(px(shape::INLINE))
+                .rounded(px(shape::CONTROL))
                 .selected(move || mode.get() == value)
+                .selected_style(|s| {
+                    s.bg(style::color(ColorRole::SelectedRow))
+                        .text_color(style::color(ColorRole::Text))
+                })
+                .style_when(
+                    move || mode.get() == value,
+                    |s| s.shadow(style::selected_row_shadows()),
+                )
+                .style_when(
+                    move || mode.get() == value && dark(),
+                    |s| s.shadow(style::selected_row_shadows_for(true)),
+                )
                 .accessibility_label(move || Some(tr(copy, label).into()))
                 .on_press(move || mode.set(value)),
         )
@@ -173,12 +194,14 @@ pub(super) fn view_switcher(
         .style_when(
             move || compact.get(),
             |s| {
-                s.h(px(dimension::MOBILE_TOUCH + 2.0 * INSET))
-                    .bg(style::surface_fill(SurfaceRole::Card))
+                s.h(px(
+                    dimension::MOBILE_TOUCH + 2.0 * dimension::SEGMENTED_TRACK_INSET
+                ))
+                .bg(style::surface_fill(SurfaceRole::Card))
             },
         )
         .gap(px(space::XXS))
-        .p(px(INSET))
+        .p(px(dimension::SEGMENTED_TRACK_INSET))
         .child(option(
             Mode::Projects,
             "folder",

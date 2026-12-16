@@ -333,6 +333,8 @@ pub mod surface {
     pub const MODAL_SCRIM_ALPHA: f32 = 0.48;
     pub const VIEWER_SCRIM_LIGHT_ALPHA: f32 = 0.72;
     pub const VIEWER_SCRIM_DARK_ALPHA: f32 = 0.84;
+    pub const DRAWER_SCRIM_LIGHT_ALPHA: f32 = 0.18;
+    pub const DRAWER_SCRIM_DARK_ALPHA: f32 = 0.42;
 
     pub const WASH: [f32; 2] = [0.055, 0.055];
     pub const TILE: [f32; 2] = [0.067, 0.08];
@@ -758,6 +760,10 @@ pub mod dimension {
     pub const WORKSPACE_MIN: f32 = 320.0;
     pub const RESIZE_HANDLE: f32 = 5.0;
     pub const DRAWER_RESIZE_TARGET: f32 = 9.0;
+    pub const SPLITTER_HANDLE_THICKNESS: f32 = 3.0;
+    pub const SPLITTER_HANDLE_LENGTH: f32 = 46.0;
+    pub const SPLITTER_REST_THICKNESS: f32 = 2.0;
+    pub const SPLITTER_REST_LENGTH: f32 = 24.0;
     pub const RESIZE_STEP: f32 = 10.0;
     /// BSP boundary keyboard/accessibility step in proportional units.
     pub const TILE_RATIO_STEP: f32 = 0.05;

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, dimension};
+use octarium_ui_kit::style::{self, ColorRole, dimension, motion};
 
 /// Size bounds shared by split projections and their resize controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,27 +39,6 @@ const RATIO_LIMITS: ResizeLimits = ResizeLimits::new(0.0, 1.0);
 
 // Pointer reach into each tile; independent of the painted divider and layout gap.
 const TILE_DIVIDER_HIT_PADDING: f32 = 10.0;
-/// The divider thickens to this while the pointer is on it or dragging it, and
-/// only the stroke thickens: the reach itself stays invisible.
-const TILE_DIVIDER_ACTIVE_STROKE: f32 = 4.0;
-
-/// The stroke is one point at rest and a few while the divider is live: the
-/// reach stays invisible, the feedback stays a line.
-fn stroke_extent(hovered: bool, dragged: bool) -> f32 {
-    if hovered || dragged {
-        TILE_DIVIDER_ACTIVE_STROKE
-    } else {
-        dimension::BORDER
-    }
-}
-
-fn stroke_role(dragged: bool) -> ColorRole {
-    if dragged {
-        ColorRole::Accent
-    } else {
-        ColorRole::SoftBorder
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitterLayout {
@@ -195,11 +174,11 @@ fn build_splitter(
             bounds[3] + if column { 0.0 } else { 2.0 * pad },
         )
     };
-    let stroke = move || stroke_extent(hovered.get(), dragged.get());
-    let stroke_color = move || stroke_role(dragged.get());
+    let active_handle = move || hovered.get() || dragged.get() || focused.get();
+    let handle_thickness = dimension::SPLITTER_HANDLE_THICKNESS;
     style::resize_target()
         // Keyboard focus is the one state that marks the reach: a pointer needs
-        // no halo, it sees the stroke thicken under it.
+        // no halo, it sees the Dia handle pill light up under it.
         .focus_visible(|s| s.bg(style::tint(ColorRole::Focus, 0.15)))
         // Layout inhibition protects the input, not the divider's appearance.
         .disabled_style(|s| s.opacity(1.0))
@@ -220,13 +199,12 @@ fn build_splitter(
             }
         })
         .child(
-            // The stroke stays centered in the wider grip: one point at rest,
-            // a few while the pointer is on it.
+            // Centered hairline separating tiled panes at rest.
             view()
                 .absolute()
                 .left(move || {
                     px(if column {
-                        (grip().0 - stroke()).max(0.0) / 2.0
+                        (grip().0 - dimension::BORDER).max(0.0) / 2.0
                     } else {
                         0.0
                     })
@@ -235,13 +213,65 @@ fn build_splitter(
                     px(if column {
                         0.0
                     } else {
-                        (grip().1 - stroke()).max(0.0) / 2.0
+                        (grip().1 - dimension::BORDER).max(0.0) / 2.0
                     })
                 })
-                .w(move || px(if column { stroke() } else { grip().0 }))
-                .h(move || px(if column { grip().1 } else { stroke() }))
+                .w(move || px(if column { dimension::BORDER } else { grip().0 }))
+                .h(move || px(if column { grip().1 } else { dimension::BORDER }))
                 .pointer_events(nsh_core::PointerEvents::None)
-                .bg(style::color(stroke_color())),
+                .bg(style::line_border()),
+        )
+        .child(
+            // Centered Dia handle pill: fades in on hover/drag/focus without animating geometry.
+            view()
+                .absolute()
+                .left(move || {
+                    let g = grip();
+                    px(if column {
+                        (g.0 - handle_thickness).max(0.0) / 2.0
+                    } else {
+                        let len = dimension::SPLITTER_HANDLE_LENGTH.min(g.0);
+                        (g.0 - len).max(0.0) / 2.0
+                    })
+                })
+                .top(move || {
+                    let g = grip();
+                    px(if column {
+                        let len = dimension::SPLITTER_HANDLE_LENGTH.min(g.1);
+                        (g.1 - len).max(0.0) / 2.0
+                    } else {
+                        (g.1 - handle_thickness).max(0.0) / 2.0
+                    })
+                })
+                .w(move || {
+                    let g = grip();
+                    px(if column {
+                        handle_thickness
+                    } else {
+                        dimension::SPLITTER_HANDLE_LENGTH.min(g.0)
+                    })
+                })
+                .h(move || {
+                    let g = grip();
+                    px(if column {
+                        dimension::SPLITTER_HANDLE_LENGTH.min(g.1)
+                    } else {
+                        handle_thickness
+                    })
+                })
+                .rounded_full()
+                .pointer_events(nsh_core::PointerEvents::None)
+                .bg(move || {
+                    if active_handle() {
+                        style::color(ColorRole::Accent).into()
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                ),
         )
         .z_index(4)
         .focusable(true)

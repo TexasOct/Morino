@@ -290,6 +290,18 @@ pub fn viewer_scrim() -> AdaptiveColor {
     )
 }
 
+/// Light scrim behind overlay and bottom-sheet drawers.
+pub fn drawer_scrim() -> AdaptiveColor {
+    AdaptiveColor::new(
+        nsh_core::color::rgb(crate::design::surface::SCRIM_LIGHT)
+            .to_hsla()
+            .alpha(crate::design::surface::DRAWER_SCRIM_LIGHT_ALPHA),
+        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .to_hsla()
+            .alpha(crate::design::surface::DRAWER_SCRIM_DARK_ALPHA),
+    )
+}
+
 /// Translucent accent-tinted selection fill (adapts to the active ThemePreset).
 pub fn selection_surface() -> RoleColor {
     tint(

@@ -168,8 +168,15 @@ pub(in crate::nsh) fn host_menu_pill(
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .h(px(dimension::TITLEBAR_ACTION))
-        .px(px(8.0))
+        .px(px(space::SM))
         .gap(px(5.0))
+        .bg(style::wash_surface())
+        .border_color(style::line_border())
+        .hover(|s| {
+            s.bg(style::tile_surface())
+                .text_color(style::color(ColorRole::Text))
+        })
+        .active(|s| s.bg(style::line_border()))
         .style_when(
             move || compact.get(),
             |s| {
@@ -424,10 +431,10 @@ pub(in crate::nsh) fn host_menu_pill(
         .items_center()
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .gap(px(4.0))
+        .gap(px(space::XS))
         .w_full()
-        .px(px(space::SM))
-        .pb(px(space::XS))
+        .px(px(0.0))
+        .pb(px(0.0))
         .text_color(style::color(ColorRole::Muted))
         .child(view().flex_1().min_w(px(0.0)).child(host_menu))
         .child(

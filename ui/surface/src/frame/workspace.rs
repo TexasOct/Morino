@@ -21,7 +21,7 @@ use octarium_ui_kit::menu::{
 use octarium_ui_kit::{
     design::{dimension, motion, state},
     occlusion::{Popup, context_menu, modal as occlusion_modal},
-    style::{self, ColorRole, ModernStyled, StatusLight, shape, space},
+    style::{self, ColorRole, ModernStyled, StatusLight, SurfaceRole, shape, space},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -407,10 +407,9 @@ impl WorkspaceFrame {
                                 .top(move || px(rect.get()[1]))
                                 .w(move || px(rect.get()[2]))
                                 .h(move || px(rect.get()[3]))
-                                .rounded(px(shape::TAB))
-                                .bg(style::color(ColorRole::Raised))
-                                .opacity(0.65)
-                                .border(px(1.0))
+                                .rounded(px(shape::PANE))
+                                .bg(style::selection_surface())
+                                .border(px(dimension::FOCUS_RING))
                                 .border_color(style::color(ColorRole::Accent))
                         },
                     )),
@@ -1055,7 +1054,9 @@ impl WorkspaceFrame {
                 .rounded_r(px(shape::TAB))
                 .bg_linear_to_r()
                 .gradient_from(move || {
-                    style::color(if tab_selected {
+                    style::color(if tab_selected && active_tab() {
+                        ColorRole::SelectedRow
+                    } else if tab_selected {
                         ColorRole::Hover
                     } else {
                         ColorRole::Pane
@@ -1064,7 +1065,9 @@ impl WorkspaceFrame {
                 })
                 .gradient_to_position(percentage(0.30))
                 .gradient_to(move || {
-                    style::color(if tab_selected {
+                    style::color(if tab_selected && active_tab() {
+                        ColorRole::SelectedRow
+                    } else if tab_selected {
                         ColorRole::Hover
                     } else {
                         ColorRole::Pane
@@ -1118,23 +1121,25 @@ impl WorkspaceFrame {
                 .style_when(tab_selected, move |s| {
                     let active = active_tab;
                     s.bg(move || {
-                        style::neutral(if active() {
-                            style::surface::ACTIVE_TAB
+                        if active() {
+                            style::color(ColorRole::SelectedRow).into()
                         } else {
-                            style::surface::TAB_INACTIVE_FILL
-                        })
+                            style::wash_surface()
+                        }
                     })
-                    .border_color(move || {
-                        style::neutral(if active() {
-                            style::surface::TAB_EDGE
-                        } else {
-                            style::surface::TAB_INACTIVE_EDGE
-                        })
-                    })
+                    .border_color(style::line_border())
                 })
                 .style_when(
+                    move || tab_selected && active_tab(),
+                    |s| s.shadow(style::selected_row_shadows()),
+                )
+                .style_when(
+                    move || tab_selected && active_tab() && dark(),
+                    |s| s.shadow(style::selected_row_shadows_for(true)),
+                )
+                .style_when(
                     move || hovered.get() && !tab_selected,
-                    |s| s.bg(style::hover_surface()),
+                    |s| s.bg(style::wash_surface()),
                 )
                 .child(tab_primary)
                 .child(close_overlay);
@@ -1553,7 +1558,22 @@ impl WorkspaceFrame {
             .px(px(dimension::TAB_INSET_Y))
             .gap(px(dimension::TABS_GAP))
             .border_b(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
+            .border_color(style::line_border())
+            .opacity(move || {
+                if pane_count > 1 && !active_tab() {
+                    style::surface::INACTIVE_PANE_HEADER_OPACITY
+                } else {
+                    1.0_f32
+                }
+            })
+            .style_when(
+                || !reduce_motion(),
+                |s| {
+                    s.transition_opacity()
+                        .duration(motion::FEEDBACK_MS)
+                        .ease_out()
+                },
+            )
             .child(
                 style::quiet_scroll_x()
                     .flex_1()
@@ -1618,9 +1638,14 @@ impl WorkspaceFrame {
     ) -> View {
         let content = self.drawer_content(stage, frame_ref, revision);
         let sink = self.state.command_sink();
+        let overlay_mode = stage.mode == DrawerLayoutMode::Overlay;
         let duration = move || {
             if entering.get() {
-                motion::DRAWER_ENTER_MS
+                if overlay_mode {
+                    motion::OVERLAY_DRAWER_ENTER_MS
+                } else {
+                    motion::DRAWER_ENTER_MS
+                }
             } else {
                 motion::DRAWER_EXIT_MS
             }
@@ -1641,14 +1666,13 @@ impl WorkspaceFrame {
                 )
                 .child(
                     view()
+                        .test_id("drawer-backdrop-scrim")
                         .absolute()
                         .left(px(0.0))
                         .top(px(0.0))
                         .w(relative(1.0))
                         .h(relative(1.0))
-                        .bg(octarium_ui_kit::style::color(
-                            octarium_ui_kit::design::ColorRole::Overlay,
-                        ))
+                        .bg(style::drawer_scrim())
                         .opacity(move || scrim_opacity.get())
                         .style_when(
                             || !reduce_motion(),
@@ -1691,14 +1715,13 @@ impl WorkspaceFrame {
                     )
                     .child(
                         view()
+                            .test_id("drawer-backdrop-scrim")
                             .absolute()
                             .left(px(0.0))
                             .top(px(0.0))
                             .w(relative(1.0))
                             .h(relative(1.0))
-                            .bg(octarium_ui_kit::style::color(
-                                octarium_ui_kit::design::ColorRole::Overlay,
-                            ))
+                            .bg(style::drawer_scrim())
                             .opacity(move || scrim_opacity.get())
                             .style_when(
                                 || !reduce_motion(),
@@ -1768,18 +1791,23 @@ impl WorkspaceFrame {
             .min_w(px(0.0))
             .items_stretch()
             .gap(px(dimension::SEGMENTED_GROUP_GAP))
+            .p(px(dimension::SEGMENTED_TRACK_INSET))
+            .rounded(px(shape::SEGMENTED_TRACK))
+            .bg(style::tile_surface())
             .test_id("drawer-tabs")
             .child(
                 view()
                     .absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
+                    .top(px(dimension::SEGMENTED_TRACK_INSET))
+                    .bottom(px(dimension::SEGMENTED_TRACK_INSET))
                     .left(move || px(indicator_frame.get().map_or(0.0, |(left, _)| left)))
                     .w(move || px(indicator_frame.get().map_or(0.0, |(_, width)| width)))
                     .rounded(px(shape::SEGMENTED))
-                    .bg(style::neutral(style::surface::ACTIVE_TAB))
+                    .bg(style::color(ColorRole::SelectedRow))
                     .border(px(dimension::BORDER))
-                    .border_color(style::neutral(style::surface::DRAWER_TAB_EDGE))
+                    .border_color(style::line_border())
+                    .shadow(style::selected_row_shadows())
+                    .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
                     .pointer_events(PointerEvents::None)
                     .accessibility_elements_hidden(true)
                     .test_id("drawer-tab-indicator"),
@@ -1830,7 +1858,7 @@ impl WorkspaceFrame {
             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
             .gap(px(dimension::SEGMENTED_GROUP_GAP))
             .border_b(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
+            .border_color(style::line_border())
             .child(tabs);
         let is_overlay = stage.mode.is_overlay();
         let body_key = frame_ref.clone();
@@ -1876,20 +1904,32 @@ impl WorkspaceFrame {
             .min_w(px(0.0))
             .min_h(px(0.0))
             .overflow_hidden()
-            .bg(style::color(if is_overlay {
-                ColorRole::Inset
+            .bg(style::surface_fill(if is_overlay {
+                SurfaceRole::Popover
             } else {
-                ColorRole::Pane
+                SurfaceRole::Canvas
             }))
-            .border_l(px(dimension::BORDER))
-            .border_color(style::color(if is_overlay {
-                ColorRole::InputBorder
-            } else {
-                ColorRole::SoftBorder
-            }))
-            .style_when(is_overlay && stage.mode == DrawerLayoutMode::Overlay, |s| {
-                s.rounded_l(px(shape::PANE)).shadow_md()
+            .style_when(!is_overlay, |s| {
+                s.border_l(px(dimension::BORDER))
+                    .border_color(style::line_border())
             })
+            .style_when(is_overlay && stage.mode == DrawerLayoutMode::Overlay, |s| {
+                s.border_l(px(dimension::BORDER))
+                    .border_color(style::surface_edge(SurfaceRole::Popover))
+                    .rounded_l(px(shape::PANE))
+                    .shadow(style::popover_shadows())
+                    .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+            })
+            .style_when(
+                is_overlay && stage.mode == DrawerLayoutMode::BottomSheet,
+                |s| {
+                    s.border_t(px(dimension::BORDER))
+                        .border_color(style::surface_edge(SurfaceRole::Popover))
+                        .rounded_t(px(shape::SHEET))
+                        .shadow(style::popover_shadows())
+                        .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+                },
+            )
             .child(header)
             .child(body)
     }
@@ -2014,23 +2054,21 @@ fn drawer_resize_grip(
                                 .pl(px(2.0))
                                 .child(
                                     view()
-                                        .w(px(2.0))
-                                        .h(px(24.0))
+                                        .w(px(dimension::SPLITTER_REST_THICKNESS))
+                                        .h(px(dimension::SPLITTER_REST_LENGTH))
                                         .rounded_full()
-                                        .bg(style::tint(ColorRole::Text, 0.14))
-                                        .style_when(highlighted, |s| {
-                                            s.w(px(3.0))
-                                                .h(px(32.0))
-                                                .bg(style::tint(ColorRole::Text, 0.45))
-                                        })
-                                        .style_when(dragging, |s| {
-                                            s.w(px(3.5))
-                                                .h(px(40.0))
-                                                .bg(style::color(ColorRole::Accent))
-                                        })
+                                        .bg(style::line_border())
+                                        .style_when(
+                                            move || highlighted() || dragging(),
+                                            |s| {
+                                                s.w(px(dimension::SPLITTER_HANDLE_THICKNESS))
+                                                    .h(px(dimension::SPLITTER_HANDLE_LENGTH))
+                                                    .bg(style::color(ColorRole::Accent))
+                                            },
+                                        )
                                         .group_focus_visible_named("drawer-resize", |s| {
                                             s.bg(style::color(ColorRole::Focus))
-                                                .outline(px(dimension::BORDER))
+                                                .outline(px(dimension::FOCUS_RING))
                                                 .outline_offset(px(1.0))
                                                 .outline_color(style::color(ColorRole::Focus))
                                         }),

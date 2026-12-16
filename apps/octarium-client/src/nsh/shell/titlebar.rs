@@ -6,9 +6,7 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography, weight,
-};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography, weight};
 
 use super::ShellState;
 use crate::nsh::app::{Locale, tr};
@@ -105,7 +103,7 @@ pub(in crate::nsh) fn titlebar(
                         .truncate()
                         .modern_type(typography::BRAND)
                         .font_weight(weight::BRAND)
-                        .text_color(style::color(ColorRole::Text)),
+                        .text_color(style::color(ColorRole::Link)),
                 ),
         )
         .child(
@@ -149,130 +147,160 @@ pub(in crate::nsh) fn titlebar(
                         .items_center()
                         .flex_1()
                         .min_w(px(0.0))
-                        .gap(px(dimension::BREADCRUMB_GAP))
                         .child(
-                            text(move || {
-                                model.with(|m| {
-                                    m.workspaces
-                                        .iter()
-                                        .find(|row| Some(&row.key) == m.selected.as_ref())
-                                        .map(|row| row.project.clone())
-                                        .unwrap_or_default()
-                                })
-                            })
-                            .truncate()
-                            .modern_type(typography::BREADCRUMB)
-                            .text_color(style::color(ColorRole::Quiet))
-                            .min_w(px(0.0))
-                            .style_when(
-                                move || {
-                                    compact.get()
-                                        || showing_page.get()
-                                        || model.with(|m| m.selected.is_none())
-                                },
-                                |s| s.hidden(),
-                            ),
-                        )
-                        .child(
-                            text(move || tr(copy, T::ShellSeparator))
-                                .flex_none()
-                                .modern_type(typography::BREADCRUMB)
-                                .text_color(style::color(ColorRole::Quiet))
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .flex_shrink(1.0)
+                                .min_w(px(0.0))
+                                .gap(px(dimension::BREADCRUMB_GAP))
                                 .style_when(
                                     move || {
-                                        compact.get()
-                                            || showing_page.get()
-                                            || model.with(|m| m.selected.is_none())
+                                        !compact.get()
+                                            && !showing_page.get()
+                                            && model.with(|m| m.selected.is_some())
                                     },
-                                    |s| s.hidden(),
-                                ),
-                        )
-                        .child(
-                            text(move || {
-                                if let Some(kind) = page.get() {
-                                    return tr(
-                                        copy,
-                                        if kind == octarium_ui_settings::surface::SETTINGS_KIND {
-                                            T::SettingsTitle
-                                        } else {
-                                            T::WorkspaceDraftTitle
+                                    |s| {
+                                        s.h(px(dimension::TITLEBAR_CHIP_HEIGHT))
+                                            .px(px(space::MD))
+                                            .rounded_full()
+                                            .bg(style::wash_surface())
+                                            .border(px(dimension::BORDER))
+                                            .border_color(style::line_border())
+                                    },
+                                )
+                                .child(
+                                    text(move || {
+                                        model.with(|m| {
+                                            m.workspaces
+                                                .iter()
+                                                .find(|row| Some(&row.key) == m.selected.as_ref())
+                                                .map(|row| row.project.clone())
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .truncate()
+                                    .modern_type(typography::BREADCRUMB)
+                                    .text_color(style::color(ColorRole::Muted))
+                                    .min_w(px(0.0))
+                                    .style_when(
+                                        move || {
+                                            compact.get()
+                                                || showing_page.get()
+                                                || model.with(|m| m.selected.is_none())
                                         },
-                                    );
-                                }
-                                model.with(|m| {
-                                    m.workspaces
-                                        .iter()
-                                        .find(|row| Some(&row.key) == m.selected.as_ref())
-                                        .map(|row| row.title.clone())
-                                        .unwrap_or_else(|| tr(copy, T::ShellBrand))
-                                })
-                            })
-                            .truncate()
-                            .test_id("shell-titlebar-primary-title")
-                            .flex_shrink(1.0)
-                            .min_w(px(0.0))
-                            .modern_type(typography::BREADCRUMB)
-                            .font_weight(weight::MEDIUM)
-                            .text_color(style::color(ColorRole::Text)),
-                        )
-                        .child(when(
-                            move || branch().is_some() && !compact.get() && !showing_page.get(),
-                            move || {
-                                view()
-                                    .test_id("shell-titlebar-branch-chip")
-                                    .flex_row()
-                                    .items_center()
+                                        |s| s.hidden(),
+                                    ),
+                                )
+                                .child(
+                                    text(move || tr(copy, T::ShellSeparator))
+                                        .flex_none()
+                                        .modern_type(typography::BREADCRUMB)
+                                        .text_color(style::color(ColorRole::Quiet))
+                                        .style_when(
+                                            move || {
+                                                compact.get()
+                                                    || showing_page.get()
+                                                    || model.with(|m| m.selected.is_none())
+                                            },
+                                            |s| s.hidden(),
+                                        ),
+                                )
+                                .child(
+                                    text(move || {
+                                        if let Some(kind) = page.get() {
+                                            return tr(
+                                                copy,
+                                                if kind
+                                                    == octarium_ui_settings::surface::SETTINGS_KIND
+                                                {
+                                                    T::SettingsTitle
+                                                } else {
+                                                    T::WorkspaceDraftTitle
+                                                },
+                                            );
+                                        }
+                                        model.with(|m| {
+                                            m.workspaces
+                                                .iter()
+                                                .find(|row| Some(&row.key) == m.selected.as_ref())
+                                                .map(|row| row.title.clone())
+                                                .unwrap_or_else(|| tr(copy, T::ShellBrand))
+                                        })
+                                    })
+                                    .truncate()
+                                    .test_id("shell-titlebar-primary-title")
                                     .flex_shrink(1.0)
                                     .min_w(px(0.0))
-                                    .gap(px(space::XXS))
-                                    .px(px(dimension::BRANCH_INSET_X))
-                                    .py(px(space::XXS))
-                                    .rounded(px(shape::BRANCH))
-                                    .bg(style::neutral(style::surface::BADGE_FILL))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::neutral(style::surface::BADGE_EDGE))
-                                    .child(
-                                        style::icon("git-branch")
-                                            .size(px(typography::BRANCH.size))
-                                            .text_color(style::color(ColorRole::Muted))
-                                            .flex_none(),
-                                    )
-                                    .child(
-                                        text(move || branch().unwrap_or_default())
-                                            .truncate()
-                                            .modern_type(typography::BRANCH)
-                                            .text_color(style::color(ColorRole::Muted))
+                                    .modern_type(typography::BREADCRUMB)
+                                    .font_weight(weight::SELECTED_ROW)
+                                    .text_color(style::color(ColorRole::Text)),
+                                )
+                                .child(when(
+                                    move || {
+                                        branch().is_some() && !compact.get() && !showing_page.get()
+                                    },
+                                    move || {
+                                        view()
+                                            .test_id("shell-titlebar-branch-chip")
+                                            .flex_row()
+                                            .items_center()
                                             .flex_shrink(1.0)
-                                            .min_w(px(0.0)),
-                                    )
-                            },
-                        ))
-                        .child(when(
-                            move || worktree().is_some() && !compact.get() && !showing_page.get(),
-                            move || {
-                                view()
-                                    .test_id("shell-titlebar-worktree-chip")
-                                    .flex_row()
-                                    .items_center()
-                                    .flex_shrink(1.0)
-                                    .min_w(px(0.0))
-                                    .gap(px(space::XXS))
-                                    .child(
-                                        style::icon("worktree")
-                                            .size(px(dimension::FILE_TREE_ICON))
-                                            .text_color(style::color(ColorRole::Accent))
-                                            .flex_none(),
-                                    )
-                                    .child(
-                                        text(move || worktree().unwrap_or_default())
-                                            .truncate()
-                                            .modern_type(typography::SECONDARY)
-                                            .text_color(style::color(ColorRole::Quiet))
+                                            .min_w(px(0.0))
+                                            .gap(px(space::XXS))
+                                            .px(px(space::SM))
+                                            .py(px(space::XXS))
+                                            .rounded_full()
+                                            .bg(style::tile_surface())
+                                            .border(px(dimension::BORDER))
+                                            .border_color(style::line_border())
+                                            .child(
+                                                style::icon("git-branch")
+                                                    .size(px(typography::BRANCH.size))
+                                                    .text_color(style::color(ColorRole::Muted))
+                                                    .flex_none(),
+                                            )
+                                            .child(
+                                                text(move || branch().unwrap_or_default())
+                                                    .truncate()
+                                                    .modern_type(typography::BRANCH)
+                                                    .text_color(style::color(ColorRole::Muted))
+                                                    .flex_shrink(1.0)
+                                                    .min_w(px(0.0)),
+                                            )
+                                    },
+                                ))
+                                .child(when(
+                                    move || {
+                                        worktree().is_some()
+                                            && !compact.get()
+                                            && !showing_page.get()
+                                    },
+                                    move || {
+                                        view()
+                                            .test_id("shell-titlebar-worktree-chip")
+                                            .flex_row()
+                                            .items_center()
                                             .flex_shrink(1.0)
-                                            .min_w(px(0.0)),
-                                    )
-                            },
-                        )),
+                                            .min_w(px(0.0))
+                                            .gap(px(space::XXS))
+                                            .child(
+                                                style::icon("worktree")
+                                                    .size(px(dimension::FILE_TREE_ICON))
+                                                    .text_color(style::color(ColorRole::Link))
+                                                    .flex_none(),
+                                            )
+                                            .child(
+                                                text(move || worktree().unwrap_or_default())
+                                                    .truncate()
+                                                    .modern_type(typography::SECONDARY)
+                                                    .text_color(style::color(ColorRole::Muted))
+                                                    .flex_shrink(1.0)
+                                                    .min_w(px(0.0)),
+                                            )
+                                    },
+                                )),
+                        ),
                 ),
         )
         .child(
@@ -302,6 +330,11 @@ pub(in crate::nsh) fn titlebar(
                 .child(
                     style::glass_icon("sun")
                         .selected(move || theme.dark.get())
+                        .selected_style(|s| {
+                            s.bg(style::color(ColorRole::SelectedRow))
+                                .border_color(style::line_border())
+                                .text_color(style::color(ColorRole::Text))
+                        })
                         .accessibility_label(move || Some(tr(copy, T::SettingsTheme).into()))
                         .on_press(move || {
                             if !appearance.blocked() {
@@ -324,6 +357,11 @@ pub(in crate::nsh) fn titlebar(
                         .child(
                             style::glass_icon("panel-right-open")
                                 .selected(move || drawer_visible.get())
+                                .selected_style(|s| {
+                                    s.bg(style::color(ColorRole::SelectedRow))
+                                        .border_color(style::line_border())
+                                        .text_color(style::color(ColorRole::Text))
+                                })
                                 .accessibility_label(move || {
                                     Some(
                                         tr(

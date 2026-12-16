@@ -2,7 +2,7 @@
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::button::{ButtonSize, ButtonTone, icon_button, labeled_button};
-use octarium_ui_kit::style::{self, ColorRole, dimension, space, weight};
+use octarium_ui_kit::style::{self, ColorRole, dimension, shape, space, weight};
 
 use super::tr;
 use crate::{
@@ -154,9 +154,13 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         view()
             .flex_col()
             .gap(px(space::XS))
-            .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-            .pt(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-            .pb(px(space::SM))
+            .mx(px(dimension::PROJECT_LIST_INSET_X))
+            .mb(px(space::XS))
+            .p(px(space::SM))
+            .rounded(px(shape::CARD))
+            .bg(style::wash_surface())
+            .border(px(dimension::BORDER))
+            .border_color(style::line_border())
             .min_w(px(0.0))
             .child(
                 view()

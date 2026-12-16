@@ -1131,6 +1131,27 @@ impl Worker {
                 }
                 params["config"]["model_reasoning_effort"] = json!(effort);
             }
+            if let Some(mode) = self
+                .request
+                .selection
+                .options
+                .iter()
+                .rev()
+                .find(|change| change.id == crate::MODE_OPTION)
+            {
+                if !self.workspace_write && mode.value != "readOnly" {
+                    return Err("A read-only Codex host cannot widen the permission mode".into());
+                }
+                let (sandbox, approval) = match mode.value.as_str() {
+                    "readOnly" => ("read-only", "never"),
+                    "workspaceWrite" => ("workspace-write", "on-request"),
+                    "dangerFullAccess" => ("danger-full-access", "never"),
+                    _ => return Err("Unsupported Codex permission mode".into()),
+                };
+                params["sandbox"] = json!(sandbox);
+                params["approvalPolicy"] = json!(approval);
+                params["approvalsReviewer"] = json!("user");
+            }
             self.queue(json!({"id":"thread-start","method":method,"params":params}))?;
             return Ok(());
         }
@@ -1143,6 +1164,27 @@ impl Worker {
             }
             let result = &frame["result"];
             self.validate_effective_policy(result)?;
+            if let Some(mode) = self
+                .request
+                .selection
+                .options
+                .iter()
+                .rev()
+                .find(|change| change.id == crate::MODE_OPTION)
+            {
+                let expected = match mode.value.as_str() {
+                    "readOnly" => ("readOnly", "never"),
+                    "workspaceWrite" => ("workspaceWrite", "on-request"),
+                    "dangerFullAccess" => ("dangerFullAccess", "never"),
+                    _ => return Err("Unsupported Codex permission mode".into()),
+                };
+                if result["sandbox"]["type"].as_str() != Some(expected.0)
+                    || result["approvalPolicy"].as_str() != Some(expected.1)
+                    || result["approvalsReviewer"].as_str() != Some("user")
+                {
+                    return Err("Codex did not confirm the requested permission mode".into());
+                }
+            }
             let cwd = result["cwd"]
                 .as_str()
                 .ok_or("Codex omitted effective cwd")?;

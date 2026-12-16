@@ -261,6 +261,7 @@ fn read_test_offline_settings() -> octarium_agent_protocol::ModelCatalog {
             model: None,
             thinking: None,
         },
+        session_options: Vec::new(),
     }
 }
 

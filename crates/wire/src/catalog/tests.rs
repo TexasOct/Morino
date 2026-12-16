@@ -357,6 +357,7 @@ fn wire_initial() -> crate::session::WireSessionInitialState {
             reasoning: true,
         }),
         thinking: Some(crate::lifecycle::WireThinkingChoice("high".into())),
+        options: Vec::new(),
     }
 }
 

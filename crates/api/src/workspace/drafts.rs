@@ -173,6 +173,8 @@ pub struct WorkspaceDraftModel {
 pub struct WorkspaceDraftSettings {
     pub model: Option<WorkspaceDraftModel>,
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<octarium_domain::session::settings::SessionOptionChange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -3,8 +3,8 @@
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
 };
 
 use octarium_agent_protocol::{
@@ -42,9 +42,10 @@ pub struct Catalog {
     /// Missing variables cannot be represented by SDK child overrides. Refuse
     /// authority drift before spawning instead of inheriting a newly set value.
     absent_environment: Vec<&'static str>,
-    /// Session-free model inventory answered by one probe session and shared by
-    /// every clone of this registration.
-    settings: Arc<Mutex<Option<Probed>>>,
+    /// Session-free inventory answered by one probe session and shared by
+    /// every clone of this registration. Base controls publish immediately;
+    /// expensive per-model thinking enrichment continues in the background.
+    settings: Arc<(Mutex<ProbeState>, Condvar)>,
 }
 
 /// A catalog answer and when it was read. A success is a property of the
@@ -52,7 +53,14 @@ pub struct Catalog {
 /// agent that finishes signing in needs no daemon restart.
 struct Probed {
     catalog: Result<ModelCatalog, String>,
-    at: std::time::Instant,
+    complete: bool,
+    at: Instant,
+}
+
+#[derive(Default)]
+struct ProbeState {
+    value: Option<Probed>,
+    running: bool,
 }
 
 const PROBE_RETRY: Duration = Duration::from_secs(60);
@@ -139,7 +147,7 @@ impl Catalog {
             scope,
             process_error,
             absent_environment,
-            settings: Arc::new(Mutex::new(None)),
+            settings: Arc::new((Mutex::new(ProbeState::default()), Condvar::new())),
         }
     }
     /// Native namespace and provenance of the registered product.
@@ -400,33 +408,95 @@ impl AgentCatalog for Catalog {
     ) -> Result<CapturedHistory, AgentCatalogError> {
         Err(AgentCatalogError::Unsupported)
     }
-    /// ACP has no session-free settings RPC: model and thinking options arrive
-    /// with `session/new`. One bounded probe session answers the catalog, and the
-    /// answer is cached for this registration so discovery never spawns twice.
+    /// ACP has no session-free settings RPC: model, thinking and session
+    /// options arrive with `session/new`. One bounded probe answers the base
+    /// catalog and publishes it immediately; per-model thinking enrichment
+    /// continues in the background and updates the same cache.
     fn model_catalog(&self, _: &Path) -> Result<ModelCatalog, AgentCatalogError> {
-        let cached = self
-            .settings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|probed| probed.catalog.is_ok() || probed.at.elapsed() < PROBE_RETRY)
-            .map(|probed| probed.catalog.clone());
-        let catalog = match cached {
-            Some(catalog) => catalog,
-            None => {
-                let answer = probe(self.process_config()?, self.product.key())
-                    .map_err(|error| error.to_string());
-                *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = Some(Probed {
-                    catalog: answer.clone(),
-                    at: std::time::Instant::now(),
-                });
-                answer
+        let (lock, ready) = &*self.settings;
+        loop {
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(probed) = &state.value {
+                let fresh_failure = probed.catalog.is_err() && probed.at.elapsed() < PROBE_RETRY;
+                if probed.catalog.is_ok() || fresh_failure {
+                    return Ok(probed.catalog.clone().unwrap_or_default());
+                }
             }
-        };
-        // A probe the agent refused (unauthenticated, no `session/new`, closed
-        // transport) leaves no offline inventory, never a broken opening: the
-        // session still starts and its live facts answer the pickers.
-        Ok(catalog.unwrap_or_default())
+            if state.running {
+                let _guard = ready.wait(state).unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            state.running = true;
+            state.value = None;
+            drop(state);
+            let config = match self.process_config() {
+                Ok(config) => config,
+                Err(error) => {
+                    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    state.running = false;
+                    state.value = Some(Probed {
+                        catalog: Err(error.to_string()),
+                        complete: true,
+                        at: Instant::now(),
+                    });
+                    ready.notify_all();
+                    return Ok(ModelCatalog::default());
+                }
+            };
+            let provider = self.product.key().to_owned();
+            let auto_approve = self.auto_approve_mode();
+            let shared = self.settings.clone();
+            std::thread::spawn(move || {
+                let publish = {
+                    let shared = shared.clone();
+                    move |catalog: ModelCatalog, complete: bool| {
+                        let (lock, ready) = &*shared;
+                        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        state.value = Some(Probed {
+                            catalog: Ok(catalog),
+                            complete,
+                            at: Instant::now(),
+                        });
+                        if complete {
+                            state.running = false;
+                        }
+                        ready.notify_all();
+                    }
+                };
+                let result = probe(config, &provider, auto_approve, publish);
+                let (lock, ready) = &*shared;
+                let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(error) = result {
+                    if state.value.is_none() {
+                        state.value = Some(Probed {
+                            catalog: Err(error.to_string()),
+                            complete: true,
+                            at: Instant::now(),
+                        });
+                    } else if let Some(probed) = state.value.as_mut() {
+                        // Keep the already-published base controls; only mark
+                        // enrichment finished so the failure is not reprobed.
+                        probed.complete = true;
+                        probed.at = Instant::now();
+                    }
+                } else if let Some(probed) = state.value.as_mut() {
+                    probed.complete = true;
+                }
+                state.running = false;
+                ready.notify_all();
+            });
+            // Return base controls as soon as the probe publishes them.
+            loop {
+                let state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(probed) = &state.value {
+                    return Ok(probed.catalog.clone().unwrap_or_default());
+                }
+                if !state.running {
+                    return Ok(ModelCatalog::default());
+                }
+                let _guard = ready.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
+        }
     }
     fn retained_history(
         &self,
@@ -441,7 +511,12 @@ impl AgentCatalog for Catalog {
 /// advertises at `session/new`. Never the project: a temporary cwd keeps the
 /// probe out of every workspace listing, and the agent's own `session/delete`
 /// removes it when advertised.
-fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCatalogError> {
+fn probe(
+    config: AcpAgentConfig,
+    provider: &str,
+    auto_approve: Option<octarium_agent_protocol::AutoApproveMode>,
+    mut publish: impl FnMut(ModelCatalog, bool) + Send,
+) -> Result<ModelCatalog, AgentCatalogError> {
     let cwd = tempfile::Builder::new()
         .prefix("octarium-acp-catalog-")
         .tempdir()
@@ -449,7 +524,10 @@ fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCa
             detail: e.to_string(),
         })?;
     let workspace = cwd.path().to_path_buf();
-    let inventory = futures_lite::future::block_on(async move {
+    let provider = provider.to_owned();
+    let probe_provider = provider.clone();
+    let probe_auto_approve = auto_approve.clone();
+    futures_lite::future::block_on(async move {
         let (mut process, stdin, stdout, mut stderr) = crate::process::Process::spawn(&config)
             .map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
@@ -481,37 +559,55 @@ fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCa
                     .send_request(NewSessionRequest::new(workspace))
                     .block_task()
                     .await?;
+                // Publish the base catalog immediately: models, current thinking
+                // and every advertised session/mode/permission option. The
+                // per-model thinking probe below is enrichment, never a gate.
+                let mut levels = Vec::new();
+                let model_select_parts = model_select(&response);
+                if let Some((_, models)) = &model_select_parts {
+                    levels.push((
+                        models.current.clone(),
+                        thought_levels(response.config_options.as_deref().unwrap_or_default()),
+                    ));
+                    publish(
+                        catalog_from_parts(
+                            &probe_provider,
+                            &response,
+                            &levels,
+                            probe_auto_approve.clone(),
+                        ),
+                        false,
+                    );
+                }
                 // ACP scopes the thinking list to the selected model, so every
                 // model is switched to once and read back. The session is a probe
                 // in a throwaway cwd; its own default model is restored after.
-                let mut levels = Vec::new();
-                if let Some((config_id, models)) = model_select(&response) {
+                if let Some((config_id, models)) = &model_select_parts {
                     let current = models.current.clone();
                     for value in models.values.iter().take(MAX_PROBED_MODELS) {
-                        let options = if *value == current {
-                            response.config_options.clone().unwrap_or_default()
-                        } else {
-                            match cx
-                                .send_request(SetSessionConfigOptionRequest::new(
-                                    response.session_id.clone(),
-                                    config_id.clone(),
-                                    SessionConfigOptionValue::value_id(value.clone()),
-                                ))
-                                .block_task()
-                                .await
-                            {
-                                Ok(settled) => settled.config_options,
-                                // A model the agent will not switch to has no known
-                                // thinking list; it never informs another model's.
-                                Err(_) => continue,
-                            }
+                        if *value == current {
+                            continue;
+                        }
+                        let options = match cx
+                            .send_request(SetSessionConfigOptionRequest::new(
+                                response.session_id.clone(),
+                                config_id.clone(),
+                                SessionConfigOptionValue::value_id(value.clone()),
+                            ))
+                            .block_task()
+                            .await
+                        {
+                            Ok(settled) => settled.config_options,
+                            // A model the agent will not switch to has no known
+                            // thinking list; it never informs another model's.
+                            Err(_) => continue,
                         };
                         levels.push((value.clone(), thought_levels(&options)));
                     }
                     let _ = cx
                         .send_request(SetSessionConfigOptionRequest::new(
                             response.session_id.clone(),
-                            config_id,
+                            config_id.clone(),
                             SessionConfigOptionValue::value_id(current),
                         ))
                         .block_task()
@@ -530,6 +626,10 @@ fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCa
                         .block_task()
                         .await;
                 }
+                publish(
+                    catalog_from_parts(&probe_provider, &response, &levels, probe_auto_approve),
+                    true,
+                );
                 Ok(Inventory { response, levels })
             },
         );
@@ -557,9 +657,14 @@ fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCa
         process.reap().await.map_err(|e| AgentCatalogError::Io {
             detail: format!("ACP catalog process wait failed: {e}"),
         })?;
-        result
-    })?;
-    Ok(catalog_from(provider, &inventory))
+        let inventory = result?;
+        Ok(catalog_from_parts(
+            &provider,
+            &inventory.response,
+            &inventory.levels,
+            auto_approve,
+        ))
+    })
 }
 
 /// What one probe session learned: the options `session/new` published and, per
@@ -637,6 +742,26 @@ fn thought_levels(options: &[SessionConfigOption]) -> Vec<ThinkingLevel> {
         .unwrap_or_default()
 }
 
+fn catalog_from_parts(
+    provider: &str,
+    response: &NewSessionResponse,
+    levels: &[(String, Vec<ThinkingLevel>)],
+    auto_approve: Option<octarium_agent_protocol::AutoApproveMode>,
+) -> ModelCatalog {
+    let inventory = Inventory {
+        response: response.clone(),
+        levels: levels.to_vec(),
+    };
+    let session_options = {
+        let mut controls = super::controls::Controls::new(provider).with_auto_approve(auto_approve);
+        controls.started(response.clone());
+        controls.options()
+    };
+    let mut catalog = catalog_from(provider, &inventory);
+    catalog.session_options = session_options;
+    catalog
+}
+
 fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
     let response = &inventory.response;
     let models = response.config_options.as_ref().and_then(|options| {
@@ -712,6 +837,7 @@ fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
         },
         capabilities,
         models,
+        session_options: Vec::new(),
     }
 }
 

@@ -534,3 +534,46 @@ fn revoked_composer_cannot_authorize_an_old_codex_command() {
     });
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
 }
+
+#[test]
+fn explicit_permission_option_is_applied_before_the_first_prompt() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let (root, mut host, session, wake) = host("permission-option");
+    let selection = RecordedSelection {
+        options: vec![SessionOptionChange::new("permissionMode", "readOnly")],
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()).with_selection(selection))
+        .expect("thread starts with requested permission");
+    let read = host.send(&session, SessionIntent::ReadSelection).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(read.as_str())
+            )
+        })
+    });
+    let response = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Response(response) if response.id.as_deref() == Some(read.as_str()) => {
+                Some(response)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let ResponsePayload::Selection(Ok(selection)) = &response.payload else {
+        panic!("selection missing: {response:?}");
+    };
+    let option = selection
+        .settings
+        .as_ref()
+        .unwrap()
+        .options
+        .iter()
+        .find(|option| option.id == "permissionMode")
+        .unwrap();
+    assert_eq!(option.current, "readOnly");
+    assert!(host.stop(&session, Duration::from_secs(2)).is_terminal());
+}

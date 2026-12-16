@@ -2876,6 +2876,7 @@ mod tests {
                                 model: None,
                                 thinking: None,
                             },
+                            session_options: Vec::new(),
                         })
                     }),
                 )
@@ -4907,6 +4908,7 @@ mod tests {
                             model: None,
                             thinking: None,
                         },
+                        session_options: Vec::new(),
                     })
                 }),
             )?;
@@ -5517,6 +5519,7 @@ mod tests {
                                 model: None,
                                 thinking: None,
                             },
+                            session_options: Vec::new(),
                         })
                     }),
                 )
@@ -5713,6 +5716,7 @@ mod tests {
                             model: None,
                             thinking: None,
                         },
+                        session_options: Vec::new(),
                     })
                 }),
             },
@@ -6276,6 +6280,7 @@ mod tests {
                             model: None,
                             thinking: None,
                         },
+                        session_options: Vec::new(),
                     })
                 }),
             )

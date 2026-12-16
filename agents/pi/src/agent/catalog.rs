@@ -479,6 +479,7 @@ impl From<crate::offline::OfflineSettings> for ModelCatalog {
                 model: value.default.model.map(Into::into),
                 thinking: value.default.thinking.map(Into::into),
             },
+            session_options: Vec::new(),
         }
     }
 }

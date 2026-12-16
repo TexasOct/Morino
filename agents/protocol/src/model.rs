@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use octarium_domain::session::model::ThinkingLevel;
+use octarium_domain::session::settings::SessionOption;
+use octarium_domain::session::{model::ThinkingLevel, settings::SessionOptionChange};
 
 /// Stable model identity: provider namespace plus model id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -80,6 +81,10 @@ pub struct ModelCatalog {
     pub models: Vec<AvailableModel>,
     pub capabilities: Vec<ModelCapabilities>,
     pub default: ModelDefaults,
+    /// Session options advertised by the provider without starting a conversation
+    /// (for example ACP modes/permission presets or provider-declared static modes).
+    #[serde(default)]
+    pub session_options: Vec<SessionOption>,
 }
 
 /// Agent-supplied defaults, independent of recorded and requested choices.
@@ -193,11 +198,19 @@ pub struct RecordedSelection {
     /// it still names a registered virtual model.
     pub preceding_model_change: Option<ModelIdentity>,
     pub has_messages: bool,
+    /// Explicit user-selected launch options for the first turn (permission/mode/
+    /// provider options). Historical session-only observations must not populate this.
+    pub options: Vec<SessionOptionChange>,
 }
 
 impl RecordedSelection {
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.thinking.is_none()
+        self.model.is_none() && self.thinking.is_none() && self.options.is_empty()
+    }
+
+    pub fn with_options(mut self, options: Vec<SessionOptionChange>) -> Self {
+        self.options = options;
+        self
     }
 }
 

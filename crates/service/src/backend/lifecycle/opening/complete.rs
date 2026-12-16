@@ -593,6 +593,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             resource.settings.models = data.models;
                             resource.settings.local_capabilities = data.capabilities;
                             resource.settings.local_default = Some(data.default);
+                            resource.settings.catalog_options = data.session_options;
+                            if !resource.settings.catalog_options.is_empty() {
+                                resource.settings.local_options.retain(|change| {
+                                    resource.settings.catalog_options.iter().any(|option| {
+                                        option.id == change.id && option.accepts(&change.value)
+                                    })
+                                });
+                            }
                             resource.settings.catalog_loaded = true;
                             resource.settings.catalog_error = None;
                             resource.settings.sync_local_levels();

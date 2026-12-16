@@ -139,6 +139,7 @@ fn model_catalog_resolves_selection() {
             model: Some(identity.clone()),
             thinking: Some(ThinkingLevel::Low),
         },
+        session_options: Vec::new(),
     };
     assert_eq!(
         catalog.model(&identity).map(|m| m.name.as_str()),

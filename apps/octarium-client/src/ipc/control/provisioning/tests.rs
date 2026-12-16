@@ -77,6 +77,7 @@ fn intent() -> WorkspaceDraftIntent {
                     id: "model".into(),
                 }),
                 thinking: Some("high".into()),
+                options: Vec::new(),
             },
         },
         payload: WorkspaceDraftPayload {

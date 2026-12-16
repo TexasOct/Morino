@@ -115,6 +115,7 @@ pub(super) fn request(
                         id: "model".into(),
                     }),
                     thinking: Some("high".into()),
+                    options: Vec::new(),
                 },
             },
             payload: WorkspaceDraftPayload {

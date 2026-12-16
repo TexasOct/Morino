@@ -583,6 +583,7 @@ fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_s
                     model: None,
                     thinking: None,
                 },
+                session_options: Vec::new(),
             })
         }),
     );

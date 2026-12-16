@@ -103,6 +103,7 @@ fn legal(slot: SettingsSlot, action: &SettingAction, target: &AgentTarget) -> bo
         }
         SettingAction::Settings(SettingsIntent::Model(_)) => slot == SettingsSlot::Model,
         SettingAction::Settings(SettingsIntent::Thinking(_)) => slot == SettingsSlot::Thinking,
+        SettingAction::Settings(SettingsIntent::Option(_)) => slot == SettingsSlot::Options,
         SettingAction::Settings(SettingsIntent::Fenced { change, .. }) => matches!(
             (slot, change),
             (SettingsSlot::Model, SettingsChange::Model(_))
@@ -152,6 +153,12 @@ impl SessionSettings {
         let target = service.zip(project).and_then(|(service, project)| {
             AgentTarget::capture(service, snapshot, connection, project)
         });
+        let same_target =
+            |left: Option<&AgentTarget>, right: Option<&AgentTarget>| match (left, right) {
+                (Some(left), Some(right)) => left.same_authority(right),
+                (None, None) => true,
+                _ => false,
+            };
         let original = self.originals.iter().rev().find(|original| {
             target.as_ref().is_some_and(|target| {
                 let source = &original.intent.target;
@@ -185,7 +192,7 @@ impl SessionSettings {
         let status = original.map_or("", |original| original.status.as_str());
         let controls = &snapshot.settings.controls;
         if let Some(cached) = cached
-            && cached.target == target
+            && same_target(cached.target.as_ref(), target.as_ref())
             && cached.enabled == enabled
             && cached.agent_switch_pending == agent_switch_pending
             && cached.status == status
@@ -229,7 +236,10 @@ impl SessionSettings {
                 || view.agent_switch_pending
         });
         if self.originals.len() >= 64
-            || view.target.as_ref() != Some(&intent.target)
+            || view
+                .target
+                .as_ref()
+                .is_none_or(|target| !target.same_authority(&intent.target))
             || !view.advertised(&intent.input)
         {
             return Err("Settings not submitted: source or advertised authority changed, or an original request still owns the outcome.".into());

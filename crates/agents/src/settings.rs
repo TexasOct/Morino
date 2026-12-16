@@ -72,7 +72,11 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::Set
                 .collect()
         })
         .unwrap_or_default();
+    let mut controls = octarium_api::snapshots::SettingsControls::default();
+    controls.options =
+        octarium_api::snapshots::offline_options_control(&catalog.session_options, &[]);
     SettingsSnapshot {
+        controls,
         local: Some(local),
         models,
         levels_model: choice,

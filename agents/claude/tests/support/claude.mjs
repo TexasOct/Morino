@@ -20,7 +20,8 @@ let turn = 0;
 let lastTool = null;
 let pendingPermission = null;
 let pendingHook = null;
-let permissionMode = mode === "permission" ? "manual" : "default";
+let permissionAt = args.indexOf("--permission-mode");
+let permissionMode = permissionAt >= 0 ? args[permissionAt + 1] : mode === "permission" ? "manual" : "default";
 let selectedModel = args.includes("--model") ? args[args.indexOf("--model") + 1] : "default";
 let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1] : "medium";
 

@@ -85,6 +85,7 @@ impl Fixture {
                                     id: "model".into(),
                                 }),
                                 thinking: Some("off".into()),
+                                options: Vec::new(),
                             },
                         },
                         payload: WorkspaceDraftPayload {
@@ -166,6 +167,7 @@ impl Fixture {
                     reasoning: false,
                 }),
                 thinking: Some(ThinkingChoice("off".into())),
+                options: Vec::new(),
             },
         });
         let CommandResult::RuntimeAttached { lease } =

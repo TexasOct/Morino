@@ -215,6 +215,7 @@ impl AgentCatalog for Fake {
                 thinking: Some(thinking),
             },
             models: vec![model],
+            session_options: Vec::new(),
         })
     }
     fn open_saved(

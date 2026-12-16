@@ -58,12 +58,15 @@ impl From<&api::workspace::drafts::WorkspaceDraftModel> for WireWorkspaceDraftMo
 pub struct WireWorkspaceDraftSettings {
     pub model: Option<WireWorkspaceDraftModel>,
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<crate::session::WireSessionOptionChange>,
 }
 impl WireWorkspaceDraftSettings {
     pub fn to_api(&self) -> api::workspace::drafts::WorkspaceDraftSettings {
         api::workspace::drafts::WorkspaceDraftSettings {
             model: self.model.as_ref().map(WireWorkspaceDraftModel::to_api),
             thinking: self.thinking.clone(),
+            options: self.options.iter().cloned().map(Into::into).collect(),
         }
     }
 }
@@ -72,6 +75,7 @@ impl From<&api::workspace::drafts::WorkspaceDraftSettings> for WireWorkspaceDraf
         Self {
             model: value.model.as_ref().map(WireWorkspaceDraftModel::from),
             thinking: value.thinking.clone(),
+            options: value.options.iter().map(Into::into).collect(),
         }
     }
 }

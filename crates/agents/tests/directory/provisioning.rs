@@ -143,6 +143,7 @@ fn setup_for(
                 model: Some(identity),
                 thinking: Some(ThinkingLevel::Low),
             },
+            session_options: Vec::new(),
         }),
     });
     let mut registry = AgentRegistry::new();
@@ -169,6 +170,7 @@ fn settings() -> WorkspaceDraftSettings {
             id: "model".into(),
         }),
         thinking: Some("high".into()),
+        options: Vec::new(),
     }
 }
 

@@ -648,8 +648,22 @@ fn session_free_catalog_reads_what_acp_only_names_at_session_new() {
     );
     // ACP scopes thinking levels to the selected model, so the probe switches to
     // each advertised model and records only that model's own list.
+    // Enrichment is background work: the base catalog is returned first and
+    // the cached answer converges once per-model thinking levels arrive.
+    let mut enriched = first.clone();
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while enriched
+        .capabilities
+        .iter()
+        .find(|capability| capability.model.id == "model-a")
+        .is_none_or(|capability| capability.levels.len() < 2)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+        enriched = catalog.model_catalog(project.path()).unwrap();
+    }
     let levels = |model: &str| {
-        first
+        enriched
             .capabilities
             .iter()
             .find(|capability| capability.model.id == model)
@@ -665,7 +679,7 @@ fn session_free_catalog_reads_what_acp_only_names_at_session_new() {
     assert_eq!(levels("model-a"), ["balanced", "deep"]);
     assert_eq!(levels("model-b"), ["quick"]);
     assert!(
-        first.models.iter().all(|model| model.reasoning),
+        enriched.models.iter().all(|model| model.reasoning),
         "a model with an advertised list declares reasoning"
     );
     assert_eq!(
@@ -676,12 +690,120 @@ fn session_free_catalog_reads_what_acp_only_names_at_session_new() {
         first.default.thinking.as_ref().map(ThinkingLevel::as_str),
         Some("quick")
     );
-    assert_eq!(catalog.model_catalog(project.path()).unwrap(), first);
+    assert_eq!(catalog.model_catalog(project.path()).unwrap(), enriched);
     assert_eq!(
         std::fs::read_dir(project.path()).unwrap().count(),
         0,
         "the probe session runs in its own directory, never in the project"
     );
+}
+
+#[test]
+fn catalog_publishes_base_controls_before_slow_thinking_enrichment() {
+    let project = tempfile::tempdir().unwrap();
+    let catalog = agent::registration(config("catalog-slow-enrich"))
+        .catalog
+        .unwrap();
+    let started = std::time::Instant::now();
+    let base = catalog.model_catalog(project.path()).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "base options must not wait for every model's thinking probe: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        base.default.model.as_ref().map(|model| model.id.as_str()),
+        Some("model-b")
+    );
+    let current = base
+        .capabilities
+        .iter()
+        .find(|capability| capability.model.id == "model-b")
+        .unwrap();
+    assert_eq!(current.levels, [ThinkingLevel::from("quick")]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let mut full = base;
+    while full
+        .capabilities
+        .iter()
+        .find(|capability| capability.model.id == "model-a")
+        .is_none_or(|capability| capability.levels.len() < 2)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+        full = catalog.model_catalog(project.path()).unwrap();
+    }
+    let model_a = full
+        .capabilities
+        .iter()
+        .find(|capability| capability.model.id == "model-a")
+        .expect("enriched model-a");
+    assert_eq!(
+        model_a.levels,
+        [ThinkingLevel::from("balanced"), ThinkingLevel::from("deep")]
+    );
+}
+
+#[test]
+fn catalog_exposes_permission_options_before_session_start() {
+    let project = tempfile::tempdir().unwrap();
+    let catalog = agent::registration(config("options-launch"))
+        .catalog
+        .unwrap();
+    let catalog = catalog.model_catalog(project.path()).unwrap();
+    let option = catalog
+        .session_options
+        .iter()
+        .find(|option| option.id == "config:approval-key")
+        .expect("ACP mode/permission option discovered before any session");
+    assert_eq!(option.current, "safe");
+    assert!(
+        option
+            .choices
+            .iter()
+            .any(|choice| choice.value == "auto" && choice.label == "Automatic")
+    );
+}
+
+#[test]
+fn explicit_permission_option_is_applied_before_the_first_prompt() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("options-launch")).factory.host();
+    let local = SessionId::new("local-acp-options-launch");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let selection = RecordedSelection {
+        options: vec![SessionOptionChange::new("config:approval-key", "auto")],
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .expect("explicit permission option is applied before the first turn");
+    let _ = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "fixture prompt".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    });
+    assert!(
+        !events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused")),
+        "an advertised permission option is applied, not refused: {events:?}"
+    );
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
 }
 
 #[test]

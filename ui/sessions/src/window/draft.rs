@@ -2,7 +2,7 @@
 //! thinking selection, initial session title, and confirmed handoff state.
 use octarium_api::{
     BackendId, ServiceId,
-    commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
+    commands::{InitialModel, ModelChoice, SessionInitialState, SettingsIntent, ThinkingChoice},
     snapshots::{ProjectAgentSettings, SettingsSnapshot},
     workspace::drafts::{
         WorkspaceDraftAgent, WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget,
@@ -68,6 +68,11 @@ pub fn default_target(
     let thinking = prior_settings.thinking.or_else(|| {
         displayed.and_then(|selection| selection.thinking.as_ref().map(|choice| choice.0.clone()))
     });
+    let options = if same_project {
+        prior_settings.options
+    } else {
+        Vec::new()
+    };
     Some(WorkspaceDraftTarget {
         worktree_base: prior
             .filter(|_| same_project)
@@ -75,7 +80,11 @@ pub fn default_target(
         backend,
         project,
         agent,
-        settings: WorkspaceDraftSettings { model, thinking },
+        settings: WorkspaceDraftSettings {
+            model,
+            thinking,
+            options,
+        },
     })
 }
 
@@ -185,10 +194,35 @@ pub fn confirmed_session_initial_state(
         None if !images && thinking.is_none() => None,
         None => return None,
     };
+    let options = target
+        .settings
+        .options
+        .iter()
+        .filter(|change| {
+            settings
+                .settings
+                .controls
+                .options
+                .as_ref()
+                .is_some_and(|control| {
+                    control.choices.iter().any(|choice| {
+                        choice.enabled
+                            && matches!(
+                                &choice.action,
+                                octarium_api::snapshots::SettingAction::Settings(
+                                    SettingsIntent::Option(advertised)
+                                ) if advertised == *change
+                            )
+                    })
+                })
+        })
+        .cloned()
+        .collect();
     Some(SessionInitialState {
         agent: Some(agent.clone()),
         model,
         thinking,
+        options,
         name: None,
     })
 }
@@ -213,6 +247,7 @@ mod tests {
                     id: "m".into(),
                 }),
                 thinking: Some("high".into()),
+                options: Vec::new(),
             },
         }
     }
@@ -386,4 +421,74 @@ pub fn settle_submission(
     } else {
         DraftSettlement::Keep
     })
+}
+
+#[cfg(test)]
+mod option_tests {
+    use std::path::Path;
+
+    use super::*;
+    use octarium_api::snapshots::AgentOption;
+    use octarium_domain::session::settings::{
+        SessionOption, SessionOptionChange, SessionOptionChoice,
+    };
+
+    fn target(project: &Path, backend: &BackendId) -> WorkspaceDraftTarget {
+        WorkspaceDraftTarget {
+            worktree_base: None,
+            backend: backend.clone(),
+            project: ProjectId::from_persisted_path(project).unwrap(),
+            agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
+            settings: WorkspaceDraftSettings::default(),
+        }
+    }
+
+    #[test]
+    fn confirmed_initial_state_carries_only_advertised_permission_options() {
+        let backend = BackendId::parse("b").unwrap();
+        let service = ServiceId {
+            backend: backend.clone(),
+            epoch: 3,
+        };
+        let project = ProjectId::from_persisted_path(Path::new("/a")).unwrap();
+        let mut target = target(Path::new("/a"), &backend);
+        target.settings.options = vec![
+            SessionOptionChange::new("permission", "auto"),
+            SessionOptionChange::new("stale", "gone"),
+        ];
+        let option = SessionOption::new(
+            "permission",
+            "Permission",
+            "safe",
+            vec![
+                SessionOptionChoice::new("safe", "Safe"),
+                SessionOptionChoice::new("auto", "Auto"),
+            ],
+        )
+        .with_details(None, Some("mode".into()));
+        let mut settings = SettingsSnapshot::default();
+        settings.controls.options =
+            octarium_api::snapshots::offline_options_control(&[option.clone()], &[]);
+        let discovered = ProjectAgentSettings::new(
+            vec![AgentOption::new("pi", "Pi", true, None)],
+            "pi",
+            settings,
+        );
+        let confirmed = (1, service.clone(), project.clone(), Some("pi".to_owned()));
+        let initial = confirmed_session_initial_state(
+            &target,
+            (1, &service),
+            Some(&confirmed),
+            Some(&discovered),
+            false,
+        )
+        .expect("initial state");
+        assert_eq!(
+            initial.options,
+            vec![SessionOptionChange::new("permission", "auto")]
+        );
+        assert_eq!(discovered.selected_agent, "pi");
+        assert_eq!(service.epoch, 3);
+        assert_eq!(project, target.project);
+    }
 }

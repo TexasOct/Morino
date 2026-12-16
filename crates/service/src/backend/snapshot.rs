@@ -114,6 +114,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             resource.is_some_and(|resource| resource.runtime_generation().is_some()),
             starting,
         );
+        if settings.controls.options.is_none()
+            && let Some(resource) = resource
+        {
+            settings.controls.options = octarium_api::snapshots::offline_options_control(
+                &resource.settings.catalog_options,
+                &resource.settings.local_options,
+            );
+        }
         settings.controls.agent = self.draft_agent_control(&key, settings);
     }
 }

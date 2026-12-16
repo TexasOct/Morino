@@ -428,6 +428,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
             thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
             preceding_model_change: None,
             has_messages: true,
+            options: Vec::new(),
         })
     );
     let start = h
@@ -479,6 +480,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
         thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
         preceding_model_change: None,
         has_messages: false,
+        options: Vec::new(),
     };
     assert_eq!(
         starts,

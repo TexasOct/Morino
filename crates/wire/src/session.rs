@@ -833,6 +833,8 @@ pub struct WireSessionInitialState {
     pub name: Option<String>,
     pub model: Option<WireInitialModel>,
     pub thinking: Option<WireThinkingChoice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<WireSessionOptionChange>,
 }
 
 impl From<&api::commands::SessionInitialState> for WireSessionInitialState {
@@ -846,6 +848,7 @@ impl From<&api::commands::SessionInitialState> for WireSessionInitialState {
                 reasoning: model.reasoning,
             }),
             thinking: value.thinking.as_ref().map(Into::into),
+            options: value.options.iter().map(Into::into).collect(),
         }
     }
 }
@@ -866,6 +869,7 @@ impl From<WireSessionInitialState> for api::commands::SessionInitialState {
             thinking: value
                 .thinking
                 .map(|thinking| api::commands::ThinkingChoice(thinking.0)),
+            options: value.options.into_iter().map(Into::into).collect(),
         }
     }
 }

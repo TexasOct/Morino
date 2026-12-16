@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 #[path = "support/registration.rs"]
 mod agent;
 use agent_client_protocol::AcpAgentConfig;
-use octarium_agent_protocol::{AgentKey, AgentRegistry};
+use octarium_agent_protocol::{AgentKey, AgentRegistration, AgentRegistry};
 use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
@@ -256,6 +256,13 @@ fn with_workspace(
     config: AcpAgentConfig,
     test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
 ) {
+    with_workspace_registration(agent::registration(config), test);
+}
+
+fn with_workspace_registration(
+    registration: AgentRegistration,
+    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
+) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
@@ -299,7 +306,7 @@ fn with_workspace(
         workspace,
     };
     let mut registry = AgentRegistry::new();
-    registry.register(agent::registration(config)).unwrap();
+    registry.register(registration).unwrap();
     let dependencies =
         RuntimeDependencies::from_registry(registry, AgentKey::new(agent::KEY)).unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
@@ -325,7 +332,14 @@ fn with_session(
     config: AcpAgentConfig,
     test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
 ) {
-    with_workspace(config, |handle, workspace| {
+    with_session_registration(agent::registration(config), test);
+}
+
+fn with_session_registration(
+    registration: AgentRegistration,
+    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
+) {
+    with_workspace_registration(registration, |handle, workspace| {
         let created = retry(|| {
             handle.command(Command::CreateSession {
                 workspace: workspace.clone(),

@@ -745,6 +745,7 @@ fn editor(
             },
             settings.picker(ComposerPickerKind::Model),
             settings.picker(ComposerPickerKind::Thinking),
+            settings.picker(ComposerPickerKind::Options),
             dynamic(move || {
                 let press = press.clone();
                 if inspect.get() {

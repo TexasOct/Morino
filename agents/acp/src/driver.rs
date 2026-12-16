@@ -575,12 +575,11 @@ pub(crate) async fn run(
                     )
                     .block_task()
                     .await
-                    .map_err(|error| {
+                    .inspect_err(|error| {
                         *startup_kind_driver
                             .lock()
                             .unwrap_or_else(|e| e.into_inner()) =
-                            Some(classify_startup_error(&error, false));
-                        error
+                            Some(classify_startup_error(error, false));
                     })
                 },
                 async {

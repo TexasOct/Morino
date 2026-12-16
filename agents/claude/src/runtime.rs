@@ -1163,6 +1163,23 @@ fn arguments(
         arguments.push(thinking.as_str().into());
     }
     arguments.extend(config.arguments.iter().cloned());
+    // Explicit draft selection wins over configured default arguments.
+    if let Some(mode) = request
+        .selection
+        .options
+        .iter()
+        .rev()
+        .find(|change| change.id == protocol::MODE_OPTION)
+    {
+        if !protocol::known_mode(&mode.value) {
+            return Err(AgentStartError::Unavailable {
+                reason: "Unsupported Claude Code permission mode".into(),
+                hint: None,
+            });
+        }
+        arguments.push("--permission-mode".into());
+        arguments.push(mode.value.clone().into());
+    }
     Ok(arguments)
 }
 

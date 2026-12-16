@@ -15,7 +15,7 @@ pub const PRODUCT: Product = Product::new(
     Some("CODEX_HOME"),
     &["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"],
 );
-struct Profile;
+struct Profile(SettingsDiscovery);
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
@@ -44,7 +44,7 @@ impl AgentProfile for Profile {
         })
     }
     fn settings_discovery(&self) -> SettingsDiscovery {
-        SettingsDiscovery::Session
+        self.0
     }
     fn recovery_support(&self) -> SessionRecoverySupport {
         SessionRecoverySupport {
@@ -67,10 +67,23 @@ pub fn registration(config: AcpAgentConfig) -> AgentRegistration {
     registration_with_product(config, PRODUCT)
 }
 
+#[allow(dead_code)]
+pub fn registration_offline(config: AcpAgentConfig) -> AgentRegistration {
+    registration_with_product_and_discovery(config, PRODUCT, SettingsDiscovery::Offline)
+}
+
 pub fn registration_with_product(config: AcpAgentConfig, product: Product) -> AgentRegistration {
+    registration_with_product_and_discovery(config, product, SettingsDiscovery::Session)
+}
+
+fn registration_with_product_and_discovery(
+    config: AcpAgentConfig,
+    product: Product,
+    discovery: SettingsDiscovery,
+) -> AgentRegistration {
     let catalog = Catalog::new(product, config.clone());
     AgentRegistration::new(
-        Arc::new(Profile),
+        Arc::new(Profile(discovery)),
         Arc::new(Factory(config, catalog.clone())),
     )
     .with_catalog(Arc::new(catalog))

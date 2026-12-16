@@ -50,6 +50,7 @@ fn fresh_fixture() -> (Harness, WorkspaceReservationRecord) {
                                 id: "m".into(),
                             }),
                             thinking: Some("high".into()),
+                            options: Vec::new(),
                         },
                     },
                     payload: WorkspaceDraftPayload {

@@ -42,6 +42,7 @@ fn intent() -> WireWorkspaceDraftIntent {
                     id: "model".into(),
                 }),
                 thinking: Some("high".into()),
+                options: Vec::new(),
             },
         },
         payload: WireWorkspaceDraftPayload {
@@ -113,6 +114,7 @@ pub(super) fn record() -> WireWorkspaceReservationRecord {
                 id: "model".into(),
             }),
             thinking: Some("high".into()),
+            options: Vec::new(),
         },
         original,
     };
@@ -172,6 +174,7 @@ fn none_settings_are_explicit_and_roundtrip() {
     intent.target.settings = WireWorkspaceDraftSettings {
         model: None,
         thinking: None,
+        options: Vec::new(),
     };
     request.validate().unwrap();
     let encoded = serde_json::to_value(&request).unwrap();

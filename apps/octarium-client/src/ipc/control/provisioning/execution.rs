@@ -71,6 +71,7 @@ mod tests {
                     id: "model".into(),
                 }),
                 thinking: Some("high".into()),
+                options: Vec::new(),
             },
         };
         WorkspaceExecutionOriginal::new(WorkspaceReservation {

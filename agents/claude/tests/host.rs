@@ -901,3 +901,27 @@ fn interactive_permission_mode_can_be_restored_after_plan() {
         );
     }
 }
+
+#[test]
+fn initial_permission_option_is_applied_before_the_first_prompt() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let fixture = Fixture::new("rich");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let mut request = fixture.request();
+    request.selection.options = vec![SessionOptionChange::new("permissionMode", "plan")];
+    host.start(request)
+        .expect("started with initial permission option");
+    let ResponsePayload::Selection(Ok(selection)) =
+        setting_response(&mut host, SessionIntent::ReadSelection).payload
+    else {
+        panic!("missing selection")
+    };
+    let option = selection
+        .settings
+        .unwrap()
+        .options
+        .into_iter()
+        .find(|option| option.id == "permissionMode")
+        .expect("permission mode option");
+    assert_eq!(option.current, "plan");
+}

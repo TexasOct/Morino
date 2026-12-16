@@ -2,9 +2,85 @@
 //! the advertised actions unchanged; neither labels nor picker values are IDs.
 use std::sync::Arc;
 
-use octarium_domain::workspace::ProjectId;
+use octarium_domain::{
+    session::settings::{SessionOption, SessionOptionChange, SessionOptionKind},
+    workspace::ProjectId,
+};
 
 use crate::commands::SettingsIntent;
+
+/// Offline/draft select control for provider-advertised session options.
+/// Values are opaque; the action carries the exact option/value pair back before
+/// the session's first runtime start.
+pub fn offline_options_control(
+    options: &[SessionOption],
+    selected: &[SessionOptionChange],
+) -> Option<SettingControl> {
+    let selects: Vec<&SessionOption> = options
+        .iter()
+        .filter(|option| option.kind == SessionOptionKind::Select && !option.choices.is_empty())
+        .collect();
+    if selects.is_empty() {
+        return None;
+    }
+    let current = |option: &SessionOption| -> String {
+        selected
+            .iter()
+            .rev()
+            .find(|change| change.id == option.id)
+            .map_or_else(|| option.current.clone(), |change| change.value.clone())
+    };
+    let duplicate_label = |option: &SessionOption| {
+        selects
+            .iter()
+            .filter(|other| other.label == option.label)
+            .count()
+            > 1
+    };
+    let mut choices = Vec::new();
+    for option in &selects {
+        let group = duplicate_label(option).then(|| option.label.clone());
+        let selected_value = current(option);
+        for choice in &option.choices {
+            let mut projected = SettingChoice::new(
+                format!(
+                    "session-option-{}-{}-{}",
+                    option.id.len(),
+                    option.id,
+                    choice.value
+                ),
+                choice.label.clone(),
+                SettingAction::Settings(SettingsIntent::Option(SessionOptionChange::new(
+                    option.id.clone(),
+                    choice.value.clone(),
+                ))),
+            );
+            projected.description = choice.description.clone();
+            projected.group = match (&choice.group, &group) {
+                (Some(subgroup), Some(group)) => Some(format!("{group} / {subgroup}")),
+                (Some(subgroup), None) => Some(subgroup.clone()),
+                (None, Some(group)) => Some(group.clone()),
+                (None, None) => None,
+            };
+            projected.selected = selected_value == choice.value;
+            choices.push(projected);
+        }
+    }
+    let primary = selects
+        .iter()
+        .find(|option| option.category.as_deref() == Some("mode"))
+        .copied()
+        .unwrap_or(selects[0]);
+    let current_primary = current(primary);
+    let value = primary
+        .choices
+        .iter()
+        .find(|choice| choice.value == current_primary)
+        .map_or_else(|| current_primary.clone(), |choice| choice.label.clone());
+    let mut control = SettingControl::new(value, true, choices);
+    control.description = primary.description.clone();
+    Some(control)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]

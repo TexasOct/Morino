@@ -343,9 +343,8 @@ fn selector(
             })
         },
         move || {
-            // Capture this opening's target and source; never retarget a stale row.
+            // Capture this opening's target; never retarget a stale row.
             let captured = scope.get();
-            let source = state.permission_source();
             captured
                 .control
                 .choices
@@ -353,24 +352,12 @@ fn selector(
                 .map(|choice| {
                     let command = submission(&captured, choice);
                     let enabled_state = state.clone();
-                    let enabled_source = source.clone();
                     let enabled_command = command.clone();
                     let press_state = state.clone();
-                    let press_source = source.clone();
                     ComposerPickerOption::setting(
                         choice,
-                        move || {
-                            enabled_source.is_some()
-                                && enabled_state.permission_source() == enabled_source
-                                && !enabled_state.session_settings_disabled(&enabled_command)
-                        },
-                        move || {
-                            if press_source.is_some()
-                                && press_state.permission_source() == press_source
-                            {
-                                press_state.session_settings(command.clone());
-                            }
-                        },
+                        move || !enabled_state.session_settings_disabled(&enabled_command),
+                        move || press_state.session_settings(command.clone()),
                     )
                 })
                 .collect()

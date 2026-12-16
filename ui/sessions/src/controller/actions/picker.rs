@@ -18,6 +18,18 @@ pub struct AgentTarget {
     pub project: ProjectId,
 }
 impl AgentTarget {
+    /// Stable authority identity for settings. Transcript source revision is a
+    /// historical freshness marker for agent switching, never a reason to
+    /// invalidate an advertised session setting.
+    pub fn same_authority(&self, other: &Self) -> bool {
+        self.service == other.service
+            && self.session == other.session
+            && self.incarnation == other.incarnation
+            && self.generation == other.generation
+            && self.connection == other.connection
+            && self.project == other.project
+    }
+
     pub(super) fn capture(
         service: &ServiceId,
         snapshot: &SessionSnapshot,
@@ -135,7 +147,10 @@ impl AgentPicker {
         let view = self.view(snapshot, Some(service), connection, Some(project));
         if self.originals.len() >= 64
             || !view.enabled
-            || view.target.as_ref() != Some(&intent.target)
+            || view
+                .target
+                .as_ref()
+                .is_none_or(|target| !target.same_authority(&intent.target))
             || !advertised(&view, &intent.choice)
         {
             return Err("New agent session was not submitted: the advertised choice or source authority changed, or an original request still owns creation.".into());

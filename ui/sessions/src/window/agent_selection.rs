@@ -65,10 +65,13 @@ impl Selection {
             .sessions
             .iter()
             .find(|row| row.key == intent.target.session)?;
-        if source.revision != intent.target.revision
+        if source
+            .agent
+            .target
+            .as_ref()
+            .is_none_or(|target| !target.same_authority(&intent.target))
             || source.generation != intent.target.generation
             || source.incarnation != Some(intent.target.incarnation)
-            || source.agent.target.as_ref() != Some(&intent.target)
             || !(projection.project_matches)(
                 &intent.target.session.workspace,
                 &intent.target.project,

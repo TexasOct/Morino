@@ -100,6 +100,7 @@ fn initial(model: &str, thinking: &str) -> SessionInitialState {
             reasoning: true,
         }),
         thinking: Some(ThinkingChoice(thinking.into())),
+        options: Vec::new(),
     }
 }
 

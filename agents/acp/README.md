@@ -44,22 +44,27 @@ owning process shutdown and reaping.
 - A slow handshake is prepared outside the runtime writer lock
   (`prepare_start`/`install_start`); only installation is serialized with other
   sessions.
-- ACP names model and thinking options only in `session/new`, so the
+- ACP names model, thinking and session options only in `session/new`, so the
   session-free catalog is one bounded probe session in a throwaway directory
   (never the project; removed through `session/delete` when the agent advertises
-  it). Its answer is cached for the registration; a refused probe leaves an
-  empty catalog instead of failing an opening, and the live facts answer the
-  pickers once the session starts. ACP scopes the thinking list to the selected
-  model, so the probe switches to each advertised model once, records only that
-  model's own list, and restores the model `session/new` chose; another model's
-  levels are never inferred.
+  it). The probe publishes its base answer immediately: models, the selected
+  model's thinking list, and advertised modes/config options/permission choices;
+  per-model thinking enrichment continues in the background and updates the same
+  cache. Concurrent reads join one probe, and a refused probe leaves an empty
+  catalog instead of failing an opening. ACP scopes the thinking list to the
+  selected model, so the probe switches to each advertised model once, records
+  only that model's own list, and restores the model `session/new` chose; another
+  model's levels are never inferred.
 - A setter answer without an option set (some agents echo none) keeps the last
   authoritative snapshot instead of blanking the toolbar; the
   `config_option_update` the agent owes still lands through the update path.
 - A launch selection is applied to the connected session through
-  `session/set_config_option` before the runtime is installed. The thinking
-  choice uses the model's confirmed options. An empty setter reply waits for a
-  matching `config_option_update` within the startup deadline.
+  `session/set_config_option`/`session/set_mode` before the runtime is installed
+  and before the first prompt. This includes explicit draft permission/mode and
+  provider options, after the model/thinking choices; an empty setter reply waits
+  for a matching `config_option_update` within the startup deadline. A refused
+  permission/mode option fails startup instead of letting the first turn run
+  under a broader default.
 - Slash commands become available when the agent advertises them for that
   session. Conflicting definitions withdraw only their shared name from the
   new inventory.

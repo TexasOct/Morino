@@ -84,6 +84,7 @@ impl From<crate::history::saved::RecordedSelection> for a::RecordedSelection {
             thinking: v.thinking.map(Into::into),
             preceding_model_change: v.preceding_model_change.map(Into::into),
             has_messages: v.has_messages,
+            options: Vec::new(),
         }
     }
 }

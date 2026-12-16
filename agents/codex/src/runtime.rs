@@ -30,6 +30,7 @@ pub(crate) fn model_catalog(
     mut config: CodexConfig,
     workspace: &std::path::Path,
 ) -> Result<ModelCatalog, String> {
+    let workspace_write = config.workspace_write;
     config.catalog_only = true;
     let timeout = config.startup_timeout;
     let mut host = CodexHost::new(config);
@@ -110,6 +111,7 @@ pub(crate) fn model_catalog(
         },
         models,
         capabilities,
+        session_options: vec![crate::permission_option(workspace_write)],
     })
 }
 

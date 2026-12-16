@@ -9,7 +9,7 @@ const readOnly = mode.includes("read-only");
 const send = value => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (request, result) => send({ id: request.id, result });
 let initialized = false, thread = false, turn, turnCount = 0, selectedModel="fixture-model",effort="medium",name=null;
-let history = [], stateFile, effectiveSandbox;
+let history = [], stateFile, effectiveSandbox, selectedStartPolicy = null;
 const remember = (turnId, item) => { history.push({ turnId, item, completedAtMs: Date.now() }); fs.writeFileSync(stateFile, JSON.stringify({history,turnCount})); };
 const loadHistory = () => {
   stateFile ??= process.cwd() + "/native-fixture-history.json";
@@ -41,6 +41,17 @@ for await (const line of read) {
       assert.equal(request.params.sandbox, "read-only");
       assert.equal(request.params.approvalPolicy, "never");
       assert.equal(request.params.approvalsReviewer, "user");
+    } else if (mode === "permission-option") {
+      const policies = {
+        "read-only": ["never", "readOnly"],
+        "workspace-write": ["on-request", "workspaceWrite"],
+        "danger-full-access": ["never", "dangerFullAccess"],
+      };
+      const policy = policies[request.params.sandbox];
+      assert.ok(policy, `unexpected sandbox ${request.params.sandbox}`);
+      assert.equal(request.params.approvalPolicy, policy[0]);
+      assert.equal(request.params.approvalsReviewer, "user");
+      selectedStartPolicy = { approvalPolicy: policy[0], sandbox: policy[1] };
     } else {
       assert.equal(request.params.sandbox, undefined);
       assert.equal(request.params.approvalPolicy, undefined);
@@ -57,8 +68,8 @@ for await (const line of read) {
     send({ method: "remoteControl/status/changed", params: { installationId: "fixture", serverName: "local", status: "disabled", environmentId: null } });
     send({ method: "thread/started", params: { thread: { id: "native-thread", cwd: request.params.cwd } } });
     const effective = { thread: { id: "native-thread", cwd: request.params.cwd, ephemeral: false, name }, cwd: request.params.cwd,
-      model: selectedModel=(request.method === "thread/resume" && mode.startsWith("settings-") ? selectedModel : request.params.model??selectedModel), reasoningEffort:effort=(request.method === "thread/resume" && mode.startsWith("settings-") ? effort : request.params.config?.model_reasoning_effort??effort), modelProvider: "fixture", approvalPolicy: readOnly ? "never" : "on-request", approvalsReviewer: "user",
-      sandbox: { type: mode.startsWith("unsafe") ? "dangerFullAccess" : readOnly ? "readOnly" : "workspaceWrite", writableRoots: [], networkAccess: false } };
+      model: selectedModel=(request.method === "thread/resume" && mode.startsWith("settings-") ? selectedModel : request.params.model??selectedModel), reasoningEffort:effort=(request.method === "thread/resume" && mode.startsWith("settings-") ? effort : request.params.config?.model_reasoning_effort??effort), modelProvider: "fixture", approvalPolicy: selectedStartPolicy ? selectedStartPolicy.approvalPolicy : readOnly ? "never" : "on-request", approvalsReviewer: "user",
+      sandbox: { type: selectedStartPolicy ? selectedStartPolicy.sandbox : mode.startsWith("unsafe") ? "dangerFullAccess" : readOnly ? "readOnly" : "workspaceWrite", writableRoots: [], networkAccess: false } };
     // Effective authority is independent of the requested policy.
     if (fs.existsSync("effective-policy.json")) Object.assign(effective, JSON.parse(fs.readFileSync("effective-policy.json", "utf8")));
     effectiveSandbox = effective.sandbox;

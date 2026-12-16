@@ -205,6 +205,7 @@ fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_r
             id: "registered-route".into(),
         }),
         has_messages: true,
+        options: Vec::new(),
     };
     let runtime = harness.service.test_runtime();
     let guard = runtime.lock().unwrap();

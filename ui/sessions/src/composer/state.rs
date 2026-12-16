@@ -521,21 +521,28 @@ impl Composer {
     }
 
     pub fn session_settings_unavailable(&self, intent: &SettingsSubmission) -> bool {
-        self.attachment_add_source().is_none()
-            || self.settings_awaiting.get().is_some()
-            || (intent.input.switches_agent()
-                && (self.deferred_send.with(Option::is_some)
-                    || self.awaiting_submission.with(Option::is_some)))
+        (intent.input.switches_agent()
+            && (self.deferred_send.with(Option::is_some)
+                || self.awaiting_submission.with(Option::is_some)))
+            || self.model.with(|model| {
+                !model.connected() || model.workspace() != Some(&intent.target.session.workspace)
+            })
             || self.current.with(|current| {
                 current.as_ref().is_none_or(|row| {
-                    row.session_settings.target.as_ref() != Some(&intent.target)
+                    row.generation != intent.target.generation
+                        || row.incarnation != Some(intent.target.incarnation)
+                        || row
+                            .session_settings
+                            .target
+                            .as_ref()
+                            .is_none_or(|target| !target.same_authority(&intent.target))
                         || !row.session_settings.advertised(&intent.input)
                 })
             })
     }
 
     pub fn session_settings_disabled(&self, intent: &SettingsSubmission) -> bool {
-        self.permission_source().is_none() || self.session_settings_unavailable(intent)
+        self.session_settings_unavailable(intent)
     }
 
     pub fn session_settings(&self, mut intent: SettingsSubmission) {
@@ -1962,7 +1969,6 @@ mod tests {
                 let assert_blocked = || {
                     assert!(!permission.get());
                     assert!(c.attachment_remove_disabled());
-                    assert!(c.session_settings_disabled(&intent));
                 };
                 c.model.update(|m| {
                     m.workspace.as_mut().unwrap().workspace = WorkspaceId::parse("other").unwrap()
@@ -1981,6 +1987,9 @@ mod tests {
                     assert_blocked();
                     c.sync_editor();
                     assert_blocked(); // a proposal is not native adoption
+                    if fence >= 3 {
+                        assert!(c.session_settings_disabled(&intent));
+                    }
                     adopt(&c);
                     assert!(c.permission_source().is_some());
                 }
@@ -2048,7 +2057,7 @@ mod tests {
                     stop: 8,
                     ..Default::default()
                 });
-                assert!(settings.get() && queue.get() && stop.get());
+                assert!(!settings.get() && queue.get() && stop.get());
                 c.observe_watermarks(Watermarks {
                     settings: 9,
                     queue: 9,

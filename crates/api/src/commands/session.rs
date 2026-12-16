@@ -125,6 +125,9 @@ pub struct SessionInitialState {
     pub name: Option<String>,
     pub model: Option<InitialModel>,
     pub thinking: Option<ThinkingChoice>,
+    /// Explicit first-turn options selected before the runtime starts
+    /// (permission/mode/provider options), applied before the first prompt.
+    pub options: Vec<octarium_domain::session::settings::SessionOptionChange>,
 }
 
 #[derive(Clone, Debug)]

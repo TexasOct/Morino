@@ -80,11 +80,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                 }
             }
-            SettingsIntent::Option(_) => {
-                return Err(BackendError::new(
-                    ErrorCode::Rejected,
-                    "Session options require the displayed runtime and revision",
-                ));
+            SettingsIntent::Option(change) => {
+                if self
+                    .state
+                    .services
+                    .runtime
+                    .generation(&session.session)
+                    .is_some()
+                {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Session options require the displayed runtime and revision",
+                    ));
+                }
+                SettingsIntent::Option(change)
             }
             intent @ (SettingsIntent::Model(_) | SettingsIntent::Thinking(_)) => {
                 if self
@@ -217,7 +226,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             if matches!(
                 intent,
-                SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
+                SettingsIntent::Model(_) | SettingsIntent::Thinking(_) | SettingsIntent::Option(_)
             ) {
                 return self.apply_local_choice(&session, intent);
             }
@@ -350,7 +359,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let settings = &mut resource.settings;
+        let option_only = matches!(&intent, SettingsIntent::Option(_));
         let result = match intent {
+            SettingsIntent::Option(change) => settings.set_local_option(change),
             SettingsIntent::Model(choice) => {
                 let identity = octarium_agent_protocol::ModelIdentity {
                     provider: choice.provider,
@@ -402,7 +413,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         settings.levels_model = None;
                         Ok(())
                     }
-                    (None, _) => Err("Model is not in the offline catalog"),
+                    (None, _) => Err("Model is not in the offline catalog".to_owned()),
                 }
             }
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
@@ -420,13 +431,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .thinking_level = Some(level);
                     Ok(())
                 } else {
-                    Err("Thinking level is unavailable for this model")
+                    Err("Thinking level is unavailable for this model".to_owned())
                 }
             }
             _ => unreachable!(),
         };
         if let Err(message) = result {
-            settings.fail(SettingsFailureKind::Rejected, message);
+            settings.fail(SettingsFailureKind::Rejected, message.clone());
             self.publish_session(&session.session)?;
             let mut error = BackendError::new(ErrorCode::Rejected, message);
             error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
@@ -434,8 +445,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )));
             return Err(error);
         }
-        settings.local_explicit = true;
-        settings.runtime_confirmed = false;
+        if !option_only {
+            settings.local_explicit = true;
+            settings.runtime_confirmed = false;
+        }
         settings.failure = None;
         self.publish_session(&session.session)?;
         Ok(CommandResult::Applied { revision: 0 })

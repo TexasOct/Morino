@@ -138,6 +138,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     id: model.id.clone(),
                 }),
                 thinking: Some(thinking.as_str().to_owned()),
+                options: Vec::new(),
             })
         });
         let next = generation.zip(confirmed);

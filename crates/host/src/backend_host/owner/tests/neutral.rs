@@ -83,6 +83,7 @@ impl AgentCatalog for MemoryCatalog {
             models: vec![],
             capabilities: vec![],
             default: Default::default(),
+            session_options: Vec::new(),
         })
     }
     fn read_captured(

@@ -50,10 +50,13 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 - `ModelCatalog` 是离线目录：模型身份、展示名、是否支持图片输入、可用 thinking 级别。
   `agents::settings::settings_snapshot` 把它摊平成项目/会话设置快照。
 - 设置发现可以是 `Offline` 或需要 `Session`；后者只在会话启动后才能回答。
-- 会话自己公布的选项（ACP 的 mode、以及其它 select 类 config option）投影成 composer
+- 会话自己公布的选项（ACP 的 mode/permission、以及其它 select 类 config option）投影成 composer
   的一个选项选择器：触发器显示 mode 当前值的名字，行按选项名分组；切换后仍走与模型／思考
-  相同的 fence 与回执路径。布尔类选项没有并入这个选择器——它们的标签需要客户端本地化，
-  留给专门的开关控件。
+  相同的 fence 与回执路径。离线/创建阶段也由 `ModelCatalog.session_options` 提供静态或探针
+  得到的 draft controls，因此首次消息前就能选择 permission mode；该选择作为显式初始选项
+  通过 `SessionInitialState`/启动选择传入，并在首条 prompt 前应用（更严格的权限应用失败会
+  失败启动，不会退回更宽松的默认值）。历史观察到的 session-only 值仍不会自动重放。
+  布尔类选项没有并入这个选择器——它们的标签需要客户端本地化，留给专门的开关控件。
 - `AgentCatalog::open_history_pages` 打开一个有界、非激活的历史源：固定一个视图，接受
   不透明的"更早"续页游标，区分 reset / budget / oversized / unavailable 与真正的耗尽。
   页内条目不是全文替代，也不是活跃 leaf 证据。
@@ -91,13 +94,16 @@ Antigravity 走 `agy` 自带的 ACP 服务：`agy acp` 复用 CLI 已登录凭�
 权限与命令都由会话配置发现；`OCTARIUM_AGY_PATH` 只在需要指定可执行文件时覆盖 `agy`。
 未安装 `agy` 不影响 daemon 注册，只有实际使用该产品时才报告不可用。
 
-ACP 只在 `session/new` 里给出模型与思考级别，因此 ACP 产品也提供会话之外的模型目录：
+ACP 只在 `session/new` 里给出模型、思考级别与 mode/config option，因此 ACP 产品也提供会话外的目录：
 一次有界探针会话（临时目录，绝不在项目内；agent 声明 `session/delete` 时当场删除）读出
-选项并按注册缓存。探针被拒时目录为空而不让打开失败，接上以后由会话事实填入选择器。
-ACP 只对当前选中的模型公布思考清单，所以探针会对每个公布的模型各切换一次，只记录该模型自己的清单，最后恢复 `session/new` 选中的模型；其他模型的级别从不推断。agent 对 setter 的回执里若没有选项集（有的实现只回空），保留上一份权威快照，等它欠的 `config_option_update` 到达，不会把工具栏清空。启动时的
-模型/思考选择在 `session/new` 之后、首条 prompt 之前通过 `session/set_config_option`
-应用（先模型，再按切换后返回的清单设思考）；agent 没有公布的选项以 advisory 拒绝，
-不会强塞一个不存在的值。
+模型、当前模型思考清单、mode/permission 及其它 session options。探针先立即发布基础结果，
+再在后台切换各模型补全 thinking 清单并更新同一缓存；并发读取共享一次探针，探针被拒时
+目录为空而不让打开失败。ACP 只对当前选中的模型公布思考清单，其它模型的级别从不推断。
+agent 对 setter 的回执里若没有选项集（有的实现只回空），保留上一份权威快照，等它欠的
+`config_option_update` 到达，不会把工具栏清空。启动时的模型/思考/显式 permission 等选项
+在 `session/new` 之后、首条 prompt 之前通过 `session/set_config_option`/`session/set_mode`
+应用（先模型，再按切换后返回的清单设思考，再应用权限/其它选项）；权限选项应用失败会拒绝
+启动，不会强塞一个不存在的值或以更宽松的默认权限开始首轮。
 
 **已实现不等于等价验收**：Codex 的 provider 对照与原生 Desktop 验收仍按当前验证记录
 为准；ACP 需要一个已安装的 ACP server 与对应产品版本。Antigravity 目前只有注册、产品
@@ -108,8 +114,9 @@ ACP 只对当前选中的模型公布思考清单，所以探针会对每个公�
 
 ## 连接与并发
 
-- 所有产品（含 ACP）的模型与思考级别在创建阶段就能选：ACP 由上面的会话外目录提供，
-  不再是“先连上才有选项”。ACP 产品因此按 `Offline` 发现，composer 不再出现“连接”行；
+- 所有产品（含 ACP）的模型、思考级别与 permission/mode 等选项在创建阶段就能选：ACP 由
+  上面的会话外目录提供，Claude/Codex 等由各自静态 permission option 提供；不再是“先连上
+  才有选项”。ACP 产品因此按 `Offline` 发现，composer 不再出现“连接”行；
   手动连接只保留为失败重试和主动恢复入口。
 - 慢握手在 runtime writer lock 之外完成：适配器先 `prepare_start` 建立原生连接，随后
   `install_start` 才进入 host 并发布 generation。A 会话连接期间，B 会话仍可发送、改设置

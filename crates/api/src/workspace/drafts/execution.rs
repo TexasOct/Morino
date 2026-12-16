@@ -225,11 +225,14 @@ fn strict_settings<'de, D: serde::Deserializer<'de>>(
         model: Option<super::WorkspaceDraftModel>,
         #[serde(deserialize_with = "required")]
         thinking: Option<String>,
+        #[serde(default)]
+        options: Vec<octarium_domain::session::settings::SessionOptionChange>,
     }
     let value = Settings::deserialize(deserializer)?;
     Ok(WorkspaceDraftSettings {
         model: value.model,
         thinking: value.thinking,
+        options: value.options,
     })
 }
 fn required<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(

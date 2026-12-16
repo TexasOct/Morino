@@ -77,6 +77,7 @@ impl AgentCatalog for MemoryCatalog {
                         "future".into(),
                     )),
                     has_messages: true,
+                    options: Vec::new(),
                 },
                 observation: Default::default(),
             },

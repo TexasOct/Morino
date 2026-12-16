@@ -19,6 +19,7 @@ use octarium_domain::{
         event::SessionEvent,
         history::{HistoryBatch, SessionEntry},
         queue::{QueuePauseReason, QueueState},
+        settings::SessionOptionChange,
     },
 };
 use octarium_logging::LogContext;
@@ -71,8 +72,12 @@ struct Run {
     launch: VecDeque<LaunchStep>,
     /// The outstanding setter and the revision at which it was sent.
     launch_configuration: Option<(u64, LaunchStep, u64)>,
-    /// An empty setter reply requires a session configuration update.
+    /// The outstanding legacy mode setter during launch.
+    launch_mode: Option<(u64, LaunchStep)>,
+    /// Empty setter reply requires a session configuration update.
     launch_update: Option<LaunchStep>,
+    launch_auto_approve: Option<bool>,
+    launch_failure: Option<String>,
     mode_confirmation: Option<(u64, u64)>,
     permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
     decisions: std::collections::HashMap<u64, Receipt>,
@@ -102,18 +107,24 @@ pub(super) struct PreparedAcp {
 
 /// One launch selection to apply to the connected session, in ACP's order: the
 /// thinking list belongs to the model that answered `session/new`.
+#[derive(Clone)]
 enum LaunchStep {
     Model(ModelIdentity),
     Thinking(ThinkingLevel),
+    Option(SessionOptionChange),
 }
-/// ACP's order: the thinking list belongs to the model `session/new` selected.
-fn launch_steps(selection: &Selection) -> VecDeque<LaunchStep> {
+/// ACP's order: the thinking list belongs to the model `session/new` selected,
+/// then explicit draft permission/mode/provider options before the first turn.
+fn launch_steps(selection: &Selection, options: &[SessionOptionChange]) -> VecDeque<LaunchStep> {
     let mut steps = VecDeque::new();
     if let Some(model) = &selection.model {
         steps.push_back(LaunchStep::Model(model.clone()));
     }
     if let Some(level) = &selection.thinking {
         steps.push_back(LaunchStep::Thinking(level.clone()));
+    }
+    for option in options {
+        steps.push_back(LaunchStep::Option(option.clone()));
     }
     steps
 }
@@ -131,36 +142,153 @@ impl Run {
             kind,
         });
     }
+    fn launch_step_is_permission(&self, step: &LaunchStep) -> bool {
+        let LaunchStep::Option(change) = step else {
+            return false;
+        };
+        change.id == "mode"
+            || change.id == "octarium:mode"
+            || self
+                .controls
+                .options()
+                .iter()
+                .any(|option| option.id == change.id && option.category.as_deref() == Some("mode"))
+    }
+
+    fn launch_refuse(&mut self, step: &LaunchStep, detail: &str) {
+        self.launch.clear();
+        self.launch_update = None;
+        if self.launch_step_is_permission(step) {
+            self.launch_failure = Some(format!(
+                "The requested permission option could not be applied before the first turn: {detail}"
+            ));
+        }
+        self.launch_refused(detail);
+    }
+
+    fn begin_launch_remote(
+        &mut self,
+        step: LaunchStep,
+        remote: super::controls::RemoteModeChange,
+    ) -> Result<(), String> {
+        match remote {
+            super::controls::RemoteModeChange::Configuration(id, value) => {
+                let issued = self
+                    .stream
+                    .set_config_option(id, value)
+                    .map_err(|error| error.to_string())?;
+                self.launch_configuration = Some((issued, step, self.controls.facts().revision));
+            }
+            super::controls::RemoteModeChange::Mode(mode) => {
+                let issued = self
+                    .stream
+                    .set_mode(mode)
+                    .map_err(|error| error.to_string())?;
+                self.launch_mode = Some((issued, step));
+            }
+        }
+        Ok(())
+    }
+
     /// Apply the launch selection now that `session/new` named the options. One
     /// configuration command at a time: ACP holds custody until it answers.
     fn advance_launch(&mut self) {
-        while self.launch_configuration.is_none() && self.launch_update.is_none() {
+        while self.launch_configuration.is_none()
+            && self.launch_mode.is_none()
+            && self.launch_update.is_none()
+            && self.launch_failure.is_none()
+        {
             let Some(step) = self.launch.pop_front() else {
                 return;
             };
             if self.launch_step_is_current(&step) {
                 continue;
             }
-            let command = match &step {
-                LaunchStep::Model(model) => self.controls.model_change(model),
-                LaunchStep::Thinking(level) => self.controls.thinking_change(level),
-            };
-            let Some((id, value)) = command else {
-                // The agent does not advertise this choice: keep the one it has
-                // rather than force a value the session never offered.
-                self.launch.clear();
-                self.launch_refused("the agent does not advertise this choice");
-                return;
-            };
-            match self.stream.set_config_option(id, value) {
-                Ok(issued) => {
-                    self.launch_configuration =
-                        Some((issued, step, self.controls.facts().revision));
+            match &step {
+                LaunchStep::Model(model) => {
+                    let Some((id, value)) = self.controls.model_change(model) else {
+                        self.launch_refuse(&step, "the agent does not advertise this choice");
+                        return;
+                    };
+                    match self.stream.set_config_option(id, value) {
+                        Ok(issued) => {
+                            self.launch_configuration =
+                                Some((issued, step, self.controls.facts().revision));
+                        }
+                        Err(error) => {
+                            self.launch_refuse(&step, &error.to_string());
+                            return;
+                        }
+                    }
                 }
-                Err(error) => {
-                    self.launch.clear();
-                    self.launch_refused(&error.to_string());
-                    return;
+                LaunchStep::Thinking(level) => {
+                    let Some((id, value)) = self.controls.thinking_change(level) else {
+                        self.launch_refuse(&step, "the agent does not advertise this choice");
+                        return;
+                    };
+                    match self.stream.set_config_option(id, value) {
+                        Ok(issued) => {
+                            self.launch_configuration =
+                                Some((issued, step, self.controls.facts().revision));
+                        }
+                        Err(error) => {
+                            self.launch_refuse(&step, &error.to_string());
+                            return;
+                        }
+                    }
+                }
+                LaunchStep::Option(change) => {
+                    use super::controls::OptionChange;
+                    let Some(change) = self.controls.option_change(change) else {
+                        self.launch_refuse(&step, "the agent does not advertise this option");
+                        return;
+                    };
+                    match change {
+                        OptionChange::Configuration(id, value) => {
+                            match self.stream.set_config_option(id, value) {
+                                Ok(issued) => {
+                                    self.launch_configuration =
+                                        Some((issued, step, self.controls.facts().revision));
+                                }
+                                Err(error) => {
+                                    self.launch_refuse(&step, &error.to_string());
+                                    return;
+                                }
+                            }
+                        }
+                        OptionChange::Mode(mode) => match self.stream.set_mode(mode) {
+                            Ok(issued) => self.launch_mode = Some((issued, step)),
+                            Err(error) => {
+                                self.launch_refuse(&step, &error.to_string());
+                                return;
+                            }
+                        },
+                        OptionChange::EnterAutoApprove { remote } => {
+                            if let Some(remote) = remote {
+                                self.launch_auto_approve = Some(true);
+                                if let Err(detail) = self.begin_launch_remote(step.clone(), remote)
+                                {
+                                    self.launch_refuse(&step, &detail);
+                                    return;
+                                }
+                            } else {
+                                let _ = self.stream.set_auto_approve(true);
+                                self.controls.set_auto_approve(true);
+                                self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                            }
+                        }
+                        OptionChange::ExitAutoApprove { remote, .. } => {
+                            let _ = self.stream.set_auto_approve(false);
+                            self.controls.set_auto_approve(false);
+                            self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                            if let Some(remote) = remote
+                                && let Err(detail) = self.begin_launch_remote(step.clone(), remote)
+                            {
+                                self.launch_refuse(&step, &detail);
+                                return;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -172,6 +300,11 @@ impl Run {
                 model.provider == requested.provider && model.id == requested.id
             }),
             LaunchStep::Thinking(level) => self.controls.thinking().as_ref() == Some(level),
+            LaunchStep::Option(change) => self
+                .controls
+                .options()
+                .iter()
+                .any(|option| option.id == change.id && option.current == change.value),
         }
     }
 
@@ -192,8 +325,12 @@ impl Run {
                 return Err(launch_start_error("ACP stream could not finish startup"));
             }
             self.advance_launch();
+            if let Some(failure) = self.launch_failure.take() {
+                return Err(launch_start_error(&failure));
+            }
             if self.launch.is_empty()
                 && self.launch_configuration.is_none()
+                && self.launch_mode.is_none()
                 && self.launch_update.is_none()
             {
                 return Ok(());
@@ -202,11 +339,25 @@ impl Run {
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .is_err()
             {
-                if self.launch_configuration.is_some() {
-                    return Err(launch_start_error("ACP launch setter did not reply"));
+                if let Some(step) = self
+                    .launch_configuration
+                    .as_ref()
+                    .map(|(_, step, _)| step)
+                    .or_else(|| self.launch_mode.as_ref().map(|(_, step)| step))
+                {
+                    let permission = self.launch_step_is_permission(step);
+                    if permission {
+                        return Err(launch_start_error(
+                            "ACP permission launch option was not confirmed",
+                        ));
+                    }
+                    if self.launch_configuration.is_some() {
+                        return Err(launch_start_error("ACP launch setter did not reply"));
+                    }
                 }
                 self.launch.clear();
                 self.launch_update = None;
+                self.launch_mode = None;
                 self.launch_refused("the agent did not confirm the new configuration");
                 return Ok(());
             }
@@ -242,7 +393,7 @@ impl Run {
     fn launch_refused(&mut self, detail: &str) {
         self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
             code: "acp_launch_selection_refused".into(),
-            detail: format!("Launch model/thinking was not applied: {detail}"),
+            detail: format!("Launch selection was not applied: {detail}"),
         }));
     }
 
@@ -379,21 +530,24 @@ impl Run {
                                     self.launch_update = Some(step);
                                 } else {
                                     self.adopt_configuration(response.config_options, false);
+                                    if let Some(auto) = self.launch_auto_approve.take() {
+                                        let _ = self.stream.set_auto_approve(auto);
+                                        self.controls.set_auto_approve(auto);
+                                    }
                                     if !self.launch_step_is_current(&step) {
-                                        self.launch.clear();
-                                        self.launch_refused(
+                                        self.launch_refuse(
+                                            &step,
                                             "the agent returned a different selection",
                                         );
                                     }
                                 }
                             }
                             Err(error) => {
-                                self.launch.clear();
                                 let detail = match error {
                                     ConfigurationError::Rejected { message, .. }
                                     | ConfigurationError::Unknown { message } => message,
                                 };
-                                self.launch_refused(&detail);
+                                self.launch_refuse(&step, &detail);
                             }
                         }
                         continue;
@@ -426,6 +580,36 @@ impl Run {
                     }
                 }
                 StreamEvent::Source(Event::ModeFinished { id, mode, result }) => {
+                    if self
+                        .launch_mode
+                        .as_ref()
+                        .is_some_and(|(expected, _)| *expected == id)
+                    {
+                        let (_, step) = self.launch_mode.take().expect("matching launch mode");
+                        match result {
+                            Ok(()) => {
+                                self.controls.mode_changed(mode);
+                                if let Some(auto) = self.launch_auto_approve.take() {
+                                    let _ = self.stream.set_auto_approve(auto);
+                                    self.controls.set_auto_approve(auto);
+                                }
+                                if !self.launch_step_is_current(&step) {
+                                    self.launch_refuse(
+                                        &step,
+                                        "the agent returned a different selection",
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                let detail = match error {
+                                    ConfigurationError::Rejected { message, .. }
+                                    | ConfigurationError::Unknown { message } => message,
+                                };
+                                self.launch_refuse(&step, &detail);
+                            }
+                        }
+                        continue;
+                    }
                     if !self
                         .configuration
                         .as_ref()
@@ -1064,9 +1248,12 @@ impl SessionHost {
                 .with_auto_approve(self.catalog.auto_approve_mode()),
             configuration: None,
             pending_auto_approve: None,
-            launch: launch_steps(&selection),
+            launch: launch_steps(&selection, &request.selection.options),
             launch_configuration: None,
+            launch_mode: None,
             launch_update: None,
+            launch_auto_approve: None,
+            launch_failure: None,
             mode_confirmation: None,
             permissions: Vec::new(),
             decisions: std::collections::HashMap::new(),
@@ -1637,8 +1824,7 @@ impl AgentRuntimeHost for SessionHost {
         // The preceding batch has already been handed to the owner. Never drop
         // this poll's newly extracted terminal events before returning them.
         self.retire_drained();
-        let events = self
-            .run
+        self.run
             .as_mut()
             .map(|run| {
                 // Output pressure must not strand an eligible FIFO. Return
@@ -1685,8 +1871,7 @@ impl AgentRuntimeHost for SessionHost {
                 run.drained_after_join = final_snapshot_drained && !run.stream.batch_pending();
                 events
             })
-            .unwrap_or_default();
-        events
+            .unwrap_or_default()
     }
 }
 

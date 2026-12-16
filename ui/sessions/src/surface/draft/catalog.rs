@@ -15,7 +15,9 @@ use crate::composer::view::{
     ComposerPickerKind, ComposerPickerSearch, composer_pill_picker, settings_picker,
 };
 use crate::window::draft::{self, agent_label, thinking_levels};
-use choices::{SettingsRequest, agent_choices, model_choices, model_value, thinking_choices};
+use choices::{
+    SettingsRequest, agent_choices, model_choices, model_value, options_choices, thinking_choices,
+};
 
 mod checkout;
 mod choices;
@@ -287,6 +289,12 @@ impl Controls {
                 match kind {
                     ComposerPickerKind::Agent => s.agents.is_empty(),
                     ComposerPickerKind::Model => s.settings.models.is_empty(),
+                    ComposerPickerKind::Options => s
+                        .settings
+                        .controls
+                        .options
+                        .as_ref()
+                        .is_none_or(|control| control.choices.is_empty()),
                     _ => target.with(|t| thinking_levels(&s.settings, t.as_ref()).is_empty()),
                 }
             })
@@ -341,6 +349,17 @@ impl Controls {
                 ComposerPickerKind::Model => discovery
                     .with(|d| model_value(d, target.get().as_ref()))
                     .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftModel)),
+                ComposerPickerKind::Options => discovery
+                    .with(|d| match d {
+                        Discovery::Ready(settings) => settings
+                            .settings
+                            .controls
+                            .options
+                            .as_ref()
+                            .map(|control| control.value.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default(),
                 _ => target
                     .get()
                     .and_then(|t| t.settings.thinking)
@@ -354,6 +373,7 @@ impl Controls {
             move || match kind {
                 ComposerPickerKind::Agent => agent_choices(discovery, &self, copy),
                 ComposerPickerKind::Model => model_choices(discovery, &self),
+                ComposerPickerKind::Options => options_choices(discovery, &self),
                 _ => thinking_choices(discovery, &self),
             },
         )

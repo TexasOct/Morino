@@ -9,6 +9,7 @@ use octarium_api::{
     snapshots::{SettingAction, SettingChoice},
     workspace::drafts::{WorkspaceDraftModel, WorkspaceDraftSettings, WorkspaceDraftTarget},
 };
+
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
 
@@ -137,6 +138,49 @@ pub(super) fn model_choices(
                 }
             });
             ComposerPickerOption::setting(&choice, || true, move || select())
+        })
+        .collect()
+}
+
+pub(super) fn options_choices(
+    discovery: Signal<Discovery>,
+    state: &Controls,
+) -> Vec<ComposerPickerOption> {
+    let Discovery::Ready(settings) = discovery.get() else {
+        return Vec::new();
+    };
+    let Some(control) = settings.settings.controls.options.clone() else {
+        return Vec::new();
+    };
+    control
+        .choices
+        .iter()
+        .filter_map(|choice| {
+            let SettingAction::Settings(SettingsIntent::Option(change)) = &choice.action else {
+                return None;
+            };
+            let change = change.clone();
+            let selected = state.target.get().is_some_and(|target| {
+                target
+                    .settings
+                    .options
+                    .iter()
+                    .rev()
+                    .find(|current| current.id == change.id)
+                    .is_some_and(|current| *current == change)
+            });
+            let select = apply(state, discovery, settings.clone(), move |target| {
+                target
+                    .settings
+                    .options
+                    .retain(|current| current.id != change.id);
+                target.settings.options.push(change.clone());
+            });
+            Some(ComposerPickerOption::setting(
+                choice,
+                move || selected,
+                move || select(),
+            ))
         })
         .collect()
 }

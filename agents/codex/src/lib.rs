@@ -2,6 +2,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use octarium_agent_protocol::{AgentCapabilities, Capability};
+use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
 
 mod catalog;
 mod content;
@@ -17,6 +18,36 @@ pub const KEY: &str = "codex";
 
 /// Exact raw UTF-8 prompt ceiling, shared by native dispatch and product preflight.
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
+
+pub(crate) const MODE_OPTION: &str = "permissionMode";
+
+/// Offline permission-mode control for a new Codex session.
+pub(crate) fn permission_option(workspace_write: bool) -> SessionOption {
+    let mut choices = vec![SessionOptionChoice::new("readOnly", "Read Only")];
+    if workspace_write {
+        choices.push(SessionOptionChoice::new(
+            "workspaceWrite",
+            "Workspace Write",
+        ));
+        choices.push(
+            SessionOptionChoice::new("dangerFullAccess", "Full Access").with_details(
+                Some("Run commands without sandbox restrictions or approval prompts".into()),
+                None,
+            ),
+        );
+    }
+    SessionOption::new(
+        MODE_OPTION,
+        "Permission Mode",
+        if workspace_write {
+            "workspaceWrite"
+        } else {
+            "readOnly"
+        },
+        choices,
+    )
+    .with_details(None, Some("mode".into()))
+}
 
 /// Captured launch policy. Construction never probes or starts the executable.
 #[derive(Clone, Debug)]

@@ -89,6 +89,7 @@ fn reserved_with_bounded_poll(
                                 id: "model".into(),
                             }),
                             thinking: Some("low".into()),
+                            options: Vec::new(),
                         },
                     },
                     payload: WorkspaceDraftPayload {

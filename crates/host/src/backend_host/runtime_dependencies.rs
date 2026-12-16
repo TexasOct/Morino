@@ -2621,6 +2621,7 @@ for _ in sys.stdin: pass
                     "future".into(),
                 )),
                 has_messages: true,
+                options: Vec::new(),
             };
             if reserved {
                 // This fixture captures Pi's catalog policy, which refuses foreign

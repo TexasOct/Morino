@@ -5,6 +5,7 @@ use octarium_agent_protocol::{
     AvailableModel, ModelIdentity, RecordedSelection, SessionSelection as SelectionSnapshot,
     ThinkingLevel,
 };
+use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsIntent {
@@ -74,6 +75,10 @@ pub struct SessionSettings {
     pub models: Vec<AvailableModel>,
     pub levels: Vec<ThinkingLevel>,
     pub levels_model: Option<ModelIdentity>,
+    /// Offline advertised session controls (permission/mode/provider options).
+    pub catalog_options: Vec<SessionOption>,
+    /// Explicit user-selected first-turn options before the runtime starts.
+    pub local_options: Vec<SessionOptionChange>,
     pub operation: Option<SettingsOperation>,
     pub failure: Option<SettingsFailure>,
     /// Only the explicitly requested recovery of this exact settings context
@@ -101,27 +106,58 @@ impl SessionSettings {
     }
 
     pub fn startup_selection(&self) -> RecordedSelection {
+        let explicit_options = self.local_options.clone();
         // Session-only observations are not an offline launch selection. Their
         // opaque values must be rediscovered in a new connection, never replayed.
+        // Explicit user-selected draft options are intent, not history, and may launch.
         if self
             .displayed()
             .is_some_and(|selection| selection.settings.is_some())
         {
-            return RecordedSelection::default();
+            return RecordedSelection {
+                options: explicit_options,
+                ..RecordedSelection::default()
+            };
         }
         if let Some(displayed) = self.displayed() {
             return RecordedSelection {
                 model: displayed.model.as_ref().map(AvailableModel::identity),
                 thinking: displayed.thinking_level.clone(),
+                options: explicit_options,
                 ..RecordedSelection::default()
             };
         }
         if self.catalog_error.is_some() {
             // Without catalog facts, the agent must resolve saved virtual routing and
             // fallback parameters when it opens the actual runtime.
-            return RecordedSelection::default();
+            return RecordedSelection {
+                options: explicit_options,
+                ..RecordedSelection::default()
+            };
         }
-        self.recorded.clone().unwrap_or_default()
+        let mut recorded = self.recorded.clone().unwrap_or_default();
+        recorded.options = explicit_options;
+        recorded
+    }
+
+    pub fn set_local_option(&mut self, change: SessionOptionChange) -> Result<(), String> {
+        let advertised = self
+            .catalog_options
+            .iter()
+            .any(|option| option.id == change.id && option.accepts(&change.value));
+        if !advertised {
+            return Err("Session option is not advertised by this agent".into());
+        }
+        if let Some(existing) = self
+            .local_options
+            .iter_mut()
+            .find(|current| current.id == change.id)
+        {
+            existing.value = change.value;
+        } else {
+            self.local_options.push(change);
+        }
+        Ok(())
     }
 
     pub fn sync_local_levels(&mut self) {
@@ -441,6 +477,7 @@ mod tests {
                 }),
                 thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
                 has_messages: true,
+                options: Vec::new(),
             }),
             catalog_error: Some("settings could not be read".into()),
             ..Default::default()

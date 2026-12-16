@@ -11,6 +11,7 @@ pub use backend::{
 };
 pub use controls::{
     SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
+    offline_options_control,
 };
 pub use registry::{RegistrySnapshot, RegistryVersion, SessionRecord};
 pub use session::{

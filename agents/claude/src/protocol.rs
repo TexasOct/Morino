@@ -165,13 +165,33 @@ pub(crate) fn effort_frame(request_id: &str, level: &ThinkingLevel) -> Value {
 }
 
 pub(crate) const MODE_OPTION: &str = "permissionMode";
-const MODES: &[(&str, &str)] = &[
+pub(crate) const MODES: &[(&str, &str)] = &[
     ("default", "Default"),
     ("manual", "Manual"),
     ("acceptEdits", "Accept Edits"),
     ("plan", "Plan"),
     ("dontAsk", "Deny Unapproved Tools"),
 ];
+
+pub(crate) fn offline_permission_mode_option(current: Option<&str>) -> SessionOption {
+    let current = current
+        .filter(|value| MODES.iter().any(|(id, _)| id == value))
+        .unwrap_or("default");
+    SessionOption::new(
+        MODE_OPTION,
+        "Permission Mode",
+        current,
+        MODES
+            .iter()
+            .map(|(id, label)| SessionOptionChoice::new(*id, *label))
+            .collect(),
+    )
+    .with_details(None, Some("mode".into()))
+}
+
+pub(crate) fn known_mode(value: &str) -> bool {
+    MODES.iter().any(|(id, _)| *id == value)
+}
 
 pub(crate) fn mode_frame(request_id: &str, mode: &str) -> Value {
     frame(
@@ -405,6 +425,8 @@ pub(crate) fn catalog_from_models(models: Vec<AvailableModel>, settings: &Value)
             });
         }
     }
+    let permission_mode = token(&settings["applied"]["permissionMode"])
+        .or_else(|| token(&settings["permissionMode"]));
     ModelCatalog {
         default: ModelDefaults {
             model: default.map(AvailableModel::identity),
@@ -414,6 +436,31 @@ pub(crate) fn catalog_from_models(models: Vec<AvailableModel>, settings: &Value)
         },
         capabilities,
         models,
+        session_options: vec![offline_permission_mode_option(permission_mode)],
+    }
+}
+
+#[cfg(test)]
+mod catalog_option_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_advertises_permission_modes_before_a_live_session() {
+        let catalog = catalog_from_models(Vec::new(), &Value::Null);
+        let option = catalog
+            .session_options
+            .iter()
+            .find(|option| option.id == MODE_OPTION)
+            .expect("offline permission modes");
+        assert_eq!(option.current, "default");
+        assert!(
+            option
+                .choices
+                .iter()
+                .any(|choice| choice.value == "plan" && choice.label == "Plan")
+        );
+        assert!(known_mode("acceptEdits"));
+        assert!(!known_mode("invented"));
     }
 }
 

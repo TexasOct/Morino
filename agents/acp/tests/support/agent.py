@@ -143,8 +143,11 @@ for line in sys.stdin:
             result(request_id, {"sessionId": session})
         elif mode in ("fifo-same-settings", "fifo-changed-settings"):
             result(request_id, {"sessionId": session, "configOptions": configuration()})
-        elif mode == "options":
+        elif mode in ("options", "options-launch"):
             result(request_id, {"sessionId": session, "configOptions": extra_configuration()})
+        elif mode == "catalog-slow-enrich":
+            result(request_id, {"sessionId": session,
+                                "configOptions": configuration(selected_model, selected_effort)})
         elif mode == "auto-approve":
             result(request_id, {"sessionId": session, "configOptions": auto_approve_configuration()})
         elif mode.startswith("legacy-mode"):
@@ -263,7 +266,14 @@ for line in sys.stdin:
             result(pending, {"stopReason": "end_turn"})
             pending = None
             continue
-        if mode == "options":
+        if mode == "catalog-slow-enrich":
+            if frame["params"]["configId"] == "opaque-model-key" and frame["params"]["value"] == "model-a":
+                time.sleep(1.2)
+                result(request_id, {"configOptions": configuration("model-a", "balanced")})
+            else:
+                result(request_id, {"configOptions": configuration("model-b", "quick")})
+            continue
+        if mode in ("options", "options-launch"):
             if frame["params"]["configId"] == "approval-key":
                 assert frame["params"]["value"] in ("safe", "auto")
                 selected_policy = frame["params"]["value"]
@@ -329,6 +339,8 @@ for line in sys.stdin:
     elif method == "session/prompt":
         if mode == "config-launch-delayed":
             assert (selected_model, selected_effort) == ("model-b", "deep")
+        if mode == "options-launch":
+            assert selected_policy == "auto", f"initial permission option was not applied before the first prompt: {selected_policy}"
         if mode.startswith("history") and mode != "history-input":
             raise RuntimeError("history tests must not replay or invent an input")
         if mode == "usage-settings":

@@ -127,6 +127,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Some(&key.session.0),
             ));
         }
+        resource.settings.local_options = initial.options.clone();
         if initial.model.is_some() || initial.thinking.is_some() {
             resource.settings.local = Some(octarium_agent_protocol::SessionSelection {
                 settings: None,
@@ -667,7 +668,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
             })
         {
-            return RecordedSelection::default();
+            return self
+                .state
+                .sessions
+                .sessions
+                .get(id)
+                .map(|resource| RecordedSelection {
+                    options: resource.settings.local_options.clone(),
+                    ..RecordedSelection::default()
+                })
+                .unwrap_or_default();
         }
         self.state
             .sessions

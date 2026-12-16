@@ -333,6 +333,7 @@ mod tests {
                         id: "model".into(),
                     }),
                     thinking: None,
+                    options: Vec::new(),
                 },
             }),
             payload: WorkspaceDraftPayload {

@@ -39,12 +39,14 @@ pub fn draft_panel(
     panel: DraftComposerPanel,
     model_picker: impl IntoElement,
     thinking_picker: impl IntoElement,
+    options_picker: impl IntoElement,
     send_actions: impl IntoElement,
 ) -> impl IntoElement {
     draft_panel_with_ref(
         panel,
         model_picker,
         thinking_picker,
+        options_picker,
         send_actions,
         element_ref(),
     )
@@ -56,6 +58,7 @@ pub fn draft_panel_with_ref(
     panel: DraftComposerPanel,
     model_picker: impl IntoElement,
     thinking_picker: impl IntoElement,
+    options_picker: impl IntoElement,
     send_actions: impl IntoElement,
     editor_ref: ElementRef,
 ) -> impl IntoElement {
@@ -165,7 +168,8 @@ pub fn draft_panel_with_ref(
                 .child(
                     composer_picker_group()
                         .child(model_picker)
-                        .child(thinking_picker),
+                        .child(thinking_picker)
+                        .child(options_picker),
                 )
                 .child(send_actions),
         )
@@ -231,6 +235,7 @@ mod tests {
                     attachments.update(|rows| rows.retain(|row| row.occurrence != id));
                 }),
             },
+            view(),
             view(),
             view(),
             view(),

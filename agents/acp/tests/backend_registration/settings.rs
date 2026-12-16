@@ -150,3 +150,94 @@ fn a_model_switch_republishes_the_thinking_choices_and_their_value() {
         );
     });
 }
+
+#[test]
+fn dormant_session_selects_permission_before_first_prompt_and_applies_it() {
+    use octarium_api::commands::SettingsIntent;
+    with_session_registration(
+        agent::registration_offline(config("options-launch")),
+        |handle, session| {
+            let before = await_settings(handle, session, |settings| settings.catalog_loaded);
+            assert!(
+                before.confirmed_lease.is_none(),
+                "a new offline-discovery session is dormant before its first prompt"
+            );
+            let options = before
+                .controls
+                .options
+                .as_ref()
+                .expect("offline option control");
+            assert_eq!(options.value, "Ask first");
+            let automatic = options
+                .choices
+                .iter()
+                .find(|choice| choice.label == "Automatic")
+                .expect("advertised permission choice");
+            let octarium_api::snapshots::SettingAction::Settings(intent) = &automatic.action else {
+                panic!("offline choices carry the option intent")
+            };
+            assert!(
+                !matches!(intent, SettingsIntent::Fenced { .. }),
+                "a dormant selection carries no runtime fence"
+            );
+            let changed = retry(|| {
+                handle.command(Command::Settings {
+                    session: session.clone(),
+                    intent: intent.clone(),
+                })
+            });
+            let outcome = changed.wait_timeout(Duration::from_secs(5)).unwrap();
+            assert!(
+                matches!(
+                    outcome,
+                    RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+                ),
+                "dormant option change: {outcome:?}"
+            );
+            let selected = await_settings(handle, session, |settings| {
+                settings
+                    .controls
+                    .options
+                    .as_ref()
+                    .is_some_and(|control| control.value == "Automatic")
+            });
+            assert!(selected.confirmed_lease.is_none());
+            let sent = retry(|| {
+                handle.command(Command::Prompt {
+                    session: session.clone(),
+                    mode: PromptMode::Prompt,
+                    text: "fixture prompt".into(),
+                })
+            });
+            assert!(
+                matches!(
+                    sent.wait_timeout(Duration::from_secs(10)).unwrap(),
+                    RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+                ),
+                "first prompt delivers with the selected permission"
+            );
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let query = retry(|| {
+                    handle.query(Query::Session {
+                        session: session.clone(),
+                    })
+                });
+                let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
+                    query.wait_timeout(Duration::from_secs(3)).unwrap()
+                else {
+                    panic!("session snapshot unavailable")
+                };
+                let completed = snapshot.conversation.activities.values().any(|activity| {
+                    activity.kind == ActivityKind::Tool
+                        && activity.state == ActivityState::Succeeded
+                });
+                if snapshot.conversation.phase == ConversationPhase::Settled && completed {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "first prompt did not settle");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        },
+    );
+}

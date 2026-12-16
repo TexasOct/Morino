@@ -355,27 +355,56 @@ mod tests {
             );
 
             let step_state = signal(String::from("init"));
+            let verdict = signal(String::from("ok:init"));
             let open_shell = shell.clone();
-            let open_scope_a = scope_a.clone();
             let open_res_a = res_a.clone();
-
-            let switch_b_shell = shell.clone();
-            let switch_b_scope_a = scope_a.clone();
             let switch_b_scope_b = scope_b.clone();
-            let switch_b_res_a = res_a.clone();
-            let switch_b_res_b = res_b.clone();
+            let switch_a_scope_a = scope_a.clone();
 
-            let switch_a_shell = shell.clone();
-            let switch_a_scope_a = scope_a;
-            let switch_a_res_a = res_a;
-            let clear_shell = shell.clone();
+            let check_shell = shell.clone();
+            let check_scope_a = scope_a.clone();
+            let check_scope_b = scope_b.clone();
+            let check_res_a = res_a.clone();
+            let check_res_b = res_b.clone();
+            effect(move || {
+                let step = step_state.get();
+                let pane = check_shell.read(|s| s.pane(0).unwrap().items.clone());
+                let keys = |scope: &str| -> Vec<String> {
+                    check_shell
+                        .layouts
+                        .borrow()
+                        .get(scope)
+                        .map(|doc| doc.panes[0].items.iter().map(|r| r.key.clone()).collect())
+                        .unwrap_or_default()
+                };
+                let ok = match step.as_str() {
+                    "opened-a" => {
+                        pane == vec![check_res_a.clone()]
+                            && keys(&check_scope_a) == vec![check_res_a.key.clone()]
+                    }
+                    "switched-b" => {
+                        pane == vec![check_res_b.clone()]
+                            && keys(&check_scope_b) == vec![check_res_b.key.clone()]
+                            && keys(&check_scope_a) == vec![check_res_a.key.clone()]
+                    }
+                    "switched-a" => pane == vec![check_res_a.clone()],
+                    "cleared" => pane.is_empty(),
+                    _ => false,
+                };
+                verdict.set(if ok {
+                    format!("ok:{step}")
+                } else {
+                    format!("bad:{step}:{pane:?}")
+                });
+            });
+            let verdict_text = verdict.clone();
 
             view()
                 .flex_col()
                 .w_full()
                 .h_full()
                 .child(surface_shell(shell, copy))
-                .child(text(move || step_state.get()))
+                .child(text(move || verdict_text.get()))
                 .child(
                     view()
                         .h(px(0.0))
@@ -392,17 +421,6 @@ mod tests {
                                     )
                                     .unwrap();
                             });
-                            let saved: Vec<_> = open_shell
-                                .layouts
-                                .borrow()
-                                .get(&open_scope_a)
-                                .unwrap()
-                                .panes[0]
-                                .items
-                                .iter()
-                                .map(|r| r.key.clone())
-                                .collect();
-                            assert_eq!(saved, vec![open_res_a.key.clone()]);
                             step_state.set("opened-a".into());
                         }),
                 )
@@ -413,32 +431,6 @@ mod tests {
                         .optional_label(Some("Test switch ws-b".into()))
                         .on_press(move || {
                             selected_scope.set(Some(switch_b_scope_b.clone()));
-                            assert_eq!(
-                                switch_b_shell.read(|s| s.pane(0).unwrap().items.clone()),
-                                vec![switch_b_res_b.clone()]
-                            );
-                            let saved_b: Vec<_> = switch_b_shell
-                                .layouts
-                                .borrow()
-                                .get(&switch_b_scope_b)
-                                .unwrap()
-                                .panes[0]
-                                .items
-                                .iter()
-                                .map(|r| r.key.clone())
-                                .collect();
-                            assert_eq!(saved_b, vec![switch_b_res_b.key.clone()]);
-                            let saved_a: Vec<_> = switch_b_shell
-                                .layouts
-                                .borrow()
-                                .get(&switch_b_scope_a)
-                                .unwrap()
-                                .panes[0]
-                                .items
-                                .iter()
-                                .map(|r| r.key.clone())
-                                .collect();
-                            assert_eq!(saved_a, vec![switch_b_res_a.key.clone()]);
                             step_state.set("switched-b".into());
                         }),
                 )
@@ -449,10 +441,6 @@ mod tests {
                         .optional_label(Some("Test switch ws-a".into()))
                         .on_press(move || {
                             selected_scope.set(Some(switch_a_scope_a.clone()));
-                            assert_eq!(
-                                switch_a_shell.read(|s| s.pane(0).unwrap().items.clone()),
-                                vec![switch_a_res_a.clone()]
-                            );
                             step_state.set("switched-a".into());
                         }),
                 )
@@ -463,7 +451,6 @@ mod tests {
                         .optional_label(Some("Test clear scope".into()))
                         .on_press(move || {
                             selected_scope.set(None);
-                            assert!(clear_shell.read(|s| s.pane(0).unwrap().items.is_empty()));
                             step_state.set("cleared".into());
                         }),
                 )
@@ -471,12 +458,12 @@ mod tests {
 
         let mut app = Harness::without_motion(&Root::new::<LayoutHarness>(|| ()), 1180., 780.);
         app.press("Test open ws-a");
-        assert!(app.texts.values().any(|t| t == "opened-a"));
+        assert!(app.texts.values().any(|t| t == "ok:opened-a"));
         app.press("Test switch ws-b");
-        assert!(app.texts.values().any(|t| t == "switched-b"));
+        assert!(app.texts.values().any(|t| t == "ok:switched-b"));
         app.press("Test switch ws-a");
-        assert!(app.texts.values().any(|t| t == "switched-a"));
+        assert!(app.texts.values().any(|t| t == "ok:switched-a"));
         app.press("Test clear scope");
-        assert!(app.texts.values().any(|t| t == "cleared"));
+        assert!(app.texts.values().any(|t| t == "ok:cleared"));
     }
 }

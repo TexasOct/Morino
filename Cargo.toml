@@ -77,12 +77,12 @@ libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.32", features = ["fs", "user"] }
 notify = "=9.0.0"
-nsh-base = { version = "0.9.0", default-features = false, features = ["editor"] }
-nsh-core = { version = "0.9.0" }
-nsh-ios-app = { version = "0.9.0", default-features = false }
-nsh-platform-gpui = { version = "0.9.0", default-features = false }
-nsh-platform-ios = { version = "0.9.0", default-features = false }
-nsh-platform-macos = { version = "0.9.0", default-features = false }
+nsh-base = { version = "0.10.0", default-features = false, features = ["editor"] }
+nsh-core = { version = "0.10.0" }
+nsh-ios-app = { version = "0.10.0", default-features = false }
+nsh-platform-gpui = { version = "0.10.0", default-features = false }
+nsh-platform-ios = { version = "0.10.0", default-features = false }
+nsh-platform-macos = { version = "0.10.0", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
     "rustls-ring",

@@ -9,7 +9,7 @@ working in this checkout gets the same instructions.
 | `nsh` | `longbridge/nsh` `skills/nsh` | NSH app development in TSX, TSX with Rust, and Rust: coding guides, tooling, recipes |
 | `nsh-design-guides` | `longbridge/nsh` `skills/nsh-design-guides` | Design guides for screens, interactions and interface copy |
 
-Both are pinned to NSH `v0.9.0`, the version the workspace `Cargo.toml` locks
+Both are pinned to NSH `v0.10.0`, the version the workspace `Cargo.toml` locks
 convention on. Do not hand-edit the vendored copies; refresh them together with an
 NSH upgrade:
 

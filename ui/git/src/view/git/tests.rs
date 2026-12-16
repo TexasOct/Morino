@@ -1174,12 +1174,24 @@ impl Mounted {
         }
     }
     fn target(&self, label: &str) -> NodeId {
-        *self
+        let matches: Vec<NodeId> = self
             .labels
             .iter()
-            .find(|(_, value)| value.as_str() == label)
+            .filter(|(_, value)| value.as_str() == label)
+            .map(|(id, _)| *id)
+            .collect();
+        // A tooltip host repeats its control's label in NSH 0.10; prefer the
+        // node that carries an accessibility role for pointer presses.
+        matches
+            .iter()
+            .copied()
+            .find(|id| {
+                self.accessibility.get(id).is_some_and(|accessibility| {
+                    !matches!(accessibility.role, nsh_core::AccessibilityRole::None)
+                })
+            })
+            .or_else(|| matches.first().copied())
             .unwrap_or_else(|| panic!("missing label {label}"))
-            .0
     }
     fn press(&mut self, id: NodeId) {
         let _ = self

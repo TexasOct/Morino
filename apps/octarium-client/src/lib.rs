@@ -12,6 +12,10 @@
 //!   peer cannot widen its own bound after the handshake.
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
+#![cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    allow(dead_code, unused_imports)
+)]
 // Some host modules (GPUI native keyboard routing) are compiled twice: into
 // this library and, through `#[path]`, into an integration harness. Only the
 // crate's own name resolves in both, so it needs an in-crate alias.

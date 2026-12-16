@@ -7,6 +7,13 @@
 //! retained sessions, and hands views a weak [`controller::SessionHandle`].
 //! Backend owns execution; there is no renderer host generic and no second
 //! session owner.
+//!
+//! The Apple-only NSH views provide the call sites for desktop presentation
+//! helpers; non-Apple architecture builds compile the headless subset.
+#![cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    allow(dead_code, unused_imports)
+)]
 pub mod composer;
 pub mod controller;
 mod panel_kind;

@@ -90,9 +90,9 @@ pub trait FileViewStateStore: Send + Sync + 'static {
 
 /// Presentation-store adapter for file viewer state.
 #[derive(Clone)]
-pub struct ClientFileViewStateStore(pub ClientStore);
+pub struct ClientFileViewerStateStore(pub ClientStore);
 
-impl FileViewStateStore for ClientFileViewStateStore {
+impl FileViewStateStore for ClientFileViewerStateStore {
     fn load(&self, workspace: &WorkspaceKey, file: &WorkspaceFileId) -> Option<FileViewState> {
         self.0
             .read(&Selector::file_views(workspace.clone()))

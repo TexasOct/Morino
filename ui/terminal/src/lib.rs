@@ -15,6 +15,10 @@
 //! to an authorized terminal host. On macOS, [`view`] is the terminal leaf with
 //! its retained AppKit grid. The daemon owns the process: dropping an
 //! observation detaches, and only an explicit close ends it.
+#![cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    allow(dead_code, unused_imports)
+)]
 mod capture;
 mod clear;
 mod executor;

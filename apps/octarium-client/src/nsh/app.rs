@@ -323,8 +323,8 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     installed.register_services(&host);
     let presentation = super::process::presentation_store().ok();
     if let Some(store) = &presentation {
-        host.register_service(Rc::new(octarium_ui_files::surface::FileViewStateService(
-            std::sync::Arc::new(octarium_ui_files::runtime::ClientFileViewStateStore(
+        host.register_service(Rc::new(octarium_ui_files::surface::FileViewerStateService(
+            std::sync::Arc::new(octarium_ui_files::runtime::ClientFileViewerStateStore(
                 store.clone(),
             )),
         )));

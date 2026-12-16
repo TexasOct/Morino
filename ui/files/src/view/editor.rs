@@ -27,7 +27,7 @@ use preview::PreviewKind;
 
 use crate::{
     editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView},
-    surface::FileViewStateService,
+    surface::FileViewerStateService,
 };
 
 /// The retained editor of the workspace the App currently shows, if any.
@@ -376,7 +376,7 @@ fn loaded_document_surface(
             .map(|error| copy.with(|i18n| i18n.borrow_mut().render(&error)))
             .or_else(|| row.get().error)
     });
-    let view_store = use_context::<FileViewStateService>().map(|service| service.0.clone());
+    let view_store = use_context::<FileViewerStateService>().map(|service| service.0.clone());
     let (view_workspace, view_file) =
         row.with_untracked(|document| (document.workspace.clone(), document.file.clone()));
     let view_state = state::ViewState::load(view_store, view_workspace, view_file);

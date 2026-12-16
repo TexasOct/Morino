@@ -13,7 +13,7 @@ use super::*;
 use crate::{
     editor::tests::{mounted_editor, mounted_editor_for, wait},
     runtime::FileViewStateStore,
-    surface::FileViewStateService,
+    surface::FileViewerStateService,
 };
 
 thread_local! {
@@ -21,7 +21,7 @@ thread_local! {
     static SNAPSHOT: RefCell<Option<Signal<EditorView>>> = const { RefCell::new(None) };
     static COMPOSING: RefCell<Option<Signal<bool>>> = const { RefCell::new(None) };
     static REFRESH: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
-    static VIEW_STATE: RefCell<Option<FileViewStateService>> = const { RefCell::new(None) };
+    static VIEW_STATE: RefCell<Option<FileViewerStateService>> = const { RefCell::new(None) };
 }
 
 struct RecordingViewStore {
@@ -191,7 +191,7 @@ fn file_view_state_persists_mode_and_preview_scroll_through_the_surface_service(
         saved: Mutex::new(Vec::new()),
     });
     VIEW_STATE.with(|slot| {
-        *slot.borrow_mut() = Some(FileViewStateService(store.clone()));
+        *slot.borrow_mut() = Some(FileViewerStateService(store.clone()));
     });
     let mut core = Core::new(
         ApproxTextEngine,

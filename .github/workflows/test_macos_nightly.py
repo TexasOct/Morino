@@ -169,5 +169,87 @@ class NightlyPredecessorTests(unittest.TestCase):
             nightly.previous_tag(manifest)
 
 
+class InstallerReleaseTests(unittest.TestCase):
+    def test_collect_attaches_and_hashes_daemon_installer(self):
+        commit = "0200169523b623f233015f5bb83419505228274a"
+        version = "0.1.0"
+        identity = "0.1.0-nightly.202612152351+0200169523b6"
+        fingerprint = "ab" * 20
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        cwd = Path.cwd()
+        os.chdir(root)
+        self.addCleanup(os.chdir, cwd)
+
+        mac = root / "release-candidate"
+        mac.mkdir()
+        dmg = mac / f"Octarium-{version}-macos-arm64-appkit-self-signed.dmg"
+        dmg.write_bytes(b"dmg fixture")
+        (mac / "Octarium.app-SHA256SUMS").write_text("fixture\n")
+        (mac / "build-provenance.json").write_text(json.dumps({
+            "source_commit": commit,
+            "source_dirty": False,
+            "target": "darwin-arm64",
+            "client_host": "appkit",
+            "mode": None,
+            "nightly_identity": identity,
+            "self_signed_fingerprint": fingerprint,
+        }))
+        (mac / "SHA256SUMS").write_text(f"{publish_release.sha(dmg)}  {dmg.name}\n")
+
+        linux = root / "release-artifacts" / "linux-app"
+        linux.mkdir(parents=True)
+        linux_files = [
+            linux / f"Octarium-{version}-linux-x86_64.deb",
+            linux / f"Octarium-{version}-linux-x86_64.AppImage",
+        ]
+        for path in linux_files:
+            path.write_bytes(path.name.encode())
+        (linux / "build-provenance.json").write_text(json.dumps({
+            "source_commit": commit,
+            "source_dirty": False,
+            "target": "linux-x64",
+        }))
+        (linux / "SHA256SUMS").write_text(
+            "".join(f"{publish_release.sha(path)}  {path.name}\n" for path in linux_files)
+        )
+        for target in publish_release.DAEMON_TARGETS:
+            directory = root / "release-artifacts" / f"daemon-host-{target}"
+            directory.mkdir(parents=True)
+            archive = directory / f"octarium-daemon-{version}-{target}.tar.gz"
+            archive.write_bytes(f"daemon archive {target}".encode())
+            (directory / "SHA256SUMS").write_text(
+                f"{publish_release.sha(archive)}  {archive.name}\n"
+            )
+        installer_source = root / "packaging" / "daemon" / "install.sh"
+        installer_source.parent.mkdir(parents=True)
+        installer_source.write_text("#!/bin/sh\necho installer fixture\n")
+        output = root / "output"
+        output.mkdir()
+        env = {
+            "RELEASE_MANUAL_NIGHTLY": "true",
+            "OCTARIUM_BUNDLE_ID": "dev.octarium.ui",
+            "OCTARIUM_SELF_SIGNED_FINGERPRINT": fingerprint,
+        }
+        with patch.dict(os.environ, env):
+            selected_dmg, provenance, files = publish_release.collect(
+                output, version, identity, commit
+            )
+
+        installer = output / "install-daemon.sh"
+        self.assertEqual(selected_dmg, output / f"Octarium-{identity}-macos-arm64-appkit-self-signed.dmg")
+        self.assertEqual(provenance["bundle_id"], "dev.octarium.ui")
+        self.assertTrue(installer.is_file())
+        self.assertIn(installer, files)
+        self.assertNotEqual(installer.stat().st_mode & 0o111, 0)
+        self.assertEqual(installer.read_text(), installer_source.read_text())
+        sums = (output / "SHA256SUMS").read_text()
+        self.assertIn(f"{publish_release.sha(installer)}  install-daemon.sh\n", sums)
+        self.assertTrue(
+            (output / f"octarium-daemon-{identity}-linux-amd64.tar.gz").is_file()
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,13 @@ def collect(output, version, identity, commit):
     for target in DAEMON_TARGETS:
         stage(Path(f"release-artifacts/daemon-host-{target}"),
               f"octarium-daemon-{version}-{target}.tar.gz")
+    installer = Path("packaging/daemon/install.sh")
+    require(installer.is_file(), "Standalone daemon installer is missing")
+    installer_asset = output / "install-daemon.sh"
+    require(not installer_asset.exists(), f"Duplicate release asset {installer_asset.name}")
+    shutil.copyfile(installer, installer_asset)
+    installer_asset.chmod(0o755)
+    packages.append((installer_asset, sha(installer_asset)))
     sums = output / "SHA256SUMS"
     sums.write_text("".join(f"{digest}  {path.name}\n" for path, digest in packages))
     evidence = []

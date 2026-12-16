@@ -739,9 +739,9 @@ impl SettingsPanel {
     }
 }
 fn fixed(role: ColorRole, dark: bool) -> AdaptiveColor {
-    let pair = octarium_ui_kit::design::color(role);
-    let value = if dark { pair.dark } else { pair.light };
-    AdaptiveColor::rgb(value, value)
+    let color = AdaptiveColor::from(style::color(role));
+    let value = if dark { color.dark } else { color.light };
+    AdaptiveColor::new(value, value)
 }
 fn miniature(value: AppearancePreference) -> impl IntoElement {
     let pane = |dark| {
@@ -3246,5 +3246,28 @@ mod tests {
         ui.core.run_component_tasks();
         ui.commit();
         assert!(!ui.engine(|panel| panel.syntax_picker_open.get()));
+    }
+
+    #[test]
+    fn appearance_miniature_fixed_color_preserves_role_opacity() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let [border_light, border_dark] = octarium_ui_kit::design::opacity(ColorRole::Border);
+
+        let light = fixed(ColorRole::Border, false);
+        assert_eq!(light.light, light.dark);
+        assert!((light.light.a - border_light).abs() <= 1e-4);
+
+        let dark = fixed(ColorRole::Border, true);
+        assert_eq!(dark.light, dark.dark);
+        assert!((dark.dark.a - border_dark).abs() <= 1e-4);
+
+        let pane_light = fixed(ColorRole::Pane, false);
+        assert_eq!(pane_light.light, pane_light.dark);
+        assert!((pane_light.light.a - 1.0).abs() <= 1e-4);
+
+        let pane_dark = fixed(ColorRole::Pane, true);
+        assert_eq!(pane_dark.light, pane_dark.dark);
+        assert!((pane_dark.dark.a - 1.0).abs() <= 1e-4);
     }
 }

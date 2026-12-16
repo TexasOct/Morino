@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/daemon-artifacts.yml'
+      - '.github/workflows/release.yml'
       - 'packaging/**'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
@@ -21,31 +22,13 @@ permissions:
   contents: read
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            target: linux-amd64
-            arch: amd64
-            triple: x86_64-unknown-linux-gnu
-            os: linux
-          - runner: ubuntu-24.04-arm
-            target: linux-arm64
-            arch: arm64
-            triple: aarch64-unknown-linux-gnu
-            os: linux
-          - runner: macos-15
-            target: macos-arm64
-            triple: aarch64-apple-darwin
-            os: macos
-    runs-on: ${{ matrix.runner }}
+  linux-amd64:
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      TARGET: ${{ matrix.target }}
-      TRIPLE: ${{ matrix.triple }}
-      ARCH: ${{ matrix.arch }}
+      TARGET: linux-amd64
+      TRIPLE: x86_64-unknown-linux-gnu
+      ARCH: amd64
       OUT: target/standalone
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,32 +49,114 @@ jobs:
           host_dir=$(mktemp -d)
           tar -xzf "$OUT"/host/*.tar.gz -C "$host_dir"
           python3 -B packaging/smoke_daemon.py "$host_dir"/octarium-daemon-*/bin/octarium-daemon
-          if [ "$RUNNER_OS" = macOS ]; then
-            plutil -lint -- "$host_dir"/octarium-daemon-*/config/*.plist
-          else
-            install -D -m 755 "$host_dir"/octarium-daemon-*/bin/octarium-daemon "$HOME/.local/bin/octarium-daemon"
-            install -d -m 700 "$host_dir/xdg-runtime"
-            XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/octarium-daemon-*/config/*.service
-          fi
+          install -D -m 755 "$host_dir"/octarium-daemon-*/bin/octarium-daemon "$HOME/.local/bin/octarium-daemon"
+          install -d -m 700 "$host_dir/xdg-runtime"
+          XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/octarium-daemon-*/config/*.service
           (
             cd "$OUT/host"
             shasum -a 256 -- ./*.tar.gz > SHA256SUMS
           )
       - name: Build and smoke test the loadable Linux image
-        if: matrix.os == 'linux'
         run: bash packaging/smoke_daemon_image.sh "$OUT" "$ARCH"
       - name: Upload host archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: daemon-host-${{ matrix.target }}
+          name: daemon-host-${{ env.TARGET }}
           path: target/standalone/host/*
           if-no-files-found: error
           compression-level: 0
       - name: Upload container image and Compose templates
-        if: matrix.os == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: daemon-container-${{ matrix.target }}
+          name: daemon-container-${{ env.TARGET }}
           path: target/standalone/container/*
+          if-no-files-found: error
+          compression-level: 0
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      TARGET: linux-arm64
+      TRIPLE: aarch64-unknown-linux-gnu
+      ARCH: arm64
+      OUT: target/standalone
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Set up Rust
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup target add "$TRIPLE"
+          rustc --version
+      - name: Build native host archive
+        run: python3 -B packaging/package_daemon.py --target "$TARGET" --output-dir "$OUT"
+      - name: Smoke test unpacked host archive
+        run: |
+          host_dir=$(mktemp -d)
+          tar -xzf "$OUT"/host/*.tar.gz -C "$host_dir"
+          python3 -B packaging/smoke_daemon.py "$host_dir"/octarium-daemon-*/bin/octarium-daemon
+          install -D -m 755 "$host_dir"/octarium-daemon-*/bin/octarium-daemon "$HOME/.local/bin/octarium-daemon"
+          install -d -m 700 "$host_dir/xdg-runtime"
+          XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/octarium-daemon-*/config/*.service
+          (
+            cd "$OUT/host"
+            shasum -a 256 -- ./*.tar.gz > SHA256SUMS
+          )
+      - name: Build and smoke test the loadable Linux image
+        run: bash packaging/smoke_daemon_image.sh "$OUT" "$ARCH"
+      - name: Upload host archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-host-${{ env.TARGET }}
+          path: target/standalone/host/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload container image and Compose templates
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-container-${{ env.TARGET }}
+          path: target/standalone/container/*
+          if-no-files-found: error
+          compression-level: 0
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TARGET: macos-arm64
+      TRIPLE: aarch64-apple-darwin
+      OUT: target/standalone
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Set up Rust
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup target add "$TRIPLE"
+          rustc --version
+      - name: Build native host archive
+        run: python3 -B packaging/package_daemon.py --target "$TARGET" --output-dir "$OUT"
+      - name: Smoke test unpacked host archive
+        run: |
+          host_dir=$(mktemp -d)
+          tar -xzf "$OUT"/host/*.tar.gz -C "$host_dir"
+          python3 -B packaging/smoke_daemon.py "$host_dir"/octarium-daemon-*/bin/octarium-daemon
+          plutil -lint -- "$host_dir"/octarium-daemon-*/config/*.plist
+          (
+            cd "$OUT/host"
+            shasum -a 256 -- ./*.tar.gz > SHA256SUMS
+          )
+      - name: Upload host archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-host-${{ env.TARGET }}
+          path: target/standalone/host/*
           if-no-files-found: error
           compression-level: 0

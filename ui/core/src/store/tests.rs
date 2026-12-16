@@ -288,6 +288,91 @@ fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_layouts()
 }
 
 #[test]
+fn file_view_state_is_workspace_and_file_scoped_bounded_and_validated() {
+    let mut doc = Document::default();
+    let a = workspace("local", "a");
+    let b = workspace("local", "b");
+    let file_a = file("src/lib.rs");
+    let file_b = file("notes.md");
+    let state = FileViewState {
+        mode: FileViewMode::Preview,
+        source_scroll: ScrollOffset::new(12.0, 480.0),
+        preview_scroll: ScrollOffset::new(0.0, 120.5),
+    };
+    let patch = Patch::FileView {
+        workspace: a.clone(),
+        file: file_a.clone(),
+        state: state.clone(),
+    };
+    doc.reduce(patch.clone()).unwrap();
+    let selector = Selector::file_views(a.clone());
+    let stored = read(&doc, &selector);
+    assert_eq!(stored.value.files.get(&file_a), Some(&state));
+    assert_eq!(
+        read(&doc, &Selector::file_views(b.clone())).value,
+        FileViews::default()
+    );
+    let revision = doc.revision;
+    assert!(doc.reduce(patch).unwrap().is_empty());
+    assert_eq!(doc.revision, revision);
+
+    doc.reduce(Patch::FileView {
+        workspace: a.clone(),
+        file: file_b.clone(),
+        state: FileViewState {
+            mode: FileViewMode::Source,
+            source_scroll: ScrollOffset::new(4.0, 90.0),
+            preview_scroll: ScrollOffset::default(),
+        },
+    })
+    .unwrap();
+    assert_eq!(read(&doc, &selector).value.files.len(), 2);
+
+    for invalid in [
+        FileViewState {
+            source_scroll: ScrollOffset {
+                x: -1.0,
+                ..Default::default()
+            },
+            ..state.clone()
+        },
+        FileViewState {
+            preview_scroll: ScrollOffset {
+                y: f32::NAN,
+                ..Default::default()
+            },
+            ..state.clone()
+        },
+    ] {
+        let before = read(&doc, &selector);
+        assert_eq!(
+            doc.reduce(Patch::FileView {
+                workspace: a.clone(),
+                file: file_a.clone(),
+                state: invalid,
+            })
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(read(&doc, &selector), before);
+    }
+
+    for index in 0..MAX_FILE_VIEWS {
+        doc.reduce(Patch::FileView {
+            workspace: a.clone(),
+            file: file(&format!("batch/{index:04}.txt")),
+            state: FileViewState::default(),
+        })
+        .unwrap();
+    }
+    let stored = read(&doc, &selector).value;
+    assert_eq!(stored.files.len(), MAX_FILE_VIEWS);
+    assert!(stored.files.contains_key(&file_a));
+    doc.validate().unwrap();
+}
+
+#[test]
 fn workspace_disclosure_and_inspector_merge_independently_and_reject_archived_epoch() {
     let mut doc = Document::default();
     let a = workspace("local", "a");
@@ -502,9 +587,10 @@ fn project_list_order_validates_anchors_preserves_survivors_and_persists() {
         Revision(2)
     );
 
-    // Existing schema-2 documents written without `projectOrder` still deserialize cleanly.
+    // Existing schema-2 documents written without `projectOrder` or `fileViews` still deserialize cleanly.
     let mut legacy_v2 = serde_json::to_value(&doc).unwrap();
     legacy_v2.as_object_mut().unwrap().remove("projectOrder");
+    legacy_v2.as_object_mut().unwrap().remove("fileViews");
     let decoded: Document = serde_json::from_value(legacy_v2).unwrap();
     decoded.validate().unwrap();
     assert!(read(&decoded, &selector).value.projects.is_empty());
@@ -623,6 +709,34 @@ mod disk {
         assert_eq!(restored.read(&Selector::settings()), settings);
         assert!(!restored.save_status().is_dirty());
         assert_eq!(fs::read(legacy).unwrap(), b"untouched legacy input");
+    }
+
+    #[test]
+    fn file_view_state_round_trips_through_the_private_presentation_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ClientStore::open_on(dir.path(), super::runtime()).unwrap();
+        let key = workspace("local", "a");
+        let file = file("notes.md");
+        let selector = Selector::file_views(key.clone());
+        let state = FileViewState {
+            mode: FileViewMode::Preview,
+            source_scroll: ScrollOffset::new(12.0, 480.0),
+            preview_scroll: ScrollOffset::new(0.0, 120.5),
+        };
+        store
+            .submit(Patch::FileView {
+                workspace: key.clone(),
+                file: file.clone(),
+                state: state.clone(),
+            })
+            .unwrap();
+        assert!(matches!(store.flush(WAIT), FlushOutcome::Durable { .. }));
+        let wanted = store.read(&selector);
+        assert_eq!(wanted.value.files.get(&file), Some(&state));
+        drop(store);
+        let restored = open_after_close(dir.path());
+        assert_eq!(restored.read(&selector), wanted);
+        assert!(!restored.save_status().is_dirty());
     }
 
     #[test]

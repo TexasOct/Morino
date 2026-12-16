@@ -13,6 +13,7 @@ use octarium_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 mod body;
 mod dock;
 mod hosts;
+mod state;
 pub use dock::FileDock;
 mod preview;
 pub use body::{FileTabLabel, editor_body, editor_tab_label, file_tab_label, single_file_body};
@@ -20,10 +21,14 @@ use hosts::HostedDocument;
 pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,
 };
+use octarium_ui_core::store::{FileViewMode, ScrollOffset};
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 use preview::PreviewKind;
 
-use crate::editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView};
+use crate::{
+    editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView},
+    surface::FileViewStateService,
+};
 
 /// The retained editor of the workspace the App currently shows, if any.
 pub type Current = Rc<dyn Fn() -> Option<Editor>>;
@@ -371,8 +376,23 @@ fn loaded_document_surface(
             .map(|error| copy.with(|i18n| i18n.borrow_mut().render(&error)))
             .or_else(|| row.get().error)
     });
-    let preview_open = signal(false);
-    let preview_kind = signal(PreviewKind::Plain);
+    let view_store = use_context::<FileViewStateService>().map(|service| service.0.clone());
+    let (view_workspace, view_file) =
+        row.with_untracked(|document| (document.workspace.clone(), document.file.clone()));
+    let view_state = state::ViewState::load(view_store, view_workspace, view_file);
+    if view_state.persisted() {
+        let flush = view_state.clone();
+        cleanup(move || flush.flush_if_dirty());
+        let tick = view_state.clone();
+        set_interval(Duration::from_millis(200), move || tick.flush_if_dirty());
+    }
+    let initial_view = view_state.snapshot();
+    let preview_open = signal(initial_view.mode == FileViewMode::Preview);
+    let preview_kind = signal(if initial_view.mode == FileViewMode::Preview {
+        preview_for(row.get_untracked().file.as_path(), false)
+    } else {
+        PreviewKind::Plain
+    });
     let preview_available =
         computed(move || preview_for(row.get().file.as_path(), false) == PreviewKind::Markdown);
     // Visibility is style-only: the native input and pending EditAck bridge
@@ -384,6 +404,14 @@ fn loaded_document_surface(
         if !preview_available.get() && !composing.get() && preview_open.get_untracked() {
             preview_open.set(false);
         }
+    });
+    let mode_state = view_state.clone();
+    effect(move || {
+        mode_state.set_mode(if preview_open.get() {
+            FileViewMode::Preview
+        } else {
+            FileViewMode::Source
+        });
     });
     let current = move || match surface {
         Surface::Independent(binding, _) => binding.with(|host| host.is_active()),
@@ -410,7 +438,9 @@ fn loaded_document_surface(
         }
     });
     let source_laid_out = signal(false);
+    let line_jump_handled = Rc::new(Cell::new(false));
     if let (Some(request), Some(reference)) = (line_jump, editor_ref) {
+        let handled = line_jump_handled.clone();
         effect(move || {
             let Some(jump) = request.get() else { return };
             if !owner.with(|owner| owner.as_ref() == Some(&jump.editor))
@@ -437,8 +467,34 @@ fn loaded_document_surface(
             let last = api.offset_to_position(u32::MAX).line;
             let line = u32::try_from(jump.line.saturating_sub(1)).unwrap_or(u32::MAX);
             request.set(None);
+            handled.set(true);
             api.go_to_line(line.min(last));
         });
+    }
+    let source_ready = Rc::new(Cell::new(false));
+    if let Some(reference) = editor_ref {
+        let restore_state = view_state.clone();
+        let restore_started = Rc::new(Cell::new(false));
+        let ready = source_ready.clone();
+        let handled = line_jump_handled.clone();
+        effect(move || {
+            if !source_laid_out.get() || restore_started.replace(true) {
+                return;
+            }
+            let saved = restore_state.source_scroll();
+            let handled = handled.clone();
+            let ready = ready.clone();
+            after_answer(move || {
+                if !handled.get() && (saved.x != 0.0 || saved.y != 0.0) {
+                    if let Some(api) = reference.api::<nsh_base::editor::EditorApi>() {
+                        api.set_scroll_offset(point(px(saved.x), px(saved.y)));
+                    }
+                }
+                ready.set(true);
+            });
+        });
+    } else {
+        source_ready.set(true);
     }
     let button = move |label: UiText, intent| {
         document_action_button(
@@ -718,8 +774,44 @@ fn loaded_document_surface(
                 ))
             },
         ))
-        .child(
+        .child({
+            let preview_ref = element_ref();
+            let generation = Rc::new(Cell::new(0_u64));
+            let ready = Rc::new(Cell::new(false));
+            let restore_state = view_state.clone();
+            let effect_generation = generation.clone();
+            let effect_ready = ready.clone();
+            let effect_ref = preview_ref.clone();
+            effect(move || {
+                let next = effect_generation.get().wrapping_add(1);
+                effect_generation.set(next);
+                if !showing_preview.get() {
+                    effect_ready.set(false);
+                    return;
+                }
+                let state = restore_state.clone();
+                let ready = effect_ready.clone();
+                let reference = effect_ref.clone();
+                let generation = effect_generation.clone();
+                after_answer(move || {
+                    if generation.get() != next {
+                        return;
+                    }
+                    reference.scroll_to(point(px(0.0), px(state.preview_scroll().y)), false);
+                    ready.set(true);
+                });
+            });
+            let scroll_state = view_state.clone();
             octarium_ui_kit::style::quiet_scroll()
+                .element_ref(&preview_ref)
+                .on_scroll(move |event: &ScrollEvent| {
+                    if ready.get() {
+                        scroll_state.set_preview_scroll(ScrollOffset::new(
+                            event.offset.x.0,
+                            event.offset.y.0,
+                        ));
+                    }
+                })
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
@@ -736,8 +828,8 @@ fn loaded_document_surface(
                                 move || preview::preview(local, preview_kind, detected),
                             )),
                     ),
-                ),
-        )
+                )
+        })
         .child({
             let editor = editor();
             let editor = if let Some(reference) = editor_ref {
@@ -745,7 +837,17 @@ fn loaded_document_surface(
             } else {
                 editor
             };
+            let scroll_state = view_state.clone();
+            let scroll_ready = source_ready.clone();
             let source = editor
+                .on_scroll(move |event: &nsh_base::editor::EditorEvent| {
+                    if !scroll_ready.get() {
+                        return;
+                    }
+                    if let nsh_base::editor::EditorEvent::Scroll(offset, _, _) = event {
+                        scroll_state.set_source_scroll(ScrollOffset::new(offset.x.0, offset.y.0));
+                    }
+                })
                 .on_focus(move || {
                     if let Some(focused) = focused {
                         focused.set(true);

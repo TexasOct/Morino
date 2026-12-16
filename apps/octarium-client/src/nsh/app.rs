@@ -322,6 +322,13 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     let host = AppHost::new(installed.settings.clone());
     installed.register_services(&host);
     let presentation = super::process::presentation_store().ok();
+    if let Some(store) = &presentation {
+        host.register_service(Rc::new(octarium_ui_files::surface::FileViewStateService(
+            std::sync::Arc::new(octarium_ui_files::runtime::ClientFileViewStateStore(
+                store.clone(),
+            )),
+        )));
+    }
     let state = ShellState::with_presentation(
         copy,
         notifications,

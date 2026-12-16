@@ -13,11 +13,11 @@ use octarium_domain::{
         material::{MaterialIntensity, MaterialPreferences},
         syntax::{SyntaxThemePatch, SyntaxThemePreferences},
     },
-    workspace::{ProjectId, WorkspaceId},
+    workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };
 use serde::{Deserialize, Serialize};
 
-use super::{LayoutEpoch, LayoutRecord, WorkspaceLayout};
+use super::{FileViewState, FileViews, LayoutEpoch, LayoutRecord, MAX_FILE_VIEWS, WorkspaceLayout};
 
 pub(super) const SCHEMA: u32 = 2;
 
@@ -172,6 +172,12 @@ pub enum Patch {
         workspace: WorkspaceKey,
         epoch: LayoutEpoch,
     },
+    /// Replace one file's viewer mode and scroll offsets without touching Dock geometry.
+    FileView {
+        workspace: WorkspaceKey,
+        file: WorkspaceFileId,
+        state: FileViewState,
+    },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -185,6 +191,7 @@ pub struct Versioned<T> {
 pub(super) enum Key {
     Settings,
     Layout(WorkspaceKey),
+    FileViews(WorkspaceKey),
     Order(ProjectKey),
     ProjectOrder(BackendId),
     Navigation(WindowId),
@@ -225,6 +232,7 @@ macro_rules! selector {
 }
 
 selector!(LayoutRecord, layout, WorkspaceKey, Layout, layout);
+selector!(FileViews, file_views, WorkspaceKey, FileViews, file_views);
 selector!(ProjectOrder, order, ProjectKey, Order, workspace_order);
 selector!(
     ProjectListOrder,
@@ -243,6 +251,8 @@ pub(super) struct Document {
     settings: Versioned<Settings>,
     #[serde(with = "entries")]
     layout: HashMap<WorkspaceKey, Versioned<LayoutRecord>>,
+    #[serde(default, with = "entries")]
+    file_views: HashMap<WorkspaceKey, Versioned<FileViews>>,
     #[serde(with = "entries")]
     navigation: HashMap<WindowId, Versioned<Navigation>>,
     #[serde(with = "entries")]
@@ -258,6 +268,7 @@ impl Default for Document {
             revision: Revision::default(),
             settings: Versioned::default(),
             layout: HashMap::new(),
+            file_views: HashMap::new(),
             navigation: HashMap::new(),
             workspace_order: HashMap::new(),
             project_order: HashMap::new(),
@@ -292,6 +303,12 @@ impl Document {
         for row in self.layout.values() {
             if !valid_revision(row.revision) || row.value.epoch.0 > row.revision.0 {
                 return Err(invalid("invalid persisted layout revision"));
+            }
+            row.value.validate()?;
+        }
+        for row in self.file_views.values() {
+            if !valid_revision(row.revision) {
+                return Err(invalid("invalid persisted file views revision"));
             }
             row.value.validate()?;
         }
@@ -634,6 +651,27 @@ impl Document {
                 self.layout
                     .insert(workspace.clone(), versioned_layout(value));
                 vec![Key::Layout(workspace)]
+            }
+            Patch::FileView {
+                workspace,
+                file,
+                state,
+            } => {
+                let old = self.file_views.get(&workspace);
+                let mut value = old.map(|row| row.value.clone()).unwrap_or_default();
+                if value.files.get(&file) == Some(&state) {
+                    return Ok(Vec::new());
+                }
+                if !value.files.contains_key(&file) && value.files.len() >= MAX_FILE_VIEWS {
+                    if let Some(first) = value.files.keys().next().cloned() {
+                        value.files.remove(&first);
+                    }
+                }
+                value.files.insert(file, state);
+                value.validate()?;
+                self.file_views
+                    .insert(workspace.clone(), Versioned { revision, value });
+                vec![Key::FileViews(workspace)]
             }
         };
         self.revision = revision;

@@ -33,7 +33,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `plugin/handle.rs` | `FilesHandle` UI command ingress, mutation launch, and creation preparation |
 | `plugin/publication.rs` | `FilesPublication` payload and latest-wins snapshot publisher |
 | `plugin/tests.rs` | plugin installation, request gate, archive commit, and window state tests |
-| `runtime.rs` | host traits (`FilesWorkspaceOwner`, `FileTreePreferencesStore`, `DraftPersistenceHost`), `FileCreateCapture`, and compatible re-exports |
+| `runtime.rs` | host traits (`FilesWorkspaceOwner`, `FileTreePreferencesStore`, `FileViewStateStore`, `DraftPersistenceHost`), `FileCreateCapture`, and compatible re-exports |
 | `window.rs`, `window/` | Files window state (`FilesWindowState`), `FilesWindowHost` seam, inline create/rename/delete forms, close/drag/restore/persistence adapters, and navigation/create/mutate window orchestration |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
 | `view/` | NSH file panes |

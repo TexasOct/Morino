@@ -13,8 +13,11 @@ use std::{
 use octarium_api::{
     BackendId, DraftScope, ServiceId, SessionKey, WorkspaceKey, files::FilesClientPersistence,
 };
-use octarium_domain::settings::file_tree::FileTreePreferences;
-use octarium_ui_core::ipc::request::Requests;
+use octarium_domain::{settings::file_tree::FileTreePreferences, workspace::WorkspaceFileId};
+use octarium_ui_core::{
+    ipc::request::Requests,
+    store::{ClientStore, FileViewState, Patch, Selector},
+};
 
 use crate::browser::FilesScope;
 #[cfg(any(test, feature = "test-support"))]
@@ -72,6 +75,48 @@ pub trait FileTreePreferencesStore: Send + Sync + 'static {
     fn error(&self) -> Option<String>;
     fn save_file_tree(&self, preferences: FileTreePreferences) -> Result<(), String>;
     fn retry_open(&self) {}
+}
+
+/// Host handle for persisted per-file viewer presentation (mode and scroll offsets).
+pub trait FileViewStateStore: Send + Sync + 'static {
+    fn load(&self, workspace: &WorkspaceKey, file: &WorkspaceFileId) -> Option<FileViewState>;
+    fn save(
+        &self,
+        workspace: &WorkspaceKey,
+        file: &WorkspaceFileId,
+        state: FileViewState,
+    ) -> Result<(), String>;
+}
+
+/// Presentation-store adapter for file viewer state.
+#[derive(Clone)]
+pub struct ClientFileViewStateStore(pub ClientStore);
+
+impl FileViewStateStore for ClientFileViewStateStore {
+    fn load(&self, workspace: &WorkspaceKey, file: &WorkspaceFileId) -> Option<FileViewState> {
+        self.0
+            .read(&Selector::file_views(workspace.clone()))
+            .value
+            .files
+            .get(file)
+            .cloned()
+    }
+
+    fn save(
+        &self,
+        workspace: &WorkspaceKey,
+        file: &WorkspaceFileId,
+        state: FileViewState,
+    ) -> Result<(), String> {
+        self.0
+            .submit(Patch::FileView {
+                workspace: workspace.clone(),
+                file: file.clone(),
+                state,
+            })
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
 }
 
 /// Asynchronous seed fetch outcome returned by [`DraftPersistenceHost::fetch_seed`].

@@ -54,6 +54,10 @@ pub struct FileTreePreferencesService(
     pub std::sync::Arc<dyn crate::runtime::FileTreePreferencesStore>,
 );
 
+/// Per-file viewer presentation registered in `FrameServices` by the host.
+#[derive(Clone)]
+pub struct FileViewStateService(pub std::sync::Arc<dyn crate::runtime::FileViewStateStore>);
+
 /// Installs the File editor panel and Files drawer.
 #[derive(Default)]
 pub struct FilesPlugin {
@@ -494,6 +498,9 @@ impl PanelInstance for FileInstance {
         }
         if let Some(file_host) = self.host.service::<FileOpenHost>() {
             provide_context((*file_host).clone());
+        }
+        if let Some(view_state) = self.host.service::<FileViewStateService>() {
+            provide_context((*view_state).clone());
         }
         let body = single_file_body(
             (self.workspace.clone(), self.file.clone()),

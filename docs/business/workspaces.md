@@ -138,6 +138,9 @@ ListDirectory / ResolveFile(path) → FileKey
 
 - 编辑器 actor 归 `ui/files`：它拥有规范 buffer，传输与草稿 IO 在别的线程。
 - 草稿按 workspace 隔离（`client-drafts/<backend>/<workspace>/`），崩溃后可恢复。
+- 文件视图状态（源码/预览模式以及两者各自的滚动位置）是客户端拥有的展示数据：按
+  workspace + 文件路径保存，独立于草稿、内容与文件访问权限；滚动在本地合并后写入，
+  重新打开文件或应用重启后恢复，不可用状态回退到源码模式与顶部。
 - 新建文件走 `files.create.v1`，带 originals/receipt 语义，重复提交不会覆盖。
 - 目录树读取走 `files.tree_stream`，是流式而非一次性全量。
 - 文件树的改名与删除走 `files.access`。新名字须非空、不是 `.` / `..`、≤ 255 字节、不含

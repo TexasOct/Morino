@@ -305,9 +305,7 @@ fn row_project(row: &Row) -> Option<&ProjectId> {
         return None;
     }
     match &row.target {
-        Target::Project(project)
-        | Target::NewWorkspace(project)
-        | Target::Workspace(project, _) => Some(project),
+        Target::Project(project) | Target::Workspace(project, _) => Some(project),
     }
 }
 
@@ -423,7 +421,6 @@ impl DragFlight {
                     visible,
                 )
             }
-            Target::NewWorkspace(_) => return None,
         };
         let from_index = visible.iter().position(|key| key == &row.target)?;
         Some(Self {
@@ -1022,9 +1019,6 @@ impl Targets {
 
     pub(super) fn trigger(&self, cx: TriggerContext, child: impl IntoElement) -> View {
         let shell = view().w_full().child(child);
-        if matches!(cx.row.get_untracked().target, Target::NewWorkspace(_)) {
-            return shell;
-        }
         let claim = cx.clone();
         let grant = cx.clone();
         let start = self.clone();

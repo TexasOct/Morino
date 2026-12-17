@@ -23,7 +23,7 @@ use octarium_ui_workspace::snapshot::Status;
 
 use super::{
     hosts,
-    projects::{actions as project_actions, archive, naming},
+    projects::{self, actions as project_actions, archive, naming},
     sidebar,
 };
 
@@ -80,10 +80,12 @@ impl ShellModals {
         let archive = archive::ArchiveState::new();
         let naming = naming::NamingState::new();
         let removal = project_actions::Removal::new();
+        let remote_add = projects::registration::AddRemoteProject::new();
         provide_context(hosts);
         provide_context(archive);
         provide_context(naming);
         provide_context(removal);
+        provide_context(remote_add);
         Self {
             #[cfg(test)]
             naming,
@@ -128,17 +130,29 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     style::install_canvas_opacity(workspace_opacity);
     let width = state.width;
     let compact = state.compact;
+    let sidebar_mode = state.sidebar_mode;
+    let sidebar_overlay = state.sidebar_overlay;
     let navigation = state.navigation;
+    let overlay = state.overlay;
     let user_nav = state.nav_user_width;
-    let nav_width = computed(move || {
-        if compact.get() {
-            width.get()
-        } else if let Some(custom) = user_nav.get() {
-            let max_w = (width.get() - dimension::WORKSPACE_MIN)
+    let nav_width = computed(move || match sidebar_mode.get() {
+        super::shell::SidebarPresentation::FullScreen => width.get(),
+        super::shell::SidebarPresentation::Overlay => {
+            let max_w = (width.get() - 48.0)
                 .clamp(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
-            custom.clamp(dimension::NAVIGATION_MIN, max_w)
-        } else {
-            dimension::navigation_width(host::shell_geometry(width.get()))
+            user_nav
+                .get()
+                .unwrap_or(dimension::NAVIGATION)
+                .clamp(dimension::NAVIGATION_MIN, max_w)
+        }
+        super::shell::SidebarPresentation::Docked => {
+            if let Some(custom) = user_nav.get() {
+                let max_w = (width.get() - dimension::WORKSPACE_MIN)
+                    .clamp(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
+                custom.clamp(dimension::NAVIGATION_MIN, max_w)
+            } else {
+                dimension::navigation_width(host::shell_geometry(width.get()))
+            }
         }
     });
     let model = state.link.model;
@@ -153,11 +167,13 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         })
     };
     let leading_gap = move || {
-        px(if compact.get() || navigation.get() {
-            0.0
-        } else {
-            dimension::CANVAS_INSET
-        })
+        px(
+            if compact.get() || (!sidebar_overlay.get() && navigation.get()) {
+                0.0
+            } else {
+                dimension::CANVAS_INSET
+            },
+        )
     };
     view()
         .relative()
@@ -191,6 +207,22 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .child(sidebar::navigation(state.clone(), copy, nav_width))
+                .child(when(
+                    move || {
+                        sidebar_mode.get() == super::shell::SidebarPresentation::Overlay
+                            && overlay.get()
+                    },
+                    move || {
+                        view()
+                            .test_id("sidebar-overlay-scrim")
+                            .element_ref(&octarium_ui_kit::occlusion::region(|| true))
+                            .absolute()
+                            .inset_0()
+                            .z_index(5)
+                            .bg(style::drawer_scrim())
+                            .on_press(move || overlay.set(false))
+                    },
+                ))
                 .child(
                     view()
                         .test_id("workspace-canvas")
@@ -201,20 +233,10 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                         .ml(leading_gap)
                         .mr(gap)
                         .mb(gap)
-                        .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
-                        .overflow_hidden()
-                        .bg(style::surface_fill(SurfaceRole::Canvas))
+                        .bg(AdaptiveColor::TRANSPARENT)
                         .style_when(
-                            move || !compact.get(),
-                            |s| {
-                                s.border(px(dimension::BORDER))
-                                    .border_color(style::surface_edge(SurfaceRole::Canvas))
-                                    .shadow(style::canvas_shadows())
-                            },
-                        )
-                        .style_when(
-                            move || !compact.get() && dark.get(),
-                            |s| s.shadow(style::canvas_shadows_for(true)),
+                            move || compact.get(),
+                            |s| s.bg(style::surface_fill(SurfaceRole::Canvas)),
                         )
                         .child(state.mount())
                         .child(when(
@@ -239,6 +261,25 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                     .absolute()
                                     .inset_0()
                                     .flex_col()
+                                    .rounded(move || {
+                                        px(if compact.get() { 0.0 } else { shape::PANE })
+                                    })
+                                    .overflow_hidden()
+                                    .bg(style::surface_fill(SurfaceRole::Canvas))
+                                    .style_when(
+                                        move || !compact.get(),
+                                        |s| {
+                                            s.border(px(dimension::BORDER))
+                                                .border_color(style::surface_edge(
+                                                    SurfaceRole::Canvas,
+                                                ))
+                                                .shadow(style::canvas_shadows())
+                                        },
+                                    )
+                                    .style_when(
+                                        move || !compact.get() && dark.get(),
+                                        |s| s.shadow(style::canvas_shadows_for(true)),
+                                    )
                                     .child(when(
                                         move || loading.get(),
                                         move || {
@@ -255,14 +296,20 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                         },
                                     ))
                                     .child(when(
-                                        move || !loading.get() && model.with(|m| m.connected),
+                                        move || {
+                                            !loading.get()
+                                                && model.with(|m| m.connected && m.selected.is_some())
+                                        },
                                         move || {
                                             idle.read(|s| s.primary_empty())
                                                 .unwrap_or_else(|| view().into_element())
                                         },
                                     ))
                                     .child(when(
-                                        move || !loading.get() && model.with(|m| !m.connected),
+                                        move || {
+                                            !loading.get()
+                                                && model.with(|m| !m.connected || m.selected.is_none())
+                                        },
                                         move || {
                                             octarium_ui_kit::surface::empty_state(
                                                 "message-square",
@@ -307,6 +354,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         .child(naming::modal(state.clone(), copy))
         .child(archive::modal(state.clone(), copy))
         .child(project_actions::modal(state.clone(), copy))
+        .child(projects::registration::add_remote_modal(state.clone(), copy))
         .child(state.notifications.host(copy))
 }
 
@@ -497,6 +545,8 @@ mod tests {
         let removal_state = modals.removal;
         let rename_state = state.clone();
         let remove_state = state.clone();
+        let drawer_state = state.clone();
+        let split_state = state.clone();
         let git_key = meta.as_ref().map(|(_, _, _, k)| k.clone());
         let rename_meta = meta.clone();
         let remove_meta = meta;
@@ -561,6 +611,34 @@ mod tests {
                                         },
                                     );
                                 }
+                            }),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test open drawer".into()))
+                            .on_press(move || drawer_state.toggle_drawer()),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test split companion".into()))
+                            .on_press(move || {
+                                let sink = split_state.read(|s| s.command_sink());
+                                sink(octarium_ui_surface::plugin::HostCommand::OpenPanel {
+                                    slot: octarium_ui_surface::plugin::SurfaceSlot::Tiling,
+                                    resource: octarium_ui_surface::plugin::ResourceKey::new(
+                                        octarium_ui_files::surface::FILE_KIND,
+                                        "README.md",
+                                    ),
+                                    placement: octarium_ui_surface::plugin::PlacementHint::ActivePane,
+                                });
+                                sink(octarium_ui_surface::plugin::HostCommand::OpenPanel {
+                                    slot: octarium_ui_surface::plugin::SurfaceSlot::Tiling,
+                                    resource: octarium_ui_surface::plugin::ResourceKey::new(
+                                        octarium_ui_files::surface::FILE_KIND,
+                                        "Cargo.toml",
+                                    ),
+                                    placement: octarium_ui_surface::plugin::PlacementHint::SplitRight,
+                                });
                             }),
                     )
                     .child(
@@ -942,5 +1020,220 @@ mod tests {
         assert_eq!(abs_y(&app, workspace_row), before_y);
         assert_eq!(app.frames[&workspace_row].size.height.0, before_h);
         assert!(app.frames[&host].origin.y.0 > before_y);
+    }
+
+    #[test]
+    fn sidebar_uses_add_project_and_keeps_empty_project_clean() {
+        let (mut snap, _, _, _) = connected_fixture();
+        let p_empty =
+            octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
+                "/tmp/project-empty",
+            ))
+            .unwrap();
+        snap.projects.push(octarium_ui_workspace::snapshot::ProjectRow {
+            id: p_empty,
+            title: "Project Empty".into(),
+            archived: false,
+            version: snap.registry_version.clone(),
+        });
+        snap.selected = None;
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1180., 780.);
+
+        assert!(app.has_test_id("sidebar-add-project"));
+        assert!(app.texts.values().any(|t| t == &en(T::NavigatorAddProject)));
+        assert!(app.texts.values().any(|t| t == "Project Empty"));
+        assert!(!app.texts.values().any(|t| t == &en(T::WorkspaceDraftOpen)));
+        assert!(app.labels.contains_key(&en(T::NavigatorNewWorkspace)));
+    }
+
+    #[test]
+    fn shell_breakpoints_transition_sidebar_drawer_and_single_pane_with_round_trip_preservation() {
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1440., 900.);
+
+        let resize = |app: &mut Harness, width: f32, height: f32| {
+            app.core.set_viewport(Size::new(Points(width), Points(height)));
+            app.settle();
+        };
+
+        // Wide (> 980): docked sidebar occupies layout width, no scrim.
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+        let nav = app.ids["workspace-navigation"];
+        let canvas = app.ids["workspace-canvas"];
+        assert!(app.frames[&nav].size.width.0 > 0.0);
+        assert!(abs_x(&app, canvas) > 0.0);
+
+        // 981: still Docked.
+        resize(&mut app, 981.0, 800.0);
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+        assert!(abs_x(&app, canvas) > 0.0);
+
+        // 980 / 979: sidebar switches to Overlay (hidden by default, canvas gets full width).
+        resize(&mut app, 980.0, 800.0);
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+        assert_eq!(abs_x(&app, canvas), dimension::CANVAS_INSET);
+
+        // Opening sidebar at 980 shows floating overlay scrim and allows Escape dismissal.
+        app.press(&en(T::ShellShowSidebar));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+        app.escape();
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+
+        // Mutual exclusion at <= 960: opening overlay drawer closes overlay sidebar (no double scrim).
+        resize(&mut app, 760.0, 800.0);
+        app.press(&en(T::ShellShowSidebar));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+        app.press("Test open drawer");
+        assert!(
+            !app.has_test_id("sidebar-overlay-scrim"),
+            "opening overlay drawer must close overlay sidebar so scrims never stack"
+        );
+        app.press(&en(T::ShellShowSidebar));
+        assert!(
+            app.has_test_id("sidebar-overlay-scrim"),
+            "opening overlay sidebar must close overlay drawer"
+        );
+
+        // Compact boundary 561 -> 560 -> 559: full-screen sidebar has no overlay scrim.
+        resize(&mut app, 560.0, 780.0);
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+        assert_eq!(app.frames[&app.ids["workspace-navigation"]].size.width.0, 560.0);
+
+        // Round-trip back to 1440 restores docked sidebar without altering navigation state.
+        resize(&mut app, 1440.0, 900.0);
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+        assert!(app.frames[&nav].size.width.0 > 0.0);
+        assert!(abs_x(&app, canvas) > 0.0);
+    }
+
+    #[test]
+    fn titlebar_tucked_strip_shows_collapsed_panes_and_restores_on_click() {
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1320., 840.);
+
+        assert!(!app.has_test_id("pane-tuck-button"));
+        assert!(!app.has_test_id("titlebar-tucked-strip"));
+
+        app.press("Test split companion");
+        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(!app.has_test_id("titlebar-tucked-strip"));
+
+        let tuck_btn = app.ids["pane-tuck-button"];
+        assert_eq!(app.frames[&tuck_btn].size.height.0, dimension::COMPOSER_ACTION);
+        assert!(app.core.component_event(
+            tuck_btn,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ));
+        app.settle();
+
+        assert!(app.has_test_id("titlebar-tucked-strip"));
+        assert!(app.has_test_id("titlebar-tucked-item"));
+        assert!(!app.has_test_id("pane-tuck-button"));
+
+        let restore_chip = app.ids["titlebar-tucked-item"];
+        assert_eq!(
+            app.frames[&restore_chip].size.height.0,
+            dimension::TITLEBAR_CHIP_HEIGHT
+        );
+        assert!(app.core.component_event(
+            restore_chip,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ));
+        app.settle();
+
+        assert!(!app.has_test_id("titlebar-tucked-strip"));
+        assert!(app.has_test_id("pane-tuck-button"));
+    }
+
+    #[test]
+    fn sidebar_search_filters_workspaces_clears_before_closing_overlay_and_mounts_titlebar_add_menu()
+    {
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1180., 780.);
+
+        assert!(app.has_test_id("titlebar-add-menu"));
+        assert!(app.has_test_id("sidebar-search-input"));
+
+        app.change_text(&en(T::NavigatorSearchPlaceholder), "Beta");
+        assert!(app.has_test_id("sidebar-search-results"));
+        let results_root = app.ids["sidebar-search-results"];
+        let search_texts: Vec<&str> = app
+            .texts
+            .iter()
+            .filter(|(id, _)| {
+                let mut cur = **id;
+                while let Some(parent) = app.parents.get(&cur).copied() {
+                    if parent == results_root {
+                        return true;
+                    }
+                    cur = parent;
+                }
+                false
+            })
+            .map(|(_, text)| text.as_str())
+            .collect();
+        assert!(search_texts.contains(&"Error WS"));
+        assert!(!search_texts.contains(&"Normal WS"));
+
+        app.escape();
+        assert!(!app.has_test_id("sidebar-search-results"));
+        assert!(app.texts.values().any(|t| t == "Normal WS"));
+
+        // Narrow viewport (< 980): overlay sidebar with non-empty search takes two Escapes.
+        app.core.set_viewport(Size::new(Points(900.), Points(800.)));
+        app.settle();
+        app.press(&en(T::ShellShowSidebar));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+
+        app.change_text(&en(T::NavigatorSearchPlaceholder), "Beta");
+        assert!(app.has_test_id("sidebar-search-results"));
+
+        // 1st Escape clears search query while keeping the overlay sidebar open.
+        app.escape();
+        assert!(!app.has_test_id("sidebar-search-results"));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+
+        // 2nd Escape closes the overlay sidebar.
+        app.escape();
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+    }
+
+    #[test]
+    fn overlay_surfaces_block_mod_w_and_popup_dismisses_before_overlay_sidebar() {
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 820., 800.);
+
+        app.press("Test split companion");
+        assert!(app.has_test_id("pane-tuck-button"));
+
+        // Open overlay sidebar: mod+w must be blocked so background tabs stay untouched.
+        app.press(&en(T::ShellShowSidebar));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+        assert!(!app.shortcut("mod+w"));
+        assert!(app.has_test_id("pane-tuck-button"));
+
+        // Open hosts popup over overlay sidebar: 1st Escape closes popup, 2nd closes sidebar.
+        app.press(&en(T::NavigatorHostMenuTitle));
+        assert!(app.labels.contains_key(&en(T::NavigatorHostAll)));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+
+        app.escape();
+        assert!(!app.labels.contains_key(&en(T::NavigatorHostAll)));
+        assert!(app.has_test_id("sidebar-overlay-scrim"));
+
+        app.escape();
+        assert!(!app.has_test_id("sidebar-overlay-scrim"));
+
+        // Open overlay drawer (<= 960): mod+w is also blocked cleanly.
+        app.press("Test open drawer");
+        assert!(!app.shortcut("mod+w"));
+        assert!(app.has_test_id("pane-tuck-button"));
     }
 }

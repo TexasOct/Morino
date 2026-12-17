@@ -100,6 +100,24 @@ impl Harness {
         self.settle();
     }
 
+    pub fn shortcut(&mut self, chord: &str) -> bool {
+        let key = nsh_core::keymap::Keystroke::parse_with(chord, true).unwrap();
+        let Some(binding) = self
+            .keys
+            .find_in(nsh_core::ROOT_ID, key, false, false)
+            .fired()
+        else {
+            return false;
+        };
+        assert!(self.core.component_event(
+            nsh_core::ROOT_ID,
+            EventKind::KeyCommand,
+            &EventPayload::Value(nsh_core::PayloadValue::Number(binding as f64))
+        ));
+        self.settle();
+        true
+    }
+
     pub fn settle(&mut self) {
         for _ in 0..24 {
             let mut events = Vec::new();

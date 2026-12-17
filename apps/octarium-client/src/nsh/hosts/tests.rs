@@ -143,7 +143,16 @@ fn DraftHostShell() -> impl IntoElement {
             )
         },
     );
-    surface_shell(state, copy)
+    let view = surface_shell(state.clone(), copy);
+    state.read(|s| s.command_sink())(octarium_ui_surface::plugin::HostCommand::OpenPanel {
+        slot: octarium_ui_surface::plugin::SurfaceSlot::MainPage,
+        resource: octarium_ui_surface::plugin::ResourceKey::new(
+            octarium_ui_sessions::surface::LOCAL_DRAFT_KIND,
+            "main",
+        ),
+        placement: octarium_ui_surface::plugin::PlacementHint::ReuseOrActive,
+    });
+    view
 }
 
 fn wait_for(clock: &nsh_core::time::Clock, app: &mut Harness, ready: impl Fn(&Harness) -> bool) {

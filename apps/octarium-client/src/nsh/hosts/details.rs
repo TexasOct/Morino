@@ -1,9 +1,7 @@
 //! Host-scoped catalog details and host-level project inspection in the host manager.
 
 use nsh_core::prelude::*;
-use octarium_api::{
-    ServiceId, snapshots::RegistryVersion, workspace::drafts::WorkspaceDraftProjectSelection,
-};
+use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::button::with_availability;
@@ -485,10 +483,12 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 move || manager.busy.get(),
                 move || {
                     manager.close();
-                    state.open_draft_for(WorkspaceDraftProjectSelection {
-                        backend: service.backend.clone(),
-                        project: id.clone(),
-                    });
+                    state.create_default_workspace(
+                        Some(service.backend.clone()),
+                        id.clone(),
+                        localize(copy, MessageId::WorkspaceCreateTitle),
+                        None,
+                    );
                 },
             ));
         }

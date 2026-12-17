@@ -12,20 +12,38 @@ pub(in crate::nsh) mod overlays;
 pub(in crate::nsh) mod shortcuts;
 pub(in crate::nsh) mod titlebar;
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use nsh_core::prelude::*;
+use octarium_api::WorkspaceKey;
 use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameState, WorkspaceFrame, WorkspaceStatusRollup},
-    plugin::HostSnapshot,
+    plugin::{HostCommand, HostSnapshot, PlacementHint, ResourceKey, SearchEntry, SurfaceSlot},
 };
 
 use super::app_host::{AppHost, ClientLink};
 use crate::persistence::layout::SurfaceLayoutStore;
 
-pub(super) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)>>>;
+pub(in crate::nsh) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)>>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::nsh) struct PendingResourceFocus {
+    pub workspace: WorkspaceKey,
+    pub resource: ResourceKey,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::nsh) enum SidebarPresentation {
+    Docked,
+    Overlay,
+    FullScreen,
+}
 
 #[derive(Clone)]
 pub(in crate::nsh) struct ShellState {
@@ -40,13 +58,19 @@ pub(in crate::nsh) struct ShellState {
     pub(super) frame: Rc<RefCell<WorkspaceFrame>>,
     pub(super) revision: Signal<u64>,
     pub(super) pending_window_close: PendingWindowClose,
-    pub(super) window_close_cancelled: std::cell::Cell<bool>,
+    pub(super) window_close_cancelled: Cell<bool>,
+    pub(super) pending_resource_focus: Rc<RefCell<Option<PendingResourceFocus>>>,
+    pub(super) return_focus_trigger: Rc<RefCell<Option<ElementRef>>>,
     pub link: ClientLink,
     pub compact: Memo<bool>,
+    pub sidebar_mode: Memo<SidebarPresentation>,
+    pub sidebar_overlay: Memo<bool>,
+    pub single_pane: Memo<bool>,
     pub(in crate::nsh) window_foreground: Signal<bool>,
     pub width: Signal<f32>,
     pub navigation: Signal<bool>,
     pub overlay: Signal<bool>,
+    pub sidebar_search: Signal<String>,
     pub nav_user_width: Signal<Option<f32>>,
 }
 
@@ -78,9 +102,24 @@ impl ShellState {
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
         let width = signal(1180.0);
         let compact = computed(move || width.get() <= octarium_ui_kit::design::breakpoint::COMPACT);
+        let sidebar_mode = computed(move || {
+            let w = width.get();
+            if w <= octarium_ui_kit::design::breakpoint::COMPACT {
+                SidebarPresentation::FullScreen
+            } else if w <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY {
+                SidebarPresentation::Overlay
+            } else {
+                SidebarPresentation::Docked
+            }
+        });
+        let sidebar_overlay =
+            computed(move || width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY);
+        let single_pane =
+            computed(move || width.get() <= octarium_ui_kit::design::breakpoint::SINGLE_PANE);
         let window_foreground = signal(true);
         let mut snapshot = HostSnapshot::new(copy);
         snapshot.compact = compact;
+        snapshot.single_pane = single_pane;
         snapshot.window_foreground = computed(move || window_foreground.get());
         let (link, store) = connect(&mut host, &mut snapshot);
         let scope = snapshot.workspace_id;
@@ -110,19 +149,57 @@ impl ShellState {
             frame: Rc::new(RefCell::new(frame)),
             revision: signal(0),
             pending_window_close: Rc::new(RefCell::new(None)),
-            window_close_cancelled: std::cell::Cell::new(false),
+            window_close_cancelled: Cell::new(false),
+            pending_resource_focus: Rc::new(RefCell::new(None)),
+            return_focus_trigger: Rc::new(RefCell::new(None)),
             link,
             compact,
+            sidebar_mode,
+            sidebar_overlay,
+            single_pane,
             window_foreground,
             width,
             navigation: signal(true),
             overlay: signal(false),
+            sidebar_search: signal(String::new()),
             nav_user_width: signal(None),
         };
 
         layout::install_effects(&shell, scope, initial_layouts, empty, writer);
         commands::install_command_drain(&shell, wake);
         closing::install_poller(&shell);
+
+        let clear_overlay = shell.overlay;
+        let clear_mode = shell.sidebar_mode;
+        effect(move || {
+            if clear_mode.get() == SidebarPresentation::Docked && clear_overlay.get_untracked() {
+                clear_overlay.set(false);
+            }
+        });
+
+        let sync_shell = shell.clone();
+        let sync_compact = shell.compact;
+        let sync_single = shell.single_pane;
+        let initialized = std::cell::Cell::new(false);
+        effect(move || {
+            let _ = (sync_compact.get(), sync_single.get());
+            if !initialized.replace(true) {
+                return;
+            }
+            sync_shell.mutate(|_| {});
+        });
+
+        let scrim_shell = shell.clone();
+        let scrim_overlay = shell.overlay;
+        effect(move || {
+            let drawer_overlay = scrim_shell.read(|s| {
+                let stage = s.drawer_stage();
+                stage.visible && stage.mode.is_overlay()
+            });
+            if drawer_overlay && scrim_overlay.get_untracked() {
+                scrim_overlay.set(false);
+            }
+        });
         shell
     }
 
@@ -133,6 +210,10 @@ impl ShellState {
             .services()
             .services
             .register(service);
+    }
+
+    pub(in crate::nsh) fn service<T: 'static>(&self) -> Option<Rc<T>> {
+        self.frame.borrow().state().services().services.service::<T>()
     }
 
     pub(super) fn refresh(&self, frame: &mut WorkspaceFrame) {
@@ -209,6 +290,124 @@ impl ShellState {
 
     pub fn shell_overlays(&self) -> Vec<AnyElement> {
         self.frame.borrow().state().mount_shell_overlays()
+    }
+
+    pub fn sidebar_sections(&self) -> Vec<AnyElement> {
+        self.frame.borrow().state().sidebar_sections()
+    }
+
+    pub fn set_return_focus_trigger(&self, trigger: ElementRef) {
+        *self.return_focus_trigger.borrow_mut() = Some(trigger);
+    }
+
+    pub(super) fn take_return_focus_trigger(&self) -> Option<ElementRef> {
+        self.return_focus_trigger.borrow_mut().take()
+    }
+
+    pub fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut entries = self.frame.borrow().state().search_entries(query);
+        let mut seen: HashSet<(WorkspaceKey, ResourceKey)> = entries
+            .iter()
+            .map(|entry| (entry.workspace.clone(), entry.resource.clone()))
+            .collect();
+
+        let workspace_titles: HashMap<WorkspaceKey, (String, String)> = self
+            .link
+            .model
+            .with_untracked(|m| {
+                m.all_connected_workspaces()
+                    .map(|ws| (ws.key.clone(), (ws.title.clone(), ws.project.clone())))
+                    .collect()
+            });
+
+        // Fill missing subtitles on provider entries from known workspaces.
+        for entry in &mut entries {
+            if entry.subtitle.is_none()
+                && let Some((ws_title, project_title)) = workspace_titles.get(&entry.workspace)
+            {
+                entry.subtitle = Some(format!("{project_title} · {ws_title}"));
+            }
+        }
+
+        let layouts = self.layouts.borrow();
+        let frame = self.frame.borrow();
+        let state = frame.state();
+        for (scope_str, doc) in layouts.iter() {
+            let Ok(ws_key) = serde_json::from_str::<WorkspaceKey>(scope_str) else {
+                continue;
+            };
+            let Some((ws_title, project_title)) = workspace_titles.get(&ws_key) else {
+                continue;
+            };
+            for pane in &doc.panes {
+                for persisted in &pane.items {
+                    let Some(kind) = state.registry().static_kind(&persisted.kind) else {
+                        continue;
+                    };
+                    let resource = persisted.to_resource(kind);
+                    if seen.contains(&(ws_key.clone(), resource.clone())) {
+                        continue;
+                    }
+                    let Some(title) =
+                        state.persisted_resource_title(&resource, persisted.label.as_deref())
+                    else {
+                        continue;
+                    };
+                    if !title.to_lowercase().contains(&needle)
+                        && !resource.key.to_lowercase().contains(&needle)
+                    {
+                        continue;
+                    }
+                    let icon = state
+                        .registry()
+                        .descriptor(kind)
+                        .and_then(|d| d.icon);
+                    seen.insert((ws_key.clone(), resource.clone()));
+                    entries.push(SearchEntry {
+                        workspace: ws_key.clone(),
+                        resource,
+                        title,
+                        subtitle: Some(format!("{project_title} · {ws_title}")),
+                        icon,
+                        status: octarium_ui_kit::style::StatusLight::Normal,
+                    });
+                }
+            }
+        }
+        entries
+    }
+
+    pub fn open_search_resource(&self, workspace: WorkspaceKey, resource: ResourceKey) {
+        if self.blocked() {
+            return;
+        }
+        let target_scope = serde_json::to_string(&workspace).ok();
+        let already_active = target_scope.is_some()
+            && *self.active_layout_scope.borrow() == target_scope
+            && self
+                .link
+                .model
+                .with_untracked(|m| m.selected.as_ref() == Some(&workspace));
+        if already_active {
+            self.pending_resource_focus.borrow_mut().take();
+            self.close_page();
+            self.overlay.set(false);
+            self.read(|s| s.command_sink())(HostCommand::OpenPanel {
+                slot: SurfaceSlot::Tiling,
+                resource,
+                placement: PlacementHint::Companion,
+            });
+        } else {
+            *self.pending_resource_focus.borrow_mut() = Some(PendingResourceFocus {
+                workspace: workspace.clone(),
+                resource,
+            });
+            self.select_workspace(workspace);
+        }
     }
 
     pub fn mount(&self) -> impl IntoElement {

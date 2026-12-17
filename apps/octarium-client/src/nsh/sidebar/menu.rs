@@ -172,7 +172,6 @@ pub(super) fn row_menu(
                                 key,
                                 trigger,
                             ),
-                            Target::NewWorkspace(_) => {}
                         }
                     })
                 }))
@@ -428,6 +427,5 @@ fn row_can_rename_with(
                     .any(|current| &current.key == key && &current.project_id == project)
             })
         }
-        Target::NewWorkspace(_) => false,
     }
 }

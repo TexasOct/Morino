@@ -339,6 +339,32 @@ impl Snapshot {
             .unwrap_or(0)
     }
 
+    pub fn project_registration_scope(&self, host_filter: Option<&str>) -> Option<(u64, ServiceId, bool)> {
+        if !self.connected {
+            return None;
+        }
+        if let Some(key) = host_filter {
+            let row = self.daemons.iter().find(|d| d.key == key && d.connected)?;
+            let service = row.service.clone()?;
+            let local = matches!(row.endpoint, DaemonEndpointSummary::Unix { .. });
+            return Some((self.request, service, local));
+        }
+        if let Some((request, service)) = self.current_registry_scope() {
+            let local = self
+                .daemon_for_backend(&service.backend)
+                .is_none_or(|d| matches!(d.endpoint, DaemonEndpointSummary::Unix { .. }));
+            return Some((request, service, local));
+        }
+        self.daemons.iter().find_map(|d| {
+            if !d.connected {
+                return None;
+            }
+            let service = d.service.clone()?;
+            let local = matches!(d.endpoint, DaemonEndpointSummary::Unix { .. });
+            Some((self.request, service, local))
+        })
+    }
+
     pub fn is_local_daemon_connected(&self, service: &ServiceId) -> bool {
         self.daemons.iter().any(|host| {
             host.connected
@@ -574,5 +600,20 @@ mod tests {
         assert_eq!(model.daemon_index_for_backend(&secondary.backend), 1);
         assert!(model.is_local_daemon_connected(&primary));
         assert!(!model.is_local_daemon_connected(&secondary));
+        assert_eq!(
+            model.project_registration_scope(None),
+            Some((12, primary.clone(), true))
+        );
+        assert_eq!(
+            model.project_registration_scope(Some("remote")),
+            Some((12, secondary, false))
+        );
+        assert_eq!(model.project_registration_scope(Some("offline")), None);
+
+        model.daemons.clear();
+        assert_eq!(
+            model.project_registration_scope(None),
+            Some((12, primary, true))
+        );
     }
 }

@@ -10,7 +10,7 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
     let occlusion = use_context::<Occlusion>();
     let close_state = state.clone();
     effect(move || {
-        if !close_state.blocked() {
+        if !close_state.blocked() && !occlusion.is_some_and(Occlusion::blocked) {
             let state = close_state.clone();
             on_key_with(
                 "mod+w",
@@ -19,7 +19,7 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
                     ..Default::default()
                 },
                 move |_| {
-                    if state.blocked() {
+                    if state.blocked() || occlusion.is_some_and(Occlusion::blocked) {
                         return;
                     }
                     if let Some(key) = state.read(|s| s.main_page().cloned()) {
@@ -87,14 +87,7 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
                                 state.settings();
                             }
                         }
-                        Shortcut::ToggleSidebar => {
-                            octarium_ui_kit::style::animate_disclosure();
-                            if state.compact.get_untracked() {
-                                state.overlay.update(|open| *open = !*open);
-                            } else {
-                                state.navigation.update(|open| *open = !*open);
-                            }
-                        }
+                        Shortcut::ToggleSidebar => state.toggle_sidebar(),
                         Shortcut::ToggleInspector => state.toggle_drawer(),
                         _ => {}
                     }

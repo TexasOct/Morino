@@ -74,7 +74,6 @@ mod tests {
             octarium_ui_git::surface::GIT_DRAWER_KIND,
             octarium_ui_browser::surface::BROWSER_KIND,
             octarium_ui_sessions::surface::SESSION_KIND,
-            octarium_ui_sessions::surface::SUBAGENTS_DRAWER_KIND,
             octarium_ui_sessions::surface::LOCAL_DRAFT_KIND,
             octarium_ui_settings::surface::SETTINGS_KIND,
         ] {
@@ -83,19 +82,28 @@ mod tests {
                 "missing provider for {kind}"
             );
         }
+        assert!(
+            registry
+                .provider(octarium_ui_sessions::surface::SUBAGENTS_DRAWER_KIND)
+                .is_none(),
+            "subagents drawer must not be registered"
+        );
 
         let drawer_ids: Vec<&'static str> =
             registry.drawers().into_iter().map(|spec| spec.id).collect();
         for drawer in [
             octarium_ui_files::surface::FILES_DRAWER_KIND,
             octarium_ui_git::surface::GIT_DRAWER_KIND,
-            octarium_ui_sessions::surface::SUBAGENTS_DRAWER_KIND,
         ] {
             assert!(
                 drawer_ids.contains(&drawer),
                 "missing right drawer {drawer} in {drawer_ids:?}"
             );
         }
+        assert!(
+            !drawer_ids.contains(&octarium_ui_sessions::surface::SUBAGENTS_DRAWER_KIND),
+            "subagents right drawer must stay unregistered"
+        );
 
         let workers = services.workers.borrow();
         for worker in [

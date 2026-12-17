@@ -12,7 +12,6 @@ use crate::snapshot::{ProjectRow, Snapshot, WorkspaceRow};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NavigatorTarget {
     Project(ProjectId),
-    NewWorkspace(ProjectId),
     Workspace(ProjectId, WorkspaceKey),
 }
 
@@ -129,6 +128,10 @@ impl WorkspaceNavigator {
         if !self.collapsed.remove(project) {
             self.collapsed.insert(project.clone());
         }
+    }
+
+    pub fn expand(&mut self, project: &ProjectId) {
+        self.collapsed.remove(project);
     }
 
     pub fn rows(
@@ -313,25 +316,6 @@ impl WorkspaceNavigator {
                     section_start: false,
                 });
             }
-            if mode == NavigatorMode::Projects
-                && !project.archived
-                && expanded
-                && children.is_empty()
-                && diagnostic.is_none()
-            {
-                rows.push(NavigatorRow {
-                    service: service.clone(),
-                    request: model.request,
-                    target: NavigatorTarget::NewWorkspace(project.id.clone()),
-                    occurrence: 0,
-                    title: project.title.clone(),
-                    diagnostic: None,
-                    expanded: false,
-                    selected: false,
-                    summary: None,
-                    section_start: false,
-                });
-            }
             if expanded || mode == NavigatorMode::Activity {
                 rows.extend(children.into_iter().map(|row| NavigatorRow {
                     service: service.clone(),
@@ -456,7 +440,7 @@ mod tests {
     use crate::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, ReconnectSnapshot};
 
     #[test]
-    fn projects_mode_shows_new_workspace_placeholder_and_toggles_disclosure() {
+    fn projects_mode_keeps_empty_project_empty_and_toggles_disclosure() {
         let backend = BackendId::parse("local").unwrap();
         let service = ServiceId {
             backend: backend.clone(),
@@ -497,26 +481,22 @@ mod tests {
 
         let mut nav = WorkspaceNavigator::default();
         let rows = nav.rows(&model, NavigatorMode::Projects, None, None);
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].target, NavigatorTarget::Project(p_empty.clone()));
+        assert_eq!(rows[1].target, NavigatorTarget::Project(p_full.clone()));
         assert_eq!(
-            rows[1].target,
-            NavigatorTarget::NewWorkspace(p_empty.clone())
-        );
-        assert_eq!(rows[2].target, NavigatorTarget::Project(p_full.clone()));
-        assert_eq!(
-            rows[3].target,
+            rows[2].target,
             NavigatorTarget::Workspace(p_full.clone(), ws.clone())
         );
 
         nav.toggle(&p_full);
         let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
-        assert_eq!(collapsed.len(), 3);
+        assert_eq!(collapsed.len(), 2);
 
         model.selected = Some(ws);
         let auto_expanded = nav.rows(&model, NavigatorMode::Projects, None, None);
-        assert_eq!(auto_expanded.len(), 4);
-        assert!(auto_expanded[3].selected);
+        assert_eq!(auto_expanded.len(), 3);
+        assert!(auto_expanded[2].selected);
     }
 
     #[test]
@@ -778,11 +758,11 @@ mod tests {
         let mut nav = WorkspaceNavigator::default();
         let ordered = nav.rows(&model, NavigatorMode::Projects, Some(&store), None);
         assert_eq!(ordered[0].title, "Second");
-        assert_eq!(ordered[1].target, NavigatorTarget::NewWorkspace(p_second));
-        assert_eq!(ordered[2].title, "First");
-        assert_eq!(ordered[3].title, "B");
-        assert_eq!(ordered[4].title, "A");
-        assert_eq!(ordered[5].title, "RemoteProj");
+        assert_eq!(ordered[1].title, "First");
+        assert_eq!(ordered[2].title, "B");
+        assert_eq!(ordered[3].title, "A");
+        assert_eq!(ordered[4].title, "RemoteProj");
+        let _ = p_second;
 
         let filtered = nav.rows(&model, NavigatorMode::Projects, Some(&store), Some("sec"));
         assert_eq!(filtered.len(), 2);

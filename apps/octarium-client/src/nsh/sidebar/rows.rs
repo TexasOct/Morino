@@ -88,26 +88,6 @@ pub(super) fn section_heading(row: ReadSignal<Row>, copy: Locale) -> impl IntoEl
         .child(text(move || tr(copy, message(status()))).modern_secondary())
 }
 
-pub(super) fn new_workspace_row(copy: Locale) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .w_full()
-        .min_w(px(0.0))
-        .gap(px(dimension::SIDEBAR_ROW_GAP))
-        .child(
-            style::icon("plus")
-                .flex_none()
-                .text_color(style::color(ColorRole::Link)),
-        )
-        .child(
-            text(move || tr(copy, MessageId::WorkspaceDraftOpen))
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate(),
-        )
-}
-
 pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> impl IntoElement {
     view()
         .flex_col()
@@ -257,7 +237,6 @@ fn metadata_fact(
 pub(super) fn row_label(row: &Row, copy: Locale) -> String {
     match &row.target {
         Target::Project(_) => row.title.clone(),
-        Target::NewWorkspace(_) => tr(copy, MessageId::WorkspaceDraftOpen),
         Target::Workspace(_, _) => {
             let status_text = tr(copy, message(row.status()));
             let Some(summary) = &row.summary else {

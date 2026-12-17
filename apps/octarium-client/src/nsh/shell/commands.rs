@@ -54,6 +54,14 @@ impl ShellState {
         if self.blocked() {
             return;
         }
+        if self
+            .pending_resource_focus
+            .borrow()
+            .as_ref()
+            .is_some_and(|pending| pending.workspace != key)
+        {
+            self.pending_resource_focus.borrow_mut().take();
+        }
         let selected = self
             .link
             .model
@@ -71,22 +79,48 @@ impl ShellState {
         }
     }
 
+    pub fn toggle_sidebar(&self) {
+        if self.blocked() {
+            return;
+        }
+        octarium_ui_kit::style::animate_disclosure();
+        if self.sidebar_overlay.get_untracked() {
+            let opening = !self.overlay.get_untracked();
+            if opening
+                && self.read(|s| {
+                    let stage = s.drawer_stage();
+                    stage.visible && stage.mode.is_overlay()
+                })
+            {
+                self.read(|s| s.command_sink())(HostCommand::CloseDrawer);
+            }
+            self.overlay.set(opening);
+        } else {
+            self.navigation.update(|open| *open = !*open);
+        }
+    }
+
     pub fn toggle_drawer(&self) {
         if self.blocked() {
             return;
         }
-        let command = self.read(|state| {
-            if state.drawer_stage().visible {
-                Some(HostCommand::CloseDrawer)
+        let (command, close_sidebar_overlay) = self.read(|state| {
+            let stage = state.drawer_stage();
+            if stage.visible {
+                (Some(HostCommand::CloseDrawer), false)
             } else {
-                state
+                let cmd = state
                     .drawer()
                     .last_active
                     .filter(|id| state.registry().drawer(id).is_some())
                     .or_else(|| state.registry().drawers().first().map(|drawer| drawer.id))
-                    .map(HostCommand::ShowDrawer)
+                    .map(HostCommand::ShowDrawer);
+                (cmd, stage.mode.is_overlay())
             }
         });
+        if close_sidebar_overlay {
+            self.overlay.set(false);
+        }
         if let Some(command) = command {
             self.read(|s| s.command_sink())(command);
         }
@@ -124,29 +158,92 @@ impl ShellState {
         self.open_page(octarium_ui_settings::surface::SETTINGS_KIND);
     }
 
-    pub fn draft(&self) {
-        self.open_page(octarium_ui_sessions::surface::LOCAL_DRAFT_KIND);
-    }
-
-    pub fn open_draft_for(
+    /// Create a default-named workspace under `project` on its owning backend,
+    /// select it once provisioned, and queue an initial session creation when
+    /// it reaches observation.
+    pub(in crate::nsh) fn create_default_workspace(
         &self,
-        selection: octarium_api::workspace::drafts::WorkspaceDraftProjectSelection,
-    ) -> bool {
-        if self.blocked() {
-            return false;
+        backend: Option<octarium_api::BackendId>,
+        project: octarium_domain::workspace::ProjectId,
+        title: String,
+        pending: Option<Signal<bool>>,
+    ) {
+        if self.blocked() || pending.is_some_and(|p| p.get_untracked()) {
+            return;
         }
-        let local = self
-            .frame
-            .borrow()
-            .state()
-            .services()
-            .services
-            .service::<octarium_ui_sessions::surface::LocalDraft>();
-        if local.is_some_and(|draft| draft.select_project(selection)) {
-            self.draft();
-            true
-        } else {
-            false
+        let model = self.link.model;
+        let Some((request, service)) =
+            model.with_untracked(|m| m.project_create_scope(backend.as_ref(), &project))
+        else {
+            return;
+        };
+        let Some(connection) = self.link.connection.clone() else {
+            return;
+        };
+        let Some(worker) = connection.feature::<crate::runtime::WorkspaceHandle>() else {
+            return;
+        };
+        let receipt = worker.create_workspace(
+            request,
+            service.clone(),
+            project.clone(),
+            title,
+            None,
+        );
+        if let Some(pending) = pending {
+            pending.set(true);
         }
+        let shell = self.clone();
+        let notifications = self.notifications;
+        let overlay = self.overlay;
+        self.owner.run(|| {
+            spawn(async move {
+                let result: Result<(), String> = async {
+                    let receipt = receipt?;
+                    loop {
+                        if model
+                            .try_get()
+                            .and_then(|m| m.project_create_scope(backend.as_ref(), &project))
+                            != Some((request, service.clone()))
+                        {
+                            return Ok(());
+                        }
+                        let resolved = match receipt.try_lock() {
+                            Ok(mut slot) => slot.take(),
+                            Err(std::sync::TryLockError::WouldBlock) => None,
+                            Err(_) => return Err("Workspace creation stopped".into()),
+                        };
+                        if let Some(result) = resolved {
+                            let (key, parent) = result?;
+                            if parent != project || key.backend != service.backend {
+                                return Err("Workspace creation returned another project".into());
+                            }
+                            let select_request = connection.select_provisioned(
+                                key.clone(),
+                                request,
+                                service,
+                                parent,
+                            )?;
+                            if let Some(initial) =
+                                shell.service::<octarium_ui_sessions::surface::WorkspaceInitialSession>()
+                            {
+                                initial.queue(key, select_request);
+                            }
+                            shell.close_page();
+                            let _ = overlay.try_set(false);
+                            return Ok(());
+                        }
+                        nsh_core::element::timer(std::time::Duration::from_millis(30)).await;
+                    }
+                }
+                .await;
+                if let Some(pending) = pending {
+                    let _ = pending.try_set(false);
+                }
+                if let Err(reason) = result {
+                    notifications.try_publish_at(UiText::verbatim(reason), FeedbackLevel::Error);
+                }
+            });
+        });
     }
 }

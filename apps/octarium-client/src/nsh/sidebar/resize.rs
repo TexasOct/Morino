@@ -10,7 +10,7 @@ use crate::nsh::{app::Locale, shell::ShellState};
 
 pub(super) fn resize_edge_grip(
     state: ShellState,
-    compact: Memo<bool>,
+    floating: Memo<bool>,
     visible: Memo<bool>,
     width: Memo<f32>,
     copy: Locale,
@@ -18,7 +18,7 @@ pub(super) fn resize_edge_grip(
     let drag_origin = signal(None::<f32>);
     let user_width = state.nav_user_width;
     let window_width = state.width;
-    let disabled = computed(move || compact.get() || !visible.get() || state.blocked());
+    let disabled = computed(move || floating.get() || !visible.get() || state.blocked());
     let clamp = move |w: f32| {
         let max_w = (window_width.get_untracked() - dimension::WORKSPACE_MIN)
             .clamp(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
@@ -34,7 +34,7 @@ pub(super) fn resize_edge_grip(
         .right(px(0.0))
         .z_index(4)
         .w(px(dimension::DRAWER_RESIZE_TARGET))
-        .style_when(move || compact.get() || !visible.get(), |s| s.hidden())
+        .style_when(move || floating.get() || !visible.get(), |s| s.hidden())
         .disabled(move || disabled.get())
         .optional_label(move || Some(tr(copy, MessageId::ShellResizeNavigation).into()))
         .accessibility_value(move || {

@@ -95,6 +95,10 @@ impl SidebarProjection {
         self.navigator.toggle(project);
     }
 
+    pub(in crate::nsh::sidebar) fn expand(&mut self, project: &ProjectId) {
+        self.navigator.expand(project);
+    }
+
     pub(in crate::nsh::sidebar) fn rows(
         &mut self,
         model: &Snapshot,
@@ -163,7 +167,7 @@ impl SidebarProjection {
         } = row;
         let workspace_key = match &target {
             Target::Workspace(_, key) => Some(key),
-            Target::Project(_) | Target::NewWorkspace(_) => None,
+            Target::Project(_) => None,
         };
         let summary = summary.map(|summary| {
             let valid = diagnostic.is_none();

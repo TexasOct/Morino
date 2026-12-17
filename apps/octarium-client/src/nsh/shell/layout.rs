@@ -68,6 +68,22 @@ pub(super) fn install_effects(
         });
         *active_scope.borrow_mut() = id.clone();
         if let Some(id) = id {
+            let pending_focus = current
+                .pending_resource_focus
+                .borrow_mut()
+                .take()
+                .filter(|entry| {
+                    serde_json::to_string(&entry.workspace).ok().as_deref() == Some(id.as_str())
+                });
+            if let Some(pending) = pending_focus {
+                current.mutate(|frame| {
+                    let _ = frame.state_mut().open_panel(
+                        SurfaceSlot::Tiling,
+                        pending.resource,
+                        PlacementHint::Companion,
+                    );
+                });
+            }
             let mut restored_doc = current.frame.borrow().layout_document();
             restored_doc.workspace_scope = Some(id.clone());
             let updated = previous.borrow().get(&id) != Some(&restored_doc);
@@ -80,6 +96,8 @@ pub(super) fn install_effects(
                     layouts: previous.borrow().clone(),
                 }));
             }
+        } else {
+            current.pending_resource_focus.borrow_mut().take();
         }
         restored_revision.update(|n| *n = n.wrapping_add(1));
     });
@@ -465,5 +483,289 @@ mod tests {
         assert!(app.texts.values().any(|t| t == "ok:switched-a"));
         app.press("Test clear scope");
         assert!(app.texts.values().any(|t| t == "ok:cleared"));
+    }
+
+    #[test]
+    fn rapid_workspace_switches_disconnect_settings_return_and_cross_workspace_search_focus_stay_isolated()
+    {
+        #[component]
+        fn LayoutFlowHarness() -> impl IntoElement {
+            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            let backend = BackendId::parse("local").unwrap();
+            let ws_a = WorkspaceKey {
+                backend: backend.clone(),
+                workspace: WorkspaceId::parse("ws-a").unwrap(),
+            };
+            let ws_b = WorkspaceKey {
+                backend: backend.clone(),
+                workspace: WorkspaceId::parse("ws-b").unwrap(),
+            };
+            let ws_c = WorkspaceKey {
+                backend,
+                workspace: WorkspaceId::parse("ws-c").unwrap(),
+            };
+            let scope_a = serde_json::to_string(&ws_a).unwrap();
+            let scope_b = serde_json::to_string(&ws_b).unwrap();
+            let scope_c = serde_json::to_string(&ws_c).unwrap();
+            let res_a = ResourceKey::new(
+                octarium_ui_sessions::surface::SESSION_KIND,
+                serde_json::to_string(&SessionKey {
+                    workspace: ws_a.clone(),
+                    session: SessionId::new("sa"),
+                })
+                .unwrap(),
+            );
+            let res_a2 = ResourceKey::new(
+                octarium_ui_sessions::surface::SESSION_KIND,
+                serde_json::to_string(&SessionKey {
+                    workspace: ws_a.clone(),
+                    session: SessionId::new("sa-2"),
+                })
+                .unwrap(),
+            );
+            let res_b = ResourceKey::new(
+                octarium_ui_sessions::surface::SESSION_KIND,
+                serde_json::to_string(&SessionKey {
+                    workspace: ws_b.clone(),
+                    session: SessionId::new("sb"),
+                })
+                .unwrap(),
+            );
+
+            let copy = signal_with(
+                Rc::new(RefCell::new(octarium_i18n::I18n::new(
+                    SupportedLocale::EnUs,
+                ))),
+                SignalEquals::Never,
+            )
+            .read_only();
+            let settings =
+                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let selected_scope = signal(Some(scope_a.clone()));
+            let shell = ShellState::new(
+                copy,
+                crate::nsh::shell::notifications::WindowNotifications::new(),
+                AppHost::new(settings),
+                |_, snapshot| {
+                    snapshot.workspace_id = computed(move || selected_scope.get());
+                    (
+                        ClientLink {
+                            model: signal(Snapshot::connecting(1)),
+                            connection: None,
+                        },
+                        None,
+                    )
+                },
+            );
+
+            let step_state = signal(String::from("init"));
+            let verdict = signal(String::from("ok:init"));
+            let check_shell = shell.clone();
+            let check_res_a = res_a.clone();
+            let check_res_b = res_b.clone();
+            effect(move || {
+                let step = step_state.get();
+                let items: Vec<ResourceKey> = check_shell.read(|s| {
+                    s.panes()
+                        .values()
+                        .flat_map(|pane| pane.items.iter().cloned())
+                        .collect()
+                });
+                let drawer_visible = check_shell.read(|s| s.drawer_stage().visible);
+                let ok = match step.as_str() {
+                    "rapid-a" | "reconnected-a" | "cancelled-stale" => items == vec![check_res_a.clone()],
+                    "rapid-b" => items.is_empty(),
+                    "drawer-open" | "settings-closed" => {
+                        items == vec![check_res_a.clone()] && drawer_visible
+                    }
+                    "settings-open" => check_shell.read(|s| s.main_page().is_some()),
+                    "disconnected" => items.is_empty(),
+                    "search-b" => items.contains(&check_res_b),
+                    _ => false,
+                };
+                verdict.set(if ok {
+                    format!("ok:{step}")
+                } else {
+                    format!("bad:{step}:{items:?}:drawer={drawer_visible}")
+                });
+            });
+            let verdict_text = verdict.clone();
+
+            let s1 = shell.clone();
+            let s1_res = res_a.clone();
+            let s2 = shell.clone();
+            let s2_a = scope_a.clone();
+            let s2_b = scope_b.clone();
+            let s3 = shell.clone();
+            let s4 = shell.clone();
+            let s5 = shell.clone();
+            let s6 = shell.clone();
+            let s7 = shell.clone();
+            let s7_a = scope_a.clone();
+            let s8 = shell.clone();
+            let s8_ws_b = ws_b;
+            let s8_res_b = res_b;
+            let s8_b = scope_b;
+            let s9 = shell;
+            let s9_ws_a = ws_a;
+            let s9_res_a2 = res_a2;
+            let s9_c = scope_c;
+            let s9_a = scope_a;
+
+            view()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .child(surface_shell(s1.clone(), copy))
+                .child(text(move || verdict_text.get()))
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step open a".into()))
+                        .on_press(move || {
+                            s1.mutate(|frame| {
+                                frame
+                                    .state_mut()
+                                    .open_panel(
+                                        SurfaceSlot::Tiling,
+                                        s1_res.clone(),
+                                        PlacementHint::ActivePane,
+                                    )
+                                    .unwrap();
+                            });
+                            step_state.set("rapid-a".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step rapid b".into()))
+                        .on_press(move || {
+                            let _ = &s2;
+                            selected_scope.set(Some(s2_b.clone()));
+                            step_state.set("rapid-b".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step rapid a".into()))
+                        .on_press(move || {
+                            selected_scope.set(Some(s2_a.clone()));
+                            step_state.set("rapid-a".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step open drawer".into()))
+                        .on_press(move || {
+                            s3.toggle_drawer();
+                            step_state.set("drawer-open".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step settings open".into()))
+                        .on_press(move || {
+                            s4.settings();
+                            step_state.set("settings-open".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step settings close".into()))
+                        .on_press(move || {
+                            s5.close_page();
+                            step_state.set("settings-closed".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step disconnect".into()))
+                        .on_press(move || {
+                            let _ = &s6;
+                            selected_scope.set(None);
+                            step_state.set("disconnected".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step reconnect".into()))
+                        .on_press(move || {
+                            let _ = &s7;
+                            selected_scope.set(Some(s7_a.clone()));
+                            step_state.set("reconnected-a".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step search b".into()))
+                        .on_press(move || {
+                            s8.open_search_resource(s8_ws_b.clone(), s8_res_b.clone());
+                            selected_scope.set(Some(s8_b.clone()));
+                            step_state.set("search-b".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step deliver stale ws-c".into()))
+                        .on_press(move || {
+                            s9.open_search_resource(s9_ws_a.clone(), s9_res_a2.clone());
+                            selected_scope.set(Some(s9_c.clone()));
+                            step_state.set("rapid-b".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .overflow_hidden()
+                        .optional_label(Some("Step deliver ws-a after stale".into()))
+                        .on_press(move || {
+                            selected_scope.set(Some(s9_a.clone()));
+                            step_state.set("cancelled-stale".into());
+                        }),
+                )
+        }
+
+        let mut app = Harness::without_motion(&Root::new::<LayoutFlowHarness>(|| ()), 1180., 780.);
+        app.press("Step open a");
+        assert!(app.texts.values().any(|t| t == "ok:rapid-a"));
+        app.press("Step rapid b");
+        assert!(app.texts.values().any(|t| t == "ok:rapid-b"));
+        app.press("Step rapid a");
+        assert!(app.texts.values().any(|t| t == "ok:rapid-a"));
+        app.press("Step open drawer");
+        assert!(app.texts.values().any(|t| t == "ok:drawer-open"));
+        app.press("Step settings open");
+        assert!(app.texts.values().any(|t| t == "ok:settings-open"));
+        app.press("Step settings close");
+        assert!(app.texts.values().any(|t| t == "ok:settings-closed"));
+        app.press("Step disconnect");
+        assert!(app.texts.values().any(|t| t == "ok:disconnected"));
+        app.press("Step reconnect");
+        assert!(app.texts.values().any(|t| t == "ok:reconnected-a"));
+        app.press("Step search b");
+        assert!(app.texts.values().any(|t| t == "ok:search-b"));
+        app.press("Step deliver stale ws-c");
+        assert!(app.texts.values().any(|t| t == "ok:rapid-b"));
+        app.press("Step deliver ws-a after stale");
+        assert!(app.texts.values().any(|t| t == "ok:cancelled-stale"));
     }
 }

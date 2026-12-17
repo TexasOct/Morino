@@ -42,8 +42,8 @@ use std::{
 pub use tab::{
     ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, KIND_NAME, Kind,
     TabProjection, TerminalTab, TerminalTabLabel, activity as tab_activity, agent_product_name,
-    close_kind, close_summary, close_summary_for_count, observe_terminal_tab_agent,
-    terminal_close_prompt, terminal_tab_label,
+    close_kind, close_summary, close_summary_for_count, observe_terminal_tab,
+    observe_terminal_tab_agent, terminal_close_prompt, terminal_tab_label,
 };
 
 /// Host-owned notification delivery for lifecycle and non-actionable failures.

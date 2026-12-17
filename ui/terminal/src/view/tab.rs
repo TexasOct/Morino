@@ -21,6 +21,9 @@ pub struct TabProjection {
     pub state: Memo<TerminalTabState>,
     pub agent_kind: Option<TerminalAgentKind>,
     pub agent: Memo<Option<Arc<TerminalAgentSnapshot>>>,
+    /// The terminal program's OSC 0/2 title. Like iTerm2, it names a plain
+    /// terminal tab; an admitted agent owns the label in agent mode instead.
+    pub title: Memo<String>,
     pub program_status: Option<Memo<Option<ProgramStatus>>>,
 }
 
@@ -37,36 +40,45 @@ pub struct TerminalTab {
 
 impl TerminalTab {
     fn label(&self) -> TerminalTabLabel {
-        let (state, intent, observed, program) = self.projection.as_ref().map_or(
-            (TerminalTabState::NotStarted, None, None, None),
+        let (state, intent, observed, program, title) = self.projection.as_ref().map_or(
+            (
+                TerminalTabState::NotStarted,
+                None,
+                None,
+                None,
+                String::new(),
+            ),
             |projection| {
                 (
                     projection.state.get(),
                     projection.agent_kind,
                     projection.agent.get(),
                     projection.program_status.and_then(|status| status.get()),
+                    projection.title.get(),
                 )
             },
         );
         let intent = self.agent_kind.or(intent);
         match self.copy {
             Some(copy) => copy.with(|i18n| {
-                label_with_program(
+                label_with_program_and_title(
                     &mut i18n.borrow_mut(),
                     state,
                     intent,
                     observed.as_deref(),
                     program.as_ref(),
+                    &title,
                 )
             }),
             None => {
                 let mut i18n = I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
-                label_with_program(
+                label_with_program_and_title(
                     &mut i18n,
                     state,
                     intent,
                     observed.as_deref(),
                     program.as_ref(),
+                    &title,
                 )
             }
         }
@@ -221,13 +233,20 @@ pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt 
     .with_detail(UiText::message(MessageId::TerminalConfirmCloseDetail))
 }
 
-pub fn observe_terminal_tab_agent(
+pub fn observe_terminal_tab(
     controller: TerminalController,
 ) -> (
+    Memo<String>,
     Memo<Option<Arc<TerminalAgentSnapshot>>>,
     Memo<Option<ProgramStatus>>,
 ) {
     let initial = controller.latest();
+    let title = signal(
+        initial
+            .as_ref()
+            .map(|view| view.title.clone())
+            .unwrap_or_default(),
+    );
     let agent = signal(initial.as_ref().and_then(|view| view.agent.clone()));
     let program = signal(initial.and_then(|view| view.program_status.clone()));
     // Tabs observe failed and exited outcomes too. A busy latest()
@@ -241,6 +260,9 @@ pub fn observe_terminal_tab_agent(
     let polling = set_interval(period, move || {
         crate::perf::count(crate::perf::Counter::AgentTick);
         if let Some(view) = controller.latest() {
+            if title.get_untracked() != view.title {
+                title.set(view.title.clone());
+            }
             if agent.get_untracked() != view.agent {
                 agent.set(view.agent.clone());
             }
@@ -251,9 +273,20 @@ pub fn observe_terminal_tab_agent(
     });
     cleanup(move || polling.cancel());
     (
+        computed(move || title.get()),
         computed(move || agent.get()),
         computed(move || program.get()),
     )
+}
+
+pub fn observe_terminal_tab_agent(
+    controller: TerminalController,
+) -> (
+    Memo<Option<Arc<TerminalAgentSnapshot>>>,
+    Memo<Option<ProgramStatus>>,
+) {
+    let (_, agent, program) = observe_terminal_tab(controller);
+    (agent, program)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,6 +314,17 @@ fn label_with_program(
     intent: Option<TerminalAgentKind>,
     observed: Option<&TerminalAgentSnapshot>,
     program: Option<&ProgramStatus>,
+) -> TerminalTabLabel {
+    label_with_program_and_title(copy, state, intent, observed, program, "")
+}
+
+fn label_with_program_and_title(
+    copy: &mut I18n,
+    state: TerminalTabState,
+    intent: Option<TerminalAgentKind>,
+    observed: Option<&TerminalAgentSnapshot>,
+    program: Option<&ProgramStatus>,
+    terminal_title: &str,
 ) -> TerminalTabLabel {
     let matching_program = program
         .filter(|_| state == TerminalTabState::Running)
@@ -329,11 +373,17 @@ fn label_with_program(
                 let (title, status) = agent_label(copy, agent);
                 (title, status, Some(agent.kind))
             }
-            None => (
-                intent.map(agent_product_name).unwrap_or_default().into(),
-                localize_terminal_page_text(copy, state_copy(state)),
-                intent,
-            ),
+            None => {
+                let title = match intent {
+                    Some(kind) => agent_product_name(kind).to_owned(),
+                    None => terminal_title.trim().to_owned(),
+                };
+                (
+                    title,
+                    localize_terminal_page_text(copy, state_copy(state)),
+                    intent,
+                )
+            }
         }
     };
     let title = if close_title.is_empty() {

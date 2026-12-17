@@ -122,6 +122,79 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
 }
 
 #[test]
+fn a_plain_terminal_tab_uses_its_osc_title_like_iterm2() {
+    let mut copy = I18n::new(SupportedLocale::EnUs);
+    let titled = label_with_program_and_title(
+        &mut copy,
+        TerminalTabState::Running,
+        None,
+        None,
+        None,
+        "  user@host: ~/project  ",
+    );
+    assert_eq!(titled.title, "user@host: ~/project");
+    assert_eq!(titled.close_title, "user@host: ~/project");
+    assert_eq!(titled.agent, None);
+    assert_eq!(
+        titled.accessibility,
+        format!(
+            "user@host: ~/project · {}",
+            copy.tr(MessageId::TerminalRunning, &[])
+        )
+    );
+
+    let untitled =
+        label_with_program_and_title(&mut copy, TerminalTabState::Running, None, None, None, "  ");
+    assert_eq!(untitled.title, copy.tr(MessageId::TerminalTitle, &[]));
+}
+
+#[test]
+fn an_agent_or_program_report_takes_over_the_terminal_title() {
+    use crate::pty::ProgramState;
+    let mut copy = I18n::new(SupportedLocale::EnUs);
+    let mut agent = snapshot(Kind::Codex);
+    agent.session_name = Some("Review changes".into());
+
+    let observed = label_with_program_and_title(
+        &mut copy,
+        TerminalTabState::Running,
+        None,
+        Some(&agent),
+        None,
+        "user@host: ~/project",
+    );
+    assert_eq!(observed.title, "Review changes");
+    assert_eq!(observed.agent, Some(Kind::Codex));
+
+    let program = ProgramStatus {
+        state: ProgramState::Working,
+        app: Some("codex".into()),
+        progress: None,
+    };
+    let reported = label_with_program_and_title(
+        &mut copy,
+        TerminalTabState::Running,
+        None,
+        Some(&agent),
+        Some(&program),
+        "user@host: ~/project",
+    );
+    assert_eq!(reported.title, "Review changes");
+    assert_eq!(reported.agent, Some(Kind::Codex));
+
+    let intended = label_with_program_and_title(
+        &mut copy,
+        TerminalTabState::Starting,
+        Some(Kind::Pi),
+        None,
+        None,
+        "user@host: ~/project",
+    );
+    assert_eq!(intended.title, "Pi");
+    assert_eq!(intended.agent, Some(Kind::Pi));
+}
+
+#[test]
 fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
     use crate::pty::ProgramState;
     let mut copy = I18n::new(SupportedLocale::EnUs);

@@ -241,8 +241,10 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
         state: computed(|| TerminalTabState::Running),
         agent_kind: Some(octarium_domain::workspace::TerminalAgentKind::Codex),
         agent: computed(|| None),
+        title: computed(|| "user@host: ~/project".to_owned()),
         program_status: None,
     });
+    assert_eq!(presentation.title.get(), "user@host: ~/project");
     assert!(!presentation.accessibility.get().is_empty());
 
     instance.handle_action("focus", &serde_json::json!(7));
@@ -525,6 +527,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         state: computed(|| TerminalTabState::Running),
         agent_kind: Some(TerminalAgentKind::Codex),
         agent: computed(move || agent_sig.get()),
+        title: computed(|| "shell".to_owned()),
         program_status: Some(computed(move || program_sig.get())),
     });
 
@@ -589,6 +592,7 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         state: computed(|| TerminalTabState::Running),
         agent_kind: None,
         agent: computed(|| None),
+        title: computed(|| "shell".to_owned()),
         program_status: Some(computed(move || prog_b.get())),
     });
 

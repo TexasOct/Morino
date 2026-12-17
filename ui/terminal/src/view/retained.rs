@@ -8,7 +8,7 @@ use crate::perf::{self, Counter, count};
 
 use super::{
     Kind, TabProjection, TerminalInputRecovery, TerminalLeaf, localize_terminal_page_text,
-    observe_terminal_tab_agent, terminal_actions, terminal_body, terminal_clean_exit,
+    observe_terminal_tab, terminal_actions, terminal_body, terminal_clean_exit,
     terminal_input_recovery, terminal_tab_state,
 };
 
@@ -67,7 +67,7 @@ impl Kind {
             .agent_intent
             .as_ref()
             .and_then(|intent| intent.kind());
-        let (agent, program_status) = observe_terminal_tab_agent(binding.controller.clone());
+        let (title, agent, program_status) = observe_terminal_tab(binding.controller.clone());
         let leaf = configure(TerminalLeaf::new(
             binding.controller,
             binding.scope,
@@ -87,6 +87,7 @@ impl Kind {
             state: terminal_tab_state(leaf.clone(), None, translations.clone()),
             agent_kind,
             agent,
+            title,
             program_status: Some(program_status),
         });
         let clean_exit = terminal_clean_exit(leaf.clone(), None);

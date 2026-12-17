@@ -19,19 +19,36 @@ use octarium_ui_kit::{brand::AgentMark, style::StatusLight};
 use octarium_ui_surface::{
     frame::activity::Ledger,
     plugin::{
-        DemandKey, DemandLedger, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+        DemandKey, DemandLedger, HandedOffWorker, SearchEntry, Worker, WorkerCx, WorkerHandle,
+        WorkerRegistry,
     },
 };
 
 use crate::{
+    reading::row::SessionRow,
     runtime::{SessionsHandle, SessionsWorkspaceOwner},
-    window::{SessionsWindowState, tab::SessionActivityTracker},
+    window::{
+        SessionsWindowState, identity,
+        tab::{SessionActivityTracker, SessionTab},
+    },
 };
 
 use super::SessionsPlugin;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<SessionBinding>>>;
 type SessionLedger = Ledger<SessionKey, (ServiceId, Option<u64>)>;
+
+struct PendingInitialSession {
+    workspace: WorkspaceKey,
+    select_request: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct CachedSessionSummary {
+    pub key: SessionKey,
+    pub title: String,
+    pub status: StatusLight,
+}
 
 pub(super) struct SessionBinding {
     pub drafts: super::draft::Drafts,
@@ -41,8 +58,13 @@ pub(super) struct SessionBinding {
     pub agents: Signal<Option<(WorkspaceKey, Vec<&'static AgentMark>)>>,
     pub awaiting_create: Signal<Option<u64>>,
     pub awaiting_leaf: Signal<Option<octarium_ui_surface::frame::LeafId>>,
+    pub creating_initial: Signal<Option<(WorkspaceKey, u64)>>,
     pub activity: Stored<Signal<SessionLedger>>,
     pub naming: super::naming::SessionNaming,
+    pub locale: RefCell<Option<nsh_core::prelude::ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>>>,
+    visited_sessions: RefCell<HashMap<WorkspaceKey, Vec<CachedSessionSummary>>>,
+    visited_services: RefCell<HashMap<octarium_api::BackendId, ServiceId>>,
+    pending_initial: RefCell<Option<PendingInitialSession>>,
     activity_tracker: RefCell<SessionActivityTracker>,
     reading_sessions: RefCell<HashSet<SessionKey>>,
     last_activity_workspace: RefCell<Option<WorkspaceKey>>,
@@ -59,8 +81,13 @@ impl SessionBinding {
             agents: signal(None),
             awaiting_create: signal(None),
             awaiting_leaf: signal(None),
+            creating_initial: signal(None),
             activity: stored(signal_with(Ledger::default(), SignalEquals::Never)),
             naming: super::naming::SessionNaming::new(),
+            locale: RefCell::new(None),
+            visited_sessions: RefCell::new(HashMap::new()),
+            visited_services: RefCell::new(HashMap::new()),
+            pending_initial: RefCell::new(None),
             activity_tracker: RefCell::new(SessionActivityTracker::default()),
             reading_sessions: RefCell::new(HashSet::new()),
             last_activity_workspace: RefCell::new(None),
@@ -159,6 +186,153 @@ impl SessionBinding {
         })
     }
 
+    pub(super) fn awaiting_permission(row: &SessionRow) -> bool {
+        !row.permissions.is_empty()
+            || matches!(row.state, octarium_domain::RuntimeState::WaitingForInput)
+    }
+
+    pub(super) fn has_unsent_draft(&self, row: &SessionRow) -> bool {
+        let server_or_synced = (row.composer.durable_revision.is_some()
+            && !row.composer.all_drafts_empty)
+            || !row.composer.text.trim().is_empty()
+            || !row.composer.attachments.is_empty()
+            || !row.composer.images.is_empty()
+            || !row.composer.files.is_empty();
+        if server_or_synced {
+            return true;
+        }
+        self.window.hosts.with(|hosts| {
+            hosts.iter().any(|host| {
+                host.live()
+                    && !host.retired.get()
+                    && host.id.key == row.key
+                    && !host.composer.editor_value().get().trim().is_empty()
+            })
+        })
+    }
+
+    pub(super) fn set_locale(
+        &self,
+        locale: nsh_core::prelude::ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    ) {
+        *self.locale.borrow_mut() = Some(locale);
+    }
+
+    pub(super) fn record_visited_sessions(&self, scope: &ScopeStamp) {
+        let Some(service) = scope.service.as_ref() else {
+            return;
+        };
+        let mut services = self.visited_services.borrow_mut();
+        if services.get(&service.backend) != Some(service) {
+            services.insert(service.backend.clone(), service.clone());
+            self.visited_sessions
+                .borrow_mut()
+                .retain(|ws, _| ws.backend != service.backend);
+        }
+        drop(services);
+        let Some(workspace) = scope.workspace.as_ref() else {
+            return;
+        };
+        if service.backend != workspace.backend {
+            return;
+        }
+        let copy = *self.locale.borrow();
+        let summaries: Vec<CachedSessionSummary> = self.window.store.with_untracked(|store| {
+            store
+                .rows
+                .iter()
+                .filter(|row| row.key.workspace == *workspace)
+                .map(|row| {
+                    let tab = SessionTab {
+                        facts: store.tab_facts(&row.key, None),
+                        state: Some(row.state.clone()),
+                        copy,
+                    };
+                    let status = self
+                        .activity
+                        .try_with(|sig| sig.with_untracked(|l| l.indicator(&row.key).status))
+                        .unwrap_or(StatusLight::Normal);
+                    CachedSessionSummary {
+                        key: row.key.clone(),
+                        title: tab.title(),
+                        status,
+                    }
+                })
+                .collect()
+        });
+        if summaries.is_empty() {
+            self.visited_sessions.borrow_mut().remove(workspace);
+        } else {
+            self.visited_sessions
+                .borrow_mut()
+                .insert(workspace.clone(), summaries);
+        }
+    }
+
+    pub(super) fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let copy = *self.locale.borrow();
+        let active_ws = self.scope.get_untracked().workspace;
+        let mut seen = HashSet::new();
+        let mut entries = Vec::new();
+        self.window.store.with_untracked(|store| {
+            for row in &store.rows {
+                if active_ws.as_ref() != Some(&row.key.workspace) {
+                    continue;
+                }
+                let tab = SessionTab {
+                    facts: store.tab_facts(&row.key, None),
+                    state: Some(row.state.clone()),
+                    copy,
+                };
+                let title = tab.title();
+                let id_str = row.key.session.0.as_str();
+                if title.to_lowercase().contains(&needle)
+                    || id_str.to_lowercase().contains(&needle)
+                {
+                    let status = self
+                        .activity
+                        .try_with(|sig| sig.with_untracked(|l| l.indicator(&row.key).status))
+                        .unwrap_or(StatusLight::Normal);
+                    seen.insert(row.key.clone());
+                    entries.push(SearchEntry {
+                        workspace: row.key.workspace.clone(),
+                        resource: identity::resource(&row.key),
+                        title,
+                        subtitle: None,
+                        icon: Some("message-square"),
+                        status,
+                    });
+                }
+            }
+        });
+        for (workspace, cached) in self.visited_sessions.borrow().iter() {
+            for item in cached {
+                if seen.contains(&item.key) {
+                    continue;
+                }
+                let id_str = item.key.session.0.as_str();
+                if item.title.to_lowercase().contains(&needle)
+                    || id_str.to_lowercase().contains(&needle)
+                {
+                    seen.insert(item.key.clone());
+                    entries.push(SearchEntry {
+                        workspace: workspace.clone(),
+                        resource: identity::resource(&item.key),
+                        title: item.title.clone(),
+                        subtitle: None,
+                        icon: Some("message-square"),
+                        status: item.status,
+                    });
+                }
+            }
+        }
+        entries
+    }
+
     pub(super) fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {
         self.activity
             .try_with(|sig| {
@@ -173,6 +347,72 @@ impl SessionBinding {
             .unwrap_or_default()
     }
 
+    pub(super) fn queue_initial_session(&self, workspace: WorkspaceKey, select_request: u64) {
+        *self.pending_initial.borrow_mut() = Some(PendingInitialSession {
+            workspace,
+            select_request,
+        });
+        self.creating_initial.set(None);
+    }
+
+    fn poll_initial_session(
+        &self,
+        scope: &ScopeStamp,
+        mailbox: &crate::controller::mailbox::SessionMailbox,
+    ) {
+        let action = {
+            let pending = self.pending_initial.borrow();
+            if let Some(entry) = pending.as_ref() {
+                if scope.request < entry.select_request {
+                    None
+                } else if scope.request == entry.select_request
+                    && scope.workspace.as_ref() == Some(&entry.workspace)
+                {
+                    if scope
+                        .service
+                        .as_ref()
+                        .is_some_and(|s| s.backend == entry.workspace.backend)
+                    {
+                        Some(true)
+                    } else {
+                        None
+                    }
+                } else {
+                    Some(false)
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(dispatch) = action
+            && let Some(entry) = self.pending_initial.borrow_mut().take()
+            && dispatch
+        {
+            match mailbox.try_create(entry.workspace.clone(), None) {
+                Ok(submission) => self.creating_initial.set(Some((entry.workspace, submission))),
+                Err(error) => self.window.store.update(|s| s.error = Some(error)),
+            }
+        }
+
+        if let Some((ws, submission)) = self.creating_initial.get_untracked() {
+            if scope.workspace.as_ref() != Some(&ws) {
+                self.creating_initial.set(None);
+            } else {
+                let done = self.window.store.with_untracked(|s| {
+                    if let Some((id, key)) = &s.created
+                        && *id == submission
+                    {
+                        return s.row(key).is_some();
+                    }
+                    s.rows.iter().any(|r| r.key.workspace == ws) || s.creation_settled >= submission
+                });
+                if done {
+                    self.creating_initial.set(None);
+                }
+            }
+        }
+    }
+
     fn poll(&self, scope: &ScopeStamp) {
         let Some(handle) = &self.handle else { return };
         let changed = self.scope.with_untracked(|old| !old.matches(scope));
@@ -184,6 +424,13 @@ impl SessionBinding {
             self.window.submit_composers();
             if changed {
                 self.drafts.switched();
+                if self
+                    .creating_initial
+                    .get_untracked()
+                    .is_some_and(|(ws, _)| scope.workspace.as_ref() != Some(&ws))
+                {
+                    self.creating_initial.set(None);
+                }
                 self.scope.set(scope.clone());
                 self.window.store.set(Default::default());
             }
@@ -197,6 +444,7 @@ impl SessionBinding {
             }
             let _ = self.drafts.poll_workspace_creation(scope, handle.mailbox());
             self.drafts.poll(scope, self.window.store);
+            self.poll_initial_session(scope, handle.mailbox());
             let next_agents = scope.workspace.as_ref().and_then(|workspace| {
                 let rows = crate::store::rows(self.window.store);
                 let tabs = crate::store::session_tabs(self.window.store);
@@ -222,6 +470,7 @@ impl SessionBinding {
                 self.window.acknowledge_composers(port.take_applied_edits());
             }
             let _ = self.naming.poll();
+            self.record_visited_sessions(scope);
         });
     }
 }
@@ -265,6 +514,14 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
         let state = SessionBinding::new(Some(handle.clone()));
         cx.services
             .register(Rc::new(super::WorkspaceAgents(state.agents.read_only())));
+        let weak = Rc::downgrade(&state);
+        cx.services.register(Rc::new(super::WorkspaceInitialSession::new(
+            Rc::new(move |workspace, select_request| {
+                if let Some(binding) = weak.upgrade() {
+                    binding.queue_initial_session(workspace, select_request);
+                }
+            }),
+        )));
         assert!(
             self.state.set(state.clone()).is_ok(),
             "start workers before restoring panels"
@@ -350,5 +607,120 @@ mod tests {
             reading_demand(&scope, &keys),
             (HashSet::from([session.clone()]), Some(session))
         );
+    }
+
+    #[test]
+    fn initial_session_waits_for_observed_scope_dispatches_once_and_clears_on_row() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let binding = SessionBinding::new(None);
+        let (mailbox, inbox) = crate::controller::mailbox::channel();
+        let session = super::super::tests::key();
+        let workspace = session.workspace.clone();
+        let service = octarium_api::ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: 2,
+        };
+        binding.queue_initial_session(workspace.clone(), 5);
+
+        // Older request keeps the pending entry waiting.
+        binding.poll_initial_session(
+            &ScopeStamp {
+                request: 4,
+                workspace: Some(workspace.clone()),
+                service: Some(service.clone()),
+            },
+            &mailbox,
+        );
+        assert!(inbox.take_creation().is_none());
+        assert!(binding.creating_initial.get_untracked().is_none());
+
+        // Matching request without observed service keeps waiting.
+        binding.poll_initial_session(
+            &ScopeStamp {
+                request: 5,
+                workspace: Some(workspace.clone()),
+                service: None,
+            },
+            &mailbox,
+        );
+        assert!(inbox.take_creation().is_none());
+
+        // Observed matching scope dispatches once.
+        let observed = ScopeStamp {
+            request: 5,
+            workspace: Some(workspace.clone()),
+            service: Some(service),
+        };
+        binding.poll_initial_session(&observed, &mailbox);
+        let created_cmd = inbox.take_creation().expect("initial session request");
+        assert_eq!(created_cmd.workspace, workspace);
+        assert!(created_cmd.first.is_none());
+        assert_eq!(
+            binding.creating_initial.get_untracked(),
+            Some((workspace.clone(), created_cmd.submission))
+        );
+
+        // Subsequent poll does not duplicate the creation request.
+        binding.poll_initial_session(&observed, &mailbox);
+        assert!(inbox.take_creation().is_none());
+
+        // Once the session row lands, creating_initial clears.
+        binding.window.store.update(|s| {
+            s.created = Some((created_cmd.submission, session.clone()));
+            s.rows.push(crate::reading::row::SessionRow::from_record(
+                crate::reading::row::RowRecord {
+                    key: session.clone(),
+                    title: "New session".into(),
+                    state: octarium_domain::RuntimeState::default(),
+                    revision: 1,
+                    generation: None,
+                    incarnation: None,
+                    transcript: std::sync::Arc::new(Vec::new()),
+                    reading_namespace: 1,
+                    composer: Default::default(),
+                    completion: Default::default(),
+                    agent: Default::default(),
+                    session_settings: Default::default(),
+                    subagents: Default::default(),
+                    stop: Default::default(),
+                    queue: Default::default(),
+                    recovery_status: String::new(),
+                    permissions: Vec::new(),
+                    permission_timeout: None,
+                    history_error: None,
+                },
+            ));
+        });
+        binding.poll_initial_session(&observed, &mailbox);
+        assert!(binding.creating_initial.get_untracked().is_none());
+    }
+
+    #[test]
+    fn initial_session_cancels_when_navigation_moves_past_select_request() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let binding = SessionBinding::new(None);
+        let (mailbox, inbox) = crate::controller::mailbox::channel();
+        let session = super::super::tests::key();
+        let workspace = session.workspace.clone();
+        let mut other = workspace.clone();
+        other.workspace = octarium_domain::workspace::WorkspaceId::parse("other-ws").unwrap();
+        let service = octarium_api::ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: 2,
+        };
+        binding.queue_initial_session(workspace, 5);
+        binding.poll_initial_session(
+            &ScopeStamp {
+                request: 6,
+                workspace: Some(other),
+                service: Some(service),
+            },
+            &mailbox,
+        );
+        assert!(inbox.take_creation().is_none());
+        assert!(binding.pending_initial.borrow().is_none());
+        assert!(binding.creating_initial.get_untracked().is_none());
     }
 }

@@ -361,22 +361,28 @@ pub fn git_panel_localized(
         }
     });
     let observe_once = submit.clone();
-    // One attempt per pane, not per frame: a failed observation leaves the
-    // snapshot empty without raising loading, which would otherwise loop.
-    let observed = signal(false);
+    // One attempt per scope, not per frame: a failed observation leaves the
+    // snapshot empty without raising loading, which would otherwise loop,
+    // while switching workspaces or worktrees always observes the new scope.
+    let observed = signal(None::<GitScope>);
     effect(move || {
-        if observed.get() {
+        let scope = model.with(|m| m.scope.clone());
+        let Some(scope) = scope else {
+            if observed.get_untracked().is_some() {
+                observed.set(None);
+            }
+            return;
+        };
+        if observed.get().as_ref() == Some(&scope) {
             return;
         }
         let needs = model.with(|m| {
-            let view = m;
-            matches!(view.presence, GitPresence::Repository)
-                && view.snapshot.is_none()
-                && !view.loading
-                && view.scope.is_some()
+            matches!(m.presence, GitPresence::Repository)
+                && m.snapshot.is_none()
+                && !m.loading
         });
-        if needs && let Some(scope) = model.with(|m| m.scope.clone()) {
-            observed.set(true);
+        if needs {
+            observed.set(Some(scope.clone()));
             let generation = model.with(|m| m.generation);
             let _ = observe_once(GitIntent {
                 scope,

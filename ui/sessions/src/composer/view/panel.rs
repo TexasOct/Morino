@@ -1,7 +1,7 @@
 //! One retained session editor; bounded content and always-visible actions.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 #[cfg(test)]
 use super::source_editor::native_textarea_height;
@@ -1057,7 +1057,29 @@ mod tests {
         );
     }
 
-    mod dia_a3 {
+    #[test]
+    fn textarea_height_respects_thirty_percent_and_240_cap_across_short_panes() {
+        for height in [220.0, 400.0, 600.0, 900.0] {
+            let short = height <= octarium_ui_kit::design::breakpoint::SHORT_HEIGHT;
+            let bare = textarea_height(measured(900.0), Some(height), short, 0.0);
+            let ceiling = (height * 0.30)
+                .min(dimension::COMPOSER_TEXTAREA_MAX)
+                .max(32.0);
+            assert!(
+                bare <= ceiling + 0.01,
+                "height {height}: bare {bare} exceeded 30%/240 ceiling {ceiling}"
+            );
+            assert!(bare >= 32.0);
+            assert!(bare.is_finite());
+        }
+        assert_eq!(
+            textarea_height(measured(900.0), Some(500.0), true, 0.0),
+            150.0,
+            "500pt * 0.30 = 150pt cap"
+        );
+    }
+
+    mod composer_layout_metrics {
         use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
         use nsh_core::{
@@ -1191,7 +1213,7 @@ mod tests {
         #[component]
         fn PanelFixture() -> impl IntoElement {
             let service = ServiceId {
-                backend: BackendId::parse("dia-a3").unwrap(),
+                backend: BackendId::parse("composer-a3").unwrap(),
                 epoch: 1,
             };
             let key = SessionKey {
@@ -1241,7 +1263,7 @@ mod tests {
                 generation: Some(1),
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new("/dia-a3")).unwrap(),
+                project: ProjectId::from_persisted_path(std::path::Path::new("/composer-a3")).unwrap(),
             });
             settings.enabled = true;
             settings.model = Some(make_model_control("Sonnet", "sonnet"));

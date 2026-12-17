@@ -511,7 +511,9 @@ use super::{
 use crate::view::FileCopy;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::style::ColorRole;
-use octarium_ui_surface::frame::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
+use octarium_ui_surface::frame::{
+    InlineNamingOptions, NamingForm, inline_naming, tab_inline_naming,
+};
 use std::rc::Rc;
 
 pub struct FormActions {
@@ -581,7 +583,7 @@ pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoE
     )
 }
 
-pub fn rename_form(form: RenameForm, depth: Option<usize>, copy: FileCopy) -> AnyElement {
+pub fn rename_form(form: RenameForm, surface: RenameSurface, copy: FileCopy) -> AnyElement {
     let RenameForm {
         fields:
             MutationFields {
@@ -649,8 +651,8 @@ pub fn rename_form(form: RenameForm, depth: Option<usize>, copy: FileCopy) -> An
         }),
     };
     let label = move || tr(MessageId::NavigatorRenameNewName);
-    match depth {
-        Some(depth) => inline_naming(
+    match surface {
+        RenameSurface::Tree(depth) => inline_naming(
             form,
             label,
             if is_directory { "folder" } else { "file" },
@@ -660,8 +662,15 @@ pub fn rename_form(form: RenameForm, depth: Option<usize>, copy: FileCopy) -> An
             },
         )
         .into_element(),
-        None => naming_dialog(form, label).into_element(),
+        RenameSurface::Tab => {
+            tab_inline_naming(form, label, Some(select_end)).into_element()
+        }
     }
+}
+
+pub enum RenameSurface {
+    Tree(usize),
+    Tab,
 }
 
 pub struct DeleteForm {

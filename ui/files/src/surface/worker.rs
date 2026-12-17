@@ -15,7 +15,8 @@ use octarium_ui_core::runtime::{
     worker::{RuntimeEnv, WorkerPlugin},
 };
 use octarium_ui_surface::plugin::{
-    GuardKind, GuardSnapshot, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+    GuardKind, GuardSnapshot, HandedOffWorker, TabInlineEditor, Worker, WorkerCx, WorkerHandle,
+    WorkerRegistry,
 };
 
 use crate::{
@@ -33,7 +34,7 @@ use crate::{
         form::{
             DeleteForm, FileMutation, FormActions, MutationConfirmation, MutationFields,
             MutationObservation, MutationRegistration, MutationStart, NameFields, RenameForm,
-            delete_form, register_mutations, rename_form,
+            RenameSurface, delete_form, register_mutations, rename_form,
         },
     },
 };
@@ -455,7 +456,7 @@ impl FilesBinding {
                         let Some(mutation) = current.get_untracked() else {
                             return view().into_element();
                         };
-                        form_state.rename_form_view(mutation, Some(depth), copy)
+                        form_state.rename_form_view(mutation, RenameSurface::Tree(depth), copy)
                     },
                 )
                 .into_element()
@@ -464,32 +465,62 @@ impl FilesBinding {
         InlineRename { active, slot }
     }
 
+    pub(super) fn tab_inline_rename(
+        self: &Rc<Self>,
+        workspace: WorkspaceKey,
+        file: octarium_domain::workspace::WorkspaceFileId,
+        copy: FileCopy,
+    ) -> TabInlineEditor {
+        let active_signal = self.mutations.active();
+        let active_workspace = workspace.clone();
+        let active_file = file.clone();
+        let active = computed(move || {
+            active_signal.with(|mutation| match mutation.as_ref() {
+                Some(FileMutation::Rename {
+                    token,
+                    target,
+                    tab_guard: Some(_),
+                    ..
+                }) if target.scope.workspace == active_workspace && target.file == active_file => {
+                    Some(token.clone())
+                }
+                _ => None,
+            })
+        });
+        let form_state = self.clone();
+        let mount: Rc<dyn Fn() -> AnyElement> = Rc::new(move || {
+            let Some(mutation) = active_signal.get_untracked() else {
+                return view().into_element();
+            };
+            let FileMutation::Rename {
+                ref target,
+                tab_guard: Some(_),
+                ..
+            } = mutation
+            else {
+                return view().into_element();
+            };
+            if target.scope.workspace != workspace || target.file != file {
+                return view().into_element();
+            }
+            form_state.rename_form_view(mutation, RenameSurface::Tab, copy)
+        });
+        TabInlineEditor { active, mount }
+    }
+
     pub(super) fn mutation_dialogs(self: &Rc<Self>, copy: FileCopy) -> AnyElement {
         let current = self.mutations.active();
         let state = self.clone();
         each(
             move || {
                 current.with(|mutation| match mutation.as_ref() {
-                    Some(FileMutation::Delete { token, .. })
-                    | Some(FileMutation::Rename {
-                        token,
-                        tab_guard: Some(_),
-                        ..
-                    }) => vec![token.clone()],
+                    Some(FileMutation::Delete { token, .. }) => vec![token.clone()],
                     _ => Vec::new(),
                 })
             },
             Rc::as_ptr,
             move |_, _| {
                 let mutation = current.get_untracked();
-                if let Some(
-                    mutation @ FileMutation::Rename {
-                        tab_guard: Some(_), ..
-                    },
-                ) = mutation
-                {
-                    return state.rename_form_view(mutation, None, copy);
-                }
                 let Some(FileMutation::Delete {
                     token,
                     target,
@@ -529,7 +560,7 @@ impl FilesBinding {
     fn rename_form_view(
         self: &Rc<Self>,
         mutation: FileMutation,
-        depth: Option<usize>,
+        surface: RenameSurface,
         copy: FileCopy,
     ) -> AnyElement {
         let FileMutation::Rename {
@@ -565,7 +596,7 @@ impl FilesBinding {
                     dismiss: Rc::new(move || dismiss_state.mutations.dismiss()),
                 },
             },
-            depth,
+            surface,
             copy,
         )
     }

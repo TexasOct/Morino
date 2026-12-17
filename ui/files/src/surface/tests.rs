@@ -29,6 +29,7 @@ fn snapshot() -> HostSnapshot {
     .read_only();
     HostSnapshot {
         compact: computed(|| false),
+        single_pane: computed(|| false),
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
@@ -42,6 +43,8 @@ fn snapshot() -> HostSnapshot {
         active_resource: computed(|| None),
         placements: computed(Vec::new),
         leaves: computed(Vec::new),
+        visible_resources: computed(Vec::new),
+        tucked_resources: computed(Vec::new),
         workspace_id: computed(|| Some("workspace".to_owned())),
         locale,
         font_tokens: computed(FontTokens::default),
@@ -947,6 +950,9 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         let overlay = file_provider
             .mount_shell_overlay(host.clone())
             .expect("files mutation overlay");
+        let tab_editor = file_instance
+            .tab_inline_editor()
+            .expect("file tab inline editor");
         let entries = Rc::new(file_instance.tab_menu_entries());
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, "rename");
@@ -971,6 +977,11 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
                     .accessibility_label(|| Some("Toggle files connection".into()))
                     .on_press(move || connected.update(|c| *c = !*c)),
             )
+            .child(nsh_core::prelude::each(
+                move || tab_editor.active.get().into_iter().collect::<Vec<_>>(),
+                Rc::as_ptr,
+                move |_, _| (tab_editor.mount)(),
+            ))
             .child(drawer.mount())
             .child(overlay)
     }
@@ -1204,7 +1215,7 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     assert!(!cap.ids.contains_key("file-delete-dialog"));
     assert_eq!(calls.lock_or_recover().last().unwrap().1, "delete");
 
-    // 3) File tab rename modal via tab_menu_entries.
+    // 3) File tab inline rename via tab_menu_entries + tab_inline_editor.
     let tab_open = cap.node("Open file tab rename");
     let toggle_conn = cap.node("Toggle files connection");
     assert!(!cap.disabled[&tab_open]);
@@ -1217,16 +1228,38 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
 
     assert!(core.component_event(tab_open, EventKind::Press, &EventPayload::None));
     cap.drain(&mut core);
-    assert!(host.guards().is_active(GuardKind::ModalConfirm));
-    assert!(cap.ids.contains_key("shared-naming-dialog"));
-    let modal_input = cap.ids["shared-name-input"];
+    assert!(!host.guards().is_active(GuardKind::ModalConfirm));
+    assert!(!cap.ids.contains_key("shared-naming-dialog"));
+    assert!(cap.ids.contains_key("tab-inline-rename"));
+    let tab_input = cap.ids["shared-name-input"];
     assert_eq!(
-        cap.input_values.get(&modal_input).map(String::as_str),
+        cap.input_values.get(&tab_input).map(String::as_str),
         Some("lib.rs")
     );
-    core.input_changed(modal_input, "mod.rs", 1);
     assert!(core.component_event(
-        modal_input,
+        tab_input,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(true)),
+            ("text", PayloadValue::Str("m".into())),
+        ]),
+    ));
+    cap.drain(&mut core);
+    assert!(host.guards().is_active(GuardKind::ImeComposition));
+    assert!(core.component_event(
+        tab_input,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(false)),
+            ("text", PayloadValue::Str(String::new())),
+        ]),
+    ));
+    cap.drain(&mut core);
+    assert!(!host.guards().is_active(GuardKind::ImeComposition));
+
+    core.input_changed(tab_input, "mod.rs", 1);
+    assert!(core.component_event(
+        tab_input,
         EventKind::ChangeText,
         &EventPayload::Text {
             text: "mod.rs".into(),
@@ -1234,19 +1267,288 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         },
     ));
     cap.drain(&mut core);
-    let save_modal = cap.node("Save");
-    assert!(core.component_event(save_modal, EventKind::Press, &EventPayload::None));
+    let save_tab = cap.node("Save");
+    assert!(core.component_event(save_tab, EventKind::Press, &EventPayload::None));
     let deadline = Instant::now() + Duration::from_secs(2);
-    while host.guards().is_active(GuardKind::ModalConfirm) {
+    while cap.ids.contains_key("tab-inline-rename") {
         assert!(
             Instant::now() < deadline,
-            "file tab rename modal did not close"
+            "file tab inline rename did not close"
         );
         rt.block_on(tokio::time::sleep(Duration::from_millis(5)));
         cap.drain(&mut core);
     }
-    assert!(!cap.ids.contains_key("shared-naming-dialog"));
+    assert!(!cap.ids.contains_key("shared-name-input"));
     assert_eq!(calls.lock_or_recover().last().unwrap().1, "rename:mod.rs");
 
     let _ = connected;
+}
+
+#[test]
+fn files_drawer_preserves_directory_context_across_session_switches_and_clears_root_on_workspace_switch() {
+    use std::sync::Arc;
+
+    use octarium_api::{BackendError, ServiceId, SessionKey};
+    use octarium_domain::{SessionId, workspace::WorkspaceFileId};
+    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
+
+    use super::worker::FilesBackend;
+    use crate::{
+        FilesTreePath, TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
+        browser::{FilesIntent, FilesScope, FilesView},
+        create::coordinator::RootTicket,
+        plugin::{FilesPublication, FilesPublications, build},
+        runtime::{FileCreateCapture, FilesWorkspaceOwner},
+    };
+
+    struct ContextBackend {
+        publications: FilesPublications,
+    }
+    impl FilesBackend for ContextBackend {
+        fn submit(&self, _intent: FilesIntent) -> Result<(), String> {
+            Ok(())
+        }
+        fn editor(&self, _workspace: &WorkspaceKey) -> Option<crate::editor::Editor> {
+            None
+        }
+        fn retained_editors(&self) -> Option<Vec<crate::editor::Editor>> {
+            None
+        }
+        fn prepare_file_directory(
+            &self,
+            _capture: FileCreateCapture,
+            _parent_relative: String,
+        ) -> Result<RootTicket, BackendError> {
+            unreachable!()
+        }
+        fn withdraw_file_create(&self) {}
+        fn publications(&self) -> FilesPublications {
+            self.publications.clone()
+        }
+        fn image_requests(
+            &self,
+            _workspace: &WorkspaceKey,
+        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+            None
+        }
+        fn mutate(
+            &self,
+            _target: crate::mutate::MutationTarget,
+            _service: ServiceId,
+            _mutation: crate::mutate::TreeMutation,
+        ) -> Result<
+            tokio::task::JoinHandle<Result<(), octarium_domain::files::FileOperationError>>,
+            octarium_domain::files::FileOperationError,
+        > {
+            unreachable!()
+        }
+    }
+
+    struct DummyOwner;
+    impl FilesWorkspaceOwner for DummyOwner {
+        fn key(&self) -> &WorkspaceKey {
+            unreachable!()
+        }
+        fn workspace_root(&self) -> &std::path::Path {
+            unreachable!()
+        }
+        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+            unreachable!()
+        }
+        fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+            unreachable!()
+        }
+        fn cached_session_keys(&self) -> Vec<SessionKey> {
+            Vec::new()
+        }
+        fn supports_directory_patches(&self) -> bool {
+            false
+        }
+        fn daemon_service_id(&self) -> Result<ServiceId, String> {
+            unreachable!()
+        }
+    }
+    struct DummyHost;
+    impl crate::runtime::DraftPersistenceHost<DummyOwner> for DummyHost {
+        type Control = ();
+        type Seed = ();
+        fn fetch_seed(
+            &self,
+            _control: (),
+            _dir: std::path::PathBuf,
+            _backend: BackendId,
+        ) -> crate::runtime::SeedFuture<Self::Seed> {
+            Box::pin(async { Ok(None) })
+        }
+        fn open_drafts(
+            &self,
+            _control: &(),
+            _dir: &std::path::Path,
+            _workspace: &Arc<DummyOwner>,
+            _seed: Option<()>,
+            _scope: octarium_api::DraftScope,
+        ) -> Result<Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+            unreachable!()
+        }
+    }
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
+        request: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        client_directory: std::path::PathBuf::from("/tmp"),
+        worker_notify: Arc::new(tokio::sync::Notify::new()),
+        ui_wake: Arc::new(tokio::sync::Notify::new()),
+    };
+    let (handle, _) = build::<DummyOwner, DummyHost>(&env, DummyHost);
+    let publications = handle.publications();
+    let backend_id = BackendId::parse("local").unwrap();
+    let service = ServiceId {
+        backend: backend_id.clone(),
+        epoch: 1,
+    };
+    let ws_a = WorkspaceKey {
+        backend: backend_id.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let ws_b = WorkspaceKey {
+        backend: backend_id,
+        workspace: WorkspaceId::new(),
+    };
+
+    let plugin = FilesPlugin::new();
+    let binding = FilesBinding::new(Some(Rc::new(ContextBackend {
+        publications: publications.clone(),
+    })));
+    assert!(plugin.state.set(binding.clone()).is_ok());
+
+    let selected_ws = nsh_core::prelude::signal(Some(serde_json::to_string(&ws_a).unwrap()));
+    let active_res = nsh_core::prelude::signal(Some(ResourceKey::new(
+        "session",
+        serde_json::to_string(&SessionKey {
+            workspace: ws_a.clone(),
+            session: SessionId::new("sa-1"),
+        })
+        .unwrap(),
+    )));
+    let mut snap = snapshot();
+    snap.workspace_id = computed(move || selected_ws.get());
+    snap.active_resource = computed(move || active_res.get());
+    let commands = Rc::new(RefCell::new(Vec::new()));
+    let cmd_log = commands.clone();
+    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(move |c| cmd_log.borrow_mut().push(c))));
+    plugin.install_link_services(host.clone());
+
+    let src_dir = TreeProjectionItem {
+        key: TreeProjectionKey::Node(FilesTreePath::entry("src").unwrap()),
+        path: FilesTreePath::entry("src").unwrap(),
+        name: "src".into(),
+        kind: TreeProjectionKind::Directory,
+        is_symlink: false,
+        expanded: true,
+        children: vec![TreeProjectionItem {
+            key: TreeProjectionKey::Node(FilesTreePath::entry("src/lib.rs").unwrap()),
+            path: FilesTreePath::entry("src/lib.rs").unwrap(),
+            name: "lib.rs".into(),
+            kind: TreeProjectionKind::File,
+            is_symlink: false,
+            expanded: false,
+            children: Vec::new(),
+        }],
+    };
+    let pub_a = FilesPublication {
+        view: FilesView {
+            scope: Some(FilesScope {
+                workspace: ws_a.clone(),
+                request: 1,
+                incarnation: 1,
+            }),
+            tree: Some(TreeProjectionItem {
+                key: TreeProjectionKey::Node(FilesTreePath::Root),
+                path: FilesTreePath::Root,
+                name: "ws-a".into(),
+                kind: TreeProjectionKind::Directory,
+                is_symlink: false,
+                expanded: true,
+                children: vec![src_dir],
+            }),
+            cached_tree: None,
+            workspace_root: Some(std::path::PathBuf::from("/tmp/ws-a")),
+            error: None,
+            preferences_error: None,
+            loading: None,
+            can_create_directory: true,
+            preferences: Default::default(),
+        },
+        editor_error: None,
+    };
+    let scope_a = ScopeStamp {
+        request: 1,
+        service: Some(service.clone()),
+        workspace: Some(ws_a.clone()),
+    };
+    handle.publish_for_test(scope_a.clone(), pub_a);
+    binding.poll(&scope_a);
+    assert_eq!(
+        binding.view.get_untracked().workspace_root,
+        Some(std::path::PathBuf::from("/tmp/ws-a"))
+    );
+
+    // Switching active session within the same workspace preserves Files tree & root path.
+    active_res.set(Some(ResourceKey::new(
+        "session",
+        serde_json::to_string(&SessionKey {
+            workspace: ws_a.clone(),
+            session: SessionId::new("sa-2"),
+        })
+        .unwrap(),
+    )));
+    binding.poll(&scope_a);
+    let view_after_session_switch = binding.view.get_untracked();
+    assert_eq!(
+        view_after_session_switch.workspace_root,
+        Some(std::path::PathBuf::from("/tmp/ws-a"))
+    );
+    assert!(
+        view_after_session_switch
+            .tree
+            .as_ref()
+            .is_some_and(|root| root.children[0].expanded)
+    );
+
+    // Switching to another workspace immediately clears the old root path before ws_b arrives.
+    selected_ws.set(Some(serde_json::to_string(&ws_b).unwrap()));
+    let scope_b = ScopeStamp {
+        request: 1,
+        service: Some(service),
+        workspace: Some(ws_b),
+    };
+    binding.poll(&scope_b);
+    let cleared = binding.view.get_untracked();
+    assert_eq!(cleared.workspace_root, None);
+    assert_eq!(cleared.scope, None);
+
+    // Relative file link must refuse when old workspace scope is gone (no stale root reuse).
+    let file_host = host.service::<FileOpenHost>().expect("file open host");
+    assert!((file_host.open)(&FileTarget {
+        original: "src/lib.rs".into(),
+        path: "src/lib.rs".into(),
+        line: None,
+        column: None,
+    }));
+    let resolved = super::resolve_link_file_id(
+        &FileTarget {
+            original: "src/lib.rs".into(),
+            path: "src/lib.rs".into(),
+            line: None,
+            column: None,
+        },
+        cleared.workspace_root.as_deref(),
+    );
+    assert!(resolved.is_none());
+    let _ = WorkspaceFileId::new("src/lib.rs").unwrap();
+    env.stop.store(true, std::sync::atomic::Ordering::Release);
 }

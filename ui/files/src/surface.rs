@@ -24,9 +24,10 @@ use octarium_ui_surface::{
         navigation_blocked,
     },
     plugin::{
-        DrawerSpec, GuardKind, GuardLease, GuardSnapshot, HostBridge, HostCommand, MountMode,
-        OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, ResourceKey, SurfaceSlot, TabMenuEntry, TabPresentation,
+        DrawerSpec, DrawerWidthRange, GuardKind, GuardLease, GuardSnapshot, HostBridge,
+        HostCommand, MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider,
+        PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot, TabInlineEditor, TabMenuEntry,
+        TabPresentation, fixed_width_policy,
     },
 };
 use octarium_ui_syntax::service::SyntaxService;
@@ -333,6 +334,11 @@ impl PanelProvider for FileProvider {
         Some(resource.key.clone())
     }
 
+    fn persisted_title(&self, resource: &ResourceKey, _label: Option<&str>) -> Option<String> {
+        let (_, _, name) = parse_file_resource(resource, None);
+        (!name.trim().is_empty()).then_some(name)
+    }
+
     fn accepts_persisted(
         &self,
         resource: &ResourceKey,
@@ -374,10 +380,6 @@ impl PanelProvider for FileProvider {
                 matches!(
                     mutation.as_ref(),
                     Some(crate::view::files::form::FileMutation::Delete { .. })
-                        | Some(crate::view::files::form::FileMutation::Rename {
-                            tab_guard: Some(_),
-                            ..
-                        })
                 )
             });
             if active {
@@ -387,6 +389,36 @@ impl PanelProvider for FileProvider {
                 }
             } else {
                 modal_guard.borrow_mut().take();
+            }
+        });
+
+        let nav_state = state.clone();
+        let nav_host = host.clone();
+        let last_active = RefCell::new(None::<Option<ResourceKey>>);
+        effect(move || {
+            let active = nav_host.snapshot.active_resource.get();
+            let target = mutations.with(|mutation| match mutation.as_ref() {
+                Some(crate::view::files::form::FileMutation::Rename {
+                    target,
+                    tab_guard: Some(_),
+                    pending,
+                    composing,
+                    ..
+                }) if !pending.get_untracked() && !composing.get_untracked() => {
+                    Some(identity::tab_key(&target.scope.workspace, &target.file))
+                }
+                _ => None,
+            });
+            if target.is_none() {
+                *last_active.borrow_mut() = None;
+                return;
+            }
+            let mut prev = last_active.borrow_mut();
+            let changed = prev.as_ref().is_some_and(|before| *before != active);
+            *prev = Some(active.clone());
+            drop(prev);
+            if changed && let Some(target_res) = target && active.as_ref() != Some(&target_res) {
+                nav_state.mutations.dismiss();
             }
         });
 
@@ -632,6 +664,16 @@ impl PanelInstance for FileInstance {
         }]
     }
 
+    fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
+        let (Some(workspace), Some(file)) = (self.workspace.clone(), self.file.clone()) else {
+            return None;
+        };
+        Some(
+            self.state
+                .tab_inline_rename(workspace, file, self.host.snapshot.locale),
+        )
+    }
+
     fn close_kind(&self) -> CloseKind {
         if !self.dirty.get_untracked() {
             return CloseKind::Direct;
@@ -701,12 +743,17 @@ impl PanelProvider for FilesDrawerProvider {
             SurfaceSlot::RightDrawer,
             MountMode::Inline,
         )
-        .with_drawer(DrawerSpec::new(
-            FILES_DRAWER_KIND,
-            MessageId::FilePanelHeading,
-            "files",
-            10,
-        ))
+        .with_drawer(
+            DrawerSpec::new(
+                FILES_DRAWER_KIND,
+                MessageId::FilePanelHeading,
+                "files",
+                10,
+            )
+            .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
+                320.0, 288.0, 480.0,
+            ))),
+        )
     }
 
     fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {

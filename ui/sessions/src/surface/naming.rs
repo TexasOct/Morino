@@ -1,4 +1,4 @@
-//! Session rename dialog state, ticket polling, and shell overlay modal.
+//! Session rename state, ticket polling, and inline on-tab editing.
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
@@ -6,8 +6,8 @@ use octarium_api::SessionKey;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{design::FeedbackLevel, style::ColorRole};
 use octarium_ui_surface::{
-    frame::{NamingForm, naming_dialog, navigation_blocked},
-    plugin::{GuardKind, GuardLease, HostBridge, HostCommand},
+    frame::{NamingForm, navigation_blocked, tab_inline_naming},
+    plugin::{GuardKind, GuardLease, HostBridge, HostCommand, TabInlineEditor},
 };
 
 use super::worker::SessionBinding;
@@ -45,7 +45,7 @@ impl Fields {
         trigger: ElementRef,
         host: HostBridge,
     ) -> SessionRenameForm {
-        self.value.set(value);
+        self.value.set(value.clone());
         self.composing.set(false);
         self.visible.set(true);
         self.phase.set(None);
@@ -53,6 +53,7 @@ impl Fields {
         SessionRenameForm {
             token: Rc::new(()),
             capture,
+            initial: value,
             value: self.value,
             composing: self.composing,
             visible: self.visible,
@@ -68,6 +69,7 @@ impl Fields {
 pub(super) struct SessionRenameForm {
     pub token: Rc<()>,
     pub capture: SessionCapture,
+    pub initial: String,
     pub value: Signal<String>,
     pub composing: Signal<bool>,
     pub visible: Signal<bool>,
@@ -88,7 +90,6 @@ pub(super) struct SessionNaming {
     form: Signal<Option<SessionRenameForm>>,
     fields: Fields,
     owner: Owner,
-    modal_guard: Stored<RefCell<Option<GuardLease>>>,
 }
 
 impl SessionNaming {
@@ -97,7 +98,6 @@ impl SessionNaming {
             form: signal_with(None, SignalEquals::Never),
             fields: Fields::default(),
             owner: Owner::current(),
-            modal_guard: stored(RefCell::new(None)),
         }
     }
 
@@ -107,17 +107,6 @@ impl SessionNaming {
 
     pub(super) fn active_untracked(&self) -> bool {
         self.form.with_untracked(Option::is_some)
-    }
-
-    fn acquire_guard(&self, host: &HostBridge) {
-        let lease = host.acquire_guard(GuardKind::ModalConfirm);
-        let _ = self
-            .modal_guard
-            .try_with(|slot| *slot.borrow_mut() = Some(lease));
-    }
-
-    fn release_guard(&self) {
-        let _ = self.modal_guard.try_with(|slot| slot.borrow_mut().take());
     }
 
     fn is_current(&self, token: &Rc<()>) -> bool {
@@ -142,7 +131,6 @@ impl SessionNaming {
             RenamePhase::Pending => true,
             RenamePhase::Unknown(_) => {
                 if !was_visible {
-                    self.release_guard();
                     let _ = self.form.try_set(None);
                     form.host.dispatch(HostCommand::ShowToast {
                         message: UiText::message(MessageId::NavigatorRenameUnknown),
@@ -150,6 +138,12 @@ impl SessionNaming {
                     });
                     false
                 } else {
+                    if phase_changed {
+                        form.host.dispatch(HostCommand::ShowToast {
+                            message: UiText::message(MessageId::NavigatorRenameUnknown),
+                            level: FeedbackLevel::Warning,
+                        });
+                    }
                     true
                 }
             }
@@ -157,7 +151,6 @@ impl SessionNaming {
                 if was_visible {
                     let _ = form.ticket.try_set(None);
                 } else {
-                    self.release_guard();
                     let _ = self.form.try_set(None);
                 }
                 if phase_changed || !was_visible {
@@ -169,7 +162,6 @@ impl SessionNaming {
                 false
             }
             RenamePhase::Completed => {
-                self.release_guard();
                 let _ = self.form.try_set(None);
                 if was_visible && !navigation_blocked(form.host.guards()) {
                     form.trigger.focus();
@@ -186,7 +178,6 @@ impl SessionNaming {
         if form.composing.get_untracked() {
             return;
         }
-        self.release_guard();
         if matches!(form.phase.get_untracked(), Some(RenamePhase::Pending)) {
             form.visible.set(false);
         } else {
@@ -292,7 +283,6 @@ pub(super) fn open(
     let Some((capture, initial)) = capture_untracked(state, key) else {
         return;
     };
-    state.naming.acquire_guard(host);
     state.naming.form.set(Some(state.naming.fields.open(
         capture,
         initial,
@@ -315,6 +305,10 @@ fn confirm(state: &Rc<SessionBinding>) {
         return;
     }
     let name = form.value.get_untracked().trim().to_owned();
+    if name == form.initial && !form.initial.is_empty() {
+        state.naming.dismiss();
+        return;
+    }
     if !SessionCapture::validate_title(&name) {
         return;
     }
@@ -371,10 +365,8 @@ fn validate_trimmed_title(name: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-pub(super) fn modal(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
-    let naming = state.naming;
-    let current = naming.form;
-    let copy = host.snapshot.locale;
+pub(super) fn guard_overlay(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
+    let current = state.naming.form;
 
     let ime_guard = Rc::new(RefCell::new(None::<GuardLease>));
     let ime_host = host.clone();
@@ -392,130 +384,183 @@ pub(super) fn modal(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
         }
     });
 
-    each(
-        move || {
-            current.with(|form| {
-                form.as_ref()
-                    .filter(|form| form.visible.get())
-                    .map(|form| form.token.clone())
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            })
-        },
-        Rc::as_ptr,
-        move |_, _| {
-            let Some(form) = current.get_untracked() else {
-                return view().into_element();
-            };
-            let value = form.value;
-            let composing = form.composing;
-            let phase = form.phase;
-            let capture = form.capture.clone();
-            let token = form.token.clone();
-            let available = {
-                let state = state.clone();
-                let host = host.clone();
-                let capture = capture.clone();
-                computed(move || {
-                    host.snapshot.connected.get() && capture_is_current(&state, &capture)
+    let last_active = RefCell::new(None::<Option<octarium_ui_surface::plugin::ResourceKey>>);
+    let nav_state = state;
+    let nav_host = host;
+    effect(move || {
+        let active = nav_host.snapshot.active_resource.get();
+        let target = current.with(|form| {
+            form.as_ref()
+                .filter(|f| {
+                    f.visible.get()
+                        && !f.composing.get_untracked()
+                        && !matches!(f.phase.get_untracked(), Some(RenamePhase::Pending))
                 })
-            };
-            let valid = computed(move || validate_trimmed_title(value.get().trim()).is_ok());
-            let submitted_invalid_name = signal(false);
-            let busy = computed(move || {
-                matches!(
-                    phase.get(),
-                    Some(RenamePhase::Pending | RenamePhase::Unknown(_) | RenamePhase::Completed)
-                )
-            });
-            let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-            let enter_state = state.clone();
-            naming_dialog(
-                NamingForm {
-                    value,
-                    composing,
-                    title: Rc::new(move || tr(MessageId::NavigatorRenameSession)),
-                    confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
-                    dismiss_label: Rc::new(move || {
-                        tr(if busy.get() {
-                            MessageId::NoticeDismiss
-                        } else {
-                            MessageId::NavigatorCancel
-                        })
-                    }),
-                    check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheckResult)),
-                    editable: computed(move || !busy.get() && available.get()),
-                    confirmable: computed(move || {
-                        !composing.get() && !busy.get() && valid.get() && available.get()
-                    }),
-                    cancellable: computed(move || !composing.get()),
-                    check_visible: computed(move || {
-                        matches!(phase.get(), Some(RenamePhase::Unknown(_)))
-                    }),
-                    check_enabled: computed(move || !composing.get()),
-                    current: Rc::new(move || naming.is_current(&token)),
-                    changed: Rc::new(move |text| {
-                        batch(|| {
-                            if value.get_untracked() != text {
-                                submitted_invalid_name.set(false);
-                            }
-                            value.set(text);
-                            if matches!(phase.get_untracked(), Some(RenamePhase::Failed(_))) {
-                                phase.set(None);
-                            }
-                        });
-                    }),
-                    confirm: Rc::new(move || {
-                        if composing.get_untracked()
-                            || busy.get_untracked()
-                            || !available.get_untracked()
-                        {
-                            return;
-                        }
-                        if valid.get_untracked() {
-                            confirm(&enter_state);
-                        } else {
-                            submitted_invalid_name.set(true);
-                        }
-                    }),
-                    dismiss: Rc::new(move || naming.dismiss()),
-                    check: Rc::new(move || naming.check()),
-                    status: Rc::new(move || {
-                        let (message, role) = match phase.get() {
-                            Some(RenamePhase::Pending) => {
-                                (MessageId::NavigatorRenamePending, ColorRole::Muted)
-                            }
-                            Some(RenamePhase::Unknown(_)) => {
-                                (MessageId::NavigatorRenameUnknown, ColorRole::Warning)
-                            }
-                            _ if !available.get() => {
-                                (MessageId::NavigatorRenameUnavailable, ColorRole::Muted)
-                            }
-                            Some(RenamePhase::Failed(_)) => {
-                                return (String::new(), ColorRole::Muted);
-                            }
-                            _ if submitted_invalid_name.get() && !composing.get() => {
-                                let message = match validate_trimmed_title(value.get().trim()) {
-                                    Ok(()) => return (String::new(), ColorRole::Muted),
-                                    Err(ValidationError::Empty) => MessageId::NavigatorRenameEmpty,
-                                    Err(ValidationError::Invalid) => {
-                                        MessageId::NavigatorRenameInvalid
-                                    }
-                                    Err(ValidationError::TooLong) => {
-                                        MessageId::NavigatorRenameTooLong
-                                    }
-                                };
-                                (message, ColorRole::Danger)
-                            }
-                            _ => return (String::new(), ColorRole::Muted),
-                        };
-                        (tr(message), role)
-                    }),
-                },
-                move || tr(MessageId::NavigatorRenameNewName),
+                .map(|f| crate::window::identity::resource(&f.capture.session))
+        });
+        if target.is_none() {
+            *last_active.borrow_mut() = None;
+            return;
+        }
+        let mut prev = last_active.borrow_mut();
+        let changed = prev.as_ref().is_some_and(|before| *before != active);
+        *prev = Some(active.clone());
+        drop(prev);
+        if changed
+            && let Some(target_res) = target
+            && active.as_ref() != Some(&target_res)
+        {
+            nav_state.naming.dismiss();
+        }
+    });
+
+    view().hidden().into_element()
+}
+
+pub(super) fn tab_editor(
+    state: Rc<SessionBinding>,
+    key: SessionKey,
+    host: HostBridge,
+) -> TabInlineEditor {
+    let naming = state.naming;
+    let current = naming.form;
+    let copy = host.snapshot.locale;
+    let match_key = key.clone();
+    let active = computed(move || {
+        current.with(|form| {
+            form.as_ref()
+                .filter(|form| form.visible.get() && form.capture.session == match_key)
+                .map(|form| form.token.clone())
+        })
+    });
+    let mount: Rc<dyn Fn() -> AnyElement> = Rc::new(move || {
+        let Some(form) = current.get_untracked() else {
+            return view().into_element();
+        };
+        if form.capture.session != key {
+            return view().into_element();
+        }
+        let value = form.value;
+        let composing = form.composing;
+        let phase = form.phase;
+        let capture = form.capture.clone();
+        let token = form.token.clone();
+        let available = {
+            let state = state.clone();
+            let host = host.clone();
+            let capture = capture.clone();
+            computed(move || {
+                host.snapshot.connected.get() && capture_is_current(&state, &capture)
+            })
+        };
+        let valid = computed(move || validate_trimmed_title(value.get().trim()).is_ok());
+        let submitted_invalid_name = signal(false);
+        let busy = computed(move || {
+            matches!(
+                phase.get(),
+                Some(RenamePhase::Pending | RenamePhase::Unknown(_) | RenamePhase::Completed)
             )
-            .into_element()
-        },
-    )
-    .into_element()
+        });
+        let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+        let enter_state = state.clone();
+        let toast_host = host.clone();
+        tab_inline_naming(
+            NamingForm {
+                value,
+                composing,
+                title: Rc::new(move || tr(MessageId::NavigatorRenameSession)),
+                confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
+                dismiss_label: Rc::new(move || {
+                    tr(if busy.get() {
+                        MessageId::NoticeDismiss
+                    } else {
+                        MessageId::NavigatorCancel
+                    })
+                }),
+                check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheckResult)),
+                editable: computed(move || !busy.get() && available.get()),
+                confirmable: computed(move || {
+                    !composing.get() && !busy.get() && valid.get() && available.get()
+                }),
+                cancellable: computed(move || !composing.get()),
+                check_visible: computed(move || {
+                    matches!(phase.get(), Some(RenamePhase::Unknown(_)))
+                }),
+                check_enabled: computed(move || !composing.get()),
+                current: Rc::new(move || naming.is_current(&token)),
+                changed: Rc::new(move |text| {
+                    batch(|| {
+                        if value.get_untracked() != text {
+                            submitted_invalid_name.set(false);
+                        }
+                        value.set(text);
+                        if matches!(phase.get_untracked(), Some(RenamePhase::Failed(_))) {
+                            phase.set(None);
+                        }
+                    });
+                }),
+                confirm: Rc::new(move || {
+                    if composing.get_untracked()
+                        || busy.get_untracked()
+                        || !available.get_untracked()
+                    {
+                        return;
+                    }
+                    let trimmed = value.get_untracked();
+                    match validate_trimmed_title(trimmed.trim()) {
+                        Ok(()) => confirm(&enter_state),
+                        Err(err) => {
+                            submitted_invalid_name.set(true);
+                            let msg = match err {
+                                ValidationError::Empty => MessageId::NavigatorRenameEmpty,
+                                ValidationError::Invalid => MessageId::NavigatorRenameInvalid,
+                                ValidationError::TooLong => MessageId::NavigatorRenameTooLong,
+                            };
+                            toast_host.dispatch(HostCommand::ShowToast {
+                                message: UiText::message(msg),
+                                level: FeedbackLevel::Error,
+                            });
+                        }
+                    }
+                }),
+                dismiss: Rc::new(move || naming.dismiss()),
+                check: Rc::new(move || naming.check()),
+                status: Rc::new(move || {
+                    let (message, role) = match phase.get() {
+                        Some(RenamePhase::Pending) => {
+                            (MessageId::NavigatorRenamePending, ColorRole::Muted)
+                        }
+                        Some(RenamePhase::Unknown(_)) => {
+                            (MessageId::NavigatorRenameUnknown, ColorRole::Warning)
+                        }
+                        _ if !available.get() => {
+                            (MessageId::NavigatorRenameUnavailable, ColorRole::Muted)
+                        }
+                        Some(RenamePhase::Failed(_)) => {
+                            return (String::new(), ColorRole::Muted);
+                        }
+                        _ if submitted_invalid_name.get() && !composing.get() => {
+                            let message = match validate_trimmed_title(value.get().trim()) {
+                                Ok(()) => return (String::new(), ColorRole::Muted),
+                                Err(ValidationError::Empty) => MessageId::NavigatorRenameEmpty,
+                                Err(ValidationError::Invalid) => {
+                                    MessageId::NavigatorRenameInvalid
+                                }
+                                Err(ValidationError::TooLong) => {
+                                    MessageId::NavigatorRenameTooLong
+                                }
+                            };
+                            (message, ColorRole::Danger)
+                        }
+                        _ => return (String::new(), ColorRole::Muted),
+                    };
+                    (tr(message), role)
+                }),
+            },
+            move || tr(MessageId::NavigatorRenameNewName),
+            None,
+        )
+        .into_element()
+    });
+    TabInlineEditor { active, mount }
 }

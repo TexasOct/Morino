@@ -4,7 +4,7 @@ use nsh_core::{
     ApproxTextEngine, Core,
     element::{Root, reactive::Runtime},
     prelude::{
-        IntoElement, Memo, Points, ReadSignal, SignalEquals, component, computed, signal_with,
+        IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with,
     },
 };
 use octarium_domain::settings::locale::SupportedLocale;
@@ -12,7 +12,7 @@ use octarium_i18n::I18n;
 use octarium_ui_surface::{
     frame::close::CloseKind,
     plugin::{
-        DemandKey, FontTokens, GuardKind, HostBridge, HostDependencies, HostSnapshot, MountMode,
+        DemandKey, GuardKind, HostBridge, HostDependencies, HostSnapshot, MountMode,
         PluginRegistry, ResourceKey, SurfaceSlot,
     },
 };
@@ -25,25 +25,12 @@ fn snapshot() -> HostSnapshot {
         SignalEquals::Never,
     )
     .read_only();
-    HostSnapshot {
-        compact: computed(|| false),
-        connected: computed(|| true),
-        visible: computed(|| true),
-        focused: computed(|| true),
-        window_foreground: computed(|| true),
-        maximized: computed(|| false),
-        bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
-        header_visible: computed(|| true),
-        clip_scope: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
-        leaf_id: computed(|| Some(0)),
-        connection_epoch: computed(|| 0),
-        active_resource: computed(|| None),
-        placements: computed(Vec::new),
-        leaves: computed(Vec::new),
-        workspace_id: computed(|| Some("workspace".to_owned())),
-        locale,
-        font_tokens: computed(FontTokens::default),
-    }
+    let mut snap = HostSnapshot::new(locale);
+    snap.bounds = computed(|| Some([0.0, 0.0, 1200.0, 800.0]));
+    snap.clip_scope = computed(|| Some([0.0, 0.0, 1200.0, 800.0]));
+    snap.leaf_id = computed(|| Some(0));
+    snap.workspace_id = computed(|| Some("workspace".to_owned()));
+    snap
 }
 
 pub(super) fn host() -> HostBridge {
@@ -51,46 +38,20 @@ pub(super) fn host() -> HostBridge {
 }
 
 #[test]
-fn the_subagents_drawer_registers_on_the_right_slot() {
+fn sessions_plugin_does_not_register_subagents_right_drawer() {
     let runtime = Runtime::default();
     let _entered = runtime.enter();
 
     let mut registry = PluginRegistry::new();
     registry.install(&SessionsPlugin::new()).unwrap();
-    let descriptor = registry.descriptor(SUBAGENTS_DRAWER_KIND).unwrap();
-    assert_eq!(descriptor.slot, SurfaceSlot::RightDrawer);
-    assert_eq!(descriptor.mount_mode, MountMode::Inline);
-    let drawer = descriptor.drawer.as_ref().unwrap();
-    assert_eq!(drawer.id, SUBAGENTS_DRAWER_KIND);
-    assert_eq!(drawer.icon, "bot");
-    assert_eq!(drawer.order, 30);
-
-    let host = host();
-    let instance = registry
-        .provider(SUBAGENTS_DRAWER_KIND)
-        .unwrap()
-        .instantiate(
-            ResourceKey::new(SUBAGENTS_DRAWER_KIND, "drawer"),
-            host.clone(),
-        );
-    assert!(matches!(instance.close_kind(), CloseKind::Direct));
-    assert!(instance.begin_close().unwrap().is_none());
-    // No session source means no backend demand.
-    let demand: Memo<bool> = computed(|| true);
-    assert!(demand.get());
-    assert!(host.demands().is_empty());
-}
-
-#[component]
-fn DrawerHarness() -> impl IntoElement {
-    let host = host();
-    let mut registry = PluginRegistry::new();
-    registry.install(&SessionsPlugin::new()).unwrap();
-    registry
-        .provider(SUBAGENTS_DRAWER_KIND)
-        .unwrap()
-        .instantiate(ResourceKey::new(SUBAGENTS_DRAWER_KIND, "drawer"), host)
-        .mount()
+    assert!(registry.provider(SUBAGENTS_DRAWER_KIND).is_none());
+    assert!(registry.descriptor(SUBAGENTS_DRAWER_KIND).is_none());
+    assert!(
+        registry
+            .drawers()
+            .into_iter()
+            .all(|drawer| drawer.id != SUBAGENTS_DRAWER_KIND)
+    );
 }
 
 pub(super) fn key() -> octarium_api::SessionKey {
@@ -336,17 +297,6 @@ fn the_frame_retains_each_native_composer_across_tab_switches_and_resizes() {
         }
         assert_eq!(editors.len(), 2, "expected one retained editor per session");
     }
-}
-
-#[test]
-fn the_subagents_drawer_mounts_in_a_core_harness() {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(360.0), Points(700.0)),
-    );
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<DrawerHarness>(|| ()));
-    core.commit().unwrap();
 }
 
 #[component]
@@ -1935,7 +1885,12 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
         ScopeStamp,
         crate::plugin::SessionsPublication,
     );
-    type MountedState = (HostBridge, Rc<super::worker::SessionBinding>, Signal<bool>);
+    type MountedState = (
+        HostBridge,
+        Rc<super::worker::SessionBinding>,
+        Signal<bool>,
+        Rc<RefCell<Vec<octarium_ui_surface::plugin::HostCommand>>>,
+    );
     thread_local! {
         static SEED: RefCell<Option<SeedState>> = const { RefCell::new(None) };
         static HARNESS: RefCell<Option<MountedState>> = const { RefCell::new(None) };
@@ -1952,7 +1907,15 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
         let mut snap = snapshot();
         snap.connected = computed(move || connected.get());
         snap.connection_epoch = computed(|| 1);
-        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+        let dispatched: Rc<RefCell<Vec<octarium_ui_surface::plugin::HostCommand>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let command_log = dispatched.clone();
+        let host = HostBridge::new(
+            snap,
+            HostDependencies::new(Rc::new(move |cmd| {
+                command_log.borrow_mut().push(cmd);
+            })),
+        );
         let binding = super::worker::SessionBinding::new(Some(handle));
         binding.scope.set(pub_scope);
         binding
@@ -1971,7 +1934,10 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
         let overlay = provider
             .mount_shell_overlay(host.clone())
             .expect("session rename overlay");
-        HARNESS.with(|slot| *slot.borrow_mut() = Some((host, binding, connected)));
+        let inline_editor = instance
+            .tab_inline_editor()
+            .expect("session inline tab editor");
+        HARNESS.with(|slot| *slot.borrow_mut() = Some((host, binding, connected, dispatched)));
         let entries = Rc::new(instance.tab_menu_entries());
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, "rename");
@@ -1993,6 +1959,11 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
                     .accessibility_label(|| Some("Toggle session connection".into()))
                     .on_press(move || connected.update(|c| *c = !*c)),
             )
+            .child(nsh_core::prelude::each(
+                move || inline_editor.active.get().into_iter().collect::<Vec<_>>(),
+                Rc::as_ptr,
+                move |_, _| (inline_editor.mount)(),
+            ))
             .child(overlay)
     }
 
@@ -2082,7 +2053,8 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
     let mut cap = Capture::default();
     cap.drain(&mut core);
 
-    let (host, binding, connected) = HARNESS.with(|slot| slot.borrow_mut().take().unwrap());
+    let (host, binding, connected, dispatched) =
+        HARNESS.with(|slot| slot.borrow_mut().take().unwrap());
 
     let open_id = cap
         .labels
@@ -2106,8 +2078,10 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
     assert!(core.component_event(open_id, EventKind::Press, &EventPayload::None));
     cap.drain(&mut core);
 
-    // ModalConfirm guard is active, dialog is open with initial title.
-    assert!(host.guards().is_active(GuardKind::ModalConfirm));
+    // Inline tab editor opens without blocking navigation or mounting a modal dialog.
+    assert!(!host.guards().is_active(GuardKind::ModalConfirm));
+    assert!(!cap.ids.contains_key("shared-naming-dialog"));
+    assert!(cap.ids.contains_key("tab-inline-rename"));
     assert!(cap.disabled_state[&open_id]);
     let input_id = *cap.ids.get("shared-name-input").unwrap_or_else(|| {
         panic!(
@@ -2142,7 +2116,7 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
     cap.drain(&mut core);
     assert!(!host.guards().is_active(GuardKind::ImeComposition));
 
-    // Empty name -> Save disabled and submitting shows validation message.
+    // Empty name -> Save disabled and submitting emits validation toast.
     core.input_changed(input_id, "   ", 1);
     assert!(core.component_event(
         input_id,
@@ -2159,6 +2133,7 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
         .find_map(|(id, label)| (label == "Save").then_some(*id))
         .expect("save button");
     assert!(cap.disabled_state[&save_id]);
+    dispatched.borrow_mut().clear();
     assert!(core.component_event(
         input_id,
         EventKind::SubmitEditing,
@@ -2169,11 +2144,15 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
     ));
     cap.drain(&mut core);
     assert!(
-        cap.visible_text
-            .values()
-            .any(|t| t.contains("Enter a name before saving")),
-        "expected empty validation message, got {:?}",
-        cap.visible_text
+        dispatched.borrow().iter().any(|cmd| matches!(
+            cmd,
+            octarium_ui_surface::plugin::HostCommand::ShowToast {
+                level: octarium_ui_kit::design::FeedbackLevel::Error,
+                ..
+            }
+        )),
+        "expected error validation toast, got {:?}",
+        *dispatched.borrow()
     );
 
     // Valid name -> Save enabled and submits SetSessionTitle.
@@ -2212,18 +2191,549 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
         .complete(Ok(CommandResult::Applied { revision: 12 }))
         .unwrap();
 
-    // Poll until the spawned 30ms task / ticket settles and closes the modal.
+    // Poll until the spawned 30ms task / ticket settles and exits inline tab editing.
     let deadline = Instant::now() + Duration::from_secs(2);
-    while host.guards().is_active(GuardKind::ModalConfirm) {
+    while cap.ids.contains_key("tab-inline-rename") {
         assert!(
             Instant::now() < deadline,
-            "session rename modal did not close"
+            "session inline tab rename did not close"
         );
         rt.block_on(tokio::time::sleep(Duration::from_millis(10)));
         cap.drain(&mut core);
     }
-    assert!(!cap.labels.values().any(|l| l == "Rename session"));
+    assert!(!cap.ids.contains_key("shared-name-input"));
+    assert!(!cap.disabled_state[&open_id]);
     drop((binding, connected));
     feature.event(WorkerEvent::Shutdown, &mut worker_host);
     feature.finished();
+}
+
+#[test]
+fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_independently_of_history() {
+    use nsh_core::{EventKind, EventPayload, MountItem, Points, Size};
+    use octarium_api::{SessionKey, ServiceId};
+    use octarium_domain::{RuntimeState, SessionId};
+    use octarium_i18n::message::MessageId;
+    use octarium_ui_surface::frame::{FrameServices, FrameState};
+
+    #[derive(Default)]
+    struct Capture {
+        ids: std::collections::HashMap<String, nsh_core::NodeId>,
+        texts: std::collections::HashMap<nsh_core::NodeId, String>,
+        labels: std::collections::HashMap<nsh_core::NodeId, String>,
+    }
+
+    impl Capture {
+        fn drain(&mut self, core: &mut Core<ApproxTextEngine>) {
+            for _ in 0..8 {
+                core.run_component_tasks();
+                if let Some(batch) = core.commit() {
+                    for item in batch.items {
+                        match item {
+                            MountItem::ViewProps { id, props } => {
+                                self.ids.retain(|_, node| *node != id);
+                                if let Some(tid) = props.test_id {
+                                    self.ids.insert(tid.to_string(), id);
+                                }
+                                if let Some(lbl) = props.accessibility.label {
+                                    self.labels.insert(id, lbl.to_string());
+                                }
+                            }
+                            MountItem::Text { id, text, .. } => {
+                                self.texts.insert(id, text.text.to_string());
+                            }
+                            MountItem::Delete { id } => {
+                                self.ids.retain(|_, node| *node != id);
+                                self.texts.remove(&id);
+                                self.labels.remove(&id);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                if events.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    let dispatched: Rc<RefCell<Vec<octarium_ui_surface::plugin::HostCommand>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    thread_local! {
+        static SIDEBAR_DISPATCHED: RefCell<
+            Option<Rc<RefCell<Vec<octarium_ui_surface::plugin::HostCommand>>>>,
+        > = const { RefCell::new(None) };
+    }
+    SIDEBAR_DISPATCHED.with(|slot| *slot.borrow_mut() = Some(dispatched.clone()));
+
+    #[component]
+    fn SidebarHarness() -> impl IntoElement {
+        let dispatched = SIDEBAR_DISPATCHED.with(|slot| slot.borrow().clone().unwrap());
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        let plugin = seeded();
+        let state = super::shared_state(&plugin.state);
+        let ws = key().workspace;
+        let service = ServiceId {
+            backend: ws.backend.clone(),
+            epoch: 1,
+        };
+        let sk_active = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("s-active"),
+        };
+        let sk_tucked = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("s-tucked"),
+        };
+        let sk_perm = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("s-perm"),
+        };
+        let sk_hist = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("s-hist"),
+        };
+
+        let mut rows = Vec::new();
+        for (sk, title, runtime, has_perm, has_draft) in [
+            (&sk_active, "Active Session", RuntimeState::Idle, false, false),
+            (&sk_tucked, "Tucked Session", RuntimeState::Running, false, false),
+            (
+                &sk_perm,
+                "Permission Session",
+                RuntimeState::WaitingForInput,
+                true,
+                false,
+            ),
+            (&sk_hist, "History Draft Session", RuntimeState::Idle, false, true),
+        ] {
+            let mut row = crate::reading::row::SessionRow::from_snapshot(
+                &crate::controller::test_snapshot(sk),
+                Default::default(),
+                0,
+            );
+            row.title = title.into();
+            row.state = runtime;
+            if has_perm {
+                row.permissions.push(crate::controller::PermissionView {
+                    target: crate::controller::PermissionTarget {
+                        service: service.clone(),
+                        session: (*sk).clone(),
+                        generation: 1,
+                        incarnation: Some(1),
+                        request: "req-1".into(),
+                    },
+                    request: octarium_domain::session::permission::PermissionRequest::new(
+                        "req-1".into(),
+                        "bash".into(),
+                        "Run tool".into(),
+                        Vec::new(),
+                    ),
+                    enabled: true,
+                    status: "waiting".into(),
+                });
+            }
+            if has_draft {
+                row.composer.text = "unsent prompt".into();
+            }
+            rows.push(row);
+        }
+        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(ws),
+        });
+        state.window.store.update(|store| store.rows = rows);
+
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        let snap = snapshot();
+        let sink = dispatched.clone();
+        let services = FrameServices::default();
+        let mut frame = FrameState::new(
+            registry,
+            snap,
+            services,
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+        let res_active = crate::window::identity::resource(&sk_active);
+        let res_tucked = crate::window::identity::resource(&sk_tucked);
+        frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                res_active.clone(),
+                octarium_ui_surface::plugin::PlacementHint::ActivePane,
+            )
+            .unwrap();
+        frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                res_tucked.clone(),
+                octarium_ui_surface::plugin::PlacementHint::Companion,
+            )
+            .unwrap();
+        let tucked_leaf = frame.active_leaf();
+        frame.tuck_leaf(tucked_leaf);
+
+        let _sections = frame.sidebar_sections();
+
+        // Wire section click commands into our test spy by mounting directly from
+        // SessionProvider with the frame's live snapshot memos.
+        let bridge = frame.host_bridge();
+        let spy_bridge = HostBridge::new(
+            bridge.snapshot.clone(),
+            HostDependencies::new(Rc::new(move |cmd| sink.borrow_mut().push(cmd))),
+        );
+        let spy_section = frame
+            .registry()
+            .provider(SESSION_KIND)
+            .unwrap()
+            .mount_sidebar_section(spy_bridge)
+            .unwrap();
+        use nsh_core::element::{ParentElement, Styled};
+        nsh_core::prelude::view()
+            .w(nsh_core::prelude::px(280.0))
+            .flex_col()
+            .child(spy_section)
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(300.0), Points(700.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SidebarHarness>(|| ()));
+    let mut cap = Capture::default();
+    cap.drain(&mut core);
+
+    assert!(cap.ids.contains_key("sidebar-workspace-sessions"));
+    assert!(cap.ids.contains_key("sidebar-create-session"));
+    assert!(cap.ids.contains_key("sidebar-open-sessions"));
+    assert!(cap.ids.contains_key("sidebar-history-sessions"));
+
+    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
+    assert!(cap.texts.values().any(|t| t == "Active Session"));
+    assert!(cap.texts.values().any(|t| t == "Tucked Session"));
+    assert!(cap.texts.values().any(|t| t == "Permission Session"));
+    assert!(cap.texts.values().any(|t| t == "History Draft Session"));
+    assert!(
+        cap.texts
+            .values()
+            .any(|t| t == &en(MessageId::NavigatorSessionStateActive))
+    );
+    assert!(
+        cap.texts
+            .values()
+            .any(|t| t == &en(MessageId::NavigatorSessionStateTucked))
+    );
+    assert!(
+        cap.texts
+            .values()
+            .any(|t| t == &en(MessageId::NavigatorSessionStateAwaitingPermission))
+    );
+    assert!(
+        cap.texts
+            .values()
+            .any(|t| t == &en(MessageId::NavigatorSessionStateDraft))
+    );
+
+    let history_btn = cap
+        .labels
+        .iter()
+        .find_map(|(id, l)| l.contains("History Draft Session").then_some(*id))
+        .expect("history session button");
+    assert!(core.component_event(history_btn, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(dispatched.borrow().iter().any(|cmd| matches!(
+        cmd,
+        octarium_ui_surface::plugin::HostCommand::OpenPanel {
+            placement: octarium_ui_surface::plugin::PlacementHint::Companion,
+            ..
+        }
+    )));
+
+    dispatched.borrow_mut().clear();
+    let tucked_btn = cap
+        .labels
+        .iter()
+        .find_map(|(id, l)| l.contains("Tucked Session").then_some(*id))
+        .expect("tucked session button");
+    assert!(core.component_event(tucked_btn, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(dispatched.borrow().iter().any(|cmd| matches!(
+        cmd,
+        octarium_ui_surface::plugin::HostCommand::RestoreTucked(_)
+    )));
+}
+
+#[test]
+fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_drawer_toggle_resize_and_pane_switches() {
+    use nsh_core::{MountItem, element::JsEvent, prelude::*};
+    use octarium_i18n::message::MessageId;
+    use octarium_ui_surface::{
+        frame::{FrameServices, FrameState, WorkspaceFrame},
+        plugin::{DrawerSpec, HostCommand, PanelInstance},
+    };
+
+    struct StubDrawerProvider;
+    struct StubDrawerInstance;
+    impl PanelInstance for StubDrawerInstance {
+        fn mount(&self) -> AnyElement {
+            view().test_id("stub-right-drawer").into_element()
+        }
+    }
+    impl octarium_ui_surface::plugin::PanelProvider for StubDrawerProvider {
+        fn descriptor(&self) -> octarium_ui_surface::plugin::PanelDescriptor {
+            octarium_ui_surface::plugin::PanelDescriptor::new(
+                "mock.tools.drawer",
+                SurfaceSlot::RightDrawer,
+                MountMode::Inline,
+            )
+            .with_drawer(DrawerSpec::new(
+                "mock.tools.drawer",
+                MessageId::ShellInspectorGit,
+                "git",
+                10,
+            ))
+        }
+        fn instantiate(&self, _: ResourceKey, _: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(StubDrawerInstance)
+        }
+    }
+
+    thread_local! {
+        static CAPTURED_ROWS: RefCell<Option<Vec<crate::reading::row::SessionRow>>> =
+            const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn SplitDrawerComposerHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        let plugin = seeded();
+        let second = octarium_api::SessionKey {
+            session: octarium_domain::SessionId::new("s2"),
+            ..key()
+        };
+        let state_binding = super::shared_state(&plugin.state);
+        state_binding.window.store.update(|store| {
+            let mut row = store.rows[0].clone();
+            row.key = second.clone();
+            row.title = "Review".into();
+            row.incarnation = Some(1);
+            store.rows.push(row);
+        });
+        registry.install(&plugin).unwrap();
+        registry
+            .register_provider(Rc::new(StubDrawerProvider))
+            .unwrap();
+
+        let mut state = FrameState::new(
+            registry,
+            snapshot(),
+            FrameServices::default(),
+            [0., 0., 1280., 800.],
+        );
+        let first = state.ensure_primary(0).unwrap().unwrap();
+        let companion = state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                crate::window::identity::resource(&second),
+                octarium_ui_surface::plugin::PlacementHint::Companion,
+            )
+            .unwrap();
+        state.focus_instance(&first);
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(WorkspaceFrame::new(state)));
+        let content = WorkspaceFrame::mount(frame.clone(), revision.read_only());
+        let resize_frame = frame.clone();
+        let toggle_drawer = frame.clone();
+        let close_drawer = frame.clone();
+        let switch_first = frame.clone();
+        let switch_second = frame;
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .on_layout(move |bounds: &Bounds<Points>| {
+                let rect = [0., 0., bounds.size.width.0, bounds.size.height.0];
+                if resize_frame.borrow().state().viewport() != rect {
+                    {
+                        let mut f = resize_frame.borrow_mut();
+                        f.state_mut().set_viewport(rect);
+                        f.sync();
+                    }
+                    revision.update(|n| *n += 1);
+                }
+            })
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle Drawer Open")
+                    .on_press(move || {
+                        {
+                            let mut f = toggle_drawer.borrow_mut();
+                            f.state_mut()
+                                .apply_command(None, HostCommand::ShowDrawer("mock.tools.drawer"))
+                                .unwrap();
+                            f.sync();
+                        }
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Close Drawer Now")
+                    .on_press(move || {
+                        {
+                            let mut f = close_drawer.borrow_mut();
+                            f.state_mut().close_drawer();
+                            f.sync();
+                        }
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Focus Second")
+                    .on_press(move || {
+                        {
+                            let mut f = switch_second.borrow_mut();
+                            f.state_mut().focus_instance(&companion);
+                            f.sync();
+                        }
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Focus First")
+                    .on_press(move || {
+                        {
+                            let mut f = switch_first.borrow_mut();
+                            f.state_mut().focus_instance(&first);
+                            f.sync();
+                        }
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Capture Rows")
+                    .on_press(move || {
+                        CAPTURED_ROWS.with(|slot| {
+                            *slot.borrow_mut() = Some(crate::store::rows(state_binding.window.store));
+                        });
+                    }),
+            )
+            .child(content)
+    }
+
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(Points(1280.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SplitDrawerComposerHarness>(|| ()));
+
+    let mut editors = std::collections::HashSet::new();
+    let mut labels = std::collections::HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 editors: &mut std::collections::HashSet<nsh_core::NodeId>,
+                 labels: &mut std::collections::HashMap<String, nsh_core::NodeId>| {
+        for _ in 0..8 {
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            for event in events {
+                if let JsEvent::LayoutListener {
+                    host,
+                    id,
+                    listener,
+                    frame,
+                } = event
+                {
+                    core.component_layout(host, id, &listener, frame);
+                }
+            }
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else { continue };
+            for item in batch.items {
+                match item {
+                    MountItem::Component { id, name }
+                        if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
+                    {
+                        assert!(editors.insert(id), "native composer remounted unexpectedly");
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(lbl) = props.accessibility.label {
+                            labels.insert(lbl.to_string(), id);
+                        }
+                    }
+                    MountItem::Delete { id } => {
+                        assert!(!editors.contains(&id), "native composer was disposed");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    drain(&mut core, &mut editors, &mut labels);
+    assert_eq!(editors.len(), 2);
+
+    // Toggle drawer open -> resize -> rapid focus switch s2 -> s1 -> close drawer -> resize back.
+    core.component_event(labels["Toggle Drawer Open"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    drain(&mut core, &mut editors, &mut labels);
+    core.set_viewport(nsh_core::Size::new(Points(820.0), Points(800.0)));
+    drain(&mut core, &mut editors, &mut labels);
+    core.component_event(labels["Focus Second"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    core.component_event(labels["Focus First"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    drain(&mut core, &mut editors, &mut labels);
+    core.component_event(labels["Close Drawer Now"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    core.set_viewport(nsh_core::Size::new(Points(1280.0), Points(800.0)));
+    drain(&mut core, &mut editors, &mut labels);
+    assert_eq!(editors.len(), 2);
+
+    // Verify generation/incarnation receipt isolation on HostModel::project across sessions:
+    core.component_event(
+        labels["Capture Rows"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    drain(&mut core, &mut editors, &mut labels);
+    let rows = CAPTURED_ROWS.with(|slot| slot.borrow_mut().take().unwrap());
+    let s1 = key();
+    let s2 = octarium_api::SessionKey {
+        session: octarium_domain::SessionId::new("s2"),
+        ..s1.clone()
+    };
+    let projected_s1 = crate::window::HostModel::project(
+        1,
+        true,
+        Some(&s1.workspace.clone()),
+        None,
+        5,
+        None,
+        &rows,
+        &crate::window::HostId {
+            key: s1.clone(),
+            incarnation: rows.iter().find(|r| r.key == s1).and_then(|r| r.incarnation),
+        },
+        false,
+    );
+    let projected_stale_incarnation = crate::window::HostModel::project(
+        1,
+        true,
+        Some(&s1.workspace.clone()),
+        None,
+        5,
+        None,
+        &rows,
+        &crate::window::HostId {
+            key: s1,
+            incarnation: Some(999),
+        },
+        false,
+    );
+    assert_eq!(projected_s1.sessions.len(), 1);
+    assert_ne!(projected_s1.sessions[0].key, s2);
+    assert!(
+        projected_stale_incarnation.sessions.is_empty(),
+        "stale incarnation must fence late receipts"
+    );
 }

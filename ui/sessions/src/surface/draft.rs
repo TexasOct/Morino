@@ -398,11 +398,17 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: Option<u64
             }
         });
     }
+    let creating_initial = state.creating_initial;
     let busy = computed(move || {
         if local_page.get() {
             sending.is_some_and(|s| s.get())
         } else {
             busy.get()
+                || creating_initial.with(|pending| {
+                    pending
+                        .as_ref()
+                        .is_some_and(|(ws, _)| scope.with(|s| s.workspace.as_ref() == Some(ws)))
+                })
         }
     });
     view()

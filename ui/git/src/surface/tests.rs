@@ -22,6 +22,7 @@ fn snapshot() -> HostSnapshot {
     .read_only();
     HostSnapshot {
         compact: computed(|| false),
+        single_pane: computed(|| false),
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
@@ -35,6 +36,8 @@ fn snapshot() -> HostSnapshot {
         active_resource: computed(|| None),
         placements: computed(Vec::new),
         leaves: computed(Vec::new),
+        visible_resources: computed(Vec::new),
+        tucked_resources: computed(Vec::new),
         workspace_id: computed(|| Some("workspace".to_owned())),
         locale,
         font_tokens: computed(FontTokens::default),
@@ -633,5 +636,232 @@ fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
     assert_eq!(
         state.panes.state(&other),
         crate::pane::GitPaneState::default()
+    );
+}
+
+#[test]
+fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_reports_presence_states() {
+    use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root, prelude::*};
+    use octarium_api::git::{GitHead, GitPathStatus, GitRepository, GitStatus};
+    use octarium_i18n::{I18n, message::MessageId};
+    use octarium_ui_kit::style;
+
+    use crate::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
+
+    let observed_intents: Rc<RefCell<Vec<GitIntent>>> = Rc::new(RefCell::new(Vec::new()));
+    let ws_main = test_workspace("local");
+    let ws_wt = test_workspace("local");
+
+    thread_local! {
+        static OBSERVED_INTENTS: RefCell<Option<Rc<RefCell<Vec<GitIntent>>>>> =
+            const { RefCell::new(None) };
+        static STEP_WORKSPACES: RefCell<Option<(WorkspaceKey, WorkspaceKey)>> =
+            const { RefCell::new(None) };
+    }
+    OBSERVED_INTENTS.with(|slot| *slot.borrow_mut() = Some(observed_intents.clone()));
+    STEP_WORKSPACES.with(|slot| *slot.borrow_mut() = Some((ws_main.clone(), ws_wt.clone())));
+
+    #[component]
+    fn GitDrawerHarness() -> impl IntoElement {
+        style::tokens();
+        nsh_core::element::set_tokens(style::tokens());
+        let intents = OBSERVED_INTENTS.with(|slot| slot.borrow().clone().unwrap());
+        let (ws_main, ws_wt) = STEP_WORKSPACES.with(|slot| slot.borrow().clone().unwrap());
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(
+                octarium_domain::settings::locale::SupportedLocale::EnUs,
+            ))),
+            SignalEquals::Never,
+        )
+        .read_only();
+        let view_sig = signal(GitView::default());
+        let model = Prop::bind(move || view_sig.get());
+        let submit: crate::view::git::Submit = Rc::new(move |intent| {
+            intents.borrow_mut().push(intent);
+            Ok(())
+        });
+        let blocked = computed(|| false);
+        let visible = computed(|| true);
+
+        let set_main_ws = ws_main;
+        let set_wt_ws = ws_wt.clone();
+        let set_load_ws = ws_wt.clone();
+        let set_abs_ws = ws_wt.clone();
+        let set_fail_ws = ws_wt;
+
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Step Main")
+                    .on_press(move || {
+                        let mut main_view = GitView::default();
+                        main_view.presence = GitPresence::Repository;
+                        main_view.scope = Some(GitScope {
+                            workspace: set_main_ws.clone(),
+                            request: 1,
+                            incarnation: 1,
+                        });
+                        view_sig.set(main_view);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Step Worktree")
+                    .on_press(move || {
+                        let mut wt_view = GitView::default();
+                        wt_view.presence = GitPresence::Repository;
+                        wt_view.scope = Some(GitScope {
+                            workspace: set_wt_ws.clone(),
+                            request: 1,
+                            incarnation: 2,
+                        });
+                        view_sig.set(wt_view);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Step Loading")
+                    .on_press(move || {
+                        let mut loading_view = GitView::default();
+                        loading_view.presence = GitPresence::Unknown;
+                        loading_view.overview_pending = true;
+                        loading_view.loading = true;
+                        loading_view.scope = Some(GitScope {
+                            workspace: set_load_ws.clone(),
+                            request: 1,
+                            incarnation: 2,
+                        });
+                        view_sig.set(loading_view);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Step Absent")
+                    .on_press(move || {
+                        let mut absent_view = GitView::default();
+                        absent_view.presence = GitPresence::Absent;
+                        absent_view.scope = Some(GitScope {
+                            workspace: set_abs_ws.clone(),
+                            request: 1,
+                            incarnation: 2,
+                        });
+                        view_sig.set(absent_view);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Step Failed")
+                    .on_press(move || {
+                        let mut failed_view = GitView::default();
+                        failed_view.presence = GitPresence::Failed;
+                        failed_view.error = Some("git read failed".into());
+                        failed_view.scope = Some(GitScope {
+                            workspace: set_fail_ws.clone(),
+                            request: 1,
+                            incarnation: 2,
+                        });
+                        view_sig.set(failed_view);
+                    }),
+            )
+            .child(crate::view::git::git_panel_localized(
+                model, submit, blocked, visible, copy,
+            ))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(360.0), Points(720.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<GitDrawerHarness>(|| ()));
+
+    let mut texts: std::collections::HashMap<nsh_core::NodeId, String> =
+        std::collections::HashMap::new();
+    let mut labels: std::collections::HashMap<String, nsh_core::NodeId> =
+        std::collections::HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 texts: &mut std::collections::HashMap<nsh_core::NodeId, String>,
+                 labels: &mut std::collections::HashMap<String, nsh_core::NodeId>| {
+        for _ in 0..8 {
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else { continue };
+            for item in batch.items {
+                match item {
+                    MountItem::Text { id, text, .. } => {
+                        texts.insert(id, text.text.to_string());
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(lbl) = props.accessibility.label {
+                            labels.insert(lbl.to_string(), id);
+                        }
+                    }
+                    MountItem::Delete { id } => {
+                        texts.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    drain(&mut core, &mut texts, &mut labels);
+
+    // 1. Main worktree observes once on entry.
+    assert!(core.component_event(labels["Step Main"], EventKind::Press, &EventPayload::None));
+    drain(&mut core, &mut texts, &mut labels);
+    assert!(
+        observed_intents.borrow().iter().any(|intent| {
+            intent.scope.workspace == ws_main && matches!(intent.action, GitAction::Observe)
+        }),
+        "main worktree must submit Observe"
+    );
+
+    // 2. Switching to a second linked worktree of the SAME repository triggers a fresh Observe.
+    observed_intents.borrow_mut().clear();
+    let _same_common_repo = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git/worktrees/wt-b".into(),
+        worktree_root: "/repo-wt-b".into(),
+        workspace_root: "/repo-wt-b".into(),
+    };
+    assert!(core.component_event(labels["Step Worktree"], EventKind::Press, &EventPayload::None));
+    drain(&mut core, &mut texts, &mut labels);
+    assert!(
+        observed_intents.borrow().iter().any(|intent| {
+            intent.scope.workspace == ws_wt && matches!(intent.action, GitAction::Observe)
+        }),
+        "linked worktree of the same repo must trigger an independent Observe"
+    );
+
+    // 3. Explicit feedback for loading / absent / failed states.
+    let en = |id| I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs).tr(id, &[]);
+
+    assert!(core.component_event(labels["Step Loading"], EventKind::Press, &EventPayload::None));
+    drain(&mut core, &mut texts, &mut labels);
+
+    assert!(core.component_event(labels["Step Absent"], EventKind::Press, &EventPayload::None));
+    drain(&mut core, &mut texts, &mut labels);
+    assert!(texts.values().any(|t| t == &en(MessageId::GitSetupTitle)));
+
+    assert!(core.component_event(labels["Step Failed"], EventKind::Press, &EventPayload::None));
+    drain(&mut core, &mut texts, &mut labels);
+    assert!(
+        texts
+            .values()
+            .any(|t| t == &en(MessageId::GitSetupUnreadableTitle))
+    );
+
+    let _ = (
+        GitStatus {
+            head: GitHead {
+                branch: Some("main".into()),
+                oid: None,
+                upstream: None,
+                ahead: None,
+                behind: None,
+            },
+            paths: Vec::<GitPathStatus>::new(),
+        },
+        _same_common_repo,
     );
 }

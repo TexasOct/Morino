@@ -10,7 +10,13 @@ fn shelf_max_height(available_height: f32) -> f32 {
     if !available_height.is_finite() || available_height <= 0.0 {
         return 240.0;
     }
-    (available_height * 0.28).clamp(150.0, 240.0)
+    let roomy = (available_height * 0.28).clamp(150.0, 240.0);
+    let compact = (available_height * 0.34).min(150.0).max(72.0);
+    if available_height >= 536.0 {
+        roomy
+    } else {
+        compact.min(available_height * 0.45)
+    }
 }
 
 pub(super) fn controls(

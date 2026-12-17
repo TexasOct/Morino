@@ -1,12 +1,12 @@
-//! Session panels and the Subagents drawer share a scoped store and mailbox.
+//! Session panels share a scoped store and mailbox.
 mod closing;
 mod conversation;
 mod draft;
 mod launcher;
 mod naming;
+mod sidebar;
 mod worker;
 
-use crate::subagents::view::{Inspect, Scope, Source, subagents_panel_localized};
 use crate::window::{identity, tab::SessionTab};
 pub use draft::catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery};
 pub use draft::local::{
@@ -24,10 +24,10 @@ use octarium_ui_surface::{
         close::{CloseJob, CloseKind, ClosePromptItem},
     },
     plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, DrawerSpec, GuardKind,
-        GuardLease, HostBridge, HostCommand, MountMode, OctariumPlugin, PanelDescriptor,
-        PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot, TabMenuEntry,
-        TabPresentation,
+        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
+        HostBridge, HostCommand, MountMode, OctariumPlugin, PanelDescriptor, PanelInstance,
+        PanelProvider, PluginRegistry, ResourceKey, SearchEntry, SurfaceSlot, TabInlineEditor,
+        TabMenuEntry, TabPresentation,
     },
 };
 use std::{
@@ -49,7 +49,21 @@ pub struct WorkspaceAgents(
     >,
 );
 
-/// Installs the Session panel and the Subagents drawer that reads its store.
+/// Queues an initial empty session to be created as soon as a freshly
+/// provisioned workspace reaches observation on `select_request`.
+pub struct WorkspaceInitialSession(Rc<dyn Fn(WorkspaceKey, u64)>);
+
+impl WorkspaceInitialSession {
+    pub(super) fn new(queue: Rc<dyn Fn(WorkspaceKey, u64)>) -> Self {
+        Self(queue)
+    }
+
+    pub fn queue(&self, workspace: WorkspaceKey, select_request: u64) {
+        (self.0)(workspace, select_request);
+    }
+}
+
+/// Installs the Session panel and workspace draft page.
 #[derive(Default)]
 pub struct SessionsPlugin {
     state: SharedState,
@@ -59,35 +73,6 @@ impl SessionsPlugin {
     pub fn new() -> Self {
         Self::default()
     }
-}
-
-/// Project the active session's subagent source from the plugin-owned store.
-fn subagents_source(state: &SessionBinding, host: &HostBridge) -> Memo<Option<Source>> {
-    let store = state.window.store;
-    let active = host.snapshot.active_resource;
-    let scope = state.scope;
-    let connected = host.snapshot.connected;
-    computed(move || {
-        let resource = active.get()?;
-        let session = identity::session(&resource)?;
-        let scope = scope.get();
-        if scope.workspace.as_ref() != Some(&session.workspace) {
-            return None;
-        }
-        let service = scope.service?;
-        let row = store.with(|store| store.row(&session).cloned())?;
-        Some(Source {
-            scope: Scope {
-                request: scope.request,
-                runtime: row.generation,
-                service: Some(service),
-                session: row.key.clone(),
-                incarnation: row.incarnation,
-            },
-            view: row.subagents.clone(),
-            connected: connected.get(),
-        })
-    })
 }
 
 impl OctariumPlugin for SessionsPlugin {
@@ -104,11 +89,6 @@ impl OctariumPlugin for SessionsPlugin {
         registry
             .register_provider(Rc::new(DraftProvider(self.state.clone())))
             .expect("the local draft page is registered once");
-        registry
-            .register_provider(Rc::new(SubagentsDrawerProvider {
-                state: self.state.clone(),
-            }))
-            .expect("the Subagents drawer kind is registered once");
     }
 }
 
@@ -162,7 +142,28 @@ impl PanelProvider for SessionProvider {
     }
 
     fn mount_launcher(&self, host: HostBridge) -> Option<AnyElement> {
-        Some(launcher::controls(shared_state(&self.state), host))
+        let state = shared_state(&self.state);
+        state.set_locale(host.snapshot.locale);
+        Some(launcher::controls(state, host))
+    }
+
+    fn mount_sidebar_section(&self, host: HostBridge) -> Option<AnyElement> {
+        let state = shared_state(&self.state);
+        state.set_locale(host.snapshot.locale);
+        Some(sidebar::section(state, host))
+    }
+
+    fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
+        self.state
+            .get()
+            .map(|state| state.search_entries(query))
+            .unwrap_or_default()
+    }
+
+    fn persisted_title(&self, _resource: &ResourceKey, label: Option<&str>) -> Option<String> {
+        let label = serde_json::from_str::<SessionTabLabel>(label?).ok()?;
+        let trimmed = label.title.trim();
+        (!trimmed.is_empty() && trimmed != "Untitled session").then(|| label.title)
     }
 
     fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
@@ -171,7 +172,7 @@ impl PanelProvider for SessionProvider {
     }
 
     fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
-        Some(naming::modal(shared_state(&self.state), host))
+        Some(naming::guard_overlay(shared_state(&self.state), host))
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -514,6 +515,12 @@ impl PanelInstance for SessionInstance {
         }]
     }
 
+    fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
+        self.key
+            .clone()
+            .map(|key| naming::tab_editor(self.state.clone(), key, self.host.clone()))
+    }
+
     fn tab_status(&self) -> Option<Memo<StatusLight>> {
         Some(self.status)
     }
@@ -528,125 +535,6 @@ impl PanelInstance for SessionInstance {
         };
         self.state
             .begin_close(key, matches!(self.close_kind(), CloseKind::Confirm(_)))
-    }
-}
-
-struct SubagentsDrawerProvider {
-    state: SharedState,
-}
-
-impl PanelProvider for SubagentsDrawerProvider {
-    fn descriptor(&self) -> PanelDescriptor {
-        PanelDescriptor::new(
-            SUBAGENTS_DRAWER_KIND,
-            SurfaceSlot::RightDrawer,
-            MountMode::Inline,
-        )
-        .with_drawer(DrawerSpec::new(
-            SUBAGENTS_DRAWER_KIND,
-            MessageId::SubagentsTitle,
-            "bot",
-            30,
-        ))
-    }
-
-    fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
-        Some("subagents.drawer".to_owned())
-    }
-
-    fn instantiate(&self, _resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
-        let state = shared_state(&self.state);
-        let source = subagents_source(&state, &host);
-        let inspect: Inspect = {
-            let handle = state.handle.clone();
-            Rc::new(move |request, intent| {
-                handle
-                    .as_ref()
-                    .ok_or("Session worker unavailable")?
-                    .mailbox()
-                    .inspect_child(request, intent)
-            })
-        };
-        let visible = host.snapshot.visible;
-        let guards = host.guards().snapshot();
-        let composing: Memo<bool> =
-            computed(move || guards.get().is_active(GuardKind::ImeComposition));
-
-        // One demand for the active session; it follows the source.
-        let demand = Rc::new(RefCell::new(None::<DemandHandle>));
-        let demands = host.demands().clone();
-        let slot = Rc::downgrade(&demand);
-        effect(move || {
-            let Some(slot) = slot.upgrade() else { return };
-            let session = source
-                .get()
-                .map(|source| identity::key_text(&source.scope.session));
-            let mut slot = slot.borrow_mut();
-            match session {
-                Some(session) => {
-                    *slot = Some(demands.declare(
-                        DemandKey::new("subagents", session),
-                        computed(move || visible.get()),
-                    ));
-                }
-                None => {
-                    *slot = None;
-                }
-            }
-        });
-
-        Box::new(SubagentsDrawerInstance {
-            copy: host.snapshot.locale,
-            host,
-            source,
-            visible,
-            composing,
-            inspect,
-            _demand: demand,
-        })
-    }
-}
-
-struct SubagentsDrawerInstance {
-    host: HostBridge,
-    source: Memo<Option<Source>>,
-    visible: Memo<bool>,
-    composing: Memo<bool>,
-    inspect: Inspect,
-    copy: crate::subagents::view::SubagentsCopy,
-    _demand: Rc<RefCell<Option<DemandHandle>>>,
-}
-
-impl PanelInstance for SubagentsDrawerInstance {
-    fn mount(&self) -> AnyElement {
-        if let Some(image_host) = self
-            .host
-            .service::<octarium_ui_text::markdown::ImageSourceHost>()
-        {
-            nsh_core::prelude::provide_context((*image_host).clone());
-        }
-        if let Some(file_host) = self
-            .host
-            .service::<octarium_ui_kit::file_links::FileOpenHost>()
-        {
-            nsh_core::prelude::provide_context((*file_host).clone());
-        }
-        subagents_panel_localized(
-            self.source,
-            self.visible,
-            self.composing,
-            self.inspect.clone(),
-            self.copy,
-        )
-        .into_element()
-    }
-
-    fn close_kind(&self) -> CloseKind {
-        CloseKind::Direct
-    }
-
-    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
-        Ok(None)
     }
 }
 

@@ -355,7 +355,7 @@ fn new_model_fields_remain_optional_for_existing_adapters() {
 }
 
 #[test]
-fn empty_root_renders_empty_state_and_selected_row_uses_dia_selected_surface() {
+fn empty_root_renders_empty_state_and_selected_row_uses_selected_surface() {
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, element::Root,
     };

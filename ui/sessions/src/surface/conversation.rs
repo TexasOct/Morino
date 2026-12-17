@@ -175,7 +175,11 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             .get()
             .is_some_and(|r| r[3] <= breakpoint::SHORT_HEIGHT)
     });
-    let available_height = signal(0.0_f32);
+    let available_height = signal(
+        bounds
+            .get_untracked()
+            .map_or(0.0, |r| (r[3] - dimension::PANE_HEADER).max(0.0)),
+    );
     let reading_visible = context.host.snapshot.visible;
     let connected = context.host.snapshot.connected;
     let store = context.binding.window.store;

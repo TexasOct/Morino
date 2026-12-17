@@ -164,8 +164,20 @@ pub fn composer_textarea_height(
         } else {
             0.0
         };
-    let budget = available_height.map_or(dimension::COMPOSER_TEXTAREA_MAX, |height| {
-        height.max(0.0) * if short { 0.45 } else { 0.55 } - reserved
+    let ceiling = available_height.map_or(dimension::COMPOSER_TEXTAREA_MAX, |height| {
+        if height.is_finite() {
+            (height.max(0.0) * dimension::COMPOSER_TEXTAREA_HEIGHT_FRACTION)
+                .min(dimension::COMPOSER_TEXTAREA_MAX)
+        } else {
+            dimension::COMPOSER_TEXTAREA_MAX
+        }
+    });
+    let budget = available_height.map_or(ceiling, |height| {
+        if height.is_finite() {
+            (height.max(0.0) * if short { 0.45 } else { 0.55 } - reserved).min(ceiling)
+        } else {
+            ceiling
+        }
     });
     let measured = native_content
         .filter(|measure| measure.valid())

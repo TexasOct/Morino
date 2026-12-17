@@ -99,12 +99,13 @@ jobs:
             target/distribution/octarium-only/linux-x64/ldd.txt
           if-no-files-found: warn
   macos-arm64:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     environment: macos-nightly-release
     permissions:
       contents: read
     env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
       OCTARIUM_SIGN_IDENTITY: ${{ vars.OCTARIUM_SIGN_IDENTITY }}
       OCTARIUM_EXPECTED_TEAM_ID: ${{ vars.OCTARIUM_EXPECTED_TEAM_ID }}
       OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}

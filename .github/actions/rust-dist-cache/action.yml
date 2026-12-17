@@ -28,6 +28,7 @@ runs:
       with:
         prefix-key: ${{ inputs.prefix }}
         shared-key: ${{ inputs.scope }}
+        env-vars: MACOSX_DEPLOYMENT_TARGET
         save-if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' }}
         cache-all-crates: 'false'
         cache-workspace-crates: 'false'

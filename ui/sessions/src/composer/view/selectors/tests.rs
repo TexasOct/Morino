@@ -717,3 +717,89 @@ fn pill_picker_owns_leading_icon_and_full_pill_hover_target() {
         .expect("hover updates trigger style");
     assert_ne!(hovered_style.background_color, rest.background_color);
 }
+
+#[test]
+fn bottom_composer_picker_opens_above_its_trigger() {
+    #[component]
+    fn BottomPickerFixture() -> impl IntoElement {
+        view()
+            .flex_col()
+            .w(px(390.0))
+            .h(px(480.0))
+            .child(view().flex_1())
+            .child(
+                picker_menu(|| ComposerPickerKind::Agent)
+                    .trigger(
+                        style::menu_trigger()
+                            .label("bottom picker trigger")
+                            .child(text("Agent")),
+                    )
+                    .child(picker_list(false).child(
+                        scrolling_rows(
+                            view().flex_col().w_full().min_w(px(0.0)).child(
+                                picker_row(false)
+                                    .accessibility_label("above choice")
+                                    .on_select(|| {})
+                                    .child(text("Codex")),
+                            ),
+                        ),
+                    )),
+            )
+    }
+
+    let viewport = nsh_core::Size::new(Points(390.0), Points(480.0));
+    let mut core = Core::new(ApproxTextEngine, viewport);
+    core.set_environment(nsh_core::element::Environment {
+        window: viewport,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<BottomPickerFixture>(|| ()));
+    let mut labels = HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>, labels: &mut HashMap<String, nsh_core::NodeId>| {
+        for _ in 0..16 {
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => core.component_layout(host, id, &listener, frame),
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    if let MountItem::ViewProps { id, props } = item
+                        && let Some(label) = props.accessibility.label
+                    {
+                        labels.insert(label.to_string(), id);
+                    }
+                }
+            }
+        }
+    };
+    drain(&mut core, &mut labels);
+    let trigger_id = labels["bottom picker trigger"];
+    let trigger_rect = core.measure(trigger_id).unwrap();
+    assert!(core.component_event(
+        trigger_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    drain(&mut core, &mut labels);
+    let choice_rect = core.measure(labels["above choice"]).unwrap();
+    assert!(
+        choice_rect.page.y.0 + choice_rect.frame.size.height.0 <= trigger_rect.page.y.0,
+        "bottom composer picker must open above trigger: choice={choice_rect:?}, trigger={trigger_rect:?}"
+    );
+}

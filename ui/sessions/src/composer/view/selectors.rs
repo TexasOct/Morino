@@ -2,7 +2,7 @@
 //! footer. All three use the same retained settings submission path.
 use std::rc::Rc;
 
-use nsh_core::{AccessibilityRole, prelude::*};
+use nsh_core::{AccessibilityRole, overlay::Align, prelude::*};
 use octarium_api::{
     commands::SettingsIntent,
     snapshots::{SettingAction, SettingChoice, SettingConnection, SettingControl},
@@ -248,7 +248,7 @@ fn secondary_overflow(state: Composer, copy: Translations) -> impl IntoElement {
         move || {
             let state = state.clone();
             view().flex_none().min_w(px(0.0)).child(
-                picker_menu(|| ComposerPickerKind::Options)
+                picker_menu_at(|| ComposerPickerKind::Options, Placement::Top, Align::End)
                     .open(move || Some(open.get() && !any_loading.get()))
                     .on_open_change(move |event: &nsh_base::MenuEvent| {
                         if let nsh_base::MenuEvent::OpenChange(value, _) = event {
@@ -876,7 +876,15 @@ fn picker_with_options(
         .max_w(percentage(1.0))
         .gap(px(space::XXS))
         .child(
-            picker_menu(kind)
+            picker_menu_at(
+                kind,
+                if pill {
+                    Placement::Bottom
+                } else {
+                    Placement::Top
+                },
+                Align::Start,
+            )
                 .open(move || Some(open.get() && !loading()))
                 .on_open_change(move |event: &nsh_base::MenuEvent| {
                     if let nsh_base::MenuEvent::OpenChange(value, _) = event {
@@ -1198,11 +1206,25 @@ fn picker_with_options(
 /// Agent and Model share the wider picker; Thinking keeps its narrow column.
 /// Height is the content's own: Menu's popup takes its natural height; only the
 /// Agent and Model row lists are capped (see [`picker_list`]).
+#[cfg(test)]
 fn picker_menu(kind: impl Fn() -> ComposerPickerKind + Copy + 'static) -> nsh_base::MenuElement {
-    octarium_ui_kit::occlusion::menu().popup_style(move |s| {
-        s.modern_menu_card()
-            .w(move || px(picker_popup_max_width(kind(), viewport::size().width.0)))
-    })
+    picker_menu_at(kind, Placement::Top, Align::Start)
+}
+
+fn picker_menu_at(
+    kind: impl Fn() -> ComposerPickerKind + Copy + 'static,
+    placement: Placement,
+    align: Align,
+) -> nsh_base::MenuElement {
+    octarium_ui_kit::occlusion::menu()
+        .placement(placement)
+        .align(align)
+        .offset(Points(space::XS))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_style(move |s| {
+            s.modern_menu_card()
+                .w(move || px(picker_popup_max_width(kind(), viewport::size().width.0)))
+        })
 }
 
 /// The popup's width in a window that reports `window_width`.

@@ -1,7 +1,7 @@
 //! One horizontally scrollable row; every command captures the root incarnation.
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
+use nsh_core::{overlay::Align, prelude::*};
 use octarium_domain::settings::file_tree::{
     FileTreePreferenceChange as Change, FileTreeSortDirection as Direction,
     FileTreeSortField as Field,
@@ -139,6 +139,9 @@ pub(super) fn toolbar(
                     .gap(px(space::XXS))
                     .child(
                         octarium_ui_kit::occlusion::menu()
+                            .placement(Placement::Bottom)
+                            .align(Align::Start)
+                            .offset(Points(space::XS))
                             .popup_style(|s| s.modern_menu_card())
                             .trigger(
                                 tool()

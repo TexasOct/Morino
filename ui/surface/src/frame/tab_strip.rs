@@ -8,7 +8,7 @@ use std::{
 
 use nsh_core::{
     geometry::{Bounds, Points},
-    overlay::Align,
+    overlay::{Align, Placement},
     prelude::{SharedString, *},
 };
 use octarium_i18n::{
@@ -244,31 +244,11 @@ fn render_strip(
     let strip_ref = element_ref();
     let strip_measure_frame = frame.clone();
     let mut tabs_row = view()
-        .element_ref(&strip_ref)
-        .window_drag(false)
         .flex_row()
+        .flex_none()
         .items_center()
-        .flex_1()
         .min_w(px(0.0))
-        .gap(px(space::XS))
-        .on_layout(move |_: &Bounds<Points>| {
-            let measured = strip_ref.measure();
-            let target_frame = strip_measure_frame.clone();
-            spawn(async move {
-                if let Some(root) = measured.await {
-                    update_page_strip_rect(
-                        &target_frame,
-                        drag_motion,
-                        [
-                            root.page.x.0,
-                            root.page.y.0,
-                            root.frame.size.width.0,
-                            root.frame.size.height.0,
-                        ],
-                    );
-                }
-            });
-        });
+        .gap(px(space::XS));
 
     let stage_count = specs.len();
     let drop_slot_marker = move |slot_idx: usize| {
@@ -322,27 +302,60 @@ fn render_strip(
     if !tucked.is_empty() {
         tabs_row = tabs_row.child(tucked_strip(tucked, compact, blocked, locale, sink.clone()));
     }
-    tabs_row = tabs_row.child(new_tab_button(frame, revision, blocked, locale, sink));
+    tabs_row = tabs_row.child(
+        view()
+            .window_drag(false)
+            .flex_none()
+            .child(new_tab_button(frame, revision, blocked, locale, sink)),
+    );
 
     view()
-        .window_drag(false)
+        .element_ref(&strip_ref)
+        .flex_row()
+        .items_center()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
+        .on_layout(move |_: &Bounds<Points>| {
+            let measured = strip_ref.measure();
+            let target_frame = strip_measure_frame.clone();
+            spawn(async move {
+                if let Some(root) = measured.await {
+                    update_page_strip_rect(
+                        &target_frame,
+                        drag_motion,
+                        [
+                            root.page.x.0,
+                            root.page.y.0,
+                            root.frame.size.width.0,
+                            root.frame.size.height.0,
+                        ],
+                    );
+                }
+            });
+        })
         .child(
             style::quiet_scroll_x()
-                .flex_1()
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
-                .h_full()
+                .h(px(dimension::TOP_SPLIT_GROUP_HEIGHT + 2.0))
                 .child(
                     view()
-                        .window_drag(false)
                         .flex_row()
+                        .flex_none()
                         .items_center()
                         .h_full()
                         .min_w(px(0.0))
                         .child(tabs_row),
                 ),
+        )
+        .child(
+            view()
+                .test_id("titlebar-drag-spacer")
+                .window_drag(true)
+                .flex_1()
+                .min_w(move || px(if compact.get() { 16.0 } else { 72.0 }))
+                .h_full(),
         )
 }
 
@@ -968,6 +981,7 @@ fn split_group_menu(
                 open.set(next);
             }
         })
+        .placement(Placement::Bottom)
         .align(Align::End)
         .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
@@ -978,10 +992,6 @@ fn split_group_menu(
                 dimension::COMPOSER_POPUP_MAX,
                 dimension::COMPOSER_POPUP_MAX,
             )
-            .min_h(move || {
-                px(height.get().unwrap_or_default()
-                    + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-            })
         })
         .trigger(
             style::disclosure_action("columns-2")
@@ -1146,6 +1156,7 @@ fn tucked_strip(
                         open.set(next);
                     }
                 })
+                .placement(Placement::Bottom)
                 .align(Align::Start)
                 .offset(Points(space::XS))
                 .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
@@ -1156,10 +1167,6 @@ fn tucked_strip(
                         dimension::COMPOSER_POPUP_MAX,
                         dimension::COMPOSER_POPUP_MAX,
                     )
-                    .min_h(move || {
-                        px(height.get().unwrap_or_default()
-                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                    })
                 })
                 .trigger(
                     tucked_chip_button()

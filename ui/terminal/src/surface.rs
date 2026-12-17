@@ -113,6 +113,7 @@ impl PanelProvider for TerminalProvider {
             .persisted(true)
             .requires_backend(true)
             .close_order_weight(20)
+            .listed_in_sidebar(true)
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {

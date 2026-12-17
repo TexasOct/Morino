@@ -75,6 +75,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
         .h(px(edge))
         .child(
             octarium_ui_kit::occlusion::menu()
+                .placement(Placement::Bottom)
                 .align(Align::End)
                 .offset(px(space::XS))
                 .margin(px(space::MD))

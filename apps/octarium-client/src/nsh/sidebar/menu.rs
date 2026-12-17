@@ -1,11 +1,11 @@
 //! Sidebar row context menu, action button menu, and availability guards.
 
-use nsh_core::prelude::*;
+use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator};
 use octarium_ui_kit::{
-    occlusion::{context_menu, modal as occlusion_modal},
-    style::{self, ColorRole, ModernStyled, dimension, typography, weight},
+    occlusion::{Popup, context_menu, modal as occlusion_modal},
+    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
 };
 
 use super::{
@@ -24,23 +24,11 @@ pub(super) fn row_menu(
     trigger: ElementRef,
     button_el: impl IntoElement,
     copy: Locale,
-    open: Option<Signal<bool>>,
 ) -> impl IntoElement {
     let guarded = state.clone();
-    let archive_state = state.clone();
-    let open_project = state.clone();
-    let remove_project = state.clone();
-    let rename_state = state.clone();
     let naming_state = use_context::<naming::NamingState>().expect("naming state");
-    let removal_state = use_context::<project_actions::Removal>().expect("removal state");
     let content_height = signal(None::<f32>);
     context_menu(|_| {})
-        .open(move || open.map(|open| open.get()))
-        .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
-            if let (Some(open), nsh_base::ContextMenuEvents::OpenChange(next, _)) = (open, event) {
-                open.set(*next);
-            }
-        })
         .disabled(move || !row_has_actions(&guarded, naming_state, &row.get()))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
@@ -48,8 +36,58 @@ pub(super) fn row_menu(
         })
         .trigger(button_el)
         .child(when(|| true, occlusion_modal))
-        .child(
-            fit_menu_body(content_height)
+        .child(row_menu_body(state, row, trigger, copy, content_height))
+}
+
+pub(super) fn row_action_menu(
+    state: ShellState,
+    row: ReadSignal<Row>,
+    trigger: ElementRef,
+    button_el: impl IntoElement,
+    copy: Locale,
+    open: Signal<bool>,
+) -> impl IntoElement {
+    let guarded = state.clone();
+    let naming_state = use_context::<naming::NamingState>().expect("naming state");
+    let content_height = signal(None::<f32>);
+    let popup = Popup::new();
+    let popup_change = popup.clone();
+    popup
+        .menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                let allowed = row.with_untracked(|r| row_has_actions(&guarded, naming_state, r));
+                let next = *next && allowed;
+                popup_change.open_change(next);
+                open.set(next);
+            }
+        })
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(Points(space::XS))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_style(move |s| {
+            fit_menu_popup_style(s, content_height, dimension::MENU_MIN_WIDTH, 360.0)
+        })
+        .trigger(button_el)
+        .child(row_menu_body(state, row, trigger, copy, content_height))
+}
+
+fn row_menu_body(
+    state: ShellState,
+    row: ReadSignal<Row>,
+    trigger: ElementRef,
+    copy: Locale,
+    content_height: Signal<Option<f32>>,
+) -> View {
+    let archive_state = state.clone();
+    let open_project = state.clone();
+    let remove_project = state.clone();
+    let rename_state = state;
+    let naming_state = use_context::<naming::NamingState>().expect("naming state");
+    let removal_state = use_context::<project_actions::Removal>().expect("removal state");
+    fit_menu_body(content_height)
                 .child(when(
                     move || matches!(row.get().target, Target::Workspace(..)),
                     move || {
@@ -278,8 +316,7 @@ pub(super) fn row_menu(
                             })
                         })
                     },
-                )),
-        )
+                ))
 }
 
 fn context_meta_row(

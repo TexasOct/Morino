@@ -1006,8 +1006,25 @@ mod tests {
         assert!(app.has_test_id("top-tab-split-segment"));
         assert!(app.has_test_id("top-tab-split-menu"));
         assert!(app.has_test_id("top-tab-new-button"));
+        assert!(app.has_test_id("titlebar-drag-spacer"));
+        assert!(app.has_test_id("sidebar-host-trigger"));
+        assert!(!app.labels.contains_key(&en(T::ShellReconnect)));
+        let spacer_id = app.ids["titlebar-drag-spacer"];
+        assert!(
+            app.core.measure(spacer_id).unwrap().frame.size.width.0 >= 72.0,
+            "desktop titlebar must expose >= 72pt trailing drag area"
+        );
         assert!(app.has_test_id("pane-split-menu"));
         assert!(app.has_test_id("pane-close-button"));
+
+        let host_trigger = app.core.measure(app.ids["sidebar-host-trigger"]).unwrap();
+        app.press(&en(T::NavigatorHostMenuTitle));
+        let host_all_item = app.core.measure(app.labels[&en(T::NavigatorHostAll)]).unwrap();
+        assert!(
+            host_all_item.page.y.0 > host_trigger.page.y.0 + host_trigger.frame.size.height.0,
+            "host menu must expand cleanly below its trigger"
+        );
+        app.escape();
 
         app.press("Test open solo stage");
         assert!(app.has_test_id("top-tab-standalone"));

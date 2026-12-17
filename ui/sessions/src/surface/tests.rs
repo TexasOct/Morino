@@ -2864,7 +2864,268 @@ fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
 
     let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
     assert_eq!(split_groups.len(), 1);
-    assert!(texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
-    assert!(texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
+    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
+    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
     assert!(texts.values().any(|t| t == &en(MessageId::NavigatorSessionStateActive)));
+}
+
+#[test]
+fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() {
+    use nsh_core::{
+        Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
+        element::{ParentElement, Styled},
+    };
+    use octarium_api::{ServiceId, SessionKey};
+    use octarium_domain::{SessionId, settings::locale::SupportedLocale};
+    use octarium_i18n::{I18n, message::MessageId};
+    use octarium_ui_surface::{
+        frame::{FrameServices, FrameState},
+        plugin::{
+            OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+            PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        },
+    };
+    use std::collections::HashMap;
+
+    const MOCK_TERMINAL_KIND: &str = "mock.sidebar.terminal";
+
+    struct MockTerminalInstance {
+        title: nsh_core::prelude::Memo<String>,
+        a11y: nsh_core::prelude::Memo<String>,
+    }
+
+    impl PanelInstance for MockTerminalInstance {
+        fn mount(&self) -> nsh_core::prelude::AnyElement {
+            nsh_core::prelude::view().into_element()
+        }
+
+        fn tab_presentation(&self) -> Option<TabPresentation> {
+            Some(TabPresentation {
+                title: self.title,
+                close_title: self.title,
+                accessibility: self.a11y,
+                dirty: nsh_core::prelude::computed(|| false),
+                decoration: Rc::new(|| nsh_core::prelude::view().into_element()),
+            })
+        }
+
+        fn tab_renders_status(&self) -> bool {
+            true
+        }
+    }
+
+    struct MockTerminalProvider;
+
+    impl PanelProvider for MockTerminalProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(MOCK_TERMINAL_KIND, SurfaceSlot::Tiling, MountMode::Inline)
+                .listed_in_sidebar(true)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            let label = format!("Build Terminal ({})", resource.key);
+            let title = nsh_core::prelude::computed(move || label.clone());
+            Box::new(MockTerminalInstance { title, a11y: title })
+        }
+    }
+
+    struct MockTerminalPlugin;
+
+    impl OctariumPlugin for MockTerminalPlugin {
+        fn id(&self) -> &'static str {
+            MOCK_TERMINAL_KIND
+        }
+
+        fn register(&self, registry: &mut PluginRegistry) {
+            registry
+                .register_provider(Rc::new(MockTerminalPluginProvider))
+                .unwrap();
+        }
+    }
+
+    struct MockTerminalPluginProvider;
+
+    impl PanelProvider for MockTerminalPluginProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            MockTerminalProvider.descriptor()
+        }
+
+        fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+            MockTerminalProvider.instantiate(resource, host)
+        }
+    }
+
+    thread_local! {
+        static SHARED_FRAME: RefCell<Option<Rc<RefCell<octarium_ui_surface::frame::WorkspaceFrame>>>> =
+            const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn MixedSidebarHarness() -> impl IntoElement {
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        let plugin = seeded();
+        let state = super::shared_state(&plugin.state);
+        let ws = key().workspace;
+        let service = ServiceId {
+            backend: ws.backend.clone(),
+            epoch: 1,
+        };
+        let s1 = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("s-session"),
+        };
+        let mut row = crate::reading::row::SessionRow::from_snapshot(
+            &crate::controller::test_snapshot(&s1),
+            Default::default(),
+            0,
+        );
+        row.title = "Primary Session".into();
+        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(ws),
+        });
+        state.window.store.update(|store| store.rows = vec![row]);
+
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        registry.install(&MockTerminalPlugin).unwrap();
+        let mut state_frame = FrameState::new(
+            registry,
+            snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        state_frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                crate::window::identity::resource(&s1),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state_frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new(MOCK_TERMINAL_KIND, "split-term"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        state_frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new(MOCK_TERMINAL_KIND, "solo-term"),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+
+        let frame = Rc::new(RefCell::new(octarium_ui_surface::frame::WorkspaceFrame::new(
+            state_frame,
+        )));
+        SHARED_FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        let section = frame.borrow().state().sidebar_sections().into_iter().next().unwrap();
+        let drain_frame = frame.clone();
+        nsh_core::prelude::view()
+            .w(nsh_core::prelude::px(280.0))
+            .flex_col()
+            .child(section)
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Sync mixed sidebar")
+                    .on_press(move || {
+                        drain_frame.borrow_mut().drain_commands();
+                    }),
+            )
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(300.0), Points(700.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<MixedSidebarHarness>(|| ()));
+    let mut ids: HashMap<String, Vec<NodeId>> = HashMap::new();
+    let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut labels: HashMap<String, NodeId> = HashMap::new();
+    let mut texts: HashMap<NodeId, String> = HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 ids: &mut HashMap<String, Vec<NodeId>>,
+                 parents: &mut HashMap<NodeId, NodeId>,
+                 labels: &mut HashMap<String, NodeId>,
+                 texts: &mut HashMap<NodeId, String>| {
+        for _ in 0..8 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(tid) = props.test_id {
+                                let list = ids.entry(tid.to_string()).or_default();
+                                if !list.contains(&id) {
+                                    list.push(id);
+                                }
+                            }
+                            if let Some(lbl) = props.accessibility.label {
+                                labels.insert(lbl.to_string(), id);
+                            }
+                        }
+                        MountItem::Insert { parent, child, .. } => {
+                            parents.insert(child, parent);
+                        }
+                        MountItem::Text { id, text, .. } => {
+                            texts.insert(id, text.text.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            if events.is_empty() {
+                break;
+            }
+        }
+    };
+    drain(&mut core, &mut ids, &mut parents, &mut labels, &mut texts);
+
+    let frame = SHARED_FRAME.with(|slot| slot.borrow_mut().take()).unwrap();
+    let split_group = ids["sidebar-split-group"][0];
+    let session_row_id = ids["sidebar-session-row"][0];
+    let panel_rows = ids["sidebar-panel-row"].clone();
+    assert_eq!(panel_rows.len(), 2);
+    let in_split_group = |mut node: NodeId| {
+        while let Some(parent) = parents.get(&node).copied() {
+            if parent == split_group {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    };
+    assert!(in_split_group(session_row_id));
+    assert_eq!(panel_rows.iter().filter(|&&id| in_split_group(id)).count(), 1);
+    assert!(texts.values().any(|t| t == "Build Terminal (split-term)"));
+    assert!(texts.values().any(|t| t == "Build Terminal (solo-term)"));
+
+    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
+    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
+    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
+
+    // Clicking the split terminal row focuses that terminal resource in the frame.
+    let split_term_btn = labels
+        .iter()
+        .find(|(lbl, _)| lbl.contains("Build Terminal (split-term)"))
+        .map(|(_, &id)| id)
+        .expect("split terminal button");
+    assert!(core.component_event(split_term_btn, EventKind::Press, &EventPayload::None));
+    assert!(core.component_event(
+        labels["Sync mixed sidebar"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain(&mut core, &mut ids, &mut parents, &mut labels, &mut texts);
+    assert_eq!(
+        frame
+            .borrow()
+            .state()
+            .pane(frame.borrow().state().active_leaf())
+            .and_then(|p| p.selected.as_ref()),
+        Some(&ResourceKey::new(MOCK_TERMINAL_KIND, "split-term"))
+    );
 }

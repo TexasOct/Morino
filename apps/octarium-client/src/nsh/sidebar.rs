@@ -26,7 +26,7 @@ use octarium_ui_kit::{
 
 use self::{
     footer::{footer, view_switcher},
-    menu::{row_has_actions, row_menu},
+    menu::{row_action_menu, row_has_actions, row_menu},
     model::{Mode, Row, RowFacts, SidebarProjection, Target},
     resize::resize_edge_grip,
     rows::{directory_empty, row_content, row_label, section_heading},
@@ -547,20 +547,15 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     trigger,
                                     row_button,
                                     copy,
-                                    None,
                                 );
 
                                 let action_trigger = element_ref();
-                                let action_menu = row_menu(
+                                let action_menu = row_action_menu(
                                     each_state.clone(),
                                     row,
                                     action_trigger,
-                                    view().element_ref(&action_trigger).child(
-                                        toolbar_icon_button(
-                                            "ellipsis",
-                                            dimension::SIDEBAR_ROW_ACTION,
-                                        )
-                                        .on_press(move || action_open.update(|open| *open = !*open))
+                                    toolbar_icon_button("ellipsis", dimension::SIDEBAR_ROW_ACTION)
+                                        .element_ref(&action_trigger)
                                         .accessibility_label(move || {
                                             Some(
                                                 tr(
@@ -574,9 +569,8 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                 .into(),
                                             )
                                         }),
-                                    ),
                                     copy,
-                                    Some(action_open),
+                                    action_open,
                                 );
 
                                 view()

@@ -264,9 +264,11 @@ impl DragCoordinator {
     /// Returns `true` only when the drop target changes (so callers skip redundant
     /// full-tree fact syncs when the cursor moves inside the same zone).
     ///
-    /// - Outer edges touching >= 2 leaves activate `DragTarget::GlobalSplit`.
-    /// - Leaf 25% border bands activate `DragTarget::Split`.
-    /// - Header strips & centers merge into another leaf as `DragTarget::Tab`.
+    /// Adaptive dodge policy (never stacks a dragged tab on top of an occupied pane):
+    /// - Outer rims activate `DragTarget::GlobalSplit` (including orthogonal axis flip for 2 panes).
+    /// - Cross-stage drops anywhere over an occupied leaf resolve to `DragTarget::Split` along the
+    ///   nearest edge so existing content dodges aside.
+    /// - Same-stage drops resolve to edge `DragTarget::Split` or center/header `DragTarget::Swap`.
     pub fn update(&mut self, pointer: [f32; 2]) -> bool {
         let Some(state) = &mut self.active else {
             return false;
@@ -477,35 +479,82 @@ fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> 
     {
         return resolve_top_strip_target(state, pointer);
     }
+    let in_active_stage = state.base_rects.contains_key(&source_leaf);
     let [vx, vy, vw, vh] = state.viewport;
     let in_stage = pointer[0] >= vx
         && pointer[0] <= vx + vw
         && pointer[1] >= vy
         && pointer[1] <= vy + vh;
     if in_stage && state.base_rects.len() >= 2 {
-        let band = GLOBAL_EDGE_BAND.min(vw * 0.14).min(vh * 0.14);
-        let candidates = [
-            (pointer[0] - vx, SplitEdge::Left),
-            (vx + vw - pointer[0], SplitEdge::Right),
-            (pointer[1] - vy, SplitEdge::Top),
-            (vy + vh - pointer[1], SplitEdge::Bottom),
-        ];
-        let exclude = state.single_tab_source.then_some(source_leaf);
-        if let Some((dist, edge)) = candidates
-            .into_iter()
-            .filter(|(d, edge)| {
-                let limit = if *edge == SplitEdge::Top {
-                    band.min(10.0)
-                } else {
-                    band
-                };
-                *d <= limit
-                    && edge_touches_multiple_leaves(&state.base_rects, state.viewport, *edge, exclude)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-        {
-            let _ = dist;
-            return Some(DragTarget::GlobalSplit { edge });
+        let two_pane_ortho =
+            in_active_stage && state.base_rects.len() == 2 && state.single_tab_source;
+        if two_pane_ortho {
+            let root_axis = match &state.base_tiling {
+                TilingNode::Split { axis, .. } => Some(*axis),
+                TilingNode::Leaf(_) => None,
+            };
+            let allows = |edge: SplitEdge| match root_axis {
+                Some(SplitAxis::Horizontal) => matches!(edge, SplitEdge::Top | SplitEdge::Bottom),
+                Some(SplitAxis::Vertical) => matches!(edge, SplitEdge::Left | SplitEdge::Right),
+                None => false,
+            };
+            let rim_x = (vw * 0.18).clamp(44.0, 110.0);
+            let rim_y = (vh * 0.18).clamp(44.0, 110.0);
+            let top_rim = (vh * 0.14).min(10.0);
+            let candidates = [
+                ((pointer[0] - vx) / rim_x, pointer[0] - vx < rim_x, SplitEdge::Left),
+                (
+                    (vx + vw - pointer[0]) / rim_x,
+                    vx + vw - pointer[0] < rim_x,
+                    SplitEdge::Right,
+                ),
+                (
+                    (pointer[1] - vy) / top_rim,
+                    pointer[1] - vy <= top_rim,
+                    SplitEdge::Top,
+                ),
+                (
+                    (vy + vh - pointer[1]) / rim_y,
+                    vy + vh - pointer[1] < rim_y,
+                    SplitEdge::Bottom,
+                ),
+            ];
+            if let Some((_, _, edge)) = candidates
+                .into_iter()
+                .filter(|(_, inside, edge)| *inside && allows(*edge))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+            {
+                return Some(DragTarget::GlobalSplit { edge });
+            }
+        } else {
+            let band = GLOBAL_EDGE_BAND.min(vw * 0.14).min(vh * 0.14);
+            let candidates = [
+                (pointer[0] - vx, SplitEdge::Left),
+                (vx + vw - pointer[0], SplitEdge::Right),
+                (pointer[1] - vy, SplitEdge::Top),
+                (vy + vh - pointer[1], SplitEdge::Bottom),
+            ];
+            let exclude = (in_active_stage && state.single_tab_source).then_some(source_leaf);
+            if let Some((_, edge)) = candidates
+                .into_iter()
+                .filter(|(d, edge)| {
+                    let limit = if *edge == SplitEdge::Top {
+                        band.min(14.0)
+                    } else {
+                        band
+                    };
+                    *d <= limit
+                        && edge_touches_multiple_leaves(
+                            &state.base_rects,
+                            state.viewport,
+                            *edge,
+                            exclude,
+                        )
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+            {
+                return Some(DragTarget::GlobalSplit { edge });
+            }
         }
     }
 
@@ -522,19 +571,46 @@ fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> 
         .map(|(leaf, rect)| (*leaf, *rect));
 
     hit.and_then(|(leaf, [x, y, width, height])| {
-        if pointer[1] < y + dimension::PANE_HEADER {
-            if leaf == source_leaf {
+        if !in_active_stage || !state.single_tab_source {
+            if in_active_stage && leaf == source_leaf {
                 return None;
             }
-            if state.base_rects.len() == 2 || state.single_tab_source {
-                return Some(DragTarget::Swap { leaf });
+            if width <= 0.0 || height <= 0.0 {
+                return None;
             }
-            return Some(DragTarget::Tab { leaf });
+            let u = ((pointer[0] - x) / width).clamp(0.0, 1.0);
+            let v = ((pointer[1] - y) / height).clamp(0.0, 1.0);
+            let mut candidates = Vec::with_capacity(4);
+            if width >= 240.0 {
+                candidates.push((u, SplitEdge::Left));
+                candidates.push((1.0 - u, SplitEdge::Right));
+            }
+            if height >= 160.0 {
+                candidates.push((v, SplitEdge::Top));
+                candidates.push((1.0 - v, SplitEdge::Bottom));
+            }
+            let edge = candidates
+                .into_iter()
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, edge)| edge)
+                .unwrap_or(if u < 0.5 {
+                    SplitEdge::Left
+                } else {
+                    SplitEdge::Right
+                });
+            return Some(DragTarget::Split { leaf, edge });
+        }
+
+        if leaf == source_leaf {
+            return None;
+        }
+        if pointer[1] < y + dimension::PANE_HEADER {
+            return Some(DragTarget::Swap { leaf });
         }
         let content_y = y + dimension::PANE_HEADER;
         let content_h = (height - dimension::PANE_HEADER).max(0.0);
         if width <= 0.0 || content_h <= 0.0 {
-            return None;
+            return Some(DragTarget::Swap { leaf });
         }
         let local_x = pointer[0] - x;
         let local_y = pointer[1] - content_y;
@@ -545,10 +621,11 @@ fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> 
             ((content_h - local_y) / content_h, SplitEdge::Bottom),
         ];
         let (distance, edge) = distances.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
-        if distance > 0.25 {
-            return (leaf != source_leaf).then_some(DragTarget::Tab { leaf });
+        if distance <= 0.28 {
+            Some(DragTarget::Split { leaf, edge })
+        } else {
+            Some(DragTarget::Swap { leaf })
         }
-        Some(DragTarget::Split { leaf, edge })
     })
 }
 
@@ -641,7 +718,9 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
             })
         }
         &DragTarget::GlobalSplit { edge } => {
-            let mut sim = if state.single_tab_source {
+            let collapsing_source =
+                state.single_tab_source && state.base_rects.contains_key(&state.source_leaf);
+            let mut sim = if collapsing_source {
                 state
                     .base_tiling
                     .without_leaf(state.source_leaf)
@@ -657,7 +736,7 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
                 leaf_rects,
                 drop_well,
                 cut_seam,
-                hide_source_leaf: state.single_tab_source,
+                hide_source_leaf: collapsing_source,
             })
         }
     }

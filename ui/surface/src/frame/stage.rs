@@ -38,6 +38,7 @@ pub struct ResourceStagePlacement {
     pub active_stage: bool,
     pub in_split_group: bool,
     pub tucked: bool,
+    pub listed_in_sidebar: bool,
     pub slot: SpatialSlot,
 }
 

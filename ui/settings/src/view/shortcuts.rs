@@ -4,6 +4,7 @@ use std::cell::Cell;
 use nsh_core::{
     keyboard::{KeyCapture, KeyEvent},
     keymap::Keystroke,
+    overlay::Align,
     prelude::*,
 };
 use octarium_domain::settings::shortcuts::{
@@ -74,7 +75,9 @@ fn row(panel: SettingsPanel, action: Shortcut, divided: bool) -> impl IntoElemen
                 }))
                 .child(
                     occlusion::menu()
+                        .placement(Placement::Bottom)
                         .align(Align::End)
+                        .offset(Points(space::XS))
                         .popup_style(|s| s.modern_menu_card())
                         .trigger(
                             icon_button(ButtonTone::Ghost, ButtonSize::Dense, "ellipsis")

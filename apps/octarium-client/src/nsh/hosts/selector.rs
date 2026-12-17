@@ -6,18 +6,18 @@ use std::{
     sync::mpsc::{Receiver, TryRecvError},
 };
 
-use nsh_core::prelude::*;
+use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
     badge::host_dot,
-    button::{ButtonSize, ButtonTone, button, toolbar_icon_button, with_availability},
-    menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator, tooltip},
+    button::{ButtonSize, ButtonTone, button},
+    menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator},
     row::section_heading,
 };
 use octarium_ui_kit::{
     design::FeedbackLevel,
     occlusion::menu,
-    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
 use octarium_ui_surface::plugin::GuardKind;
 use octarium_ui_workspace::{
@@ -105,8 +105,6 @@ pub(in crate::nsh) fn host_menu_pill(
             || guard_snapshot.get().is_active(GuardKind::NavigationBlock)
     });
     let connection = state.link.connection.clone();
-    let reconnect_unavailable = connection.is_none();
-    let reconnect = connection.clone();
     let notifications = state.notifications;
     let report_error = move |message: String| {
         notifications.try_publish_at(UiText::verbatim(message), FeedbackLevel::Error);
@@ -157,23 +155,23 @@ pub(in crate::nsh) fn host_menu_pill(
             open.set(false);
         }
     });
-    let host_trigger = button(ButtonTone::Glass, ButtonSize::Dense)
+    let host_trigger = button(ButtonTone::Ghost, ButtonSize::Dense)
         .test_id("sidebar-host-trigger")
         .accessibility_label(move || Some(tr(MessageId::NavigatorHostMenuTitle).into()))
         .disabled(move || blocked.get())
         .disabled_style(|s| s.opacity(1.0))
         .flex_row()
         .items_center()
-        .w_full()
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .h(px(dimension::TITLEBAR_ACTION))
-        .px(px(space::SM))
-        .gap(px(5.0))
-        .bg(style::wash_surface())
-        .border_color(style::line_border())
+        .px(px(5.0))
+        .gap(px(3.0))
+        .rounded(px(shape::TAB))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .border(px(0.0))
         .hover(|s| {
-            s.bg(style::tile_surface())
+            s.bg(style::wash_surface())
                 .text_color(style::color(ColorRole::Text))
         })
         .active(|s| s.bg(style::line_border()))
@@ -181,71 +179,23 @@ pub(in crate::nsh) fn host_menu_pill(
             move || compact.get(),
             |s| {
                 s.h(px(dimension::MOBILE_TOUCH))
-                    .px(px(space::MD))
-                    .bg(style::surface_fill(style::SurfaceRole::Card))
-                    .border_color(style::surface_edge(style::SurfaceRole::Card))
+                    .px(px(space::SM))
             },
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_none()
-                .child(dynamic(move || {
-                    let selected = host_filter.get();
-                    let fallback = tr(MessageId::CoreUnavailable);
-                    let dots: Vec<(usize, bool)> = model.with(|m| {
-                        let entries = host_menu_entries(m, &fallback);
-                        if let Some(sel) = selected {
-                            entries
-                                .into_iter()
-                                .find(|e| e.key == sel)
-                                .map(|e| vec![(e.idx, e.online)])
-                                .unwrap_or_else(|| vec![(0, m.connected)])
-                        } else {
-                            entries
-                                .into_iter()
-                                .take(3)
-                                .map(|e| (e.idx, e.online))
-                                .collect()
-                        }
-                    });
-                    view().flex_row().items_center().gap(px(2.0)).children({
-                        let show_identity = dots.len() > 1;
-                        dots.into_iter().map(move |(idx, online)| {
-                            let tone = if show_identity {
-                                style::host_dot_color(idx)
-                            } else if online {
-                                style::color(ColorRole::Success).into()
-                            } else {
-                                style::color(ColorRole::Muted).into()
-                            };
-                            view()
-                                .flex_none()
-                                .w(px(6.5))
-                                .h(px(6.5))
-                                .rounded_full()
-                                .border(px(1.25))
-                                .border_color(tone)
-                                .style_when(move || online, move |s| s.bg(tone))
-                        })
-                    })
-                })),
         )
         .child(
             text(hostname)
                 .modern_type(typography::PROJECT)
-                .text_color(style::color(ColorRole::Body))
+                .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Link))
                 .truncate()
-                .flex_1()
                 .min_w(px(0.0)),
         )
         .child(
             style::icon("chevron-down")
                 .flex_none()
-                .w(px(11.0))
-                .h(px(11.0))
-                .text_color(style::color(ColorRole::Quiet)),
+                .w(px(13.0))
+                .h(px(13.0))
+                .text_color(style::color(ColorRole::Link)),
         );
     let host_menu_height = signal(None::<f32>);
     let host_menu = menu()
@@ -255,6 +205,9 @@ pub(in crate::nsh) fn host_menu_pill(
                 open.set(*next && !blocked.get_untracked());
             }
         })
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| fit_menu_popup_style(s, host_menu_height, 244.0, 340.0))
         .trigger(host_trigger)
@@ -431,30 +384,6 @@ pub(in crate::nsh) fn host_menu_pill(
         .items_center()
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .gap(px(space::XS))
-        .w_full()
-        .px(px(0.0))
-        .pb(px(0.0))
-        .text_color(style::color(ColorRole::Muted))
-        .child(view().flex_1().min_w(px(0.0)).child(host_menu))
-        .child(
-            view()
-                .flex_none()
-                .tooltip(tooltip(move || tr(MessageId::ShellReconnect)))
-                .child(with_availability(
-                    toolbar_icon_button("refresh-cw", dimension::TITLEBAR_ACTION)
-                        .style_when(
-                            move || compact.get(),
-                            |s| s.size(px(dimension::MOBILE_TOUCH)),
-                        )
-                        .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
-                        .disabled(move || reconnect_unavailable || blocked.get())
-                        .on_press(move || {
-                            if let Some(conn) = &reconnect {
-                                let _ = conn.reconnect();
-                            }
-                        }),
-                    computed(move || reconnect_unavailable),
-                )),
-        )
+        .text_color(style::color(ColorRole::Link))
+        .child(host_menu)
 }

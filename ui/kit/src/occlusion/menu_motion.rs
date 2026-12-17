@@ -1,7 +1,7 @@
 //! Popup motion shares NSH's presence lifecycle and Reduced Motion handling.
 use nsh_core::{element::StyleRefinement, prelude::*};
 
-use crate::design::motion::POPUP_TRAVEL;
+use crate::design::{dimension, motion::POPUP_TRAVEL, space};
 
 const ENTER: &str = "transition duration-150 ease-out";
 const START: &str = "transition-none";
@@ -29,6 +29,8 @@ fn hidden(s: StyleRefinement, side: Signal<Option<Placement>>) -> StyleRefinemen
 pub(super) fn menu(position: impl Fn(&nsh_base::MenuEvent) + 'static) -> nsh_base::MenuElement {
     let side = signal(None);
     nsh_base::menu()
+        .offset(Points(space::XS))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_class(ENTER)
         .popup_starting_class(START)
         .popup_starting_style(move |s| hidden(s, side))
@@ -48,6 +50,8 @@ pub fn context_menu(
 ) -> nsh_base::ContextMenuElement {
     let side = signal(None);
     nsh_base::context_menu()
+        .offset(Points(2.0))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_class(ENTER)
         .popup_starting_class(START)
         .popup_starting_style(move |s| hidden(s, side))

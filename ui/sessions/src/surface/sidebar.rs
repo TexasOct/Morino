@@ -19,8 +19,8 @@ use octarium_ui_kit::{
     },
 };
 use octarium_ui_surface::{
-    frame::{SpatialSlot, StageId, navigation_blocked},
-    plugin::{HostBridge, HostCommand, PlacementHint, SurfaceSlot},
+    frame::{StageId, navigation_blocked},
+    plugin::{HostBridge, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
 };
 
 use super::{SessionBinding, identity};
@@ -71,16 +71,19 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
     let visible_resources = host.snapshot.visible_resources;
     let active_resource = host.snapshot.active_resource;
 
+    #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+    enum OpenSidebarItem {
+        Session(SessionKey),
+        ExternalPanel(ResourceKey),
+    }
+
     #[derive(Clone, Debug, Eq, PartialEq)]
     enum OpenSidebarEntry {
         SplitGroup {
             stage_id: StageId,
-            sessions: Vec<(SessionKey, SpatialSlot)>,
+            items: Vec<OpenSidebarItem>,
         },
-        Single {
-            key: SessionKey,
-            slot: Option<SpatialSlot>,
-        },
+        Single(OpenSidebarItem),
     }
 
     let open_entries = computed(move || {
@@ -105,23 +108,27 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                 let mut ordered_stages: Vec<StageId> = Vec::new();
                 let mut by_stage: std::collections::HashMap<
                     StageId,
-                    Vec<(SessionKey, bool, SpatialSlot)>,
+                    Vec<(OpenSidebarItem, bool)>,
                 > = std::collections::HashMap::new();
                 for p in &stage_list {
                     if !ordered_stages.contains(&p.stage_id) {
                         ordered_stages.push(p.stage_id);
                     }
-                    let Some(row) = s.rows.iter().find(|row| {
+                    if let Some(row) = s.rows.iter().find(|row| {
                         row.key.workspace == workspace
                             && identity::resource(&row.key) == p.resource
-                    }) else {
-                        continue;
-                    };
-                    handled.insert(row.key.clone());
-                    by_stage
-                        .entry(p.stage_id)
-                        .or_default()
-                        .push((row.key.clone(), p.tucked, p.slot));
+                    }) {
+                        handled.insert(row.key.clone());
+                        by_stage
+                            .entry(p.stage_id)
+                            .or_default()
+                            .push((OpenSidebarItem::Session(row.key.clone()), p.tucked));
+                    } else if p.listed_in_sidebar {
+                        by_stage
+                            .entry(p.stage_id)
+                            .or_default()
+                            .push((OpenSidebarItem::ExternalPanel(p.resource.clone()), p.tucked));
+                    }
                 }
                 for stage_id in ordered_stages {
                     let Some(items) = by_stage.remove(&stage_id) else {
@@ -131,25 +138,29 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                     if visible_in_stage >= 2 {
                         let mut grouped = Vec::new();
                         let mut extras = Vec::new();
-                        for (key, tucked, slot) in items {
+                        for (item, tucked) in items {
                             if !tucked {
-                                grouped.push((key, slot));
+                                grouped.push(item);
                             } else {
-                                extras.push(key);
+                                extras.push(item);
                             }
                         }
-                        if !grouped.is_empty() {
+                        if grouped.len() >= 2 {
                             entries.push(OpenSidebarEntry::SplitGroup {
                                 stage_id,
-                                sessions: grouped,
+                                items: grouped,
                             });
+                        } else {
+                            for item in grouped {
+                                entries.push(OpenSidebarEntry::Single(item));
+                            }
                         }
-                        for key in extras {
-                            entries.push(OpenSidebarEntry::Single { key, slot: None });
+                        for item in extras {
+                            entries.push(OpenSidebarEntry::Single(item));
                         }
                     } else {
-                        for (key, _, _) in items {
-                            entries.push(OpenSidebarEntry::Single { key, slot: None });
+                        for (item, _) in items {
+                            entries.push(OpenSidebarEntry::Single(item));
                         }
                     }
                 }
@@ -161,10 +172,9 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                 }
                 let res = identity::resource(&row.key);
                 if open_set.iter().any(|(item, _)| item == &res) || tucked_set.contains(&res) {
-                    entries.push(OpenSidebarEntry::Single {
-                        key: row.key.clone(),
-                        slot: None,
-                    });
+                    entries.push(OpenSidebarEntry::Single(OpenSidebarItem::Session(
+                        row.key.clone(),
+                    )));
                 }
             }
             entries
@@ -286,48 +296,13 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .child(each(
             move || open_entries.get(),
             |entry| match entry {
-                OpenSidebarEntry::SplitGroup { stage_id, sessions } => (Some(*stage_id), sessions.clone(), None),
-                OpenSidebarEntry::Single { key, slot } => (None, Vec::new(), Some((key.clone(), *slot))),
+                OpenSidebarEntry::SplitGroup { stage_id, items } => (Some(*stage_id), items.clone(), None),
+                OpenSidebarEntry::Single(item) => (None, Vec::new(), Some(item.clone())),
             },
-            move |entry, _| match entry.get_untracked() {
-                OpenSidebarEntry::SplitGroup { sessions, .. } => view()
-                    .test_id("sidebar-split-group")
-                    .flex_col()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .gap(px(2.0))
-                    .p(px(2.0))
-                    .rounded(px(shape::WORKSPACE_ROW))
-                    .bg(style::tile_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
-                    .children(sessions.into_iter().map(|(key, slot)| {
-                        session_row(
-                            key,
-                            Some(slot),
-                            open_state.clone(),
-                            open_host.clone(),
-                            blocked,
-                            compact,
-                            placements,
-                            tucked_resources,
-                            visible_resources,
-                            active_resource,
-                        )
-                    }))
-                    .into_element(),
-                OpenSidebarEntry::Single { key, slot } => view()
-                    .flex_col()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .p(px(2.0))
-                    .rounded(px(shape::WORKSPACE_ROW))
-                    .bg(style::tile_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
-                    .child(session_row(
+            move |entry, _| {
+                let render_item = |item: OpenSidebarItem| match item {
+                    OpenSidebarItem::Session(key) => session_row(
                         key,
-                        slot,
                         open_state.clone(),
                         open_host.clone(),
                         blocked,
@@ -336,8 +311,46 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                         tucked_resources,
                         visible_resources,
                         active_resource,
-                    ))
+                    )
                     .into_element(),
+                    OpenSidebarItem::ExternalPanel(resource) => external_panel_row(
+                        resource,
+                        open_host.clone(),
+                        blocked,
+                        compact,
+                        placements,
+                        tucked_resources,
+                        visible_resources,
+                        active_resource,
+                    )
+                    .into_element(),
+                };
+                match entry.get_untracked() {
+                    OpenSidebarEntry::SplitGroup { items, .. } => view()
+                        .test_id("sidebar-split-group")
+                        .flex_col()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .p(px(2.0))
+                        .rounded(px(shape::WORKSPACE_ROW))
+                        .bg(style::tile_surface())
+                        .border(px(dimension::BORDER))
+                        .border_color(style::line_border())
+                        .children(items.into_iter().map(render_item))
+                        .into_element(),
+                    OpenSidebarEntry::Single(item) => view()
+                        .flex_col()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .p(px(2.0))
+                        .rounded(px(shape::WORKSPACE_ROW))
+                        .bg(style::tile_surface())
+                        .border(px(dimension::BORDER))
+                        .border_color(style::line_border())
+                        .child(render_item(item))
+                        .into_element(),
+                }
             },
         ));
 
@@ -356,7 +369,6 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             move |key, _| {
                 session_row(
                     key.get_untracked(),
-                    None,
                     history_state.clone(),
                     history_host.clone(),
                     blocked,
@@ -393,42 +405,77 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .into_element()
 }
 
+fn compute_placement(
+    resource: ResourceKey,
+    placements: Memo<Vec<(ResourceKey, u64)>>,
+    tucked_resources: Memo<Vec<ResourceKey>>,
+    visible_resources: Memo<Vec<ResourceKey>>,
+    active_resource: Memo<Option<ResourceKey>>,
+) -> Memo<SessionPlacement> {
+    computed(move || {
+        if tucked_resources.get().contains(&resource) {
+            SessionPlacement::Tucked
+        } else if active_resource.get().as_ref() == Some(&resource)
+            || visible_resources.get().contains(&resource)
+        {
+            if active_resource.get().as_ref() == Some(&resource) {
+                SessionPlacement::Active
+            } else {
+                SessionPlacement::Open
+            }
+        } else if placements.get().iter().any(|(r, _)| r == &resource) {
+            SessionPlacement::Open
+        } else {
+            SessionPlacement::History
+        }
+    })
+}
+
+fn dispatch_row_press(
+    host: &HostBridge,
+    resource: &ResourceKey,
+    placement: SessionPlacement,
+) {
+    match placement {
+        SessionPlacement::Tucked => {
+            host.dispatch(HostCommand::RestoreTucked(resource.clone()));
+        }
+        SessionPlacement::Active | SessionPlacement::Open => {
+            host.dispatch(HostCommand::FocusPanel(resource.clone()));
+        }
+        SessionPlacement::History => {
+            host.dispatch(HostCommand::OpenPanel {
+                slot: SurfaceSlot::Tiling,
+                resource: resource.clone(),
+                placement: PlacementHint::NewStage,
+            });
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn session_row(
     key: SessionKey,
-    spatial_slot: Option<SpatialSlot>,
     state: Rc<SessionBinding>,
     host: HostBridge,
     blocked: Memo<bool>,
     compact: Memo<bool>,
-    placements: Memo<Vec<(octarium_ui_surface::plugin::ResourceKey, u64)>>,
-    tucked_resources: Memo<Vec<octarium_ui_surface::plugin::ResourceKey>>,
-    visible_resources: Memo<Vec<octarium_ui_surface::plugin::ResourceKey>>,
-    active_resource: Memo<Option<octarium_ui_surface::plugin::ResourceKey>>,
+    placements: Memo<Vec<(ResourceKey, u64)>>,
+    tucked_resources: Memo<Vec<ResourceKey>>,
+    visible_resources: Memo<Vec<ResourceKey>>,
+    active_resource: Memo<Option<ResourceKey>>,
 ) -> impl IntoElement {
     let store = state.window.store;
     let copy = host.snapshot.locale;
     let resource = identity::resource(&key);
     let status = state.tab_status(Some(key.clone()));
-
-    let placement_res = resource.clone();
-    let placement = computed(move || {
-        if tucked_resources.get().contains(&placement_res) {
-            SessionPlacement::Tucked
-        } else if active_resource.get().as_ref() == Some(&placement_res)
-            || visible_resources.get().contains(&placement_res)
-        {
-            if active_resource.get().as_ref() == Some(&placement_res) {
-                SessionPlacement::Active
-            } else {
-                SessionPlacement::Open
-            }
-        } else if placements.get().iter().any(|(r, _)| r == &placement_res) {
-            SessionPlacement::Open
-        } else {
-            SessionPlacement::History
-        }
-    });
+    let placement = compute_placement(
+        resource.clone(),
+        placements,
+        tucked_resources,
+        visible_resources,
+        active_resource,
+    );
 
     let perm_key = key.clone();
     let awaiting_perm = computed(move || {
@@ -491,18 +538,26 @@ fn session_row(
                 copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorSessionStateDraft, &[])),
             );
         }
-        if let Some(place_msg) = spatial_slot
-            .and_then(slot_label)
-            .or_else(|| placement_label(placement.get()))
-        {
+        if let Some(place_msg) = placement_label(placement.get()) {
             parts.push(copy.with(|i| i.borrow_mut().tr(place_msg, &[])));
         }
         parts.join(" · ")
     });
 
-    let press_resource = resource;
-    let press_host = host;
     let light_visible = computed(move || awaiting_perm.get() || status.get() != StatusLight::Normal);
+    let light_indicator = move || {
+        view()
+            .flex_none()
+            .child(if awaiting_perm.get() {
+                style::icon("circle-dot")
+                    .size(px(10.0))
+                    .text_color(style::color(ColorRole::Warning))
+                    .into_element()
+            } else {
+                style::status_light(status).into_element()
+            })
+            .into_element()
+    };
     let badge_label = computed(move || {
         if awaiting_perm.get() {
             return Some((
@@ -519,14 +574,6 @@ fn session_row(
                 ColorRole::Muted,
             ));
         }
-        if let Some(msg) = spatial_slot.and_then(slot_label) {
-            let tone = if placement.get() == SessionPlacement::Active {
-                ColorRole::Text
-            } else {
-                ColorRole::Quiet
-            };
-            return Some((copy.with(|i| i.borrow_mut().tr(msg, &[])), tone));
-        }
         placement_label(placement.get()).map(|msg| {
             let tone = if placement.get() == SessionPlacement::Active {
                 ColorRole::Text
@@ -537,8 +584,138 @@ fn session_row(
         })
     });
 
+    sidebar_open_row_button(
+        "sidebar-session-row",
+        resource,
+        host,
+        blocked,
+        compact,
+        placement,
+        title,
+        a11y,
+        light_visible,
+        light_indicator,
+        leading_icon.into_element(),
+        badge_label,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn external_panel_row(
+    resource: ResourceKey,
+    host: HostBridge,
+    blocked: Memo<bool>,
+    compact: Memo<bool>,
+    placements: Memo<Vec<(ResourceKey, u64)>>,
+    tucked_resources: Memo<Vec<ResourceKey>>,
+    visible_resources: Memo<Vec<ResourceKey>>,
+    active_resource: Memo<Option<ResourceKey>>,
+) -> impl IntoElement {
+    let copy = host.snapshot.locale;
+    let summary = host.open_panel_summary(&resource);
+    let placement = compute_placement(
+        resource.clone(),
+        placements,
+        tucked_resources,
+        visible_resources,
+        active_resource,
+    );
+
+    let title_res = resource.clone();
+    let title_summary = summary.as_ref().map(|s| s.title);
+    let title = computed(move || {
+        title_summary.map_or_else(|| title_res.key.clone(), |title| title.get())
+    });
+
+    let decoration = summary.as_ref().map(|s| s.decoration.clone());
+    let leading_icon = dynamic(move || {
+        decoration
+            .as_ref()
+            .map_or_else(|| view().into_element(), |render| render())
+    });
+
+    let status = summary.as_ref().and_then(|s| s.status);
+    let renders_status = summary.as_ref().is_some_and(|s| s.renders_status);
+    let light_visible =
+        computed(move || !renders_status && status.is_some_and(|s| s.get() != StatusLight::Normal));
+    let light_indicator = move || {
+        view()
+            .flex_none()
+            .child(
+                status
+                    .map(|s| style::status_light(s).into_element())
+                    .unwrap_or_else(|| view().into_element()),
+            )
+            .into_element()
+    };
+
+    let a11y_res = resource.clone();
+    let base_a11y = summary.as_ref().map(|s| s.accessibility);
+    let a11y = computed(move || {
+        let mut parts = vec![
+            base_a11y.map_or_else(|| a11y_res.key.clone(), |label| label.get()),
+        ];
+        if !renders_status
+            && let Some(status_memo) = status
+        {
+            let s = status_memo.get();
+            if s != StatusLight::Normal {
+                let status_str = copy.with(|i| i.borrow_mut().tr(status_message(s), &[]));
+                if !parts[0].contains(&status_str) {
+                    parts.push(status_str);
+                }
+            }
+        }
+        if let Some(place_msg) = placement_label(placement.get()) {
+            parts.push(copy.with(|i| i.borrow_mut().tr(place_msg, &[])));
+        }
+        parts.join(" · ")
+    });
+
+    let badge_label = computed(move || {
+        placement_label(placement.get()).map(|msg| {
+            let tone = if placement.get() == SessionPlacement::Active {
+                ColorRole::Text
+            } else {
+                ColorRole::Quiet
+            };
+            (copy.with(|i| i.borrow_mut().tr(msg, &[])), tone)
+        })
+    });
+
+    sidebar_open_row_button(
+        "sidebar-panel-row",
+        resource,
+        host,
+        blocked,
+        compact,
+        placement,
+        title,
+        a11y,
+        light_visible,
+        light_indicator,
+        leading_icon.into_element(),
+        badge_label,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sidebar_open_row_button(
+    test_id: &'static str,
+    resource: ResourceKey,
+    host: HostBridge,
+    blocked: Memo<bool>,
+    compact: Memo<bool>,
+    placement: Memo<SessionPlacement>,
+    title: Memo<String>,
+    a11y: Memo<String>,
+    light_visible: Memo<bool>,
+    light_indicator: impl Fn() -> AnyElement + 'static,
+    leading_icon: AnyElement,
+    badge_label: Memo<Option<(String, ColorRole)>>,
+) -> impl IntoElement {
     nsh_base::button()
-        .test_id("sidebar-session-row")
+        .test_id(test_id)
         .w_full()
         .min_w(px(0.0))
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
@@ -599,21 +776,7 @@ fn session_row(
             if blocked.get_untracked() {
                 return;
             }
-            match placement.get_untracked() {
-                SessionPlacement::Tucked => {
-                    press_host.dispatch(HostCommand::RestoreTucked(press_resource.clone()));
-                }
-                SessionPlacement::Active | SessionPlacement::Open => {
-                    press_host.dispatch(HostCommand::FocusPanel(press_resource.clone()));
-                }
-                SessionPlacement::History => {
-                    press_host.dispatch(HostCommand::OpenPanel {
-                        slot: SurfaceSlot::Tiling,
-                        resource: press_resource.clone(),
-                        placement: PlacementHint::NewStage,
-                    });
-                }
-            }
+            dispatch_row_press(&host, &resource, placement.get_untracked());
         })
         .child(
             view()
@@ -622,25 +785,11 @@ fn session_row(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
-                .child(when(
-                    move || light_visible.get(),
-                    move || {
-                        view()
-                            .flex_none()
-                            .child(if awaiting_perm.get() {
-                                style::icon("circle-dot")
-                                    .size(px(10.0))
-                                    .text_color(style::color(ColorRole::Warning))
-                                    .into_element()
-                            } else {
-                                style::status_light(status).into_element()
-                            })
-                    },
-                ))
+                .child(when(move || light_visible.get(), light_indicator))
                 .child(
                     view()
                         .flex_none()
-                        .w(px(dimension::COMPACT_ICON + 2.0))
+                        .min_w(px(dimension::COMPACT_ICON + 2.0))
                         .h(px(dimension::COMPACT_ICON + 2.0))
                         .items_center()
                         .justify_center()
@@ -668,22 +817,6 @@ fn session_row(
                     ))
             },
         ))
-}
-
-fn slot_label(slot: SpatialSlot) -> Option<MessageId> {
-    match slot {
-        SpatialSlot::Single => None,
-        SpatialSlot::Left => Some(MessageId::WorkspacePositionLeft),
-        SpatialSlot::Right => Some(MessageId::WorkspacePositionRight),
-        SpatialSlot::Top => Some(MessageId::WorkspacePositionTop),
-        SpatialSlot::Bottom => Some(MessageId::WorkspacePositionBottom),
-        SpatialSlot::TopLeft => Some(MessageId::WorkspacePositionTopLeft),
-        SpatialSlot::TopRight => Some(MessageId::WorkspacePositionTopRight),
-        SpatialSlot::BottomLeft => Some(MessageId::WorkspacePositionBottomLeft),
-        SpatialSlot::BottomRight => Some(MessageId::WorkspacePositionBottomRight),
-        SpatialSlot::TopSpan => Some(MessageId::WorkspacePositionTopSpan),
-        SpatialSlot::BottomSpan => Some(MessageId::WorkspacePositionBottomSpan),
-    }
 }
 
 fn placement_label(placement: SessionPlacement) -> Option<MessageId> {

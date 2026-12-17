@@ -5,11 +5,12 @@
 //! [command](HostCommand) and [event](DomainEvent) vocabulary, plus guards,
 //! demand declarations and narrow services.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use nsh_core::prelude::{Memo, ReadSignal};
+use nsh_core::prelude::{AnyElement, Memo, ReadSignal};
 use octarium_i18n::I18n;
 use octarium_ui_kit::design::{TypeRole, typography};
+use octarium_ui_kit::style::StatusLight;
 
 use crate::{
     plugin::ResourceKey,
@@ -100,6 +101,17 @@ pub struct HostSnapshot {
     pub font_tokens: Memo<FontTokens>,
 }
 
+/// Neutral cached tab summary for an open sidebar-listed panel instance.
+#[derive(Clone)]
+pub struct OpenPanelSummary {
+    pub resource: ResourceKey,
+    pub title: Memo<String>,
+    pub accessibility: Memo<String>,
+    pub status: Option<Memo<StatusLight>>,
+    pub renders_status: bool,
+    pub decoration: Rc<dyn Fn() -> AnyElement>,
+}
+
 impl HostSnapshot {
     /// A neutral snapshot with only the locale set; the host fills the rest.
     pub fn new(locale: ReadSignal<Rc<RefCell<I18n>>>) -> Self {
@@ -141,6 +153,7 @@ pub struct HostDependencies {
     pub guards: GuardArbitrator,
     pub demands: DemandLedger,
     pub services: ServiceContainer,
+    pub open_panels: Rc<RefCell<HashMap<ResourceKey, OpenPanelSummary>>>,
 }
 
 impl HostDependencies {
@@ -155,6 +168,7 @@ impl HostDependencies {
             guards: GuardArbitrator::new(),
             demands: DemandLedger::new(),
             services: ServiceContainer::new(),
+            open_panels: Rc::new(RefCell::new(HashMap::new())),
         }
     }
 
@@ -282,6 +296,11 @@ impl HostBridge {
 
     pub fn services(&self) -> &ServiceContainer {
         &self.dependencies.services
+    }
+
+    /// Look up neutral tab presentation for a currently open sidebar-listed panel.
+    pub fn open_panel_summary(&self, resource: &ResourceKey) -> Option<OpenPanelSummary> {
+        self.dependencies.open_panels.borrow().get(resource).cloned()
     }
 }
 

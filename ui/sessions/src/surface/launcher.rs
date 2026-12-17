@@ -1,7 +1,7 @@
 //! Session selection remains available in an empty workspace.
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
+use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::menu::{fit_menu_body, fit_menu_popup_style, reactive_menu_item_with_leading};
 use octarium_ui_kit::{
@@ -108,6 +108,9 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
         .gap(px(space::XS))
         .child(
             octarium_ui_kit::occlusion::menu()
+                .placement(Placement::Bottom)
+                .align(Align::End)
+                .offset(Points(space::XS))
                 .popup_style(move |s| {
                     fit_menu_popup_style(
                         s,

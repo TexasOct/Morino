@@ -142,6 +142,7 @@ impl PanelProvider for SessionProvider {
             .requires_backend(true)
             .close_order_weight(10)
             .primary_candidate(true)
+            .listed_in_sidebar(true)
     }
 
     fn mount_launcher(&self, host: HostBridge) -> Option<AnyElement> {

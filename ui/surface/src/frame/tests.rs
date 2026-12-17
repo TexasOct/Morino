@@ -467,12 +467,14 @@ fn retained_layer_mounts_once_across_split_move_maximize_and_tab_switch() {
         assert_eq!(host.mounts(&retained), 1);
         assert_eq!(host.mounts(&second), 1);
 
-        // Drag r1 from leaf 0 to leaf 1: the instance key never changes.
+        // Drag r1 from leaf 0 to the center of leaf 1: adaptive dodge swaps
+        // both leaves in place without covering or remounting.
         let target = frame.leaf_rect(1).expect("second leaf");
         frame.begin_drag(&retained).unwrap();
         frame.update_drag([target[0] + target[2] / 2.0, target[1] + target[3] / 2.0]);
         assert!(frame.finish_drag().unwrap());
-        assert_eq!(frame.instance(&retained).unwrap().leaf, 1);
+        assert_eq!(frame.tiling().leaves(), vec![1, 0]);
+        assert_eq!(frame.instance(&retained).unwrap().leaf, 0);
         host.sync(&frame);
         assert_eq!(host.mounts(&retained), 1);
         assert_eq!(recorder.mounts("r1"), 1);
@@ -1009,20 +1011,21 @@ fn dropping_on_an_edge_splits_the_target_leaf_without_remounting() {
         host.sync(&frame);
         assert_eq!(host.mounts(&retained), 1);
 
-        let rect = frame.leaf_rect(0).unwrap();
+        let rect = frame.leaf_rect(1).unwrap();
         frame.begin_drag(&retained).unwrap();
         frame.update_drag([rect[0] + 2.0, rect[1] + rect[3] / 2.0]);
         assert!(matches!(
             frame.drag().state().unwrap().target,
             Some(DragTarget::Split {
+                leaf: 1,
                 edge: SplitEdge::Left,
-                ..
             })
         ));
         let preview = frame.drag().preview(&frame).expect("left split preview");
+        let dodged = frame.drag().live_preview().unwrap().leaf_rects[&1];
         assert!(
-            preview[2] < rect[2] * 0.6 && (preview[0] - rect[0]).abs() < 1.0,
-            "left edge drop previews the left half of the target leaf: {preview:?} vs {rect:?}"
+            preview[0] < rect[0] && dodged[0] >= preview[0] + preview[2],
+            "left edge drop previews left of dodged target leaf: preview={preview:?}, dodged={dodged:?}"
         );
         assert!(frame.finish_drag().unwrap());
         // The target split adds a leaf and the emptied source leaf collapses.
@@ -1066,7 +1069,9 @@ fn workspace_frame_projects_every_layer() {
         workspace.sync();
         assert!(workspace.layers().drag_preview.is_some());
         assert!(workspace.finish_drag().unwrap());
-        assert_eq!(workspace.state().instance(&retained).unwrap().leaf, 0);
+        assert_eq!(workspace.state().tiling().leaves(), vec![1, 0]);
+        assert_eq!(workspace.state().instance(&retained).unwrap().leaf, 1);
+        assert!(workspace.state().leaf_rect(1).unwrap()[0] < 1.0);
         assert_eq!(workspace.retained().mounts(&retained), 1);
 
         let document = workspace.layout_document();
@@ -1847,7 +1852,7 @@ fn tab_drag_commands_move_split_cancel_and_reject_fixed() {
         let results = frame.drain_commands();
         assert!(results[0].is_err(), "fixed panels cannot be dragged");
 
-        // Drag into target leaf center -> moves tab without new split.
+        // Drag single tab from multi-tab leaf into occupied leaf center -> adaptively splits (never buries).
         let target_rect = frame.leaf_rect(target_leaf).unwrap();
         sink(HostCommand::BeginTabDrag(a.resource.clone()));
         sink(HostCommand::UpdateTabDrag([
@@ -1856,28 +1861,35 @@ fn tab_drag_commands_move_split_cancel_and_reject_fixed() {
         ]));
         sink(HostCommand::FinishTabDrag);
         assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
-        assert_eq!(frame.instance(&a).unwrap().leaf, target_leaf);
+        assert_eq!(frame.panes().len(), 3);
+        let split_leaf = frame.instance(&a).unwrap().leaf;
+        assert_ne!(split_leaf, 0);
+        assert_ne!(split_leaf, target_leaf);
 
         // Cancel leaves panel where it is.
+        let cancel_rect = frame.leaf_rect(target_leaf).unwrap();
         sink(HostCommand::BeginTabDrag(a.resource.clone()));
         sink(HostCommand::UpdateTabDrag([
-            target_rect[0] + target_rect[2] - 4.0,
-            target_rect[1] + target_rect[3] * 0.5,
+            cancel_rect[0] + cancel_rect[2] - 4.0,
+            cancel_rect[1] + cancel_rect[3] * 0.5,
         ]));
         sink(HostCommand::CancelTabDrag);
         assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
-        assert_eq!(frame.panes().len(), 2);
+        assert_eq!(frame.panes().len(), 3);
 
         // Edge drop splits target leaf and moves the dragged tab into the new leaf.
+        let edge_rect = frame.leaf_rect(target_leaf).unwrap();
         sink(HostCommand::BeginTabDrag(a.resource.clone()));
         sink(HostCommand::UpdateTabDrag([
-            target_rect[0] + target_rect[2] - 4.0,
-            target_rect[1] + target_rect[3] * 0.5,
+            edge_rect[0] + edge_rect[2] - 4.0,
+            edge_rect[1] + edge_rect[3] * 0.5,
         ]));
         sink(HostCommand::FinishTabDrag);
         assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
         assert_eq!(frame.panes().len(), 3);
-        assert_ne!(frame.instance(&a).unwrap().leaf, target_leaf);
+        let final_leaf = frame.instance(&a).unwrap().leaf;
+        assert_ne!(final_leaf, target_leaf);
+        assert_ne!(final_leaf, split_leaf);
     });
 }
 
@@ -5302,15 +5314,18 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
 
     let mut ids: HashMap<String, Vec<NodeId>> = HashMap::new();
     let mut labels: HashMap<String, NodeId> = HashMap::new();
+    let mut window_drags: HashMap<NodeId, Option<bool>> = HashMap::new();
     let drain = |core: &mut Core<ApproxTextEngine>,
                  ids: &mut HashMap<String, Vec<NodeId>>,
-                 labels: &mut HashMap<String, NodeId>| {
+                 labels: &mut HashMap<String, NodeId>,
+                 window_drags: &mut HashMap<NodeId, Option<bool>>| {
         for _ in 0..8 {
             core.run_component_tasks();
             if let Some(batch) = core.commit() {
                 for item in batch.items {
                     match item {
                         MountItem::ViewProps { id, props } => {
+                            window_drags.insert(id, props.window_drag);
                             if let Some(tid) = props.test_id {
                                 let list = ids.entry(tid.to_string()).or_default();
                                 if !list.contains(&id) {
@@ -5322,6 +5337,7 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
                             }
                         }
                         MountItem::Delete { id } => {
+                            window_drags.remove(&id);
                             for list in ids.values_mut() {
                                 list.retain(|node| *node != id);
                             }
@@ -5339,7 +5355,7 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
         }
     };
 
-    drain(&mut core, &mut ids, &mut labels);
+    drain(&mut core, &mut ids, &mut labels, &mut window_drags);
     let (frame, split_stage, solo_stage) = STRIP_STATE
         .with(|slot| slot.borrow_mut().take())
         .expect("strip state");
@@ -5350,6 +5366,23 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
     assert_eq!(ids.get("top-tab-new-button").map_or(0, Vec::len), 1);
     assert_eq!(ids.get("pane-split-menu").map_or(0, Vec::len), 1);
     assert_eq!(ids.get("pane-close-button").map_or(0, Vec::len), 1);
+    let spacer_id = ids["titlebar-drag-spacer"][0];
+    assert_eq!(window_drags.get(&spacer_id).copied().flatten(), Some(true));
+    assert!(core.measure(spacer_id).unwrap().frame.size.width.0 >= 72.0);
+    assert_eq!(
+        window_drags
+            .get(&ids["top-tab-standalone"][0])
+            .copied()
+            .flatten(),
+        Some(false)
+    );
+    assert_eq!(
+        window_drags
+            .get(&ids["top-tab-split-group"][0])
+            .copied()
+            .flatten(),
+        Some(false)
+    );
 
     // Click the LeftPane segment inside the split group to switch stage + focus leaf.
     let left_btn = *labels.get("LeftPane").expect("LeftPane segment");
@@ -5359,7 +5392,7 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
         EventKind::Press,
         &EventPayload::None,
     ));
-    drain(&mut core, &mut ids, &mut labels);
+    drain(&mut core, &mut ids, &mut labels, &mut window_drags);
     assert_ne!(frame.borrow().state().active_stage(), solo_stage);
     assert_eq!(frame.borrow().state().active_stage(), split_stage);
     assert_eq!(ids.get("titlebar-tucked-strip").map_or(0, Vec::len), 1);
@@ -5443,6 +5476,95 @@ fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_ta
         assert_eq!(
             restored.stages()[1].panes.values().next().unwrap().items.len(),
             1
+        );
+    });
+}
+
+#[test]
+fn dragging_tab_onto_existing_window_center_adaptively_dodges_into_split() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let r1 = open(&mut frame, "mock.retained", "r1", PlacementHint::ActivePane);
+        let stage_a = frame.active_stage();
+        let leaf_a = frame.instance(&r1).unwrap().leaf;
+        let r2 = open(&mut frame, "mock.retained", "r2", PlacementHint::NewStage);
+        assert!(frame.activate_stage(stage_a));
+        let rect_a = frame.leaf_rect(leaf_a).unwrap();
+
+        frame.begin_drag(&r2).unwrap();
+        frame.update_drag([rect_a[0] + rect_a[2] * 0.65, rect_a[1] + rect_a[3] * 0.5]);
+        assert!(matches!(
+            frame.drag().state().and_then(|d| d.target.as_ref()),
+            Some(DragTarget::Split {
+                leaf,
+                edge: SplitEdge::Right,
+            }) if *leaf == leaf_a
+        ));
+        let preview = frame.drag().live_preview().expect("adaptive dodge preview");
+        let dodged = preview.leaf_rects[&leaf_a];
+        assert!(
+            dodged[2] < rect_a[2] * 0.6,
+            "target pane must shrink/dodge rather than be covered: {dodged:?} vs {rect_a:?}"
+        );
+        assert!(!preview.hide_source_leaf);
+        assert!(preview.cut_seam.is_some());
+
+        assert!(frame.finish_drag().unwrap());
+        assert_eq!(frame.stages().len(), 1);
+        let leaves = frame.tiling().leaves();
+        assert_eq!(leaves.len(), 2);
+        for leaf in leaves {
+            assert_eq!(frame.pane(leaf).unwrap().items.len(), 1);
+        }
+    });
+}
+
+#[test]
+fn dragging_split_pane_onto_sibling_center_swaps_and_orthogonal_rim_flips_axis() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let r1 = open(&mut frame, "mock.retained", "r1", PlacementHint::ActivePane);
+        let _r2 = open(&mut frame, "mock.inline", "i1", PlacementHint::SplitRight);
+        let target_rect = frame.leaf_rect(1).unwrap();
+
+        frame.begin_drag(&r1).unwrap();
+        frame.update_drag([
+            target_rect[0] + target_rect[2] * 0.5,
+            target_rect[1] + target_rect[3] * 0.5,
+        ]);
+        assert_eq!(
+            frame.drag().state().and_then(|d| d.target.as_ref()),
+            Some(&DragTarget::Swap { leaf: 1 })
+        );
+        let swap_preview = frame.drag().live_preview().expect("swap preview");
+        assert!(swap_preview.hide_source_leaf);
+
+        // Moving to the bottom outer rim of a 2-pane horizontal split flips to bottom GlobalSplit.
+        frame.update_drag([600.0, 760.0]);
+        assert_eq!(
+            frame.drag().state().and_then(|d| d.target.as_ref()),
+            Some(&DragTarget::GlobalSplit {
+                edge: SplitEdge::Bottom,
+            })
+        );
+        assert!(frame.finish_drag().unwrap());
+        assert_eq!(
+            frame.tiling().boundaries([0.0, 0.0, 1200.0, 800.0], crate::frame::DIVIDER_GAP)[0].0,
+            SplitAxis::Vertical
         );
     });
 }

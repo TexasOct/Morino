@@ -11,7 +11,7 @@ use crate::plugin::{DragPolicy, HostCommand, InstanceKey, ResourceKey};
 use nsh_base::{HandleEdge, resize_handle};
 use nsh_core::{
     AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition, geometry::Axis,
-    keymap::When, overlay::Align, prelude::*,
+    keymap::When, overlay::{Align, Placement}, prelude::*,
 };
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::menu::{
@@ -1905,6 +1905,7 @@ impl WorkspaceFrame {
                         options_open.set(next);
                     }
                 })
+                .placement(Placement::Bottom)
                 .align(Align::End)
                 .offset(Points(space::XS))
                 .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
@@ -1915,10 +1916,6 @@ impl WorkspaceFrame {
                         dimension::COMPOSER_POPUP_MAX,
                         dimension::COMPOSER_POPUP_MAX,
                     )
-                    .min_h(move || {
-                        px(options_height.get().unwrap_or_default()
-                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                    })
                 })
                 .trigger(
                     pane_header_action("columns-2")
@@ -2114,6 +2111,7 @@ impl WorkspaceFrame {
                         switch_open.set(next);
                     }
                 })
+                .placement(Placement::Bottom)
                 .align(Align::End)
                 .offset(Points(space::XS))
                 .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
@@ -2124,10 +2122,6 @@ impl WorkspaceFrame {
                         dimension::COMPOSER_POPUP_MAX,
                         dimension::COMPOSER_POPUP_MAX,
                     )
-                    .min_h(move || {
-                        px(switch_height.get().unwrap_or_default()
-                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                    })
                 })
                 .trigger(
                     pane_header_action("columns-2")

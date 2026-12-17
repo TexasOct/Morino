@@ -3,7 +3,7 @@
 use nsh_core::{
     desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
     element::desktop,
-    overlay::Align,
+    overlay::{Align, Placement},
     prelude::*,
 };
 use octarium_i18n::message::MessageId as T;
@@ -88,7 +88,6 @@ pub(in crate::nsh) fn titlebar(
         .pr(move || desktop::title_bar().right)
         .child(
             view()
-                .window_drag(false)
                 .flex_row()
                 .flex_none()
                 .items_center()
@@ -102,32 +101,40 @@ pub(in crate::nsh) fn titlebar(
                     }
                 })
                 .child(
-                    style::disclosure_action("panel-left-open")
-                        .element_ref(&sidebar_trigger)
-                        .disabled_style(|s| s.opacity(1.0))
-                        .optional_label(move || {
-                            Some(
-                                tr(
-                                    copy,
-                                    if visible.get() {
-                                        T::ShellHideSidebar
-                                    } else {
-                                        T::ShellShowSidebar
-                                    },
+                    view().window_drag(false).flex_none().child(
+                        style::disclosure_action("panel-left-open")
+                            .element_ref(&sidebar_trigger)
+                            .disabled_style(|s| s.opacity(1.0))
+                            .optional_label(move || {
+                                Some(
+                                    tr(
+                                        copy,
+                                        if visible.get() {
+                                            T::ShellHideSidebar
+                                        } else {
+                                            T::ShellShowSidebar
+                                        },
+                                    )
+                                    .into(),
                                 )
-                                .into(),
-                            )
-                        })
-                        .on_press(move || {
-                            if toggle.sidebar_overlay.get_untracked()
-                                && !toggle.overlay.get_untracked()
-                            {
-                                toggle.set_return_focus_trigger(sidebar_trigger);
-                            }
-                            toggle.toggle_sidebar();
-                        }),
+                            })
+                            .on_press(move || {
+                                if toggle.sidebar_overlay.get_untracked()
+                                    && !toggle.overlay.get_untracked()
+                                {
+                                    toggle.set_return_focus_trigger(sidebar_trigger);
+                                }
+                                toggle.toggle_sidebar();
+                            }),
+                    ),
                 )
-                .child(host_pill),
+                .child(
+                    view()
+                        .window_drag(false)
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0))
+                        .child(host_pill),
+                ),
         )
         .child(
             view()
@@ -143,7 +150,6 @@ pub(in crate::nsh) fn titlebar(
         )
         .child(
             view()
-                .window_drag(false)
                 .flex_row()
                 .flex_none()
                 .items_center()
@@ -157,18 +163,27 @@ pub(in crate::nsh) fn titlebar(
                             .unwrap_or_else(|| view().into_element()),
                     ),
                 )
-                .child(rename_status)
+                .child(
+                    view()
+                        .window_drag(false)
+                        .flex_none()
+                        .child(rename_status),
+                )
                 .child(when(move || showing_page.get(), {
                     let inspect = inspect.clone();
                     move || {
                         let inspect = inspect.clone();
-                        style::glass_icon("chevron-left")
-                            .accessibility_label(move || Some(tr(copy, T::ShellBack).into()))
-                            .on_press(move || inspect.close_page())
+                        view().window_drag(false).flex_none().child(
+                            style::glass_icon("chevron-left")
+                                .accessibility_label(move || Some(tr(copy, T::ShellBack).into()))
+                                .on_press(move || inspect.close_page()),
+                        )
                     }
                 }))
                 .child(
                     view()
+                        .window_drag(false)
+                        .flex_none()
                         .style_when(
                             move || showing_page.get() || !has_selected_workspace.get(),
                             |s| s.hidden(),
@@ -177,6 +192,8 @@ pub(in crate::nsh) fn titlebar(
                 )
                 .child(
                     view()
+                        .window_drag(false)
+                        .flex_none()
                         .style_when(move || showing_page.get(), |s| s.hidden())
                         .child(
                             style::glass_icon("panel-right-open")
@@ -239,6 +256,7 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                 add_open.set(next);
             }
         })
+        .placement(Placement::Bottom)
         .align(Align::End)
         .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
@@ -249,10 +267,6 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                 dimension::COMPOSER_POPUP_MAX,
                 dimension::COMPOSER_POPUP_MAX,
             )
-            .min_h(move || {
-                px(add_height.get().unwrap_or_default()
-                    + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-            })
         })
         .trigger(
             nsh_base::button()

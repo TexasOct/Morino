@@ -3,7 +3,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
 };
 
@@ -26,8 +26,8 @@ use crate::{
     plugin::{
         AddMenuEntry, ContentFocus, DemandLedger, DragPolicy, EventBus, GuardArbitrator,
         HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey, LifecycleEvent,
-        ModalRequest, PanelDescriptor, PanelInstance, PlacementHint, PluginRegistry,
-        ServiceContainer, SurfaceSlot, WindowFocusHook,
+        ModalRequest, OpenPanelSummary, PanelDescriptor, PanelInstance, PlacementHint,
+        PluginRegistry, ServiceContainer, SurfaceSlot, WindowFocusHook,
     },
 };
 
@@ -900,6 +900,7 @@ pub struct FrameState {
     commands: Rc<RefCell<Vec<QueuedCommand>>>,
     facts: Rc<RefCell<BTreeMap<InstanceKey, InstanceFacts>>>,
     frame_facts: Rc<RefCell<FrameProjectionFacts>>,
+    open_panels: Rc<RefCell<HashMap<ResourceKey, OpenPanelSummary>>>,
     facts_counter: u64,
     facts_version: Stored<Signal<u64>>,
     stages: Vec<StageState>,
@@ -935,6 +936,7 @@ impl FrameState {
             commands: Rc::new(RefCell::new(Vec::new())),
             facts: Rc::new(RefCell::new(BTreeMap::new())),
             frame_facts: Rc::new(RefCell::new(FrameProjectionFacts::default())),
+            open_panels: Rc::new(RefCell::new(HashMap::new())),
             facts_counter: 0,
             facts_version: stored(signal(0)),
             stages: vec![StageState::single(0, 0)],
@@ -1501,6 +1503,10 @@ impl FrameState {
                 let tucked = tucked_survivor.is_some_and(|survivor| survivor != leaf);
                 let slot = stage_entry.spatial_slot(leaf);
                 for item in &pane.items {
+                    let listed_in_sidebar = self
+                        .registry
+                        .descriptor(item.kind)
+                        .is_some_and(|descriptor| descriptor.listed_in_sidebar);
                     placements.push((item.clone(), leaf));
                     stage_placements.push(ResourceStagePlacement {
                         resource: item.clone(),
@@ -1509,6 +1515,7 @@ impl FrameState {
                         active_stage: is_active_stage,
                         in_split_group,
                         tucked,
+                        listed_in_sidebar,
                         slot,
                     });
                 }
@@ -1591,6 +1598,44 @@ impl FrameState {
             stage_placements,
             maximized,
         };
+        let mut live_resources = HashSet::new();
+        for instance in self.instances.values() {
+            if instance.slot != SurfaceSlot::Tiling {
+                continue;
+            }
+            if self
+                .registry
+                .descriptor(instance.kind)
+                .is_some_and(|descriptor| descriptor.listed_in_sidebar)
+            {
+                live_resources.insert(instance.key.resource.clone());
+            }
+        }
+        {
+            let mut open_panels = self.open_panels.borrow_mut();
+            open_panels.retain(|resource, _| live_resources.contains(resource));
+            for instance in self.instances.values() {
+                if instance.slot != SurfaceSlot::Tiling
+                    || !live_resources.contains(&instance.key.resource)
+                    || open_panels.contains_key(&instance.key.resource)
+                {
+                    continue;
+                }
+                if let Some(tab) = instance.instance.tab_presentation() {
+                    open_panels.insert(
+                        instance.key.resource.clone(),
+                        OpenPanelSummary {
+                            resource: instance.key.resource.clone(),
+                            title: tab.title,
+                            accessibility: tab.accessibility,
+                            status: instance.instance.tab_status(),
+                            renders_status: instance.instance.tab_renders_status(),
+                            decoration: tab.decoration,
+                        },
+                    );
+                }
+            }
+        }
         *self.facts.borrow_mut() = facts.clone();
         self.facts_counter = self.facts_counter.wrapping_add(1);
         let version = self.facts_counter;
@@ -1774,6 +1819,7 @@ impl FrameState {
                 guards: self.services.guards.clone(),
                 demands: self.services.demands.clone(),
                 services: self.services.services.clone(),
+                open_panels: self.open_panels.clone(),
             },
         )
     }

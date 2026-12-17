@@ -134,6 +134,8 @@ pub struct PanelDescriptor {
     pub close_order_weight: i32,
     /// Fallback panel when a tiling leaf would otherwise be empty (session).
     pub primary_candidate: bool,
+    /// Whether open tiling panels of this kind appear in the workspace sidebar list.
+    pub listed_in_sidebar: bool,
     /// Minimum width and height this panel requests when visible in a split tree.
     pub min_size: PaneSizeConstraints,
     pub label: Option<MessageId>,
@@ -152,6 +154,7 @@ impl PanelDescriptor {
             occludes_native: false,
             close_order_weight: 100,
             primary_candidate: false,
+            listed_in_sidebar: false,
             min_size: PaneSizeConstraints::default(),
             label: None,
             icon: None,
@@ -182,6 +185,11 @@ impl PanelDescriptor {
 
     pub fn primary_candidate(mut self, primary: bool) -> Self {
         self.primary_candidate = primary;
+        self
+    }
+
+    pub fn listed_in_sidebar(mut self, listed: bool) -> Self {
+        self.listed_in_sidebar = listed;
         self
     }
 

@@ -17,7 +17,7 @@ use octarium_domain::session::DraftMode;
 
 use super::{
     binding::{Binding, Proposal, Source},
-    completion::{Completion, FileSearchView, Insertion, Intent, Scope, Trigger},
+    completion::{Completion, FileSearchView, Insertion, Intent, Scope},
     edits::{
         EditAck, LocalEdit, admit_binding_acks, confirm_local_edits, coordinate_native_event,
         coordination_pending, handoff_pending, pending_text, propose_insertion, propose_ordinary,
@@ -214,7 +214,9 @@ pub struct Composer {
     editor_rows: Signal<Vec<(u64, SessionRow)>>,
     completion: Signal<Completion>,
     file_search: Signal<FileSearchState>,
+    file_search_owner: nsh_core::element::reactive::Owner,
     file_search_dispatched: Rc<RefCell<Option<(u64, WorkspaceKey, String, u64)>>>,
+    file_search_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>>,
     file_search_seq: Rc<Cell<u64>>,
     settings_sequence: Signal<u64>,
     settings_awaiting: Signal<Option<(u64, bool)>>,
@@ -343,7 +345,9 @@ impl Composer {
             editor_rows: signal(Vec::new()),
             completion: signal(Completion::default()),
             file_search: signal(FileSearchState::default()),
+            file_search_owner: nsh_core::element::reactive::Owner::current(),
             file_search_dispatched: Rc::default(),
+            file_search_task: Rc::default(),
             file_search_seq: Rc::new(Cell::new(0)),
             settings_sequence: signal(0),
             settings_awaiting: signal(None),
@@ -1005,6 +1009,9 @@ impl Composer {
                     |(req, ws, q, _)| *req == scope.request && ws == &workspace && q == &query,
                 );
                 if !already_dispatched {
+                    if let Some(previous) = self.file_search_task.borrow_mut().take() {
+                        previous.cancel();
+                    }
                     let seq = self.file_search_seq.get().wrapping_add(1);
                     self.file_search_seq.set(seq);
                     *self.file_search_dispatched.borrow_mut() =
@@ -1033,28 +1040,35 @@ impl Composer {
                                 let file_search = self.file_search;
                                 let dispatched = self.file_search_dispatched.clone();
                                 let req = scope.request;
-                                spawn(async move {
-                                    loop {
-                                        let still_current = dispatched
-                                            .borrow()
-                                            .as_ref()
-                                            .is_some_and(|(_, _, _, current)| *current == seq);
-                                        if !still_current {
-                                            return;
+                                // Spawn under the composer's long-lived owner, NOT the
+                                // transient effect owner, so unrelated effect re-runs
+                                // (e.g. EditAck arriving right after typing `@`) never
+                                // cancel the in-flight file search polling task.
+                                let task = self.file_search_owner.run(|| {
+                                    spawn(async move {
+                                        loop {
+                                            let still_current = dispatched
+                                                .borrow()
+                                                .as_ref()
+                                                .is_some_and(|(_, _, _, current)| *current == seq);
+                                            if !still_current {
+                                                return;
+                                            }
+                                            if let Some(result) = ticket.poll() {
+                                                let next_state = file_search_state_from_result(
+                                                    req, workspace, query, result,
+                                                );
+                                                let _ = file_search.try_set(next_state);
+                                                return;
+                                            }
+                                            nsh_core::element::timer(
+                                                std::time::Duration::from_millis(15),
+                                            )
+                                            .await;
                                         }
-                                        if let Some(result) = ticket.poll() {
-                                            let next_state = file_search_state_from_result(
-                                                req, workspace, query, result,
-                                            );
-                                            let _ = file_search.try_set(next_state);
-                                            return;
-                                        }
-                                        nsh_core::element::timer(std::time::Duration::from_millis(
-                                            15,
-                                        ))
-                                        .await;
-                                    }
+                                    })
                                 });
+                                *self.file_search_task.borrow_mut() = Some(task);
                             }
                         }
                         Err(error) => {
@@ -1071,12 +1085,14 @@ impl Composer {
                     }
                 }
             }
-        } else if completion
-            .rows()
-            .iter()
-            .all(|row| row.trigger != Trigger::FileMention)
-        {
+        } else if !completion.has_file_query() {
             self.file_search_dispatched.borrow_mut().take();
+            if let Some(previous) = self.file_search_task.borrow_mut().take() {
+                previous.cancel();
+            }
+            if file_state != FileSearchState::default() {
+                self.file_search.set(FileSearchState::default());
+            }
         }
         if completion != self.completion.get_untracked() {
             self.completion.set(completion);
@@ -2883,6 +2899,344 @@ mod tests {
         assert_eq!(
             40.0, heights[3],
             "native content deletion shrinks the same node"
+        );
+    }
+
+    #[test]
+    fn async_file_search_survives_edit_ack_effect_rerun_and_retries_after_leaving_mention() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        use octarium_api::files::WorkspaceFileMatch;
+
+        use crate::controller::{AgentIntent, DecisionIntent, DiscoveryIntent};
+
+        use super::super::{
+            completion::Trigger,
+            port::{FileSearchTicket, SessionPort},
+            protocol::{EditorSnapshot, EventKind, Selection},
+        };
+
+        struct AsyncFileSearchPort {
+            next_edit: Mutex<u64>,
+            tickets: Mutex<Vec<(String, FileSearchTicket)>>,
+        }
+
+        impl AsyncFileSearchPort {
+            fn new() -> Self {
+                Self {
+                    next_edit: Mutex::new(0),
+                    tickets: Mutex::new(Vec::new()),
+                }
+            }
+        }
+
+        impl SessionPort for AsyncFileSearchPort {
+            fn edit(
+                &self,
+                _key: SessionKey,
+                _slot: DraftMode,
+                _binding: u64,
+                _restoration: u64,
+                _text: String,
+            ) -> Result<u64, String> {
+                let mut next = self.next_edit.lock().unwrap();
+                *next += 1;
+                Ok(*next)
+            }
+            fn take_applied_edits(&self) -> Vec<EditAck> {
+                Vec::new()
+            }
+            fn acknowledge_binding(
+                &self,
+                _request: u64,
+                _key: SessionKey,
+                _binding: u64,
+                _restoration: u64,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn send(&self, _request: u64, _intent: SendIntent) -> Result<(), String> {
+                Ok(())
+            }
+            fn stop_work(&self, _request: u64, _intent: StopIntent) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove_attachment(&self, _intent: RemoveAttachment) -> Result<(), String> {
+                Ok(())
+            }
+            fn discover_commands(
+                &self,
+                _request: u64,
+                _intent: DiscoveryIntent,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn search_workspace_files(
+                &self,
+                _request: u64,
+                _workspace: WorkspaceKey,
+                query: String,
+                _limit: u16,
+            ) -> Result<FileSearchTicket, String> {
+                let ticket = FileSearchTicket::new();
+                self.tickets.lock().unwrap().push((query, ticket.clone()));
+                Ok(ticket)
+            }
+            fn decide(&self, _request: u64, _intent: DecisionIntent) -> Result<(), String> {
+                Ok(())
+            }
+            fn new_agent_session(&self, _request: u64, _intent: AgentIntent) -> Result<(), String> {
+                Ok(())
+            }
+            fn session_settings(&self, _intent: SettingsSubmission) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let port = Arc::new(AsyncFileSearchPort::new());
+        let mounted_port = port.clone();
+        type Action = Box<dyn FnOnce(&Composer)>;
+        thread_local! {
+            static ACTION: std::cell::RefCell<Option<Action>> = const { std::cell::RefCell::new(None) };
+            static SETUP_PORT: std::cell::RefCell<Option<Arc<AsyncFileSearchPort>>> = const { std::cell::RefCell::new(None) };
+        }
+        SETUP_PORT.with(|slot| *slot.borrow_mut() = Some(mounted_port));
+
+        #[component]
+        fn FileSearchFixture() -> impl IntoElement {
+            let mounted_port = SETUP_PORT.with(|slot| slot.borrow_mut().take()).unwrap();
+            let mut row = SessionRow::from_record(crate::reading::row::RowRecord {
+                reading_namespace: 0,
+                key: key(),
+                title: "File Search".into(),
+                state: octarium_domain::RuntimeState::Idle,
+                revision: 1,
+                generation: Some(1),
+                incarnation: Some(1),
+                transcript: Default::default(),
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                recovery_status: String::new(),
+                permissions: vec![],
+                extension: None,
+                permission_timeout: None,
+                history_error: None,
+            });
+            row.composer.slot = DraftMode::Prompt;
+            row.composer.binding = 1;
+            row.composer.restoration = 2;
+            row.composer.editable = true;
+            let model = signal(ComposerModel {
+                request: 7,
+                connected: true,
+                workspace: Some(key().workspace),
+                service: None,
+                sessions: vec![row],
+                permission_submission: 0,
+                error: None,
+            });
+            let composer = Composer::new(
+                model,
+                signal(Some(key())),
+                Some(Rc::new(mounted_port) as Rc<dyn SessionPort>),
+                Rc::new(|| {}),
+            );
+            composer.start();
+            nsh_base::button()
+                .accessibility_label("composer-file-search-action")
+                .on_press(move || {
+                    if let Some(action) = ACTION.with(|slot| slot.borrow_mut().take()) {
+                        action(&composer);
+                    }
+                })
+        }
+
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.), Points(300.)));
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<FileSearchFixture>(|| ()));
+        let mut button_id = None;
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                if let nsh_core::MountItem::ViewProps { id, props } = item
+                    && props.accessibility.label.as_deref() == Some("composer-file-search-action")
+                {
+                    button_id = Some(id);
+                }
+            }
+        }
+        let button_id = button_id.expect("action button mounted");
+        fn run_in(
+            core: &mut Core<ApproxTextEngine>,
+            button_id: nsh_core::NodeId,
+            f: impl FnOnce(&Composer) + 'static,
+        ) {
+            let outcome = Rc::new(std::cell::RefCell::new(None));
+            let slot = outcome.clone();
+            ACTION.with(|action| {
+                *action.borrow_mut() = Some(Box::new(move |composer| {
+                    *slot.borrow_mut() =
+                        Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                            || f(composer),
+                        )));
+                }));
+            });
+            assert!(core.component_event(
+                button_id,
+                nsh_core::EventKind::Press,
+                &nsh_core::EventPayload::None,
+            ));
+            core.commit();
+            if let Err(panic) = outcome.borrow_mut().take().expect("action ran") {
+                std::panic::resume_unwind(panic);
+            }
+        }
+
+        let proposal_cell: Rc<std::cell::RefCell<Option<Proposal>>> = Rc::default();
+        let p_out = proposal_cell.clone();
+        run_in(&mut core, button_id, move |composer| {
+            let p = composer.editor_proposal().expect("initial proposal");
+            composer.editor_event(&EditorEvent {
+                kind: EventKind::Adopted,
+                request_id: Some(p.request.request_id),
+                source: Some(p.source.clone()),
+                authority_request: Some(p.authority_request),
+                current: EditorSnapshot {
+                    text: String::new(),
+                    selection: Selection { anchor: 0, head: 0 },
+                    editable: true,
+                },
+                marked: false,
+            });
+            composer.binding_acks.update(Vec::clear);
+            *p_out.borrow_mut() = Some(p);
+        });
+        let p = proposal_cell.borrow().clone().unwrap();
+
+        // Typing `@` queues a pending edit AND dispatches an async workspace file search.
+        let p1 = p.clone();
+        run_in(&mut core, button_id, move |composer| {
+            composer.editor_event(&EditorEvent {
+                kind: EventKind::Changed,
+                request_id: Some(p1.request.request_id),
+                source: Some(p1.source.clone()),
+                authority_request: Some(p1.authority_request),
+                current: EditorSnapshot {
+                    text: "@".into(),
+                    selection: Selection { anchor: 1, head: 1 },
+                    editable: true,
+                },
+                marked: false,
+            });
+            batch(|| composer.submit_pending());
+            assert!(!composer.edits.with_untracked(Vec::is_empty));
+        });
+
+        let first_ticket = {
+            let tickets = port.tickets.lock().unwrap();
+            assert_eq!(tickets.len(), 1, "typing @ must dispatch workspace search");
+            assert_eq!(tickets[0].0, "");
+            tickets[0].1.clone()
+        };
+
+        // Simulate EditAck arriving BEFORE the daemon replies — this re-runs the
+        // `sync_completion` effect and previously cancelled the polling task!
+        let p2 = p.clone();
+        run_in(&mut core, button_id, move |composer| {
+            batch(|| {
+                composer.model.update(|model| {
+                    model.sessions[0].composer.text = "@".into();
+                    model.sessions[0].composer.edit_version = 1;
+                });
+                composer.retire_applied_edits(vec![EditAck {
+                    key: key(),
+                    slot: DraftMode::Prompt,
+                    binding: p2.source.binding,
+                    restoration: p2.source.restoration,
+                    version: 1,
+                }]);
+            });
+            assert!(
+                composer.edits.with_untracked(Vec::is_empty),
+                "EditAck must settle pending edits and re-run sync_completion"
+            );
+        });
+
+        // Now resolve the ticket asynchronously as the daemon would ~10ms later.
+        first_ticket.resolve(Ok(vec![WorkspaceFileMatch {
+            relative_path: "src/main.rs".into(),
+            name: "main.rs".into(),
+            is_directory: false,
+        }]));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let found_rows = Rc::new(std::cell::RefCell::new(Vec::new()));
+        loop {
+            let rows_out = found_rows.clone();
+            run_in(&mut core, button_id, move |composer| {
+                *rows_out.borrow_mut() = composer.completion_rows();
+            });
+            if !found_rows.borrow().is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "async file search rows never appeared after EditAck effect re-run"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            core.run_component_tasks();
+            core.commit();
+        }
+        {
+            let rows = found_rows.borrow();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].trigger, Trigger::FileMention);
+            assert_eq!(rows[0].command, "src/main.rs");
+        }
+
+        // Deleting `@` leaves file-mention mode and resets cached search state, so
+        // typing `@` again dispatches a fresh daemon search.
+        let p3 = p.clone();
+        run_in(&mut core, button_id, move |composer| {
+            composer.editor_event(&EditorEvent {
+                kind: EventKind::Changed,
+                request_id: Some(p3.request.request_id),
+                source: Some(p3.source.clone()),
+                authority_request: Some(p3.authority_request),
+                current: EditorSnapshot {
+                    text: String::new(),
+                    selection: Selection { anchor: 0, head: 0 },
+                    editable: true,
+                },
+                marked: false,
+            });
+            assert!(composer.completion_rows().is_empty());
+        });
+
+        let p4 = p;
+        run_in(&mut core, button_id, move |composer| {
+            composer.editor_event(&EditorEvent {
+                kind: EventKind::Changed,
+                request_id: Some(p4.request.request_id),
+                source: Some(p4.source),
+                authority_request: Some(p4.authority_request),
+                current: EditorSnapshot {
+                    text: "@".into(),
+                    selection: Selection { anchor: 1, head: 1 },
+                    editable: true,
+                },
+                marked: false,
+            });
+        });
+        assert_eq!(
+            port.tickets.lock().unwrap().len(),
+            2,
+            "re-entering @ after leaving mention must dispatch a fresh workspace search"
         );
     }
 }

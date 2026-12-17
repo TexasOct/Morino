@@ -185,6 +185,12 @@ impl Completion {
         self.rows.clone()
     }
 
+    pub fn has_file_query(&self) -> bool {
+        self.query
+            .as_ref()
+            .is_some_and(|q| q.trigger == Trigger::FileMention)
+    }
+
     pub fn selected_intent(&self) -> Option<Intent> {
         self.rows.get(self.selected).cloned()
     }

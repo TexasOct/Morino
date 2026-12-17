@@ -3,13 +3,16 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use nsh_core::prelude::*;
+use nsh_core::{
+    element::{Spawned, reactive::Owner as ReactiveOwner},
+    prelude::*,
+};
 use octarium_api::WorkspaceKey;
 use octarium_domain::session::DraftMode;
 
 use super::{
     binding::{Binding, Proposal, Source},
-    completion::{Completion, FileSearchView, Insertion, Intent, Scope, Trigger},
+    completion::{Completion, FileSearchView, Insertion, Intent, Scope},
     edits::propose_insertion,
     port::FileSearchTicket,
     protocol::{
@@ -43,6 +46,7 @@ pub struct LocalDraftEditor {
     measurement: Signal<Option<EditorMeasure>>,
     completion: Signal<Completion>,
     file_search: Signal<DraftFileSearchState>,
+    file_search_owner: ReactiveOwner,
     search_context: Signal<Option<DraftSearchContext>>,
     composing: Signal<bool>,
 }
@@ -51,6 +55,7 @@ struct Owner {
     source: Source,
     binding: Binding,
     file_search_dispatched: Option<(u64, WorkspaceKey, String, u64)>,
+    file_search_task: Option<Spawned<()>>,
     file_search_seq: u64,
 }
 
@@ -108,6 +113,7 @@ impl LocalDraftEditor {
             },
             binding: Binding::new(),
             file_search_dispatched: None,
+            file_search_task: None,
             file_search_seq: 0,
         };
         owner.restore_text(text, accessibility_label);
@@ -116,6 +122,7 @@ impl LocalDraftEditor {
             measurement: signal(None),
             completion: signal(Completion::default()),
             file_search: signal(DraftFileSearchState::default()),
+            file_search_owner: ReactiveOwner::current(),
             search_context: signal_with(None, SignalEquals::Never),
             composing: signal(false),
         };
@@ -208,6 +215,9 @@ impl LocalDraftEditor {
                         |(req, ws, q, _)| *req == scope.request && ws == &workspace && q == &query,
                     );
                     if !already {
+                        if let Some(previous) = owner.file_search_task.take() {
+                            previous.cancel();
+                        }
                         owner.file_search_seq = owner.file_search_seq.wrapping_add(1);
                         let seq = owner.file_search_seq;
                         owner.file_search_dispatched =
@@ -231,28 +241,33 @@ impl LocalDraftEditor {
                                 let file_search = self.file_search;
                                 let owner_rc = self.owner.get_untracked();
                                 let req = scope.request;
-                                spawn(async move {
-                                    loop {
-                                        let still_current = owner_rc
-                                            .borrow()
-                                            .file_search_dispatched
-                                            .as_ref()
-                                            .is_some_and(|(_, _, _, current)| *current == seq);
-                                        if !still_current {
-                                            return;
+                                let task = self.file_search_owner.run(|| {
+                                    spawn(async move {
+                                        loop {
+                                            let still_current = owner_rc
+                                                .borrow()
+                                                .file_search_dispatched
+                                                .as_ref()
+                                                .is_some_and(|(_, _, _, current)| *current == seq);
+                                            if !still_current {
+                                                return;
+                                            }
+                                            if let Some(result) = ticket.poll() {
+                                                let next_state = draft_file_search_state(
+                                                    req, workspace, query, result,
+                                                );
+                                                let _ = file_search.try_set(next_state);
+                                                return;
+                                            }
+                                            nsh_core::element::timer(
+                                                std::time::Duration::from_millis(15),
+                                            )
+                                            .await;
                                         }
-                                        if let Some(result) = ticket.poll() {
-                                            let next_state = draft_file_search_state(
-                                                req, workspace, query, result,
-                                            );
-                                            let _ = file_search.try_set(next_state);
-                                            return;
-                                        }
-                                        nsh_core::element::timer(std::time::Duration::from_millis(
-                                            15,
-                                        ))
-                                        .await;
-                                    }
+                                    })
+                                });
+                                self.owner.with_untracked(|owner| {
+                                    owner.borrow_mut().file_search_task = Some(task);
                                 });
                             }
                         }
@@ -270,14 +285,17 @@ impl LocalDraftEditor {
                     }
                 }
             }
-        } else if completion
-            .rows()
-            .iter()
-            .all(|row| row.trigger != Trigger::FileMention)
-        {
+        } else if !completion.has_file_query() {
             self.owner.with_untracked(|owner| {
-                owner.borrow_mut().file_search_dispatched = None;
+                let mut owner = owner.borrow_mut();
+                owner.file_search_dispatched = None;
+                if let Some(previous) = owner.file_search_task.take() {
+                    previous.cancel();
+                }
             });
+            if file_state != DraftFileSearchState::default() {
+                self.file_search.set(DraftFileSearchState::default());
+            }
         }
         if completion != self.completion.get_untracked() {
             self.completion.set(completion);
@@ -816,5 +834,88 @@ mod tests {
         assert!(
             matches!(effects.as_slice(), [Effect::Error(reason)] if reason.contains("readback failed"))
         );
+    }
+
+    #[test]
+    fn async_draft_file_search_survives_effect_rerun_before_ticket_resolves() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        use octarium_api::{BackendId, files::WorkspaceFileMatch};
+        use octarium_domain::workspace::WorkspaceId;
+
+        use crate::composer::completion::Trigger;
+
+        let mut harness = Harness::mount();
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::parse("ws").unwrap(),
+        };
+        let tickets: Arc<Mutex<Vec<(String, FileSearchTicket)>>> = Arc::default();
+        let tickets_for_search = tickets.clone();
+        let scope_sig: Rc<RefCell<Option<Signal<Option<(u64, WorkspaceKey)>>>>> = Rc::default();
+        let scope_slot = scope_sig.clone();
+        let ws = workspace.clone();
+        harness.query(move |editor| {
+            let scope = signal(Some((1_u64, ws)));
+            *scope_slot.borrow_mut() = Some(scope);
+            let search_tickets = tickets_for_search.clone();
+            editor.connect_workspace_file_search(
+                computed(move || scope.get()),
+                Rc::new(move |_request, _workspace, query, _limit| {
+                    let ticket = FileSearchTicket::new();
+                    search_tickets.lock().unwrap().push((query, ticket.clone()));
+                    Ok(ticket)
+                }),
+            );
+        });
+
+        let first = harness.proposal.clone().unwrap();
+        let adopted = event(&first);
+        harness.emit("editor", &adopted);
+
+        // Typing `@` dispatches the async draft file search.
+        let mut mention = adopted.clone();
+        mention.kind = EditorKind::Changed;
+        mention.current.text = "@".into();
+        mention.current.selection = Selection { anchor: 1, head: 1 };
+        harness.emit("editor", &mention);
+
+        let ticket = {
+            let guard = tickets.lock().unwrap();
+            assert_eq!(guard.len(), 1);
+            assert_eq!(guard[0].0, "");
+            guard[0].1.clone()
+        };
+
+        // Force `sync_file_completion` effect to re-run (via composing toggle / same scope
+        // refresh) before the ticket resolves — the polling task must remain alive.
+        let mut unchanged = mention.clone();
+        unchanged.kind = EditorKind::Changed;
+        harness.emit("editor", &unchanged);
+
+        ticket.resolve(Ok(vec![WorkspaceFileMatch {
+            relative_path: "Cargo.toml".into(),
+            name: "Cargo.toml".into(),
+            is_directory: false,
+        }]));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let rows = harness.query(|editor| editor.completion_rows());
+            if !rows.is_empty() {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].trigger, Trigger::FileMention);
+                assert_eq!(rows[0].command, "Cargo.toml");
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "draft async file search rows never appeared after effect re-run"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            harness.core.run_component_tasks();
+            harness.core.commit();
+        }
     }
 }

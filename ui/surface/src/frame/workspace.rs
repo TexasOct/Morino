@@ -113,24 +113,48 @@ pub(super) struct FloatingGhostMeta {
     anchor: DragAnchor,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DragMotionTarget {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub rotate_z: f32,
+    pub rotate_x: f32,
+    pub rotate_y: f32,
+}
+
+impl Default for DragMotionTarget {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            rotate_z: 0.0,
+            rotate_x: 0.0,
+            rotate_y: 0.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DragMotion {
     pub(super) ghost: Signal<Option<FloatingGhostMeta>>,
-    /// `(ghost_x, ghost_y, tilt_deg)` driven directly on the UI thread per move event.
-    pub(super) transform: Signal<(f32, f32, f32)>,
+    pub(super) target: Signal<DragMotionTarget>,
     next_id: Stored<Cell<u64>>,
     pub(super) lane_origin: Stored<Cell<Option<(f32, f32)>>>,
     pub(super) lane_ref: Stored<Cell<Option<ElementRef>>>,
+    tilt_generation: Stored<Cell<u64>>,
 }
 
 impl DragMotion {
     pub(super) fn new() -> Self {
         Self {
             ghost: signal(None),
-            transform: signal((0.0, 0.0, 0.0)),
+            target: signal(DragMotionTarget::default()),
             next_id: stored(Cell::new(0)),
             lane_origin: stored(Cell::new(None)),
             lane_ref: stored(Cell::new(None)),
+            tilt_generation: stored(Cell::new(0)),
         }
     }
 
@@ -149,7 +173,11 @@ impl DragMotion {
             next
         });
         let [x, y] = anchor.ghost_origin(pointer_page, lane_origin);
-        self.transform.set((x, y, 0.0));
+        self.target.set(DragMotionTarget {
+            x,
+            y,
+            ..DragMotionTarget::default()
+        });
         self.ghost.set(Some(FloatingGhostMeta {
             id,
             resource,
@@ -160,29 +188,99 @@ impl DragMotion {
         id
     }
 
-    fn move_to(&self, pointer_page: [f32; 2], lane_origin: [f32; 2], vx: f32) {
+    fn move_to(&self, pointer_page: [f32; 2], lane_origin: [f32; 2], vx: f32, vy: f32) {
         let Some(anchor) = self.ghost.with_untracked(|g| g.as_ref().map(|m| m.anchor)) else {
             return;
         };
         let [x, y] = anchor.ghost_origin(pointer_page, lane_origin);
-        let tilt = if vx.is_finite() {
-            (vx * 0.0022).clamp(-2.2, 2.2)
-        } else {
-            0.0
-        };
-        self.transform.set((x, y, tilt));
+        let (rotate_z, rotate_x, rotate_y) = drag_tilt_target(vx, vy);
+        self.target.set(DragMotionTarget {
+            x,
+            y,
+            scale: 1.0,
+            rotate_z,
+            rotate_x,
+            rotate_y,
+        });
+        let generation = self.tilt_generation.with(|cell| {
+            let next = cell.get().wrapping_add(1);
+            cell.set(next);
+            next
+        });
+        if rotate_z == 0.0 && rotate_x == 0.0 && rotate_y == 0.0 {
+            return;
+        }
+        let target = self.target;
+        let tilt_generation = self.tilt_generation;
+        let _ = set_timeout(
+            Duration::from_millis(motion::DRAG_TILT_DECAY_MS),
+            move || {
+                if tilt_generation
+                    .try_with(|cell| cell.get())
+                    .is_none_or(|current| current != generation)
+                {
+                    return;
+                }
+                let mut next = target.get_untracked();
+                if next.rotate_z == 0.0 && next.rotate_x == 0.0 && next.rotate_y == 0.0 {
+                    return;
+                }
+                next.rotate_z = 0.0;
+                next.rotate_x = 0.0;
+                next.rotate_y = 0.0;
+                target.set(next);
+            },
+        );
     }
 
     fn clear(&self) {
+        self.tilt_generation.with(|cell| {
+            cell.set(cell.get().wrapping_add(1));
+        });
         if self.ghost.with_untracked(Option::is_some) {
             self.ghost.set(None);
         }
-        self.transform.set((0.0, 0.0, 0.0));
+        self.target.set(DragMotionTarget::default());
     }
 
     pub(super) fn is_dragging_resource(&self, resource: &crate::plugin::ResourceKey) -> bool {
         self.ghost
             .with(|g| g.as_ref().is_some_and(|meta| &meta.resource == resource))
+    }
+}
+
+pub(super) fn drag_tilt_target(vx: f32, vy: f32) -> (f32, f32, f32) {
+    if !vx.is_finite() || !vy.is_finite() {
+        return (0.0, 0.0, 0.0);
+    }
+    (
+        (vx * 0.0024).clamp(-motion::DRAG_ROTATE_Z_LIMIT, motion::DRAG_ROTATE_Z_LIMIT),
+        (-vy * 0.0030).clamp(-motion::DRAG_TILT_X_LIMIT, motion::DRAG_TILT_X_LIMIT),
+        (vx * 0.0040).clamp(-motion::DRAG_TILT_Y_LIMIT, motion::DRAG_TILT_Y_LIMIT),
+    )
+}
+
+fn drag_follow_spring() -> Spring {
+    Spring {
+        stiffness: motion::DRAG_FOLLOW_STIFFNESS,
+        damping: motion::DRAG_FOLLOW_DAMPING,
+        ..Default::default()
+    }
+}
+
+fn drag_scale_spring() -> Spring {
+    Spring {
+        stiffness: motion::DRAG_SCALE_STIFFNESS,
+        damping: motion::DRAG_SCALE_DAMPING,
+        ..Default::default()
+    }
+}
+
+fn drag_tilt_spring() -> Spring {
+    Spring {
+        stiffness: motion::DRAG_TILT_STIFFNESS,
+        damping: motion::DRAG_TILT_DAMPING,
+        ..Default::default()
     }
 }
 
@@ -340,6 +438,7 @@ pub(super) fn attach_drag_responder(element: View, spec: DragResponderSpec) -> V
                             [current_page.0, current_page.1],
                             [root_origin.0, root_origin.1],
                             0.0,
+                            0.0,
                         );
                         sink(HostCommand::UpdateTabDrag([
                             current_page.0 - root_origin.0,
@@ -379,7 +478,7 @@ pub(super) fn attach_drag_responder(element: View, spec: DragResponderSpec) -> V
             let page = (event.page.x.0, event.page.y.0);
             move_latest.set(Some(page));
             if let Some((ox, oy)) = move_origin.get() {
-                move_motion.move_to([page.0, page.1], [ox, oy], event.gesture.vx);
+                move_motion.move_to([page.0, page.1], [ox, oy], event.gesture.vx, event.gesture.vy);
                 let stage_ptr = [page.0 - ox, page.1 - oy];
                 let should_dispatch = {
                     let frame = move_frame.borrow();
@@ -937,6 +1036,38 @@ impl WorkspaceFrame {
                             let anchor = meta.anchor;
                             let title = meta.title;
                             let status = meta.status;
+                            let target_signal = drag_motion.target;
+                            let initial = target_signal.get_untracked();
+                            let reduce = reduce_motion();
+                            let x = animated_value(initial.x);
+                            let y = animated_value(initial.y);
+                            let scale = animated_value(if reduce {
+                                initial.scale
+                            } else {
+                                initial.scale * motion::DRAG_LIFT_SCALE
+                            });
+                            let rotate_z = animated_value(initial.rotate_z);
+                            let rotate_x = animated_value(initial.rotate_x);
+                            let rotate_y = animated_value(initial.rotate_y);
+                            let sheen_shift = rotate_y.mul(6.0);
+                            effect(move || {
+                                let next = target_signal.get();
+                                if reduce_motion() {
+                                    x.set(next.x);
+                                    y.set(next.y);
+                                    scale.set(next.scale);
+                                    rotate_z.set(next.rotate_z);
+                                    rotate_x.set(next.rotate_x);
+                                    rotate_y.set(next.rotate_y);
+                                } else {
+                                    let _ = x.spring(next.x, drag_follow_spring());
+                                    let _ = y.spring(next.y, drag_follow_spring());
+                                    let _ = scale.spring(next.scale, drag_scale_spring());
+                                    let _ = rotate_z.spring(next.rotate_z, drag_tilt_spring());
+                                    let _ = rotate_x.spring(next.rotate_x, drag_tilt_spring());
+                                    let _ = rotate_y.spring(next.rotate_y, drag_tilt_spring());
+                                }
+                            });
                             let bar = |width_frac: f32| {
                                 view()
                                     .h(px(8.0))
@@ -956,28 +1087,26 @@ impl WorkspaceFrame {
                                 .top(px(0.0))
                                 .w(px(anchor.width))
                                 .h(px(anchor.height))
-                                .translate_x(move || px(drag_motion.transform.get().0))
-                                .translate_y(move || px(drag_motion.transform.get().1))
-                                .rotate(move || {
-                                    deg(if reduce_motion() {
-                                        0.0
-                                    } else {
-                                        drag_motion.transform.get().2
-                                    })
-                                })
+                                .perspective(px(1100.0))
+                                .bind_translate_x(&x)
+                                .bind_translate_y(&y)
+                                .bind_scale(&scale)
+                                .bind_rotate(&rotate_z)
+                                .bind_transform(nsh_core::TransformKind::RotateX, &rotate_x)
+                                .bind_transform(nsh_core::TransformKind::RotateY, &rotate_y)
                                 .transform_origin(nsh_core::TransformOrigin {
                                     x: px(anchor.anchor_x).into(),
                                     y: px(anchor.anchor_y).into(),
                                     z: Points::ZERO,
                                 })
                                 .flex_col()
-                                .rounded(px(shape::PANE))
+                                .rounded(px(shape::DRAG_GHOST))
                                 .bg(style::surface_fill(SurfaceRole::Popover))
-                                .opacity(0.95)
+                                .opacity(0.96)
                                 .border(px(dimension::BORDER))
-                                .border_color(style::tint(ColorRole::Accent, 0.55))
-                                .shadow(style::popover_shadows())
-                                .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+                                .border_color(style::tint(ColorRole::Accent, 0.42))
+                                .shadow(style::drag_ghost_shadows())
+                                .style_when(dark, |s| s.shadow(style::drag_ghost_shadows_for(true)))
                                 .overflow_hidden()
                                 .child(
                                     view()
@@ -986,8 +1115,6 @@ impl WorkspaceFrame {
                                         .items_center()
                                         .h(px(dimension::PANE_HEADER))
                                         .px(px(dimension::TAB_INSET_Y))
-                                        .border_b(px(dimension::BORDER))
-                                        .border_color(style::line_border())
                                         .child(
                                             view()
                                                 .flex_row()
@@ -1022,13 +1149,51 @@ impl WorkspaceFrame {
                                     view()
                                         .flex_col()
                                         .flex_1()
-                                        .p(px(space::MD))
+                                        .min_h(px(0.0))
+                                        .px(px(space::MD))
+                                        .pb(px(space::MD))
+                                        .pt(px(space::XS))
                                         .gap(px(space::SM))
-                                        .bg(style::surface_fill(SurfaceRole::Canvas))
-                                        .child(bar(0.76))
-                                        .child(bar(0.58))
-                                        .child(bar(0.84)),
+                                        .child(
+                                            view()
+                                                .flex_col()
+                                                .flex_none()
+                                                .gap(px(space::SM))
+                                                .rounded(px(shape::SHELF_CARD))
+                                                .bg(style::wash_surface())
+                                                .px(px(space::MD))
+                                                .py(px(space::SM))
+                                                .child(bar(0.76))
+                                                .child(bar(0.58)),
+                                        )
+                                        .child(
+                                            view()
+                                                .flex_col()
+                                                .gap(px(space::XS))
+                                                .px(px(space::XXS))
+                                                .child(bar(0.84))
+                                                .child(bar(0.52)),
+                                        ),
                                 )
+                                .child(when(
+                                    move || !reduce_motion(),
+                                    move || {
+                                        view()
+                                            .absolute()
+                                            .top(px(-anchor.height * 0.25))
+                                            .bottom(px(-anchor.height * 0.25))
+                                            .left(relative(0.5))
+                                            .ml(px(-anchor.width * 0.22))
+                                            .w(px(anchor.width * 0.44))
+                                            .rotate(deg(18.0))
+                                            .bind_translate_x(&sheen_shift)
+                                            .bg_linear_to_r()
+                                            .gradient_from(AdaptiveColor::TRANSPARENT)
+                                            .gradient_via(style::drag_sheen())
+                                            .gradient_to(AdaptiveColor::TRANSPARENT)
+                                            .pointer_events(PointerEvents::None)
+                                    },
+                                ))
                         },
                     )),
             );

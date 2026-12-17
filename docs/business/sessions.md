@@ -98,7 +98,7 @@ Pi 使用原生队列，ACP、Codex 和 Claude Code 由宿主管理待发内容�
 
 - 每个会话只有一个由 daemon 拥有的有序队列；客户端快照按投递优先级给出唯一顺序：`Steer` 条目在前、`FollowUp` 条目在后，各泳道内部保持接受时的 FIFO 顺序。`QueueCard.mode` 只用于展示和局部重排，不另造隐藏次序。
 - **顺序交替**：`FollowUp` 自动投递每轮只取队首一条，作为独立用户消息开启下一回合，等该回合 settled 后再取再下一轮；多条排队消息与 Agent 回合一一交替，不拼接、不并批。`Steer`（仅声明 `QueueSteering` 的 Agent）按 FIFO 在下一次引导边界插入当前回合。`AgentSettled`、设置确认、队列恢复与世代/租约校验共同决定何时可取队首。
-- **Composer 选择语义**：运行中的会话且 Agent 支持 `QueueSteering` 时，客户端可在 `Steer` / `FollowUp` 之间显式切换下一稿的投递泳道；显式选择 `Steer` 的稿不会被已有的 FollowUp 队列条目改写为 FollowUp。草稿按各自泳道独立保留，回合结束后回到 `Prompt` 并恢复默认 `FollowUp`。
+- **Composer 默认队列语义**：运行中的会话且 Agent 支持队列时，客户端默认以 `FollowUp` 泳道接续下一稿，不提供 `Steer` / `FollowUp` 切换选择器；队列卡片只显示待发条目与操作，不显示汇总标题栏。已有 `Steer` 条目仍按上述优先级投递。回合结束后回到 `Prompt`，下一轮默认仍为 `FollowUp`。
 - **即时插队发送**：`QueueItemAction::SendNow` 把任意位置的精确条目移到队首，并按下一可用时机立即投递——运行中且 Agent 支持 steering 时转换为 `Steer` 在下一引导边界发送；否则以 `FollowUp` 成为紧接着的下一回合（空闲时立即开始）。它不会中断当前正在运行的工作，也不会把多条合并成一轮。若队列处于暂停状态，`SendNow` 仅在 Agent 声明 `QueueResume` 且当前设置已确认时显式恢复该队列；缺少恢复能力或设置未确认时在准入前排空拒绝而不清理队列。
 - 沿用既有安全边界：所有条目操作绑定精确 `RuntimeLease`/世代与原始回执，必要经过 clear→rebuild→逐条 replay；未知结果保留恢复载荷、绝不自动重放已发送内容；`StopWork` 先清空未发送条目再请求中断。
 

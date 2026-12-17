@@ -3779,6 +3779,21 @@ fn flip_swap_and_equalize_host_commands_update_frame_layout() {
 }
 
 #[test]
+fn drag_ghost_tilt_tracks_pointer_velocity_with_limits() {
+    use crate::frame::workspace::drag_tilt_target;
+
+    assert_eq!(drag_tilt_target(0.0, 0.0), (0.0, 0.0, 0.0));
+    assert_eq!(drag_tilt_target(f32::NAN, 0.0), (0.0, 0.0, 0.0));
+    assert_eq!(drag_tilt_target(0.0, f32::INFINITY), (0.0, 0.0, 0.0));
+    let (z, x, y) = drag_tilt_target(1000.0, -800.0);
+    assert!(z > 0.0 && z <= 3.2, "rotate z follows horizontal velocity: {z}");
+    assert!(x > 0.0 && x <= 4.5, "tilt x follows vertical velocity: {x}");
+    assert!(y > 0.0 && y <= 5.5, "tilt y follows horizontal velocity: {y}");
+    let (z, x, y) = drag_tilt_target(100_000.0, -100_000.0);
+    assert_eq!((z, x, y), (3.2, 4.5, 5.5));
+}
+
+#[test]
 fn drag_anchor_pins_tab_handle_and_header_to_pointer_without_edge_clamping() {
     let card_rect = [0.0, 0.0, 600.0, 400.0];
     let lane_origin = [260.0, 40.0];

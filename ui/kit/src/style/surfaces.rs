@@ -163,6 +163,56 @@ pub fn selected_row_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1]
     }]
 }
 
+pub fn drag_ghost_shadows() -> [nsh_core::element::BoxShadow; 3] {
+    drag_ghost_shadows_for(false)
+}
+
+pub fn drag_ghost_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 3] {
+    use crate::design::surface::{
+        DRAG_INNER_HIGHLIGHT_DARK_ALPHA, DRAG_INNER_HIGHLIGHT_LIGHT_ALPHA, DRAG_SHADOW_DARK,
+        DRAG_SHADOW_DARK_ALPHA, DRAG_SHADOW_LIGHT, DRAG_SHADOW_LIGHT_ALPHA,
+    };
+    use nsh_core::element::BoxShadow;
+    let (rgb, alpha, blur, y) = if dark {
+        (DRAG_SHADOW_DARK, DRAG_SHADOW_DARK_ALPHA, 68.0, 24.0)
+    } else {
+        (DRAG_SHADOW_LIGHT, DRAG_SHADOW_LIGHT_ALPHA, 58.0, 22.0)
+    };
+    let highlight = if dark {
+        DRAG_INNER_HIGHLIGHT_DARK_ALPHA
+    } else {
+        DRAG_INNER_HIGHLIGHT_LIGHT_ALPHA
+    };
+    [
+        BoxShadow {
+            offset_y: px(y),
+            blur: px(blur),
+            color: hsla(Paint { rgb, alpha }).into(),
+            ..Default::default()
+        },
+        BoxShadow {
+            spread: px(0.5),
+            color: hsla(Paint {
+                rgb: crate::design::surface::INK_DARK,
+                alpha: if dark { 0.14 } else { 0.0 },
+            })
+            .into(),
+            ..Default::default()
+        },
+        BoxShadow {
+            inset: true,
+            offset_y: px(1.0),
+            blur: px(0.0),
+            color: hsla(Paint {
+                rgb: 0xffffff,
+                alpha: highlight,
+            })
+            .into(),
+            ..Default::default()
+        },
+    ]
+}
+
 #[derive(Clone)]
 struct ShellMaterial {
     mode: Memo<SurfaceMode>,

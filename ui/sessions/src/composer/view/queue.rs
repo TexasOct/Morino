@@ -1,7 +1,7 @@
 //! Compact authoritative queue stack. Keys/receipts and commands stay worker-owned.
 use nsh_core::prelude::*;
 use octarium_api::commands::QueueItemAction;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
     design::FeedbackLevel,
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
@@ -93,20 +93,6 @@ pub(super) fn status(
             })
             .unwrap_or_default()
     });
-    let summary = computed(move || {
-        let rows = rows.get();
-        let steer = rows
-            .iter()
-            .filter(|capture| {
-                matches!(
-                    capture.card.mode,
-                    octarium_api::commands::PromptMode::Steer
-                )
-            })
-            .count() as u64;
-        let followup = rows.len() as u64 - steer;
-        (steer, followup)
-    });
     let paused = computed(move || current.get().is_some_and(|row| row.queue.paused));
     let notify = use_context::<super::ComposerFeedback>();
     let last: std::cell::RefCell<Option<(octarium_api::SessionKey, Vec<Notice>)>> =
@@ -150,45 +136,6 @@ pub(super) fn status(
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS + space::XXS))
-                .px(px(space::XS))
-                .pt(px(space::XS))
-                .min_w(px(0.0))
-                .child(
-                    style::icon("list")
-                        .w(px(dimension::COMPACT_ICON))
-                        .h(px(dimension::COMPACT_ICON))
-                        .text_color(style::color(ColorRole::Accent))
-                        .accessibility_elements_hidden(true),
-                )
-                .child(
-                    text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
-                        .modern_type(typography::COMPOSER_HINT)
-                        .font_weight(style::weight::MEDIUM)
-                        .text_color(style::color(ColorRole::Text)),
-                )
-                .child(
-                    text(move || {
-                        let (steer, followup) = summary.get();
-                        tr(
-                            copy,
-                            MessageId::SessionQueueSummary,
-                            &[
-                                ("steer", UiValue::Unsigned(steer)),
-                                ("followup", UiValue::Unsigned(followup)),
-                            ],
-                        )
-                    })
-                    .modern_type(typography::COMPOSER_HINT)
-                    .text_color(style::color(ColorRole::Muted))
-                    .min_w(px(0.0))
-                    .truncate(),
-                ),
-        )
         .child(when(
             move || paused.get(),
             move || {

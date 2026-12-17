@@ -627,6 +627,14 @@ pub mod surface {
     pub const DIFF_INLINE_HIGHLIGHT_ALPHA: f32 = 0.24;
     pub const SELECTION_FILL_ALPHA: f32 = 0.14;
     pub const SELECTION_BORDER_ALPHA: f32 = 0.36;
+    pub const DRAG_SHADOW_LIGHT: u32 = 0x06101a;
+    pub const DRAG_SHADOW_DARK: u32 = 0x02060c;
+    pub const DRAG_SHADOW_LIGHT_ALPHA: f32 = 0.34;
+    pub const DRAG_SHADOW_DARK_ALPHA: f32 = 0.62;
+    pub const DRAG_INNER_HIGHLIGHT_LIGHT_ALPHA: f32 = 0.36;
+    pub const DRAG_INNER_HIGHLIGHT_DARK_ALPHA: f32 = 0.16;
+    pub const DRAG_SHEEN_LIGHT_ALPHA: f32 = 0.16;
+    pub const DRAG_SHEEN_DARK_ALPHA: f32 = 0.14;
 
     pub const HOST_PALETTE: [ColorPair; 4] = [
         ColorPair {
@@ -692,6 +700,7 @@ pub mod shape {
     pub const COMPLETION_OPTION: f32 = 8.0;
     pub const PICKER_SEARCH: f32 = 9.0;
     pub const SHELF_CARD: f32 = 13.0;
+    pub const DRAG_GHOST: f32 = 16.0;
     /// Completion row highlight, distinct from the search field's radius.
     pub const PICKER_OPTION: f32 = 8.0;
 }
@@ -1406,6 +1415,17 @@ pub mod motion {
     pub const MESSAGE_EMERGE_MS: f32 = 250.0;
     pub const DISCLOSURE_COLLAPSE_MS: f32 = 220.0;
     pub const STREAM_FADE_MS: f32 = 280.0;
+    pub const DRAG_FOLLOW_STIFFNESS: f32 = 540.0;
+    pub const DRAG_FOLLOW_DAMPING: f32 = 44.0;
+    pub const DRAG_SCALE_STIFFNESS: f32 = 380.0;
+    pub const DRAG_SCALE_DAMPING: f32 = 28.0;
+    pub const DRAG_TILT_STIFFNESS: f32 = 260.0;
+    pub const DRAG_TILT_DAMPING: f32 = 20.0;
+    pub const DRAG_LIFT_SCALE: f32 = 0.90;
+    pub const DRAG_TILT_X_LIMIT: f32 = 4.5;
+    pub const DRAG_TILT_Y_LIMIT: f32 = 5.5;
+    pub const DRAG_ROTATE_Z_LIMIT: f32 = 3.2;
+    pub const DRAG_TILT_DECAY_MS: u64 = 72;
 }
 
 #[cfg(test)]

@@ -20,9 +20,10 @@ pub use progress::progress_ring;
 pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
     appkit_shell_fill, canvas_opacity, canvas_shadows, canvas_shadows_for, composer_shadows,
-    composer_shadows_for, current_canvas_opacity, install_canvas_opacity, install_surface_mode,
-    popover_shadows, popover_shadows_for, selected_row_shadows, selected_row_shadows_for,
-    shell_sky_bottom, shell_sky_top, surface_edge, surface_fill, vibrancy_active,
+    composer_shadows_for, current_canvas_opacity, drag_ghost_shadows, drag_ghost_shadows_for,
+    install_canvas_opacity, install_surface_mode, popover_shadows, popover_shadows_for,
+    selected_row_shadows, selected_row_shadows_for, shell_sky_bottom, shell_sky_top, surface_edge,
+    surface_fill, vibrancy_active,
 };
 
 pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
@@ -252,6 +253,18 @@ pub fn raised_surface() -> AdaptiveColor {
     translucent(
         crate::design::surface::RAISED_LIGHT_ALPHA,
         crate::design::surface::RAISED_DARK_ALPHA,
+    )
+}
+
+/// Moving specular band on a picked-up drag card.
+pub fn drag_sheen() -> AdaptiveColor {
+    AdaptiveColor::new(
+        nsh_core::color::rgb(0xffffff)
+            .to_hsla()
+            .alpha(crate::design::surface::DRAG_SHEEN_LIGHT_ALPHA),
+        nsh_core::color::rgb(0xffffff)
+            .to_hsla()
+            .alpha(crate::design::surface::DRAG_SHEEN_DARK_ALPHA),
     )
 }
 

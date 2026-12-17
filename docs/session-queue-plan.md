@@ -10,7 +10,7 @@
 | --- | --- |
 | 权威顺序 | daemon 拥有单会话单一队列；快照顺序即投递顺序：`Steer` 泳道在前、`FollowUp` 泳道在后，各泳道 FIFO。同一精确 `QueueItemId` 跨快照保持稳定。 |
 | 顺序交替 | 自动投递的 `FollowUp` 每轮只取队首一条，作为独立用户消息开启一轮；该轮 settled 后才取下一队首。多条排队消息与 Agent 回合一一交替，不拼接、不并批。`Steer` 在下一次引导边界按序插入当前回合。 |
-| 显式泳道选择 | 运行中且 Agent 支持 `QueueSteering` 时，Composer 可在 `Steer` / `FollowUp` 间切换下一稿泳道；显式 `Steer` 不被已有 FollowUp 队列改写。草稿分泳道保留，回合结束回到 `Prompt` 后默认恢复 `FollowUp`。 |
+| 默认队列语义 | 运行中且 Agent 支持队列时，Composer 默认以 `FollowUp` 接续下一稿，不提供 `Steer` / `FollowUp` 切换选择器；队列卡片不显示汇总标题栏。回合结束回到 `Prompt` 后默认仍为 `FollowUp`。 |
 | 即时插队发送 | `QueueItemAction::SendNow` 将任意位置条目移到队首并立即成为下一投递候选：运行中且支持 steering → 转 `Steer` 在下一引导边界发送；否则保持 `FollowUp` 成为紧接着的下一回合（空闲时立即开始）。不中断当前工作，不并批。 |
 | 暂停与恢复 | 队列暂停时 `SendNow` 仅在 Agent 声明 `QueueResume` 且当前设置已确认时显式恢复；否则准入前拒绝且不清空队列。恢复可以在当前回合仍运行时生效，但投递仍等待该回合结束。 |
 | 安全与回执 | 条目变更仍走精确 lease/generation、原回执关联、clear→rebuild→逐条 replay、未知结果保留载荷且不自动重放；`StopWork` 先清空再中断。 |
@@ -24,8 +24,8 @@
 | 队列语义 | `crates/sessions/src/service/queue.rs` | 队列投影按投递优先级排序（Steer 前、FollowUp 后，各泳道 FIFO）；保留原身份。 |
 | 队列执行 | `crates/service/src/backend/queue/control.rs` | `SendNow` 校验、目标前置、运行中 steering 转换、暂停队列显式 `ResumeQueue` 收尾，复用既有 clear/rebuild/replay 与回执托管。 |
 | 宿主恢复 | `agents/acp/src/agent/runtime.rs`、`apps/octarium-daemon/src/agents/products/follow_up.rs` | `ResumeQueue` 允许在当前回合进行中显式恢复；投递仍等待回合结束。 |
-| Composer 选择 | `ui/sessions/src/composer/state.rs`、`composer/port.rs`、`controller/mailbox.rs`、`controller/drafts.rs`、`controller/drafts/composer.rs`、`composer/view/selectors.rs` | 增加按会话的投递泳道选择意图、独立泳道草稿、`Steer / FollowUp` 选择器与回合结束重置。 |
-| 队列卡片 | `ui/sessions/src/controller/queue/items.rs`、`composer/view/queue.rs`、`reading/row.rs`、`ui/i18n` | 新增 `send_now` 可用性（含暂停时 `QueueResume` + 已确认设置门槛）、立即插队发送按钮、泳道徽标与中英文文案。 |
+| Composer 选择 | `ui/sessions/src/composer/state.rs`、`composer/port.rs`、`controller/mailbox.rs`、`controller/drafts.rs`、`controller/drafts/composer.rs`、`composer/view/selectors.rs` | 默认进入 `FollowUp` 队列；移除 `Steer / FollowUp` 选择器，保留回合结束重置。 |
+| 队列卡片 | `ui/sessions/src/controller/queue/items.rs`、`composer/view/queue.rs`、`reading/row.rs`、`ui/i18n` | 新增 `send_now` 可用性（含暂停时 `QueueResume` + 已确认设置门槛）、立即插队发送按钮与中英文文案；队列卡片移除汇总标题栏。 |
 | 预览演示 | `docs/previews/phase-b-workspace-interaction.html` | Phase B 预览增加立即插队发送、泳道切换、按轮交替示例、授权器/提问器/队列 Dia 卡片样式。 |
 
 ## 3. 验证矩阵

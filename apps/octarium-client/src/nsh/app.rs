@@ -946,6 +946,7 @@ mod tests {
 
         app.press(&en(T::NavigatorDaemonArchives));
         assert!(app.has_test_id("archive-dialog"));
+        assert!(app.has_test_id("sidebar-search-input"));
         assert!(app.texts.values().any(|t| t == "state:blocked"));
         assert!(app.texts.values().any(|t| t == "Alpha Archived"));
         assert!(app.texts.values().any(|t| t == "Beta Archived"));
@@ -956,6 +957,7 @@ mod tests {
 
         app.escape();
         assert!(!app.has_test_id("archive-dialog"));
+        assert!(app.has_test_id("sidebar-search-input"));
         assert!(app.texts.values().any(|t| t == "state:unblocked"));
     }
 

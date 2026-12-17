@@ -80,12 +80,6 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     let disclosure_revision = signal(0_u64);
     let search_query = state.sidebar_search;
     let searching = computed(move || !search_query.get().trim().is_empty());
-    let guard_snapshot = state.guards().snapshot();
-    let modal_open = computed(move || {
-        guard_snapshot
-            .get()
-            .is_active(octarium_ui_surface::plugin::GuardKind::ModalConfirm)
-    });
     effect(move || {
         if floating.get() && !visible.get() && !search_query.get_untracked().is_empty() {
             search_query.set(String::new());
@@ -279,9 +273,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .pb(px(dimension::DETAIL_GAP))
                         .style_when(move || compact.get(), |s| s.pt(px(space::MD)))
                         .child(when(
-                            move || {
-                                visible.get() && active_page.get().is_none() && !modal_open.get()
-                            },
+                            move || visible.get() && active_page.get().is_none(),
                             {
                                 let search_state = search_state.clone();
                                 move || search::search_bar(search_query, search_state.clone(), copy)

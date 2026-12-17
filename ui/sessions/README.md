@@ -49,8 +49,10 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
   depends on the window having room. Only a full chain retires the newest end.
 - Moving back toward newer rows is local: a newer demand returns over parked entries without
   reading a page, and only a retired tail reopens at the live boundary.
-- A source with no history page port answers `Unsupported`; the lane retires its older
-  prefix instead of publishing a retry the reader can never satisfy.
+- A source with no history page port answers `Unsupported` (including an empty retained
+  snapshot during a live pending turn); the lane retires its older prefix instead of
+  publishing a retry the reader can never satisfy. An unplaceable initial strict tail
+  anchor retries once unanchored before any page is installed.
 - Filling a short viewport does not pause follow. Scrolling to the live tail resumes follow
   and discards pending reads from the old position without dropping loaded pages. Only a
   far jump to the latest from a detached transcript resets the window.

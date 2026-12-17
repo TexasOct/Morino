@@ -155,8 +155,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             runtime.generation(&key.session).is_some() || runtime.is_starting(&key.session);
         let retained_fallback =
             (before.is_none() && catalog.requires_runtime_history(&key.session)).then(|| {
-                let entries = self
-                    .state
+                self.state
                     .sessions
                     .sessions
                     .get(&key.session)
@@ -166,8 +165,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             crate::backend::history::pages::INDEX_RECORDS,
                         )
                     })
-                    .unwrap_or_default();
-                (entries, runtime_attached)
+                    .unwrap_or_default()
             });
         let index_bookmark =
             required.is_some() && catalog.supports_history_index() && !runtime_attached;
@@ -225,7 +223,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             Err(octarium_agent_protocol::HistoryPageError::Catalog(
                                 octarium_agent_protocol::AgentCatalogError::Unsupported,
                             )) => {
-                                if let Some((entries, runtime_attached)) = retained_fallback {
+                                if let Some(entries) = retained_fallback {
                                     let entries = if !entries.is_empty() {
                                         entries
                                     } else if let Ok(Some(cached)) = runtime_cache
@@ -236,7 +234,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     } else {
                                         entries
                                     };
-                                    if !entries.is_empty() || runtime_attached {
+                                    // An empty retained snapshot has no page port: it is a
+                                    // capability answer, not an anchor miss. Serving an
+                                    // empty source would turn a strict anchored tail open
+                                    // into `AnchorNotFound`, which the UI must show as a
+                                    // retryable read failure.
+                                    if !entries.is_empty() {
                                         return Ok(Box::new(
                                             crate::backend::history::retained::RetainedHistoryPageSource::new(
                                                 entries,

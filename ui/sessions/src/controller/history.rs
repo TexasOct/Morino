@@ -133,6 +133,10 @@ struct PagedSession {
     next_older: Option<String>,
     tail_available: bool,
     tail_anchor: Option<String>,
+    /// The initial strict tail anchor could not be placed by the source, so the
+    /// one silent retry reads the tail without an anchor. Provisional live
+    /// entries are absent from saved history until the runtime confirms them.
+    tail_unanchored: bool,
     stale: bool,
     /// The source answered `Unsupported` for a history page: it binds no page
     /// port, so no retry can produce older history. Kept for the lane's
@@ -422,6 +426,7 @@ impl PagedSession {
             next_older: None,
             tail_available: false,
             tail_anchor: None,
+            tail_unanchored: false,
             stale: false,
             pages_unsupported: false,
             error: None,
@@ -667,6 +672,7 @@ impl PagedSession {
             self.excerpt_requires_fresh_pages = false;
         }
         self.next_older = page.next_older;
+        self.tail_unanchored = false;
         self.stale = false;
         // A served page proves a page port even after an earlier refusal.
         self.pages_unsupported = false;
@@ -1229,6 +1235,31 @@ impl HistoryPager {
                 session.error = None;
                 true
             }
+            Err(error)
+                if direction == HistoryRequest::Tail
+                    && !retry_spent
+                    && error.code == ErrorCode::NotFound
+                    && session.pages == 0
+                    && session.entries.is_empty() =>
+            {
+                // The strict tail anchor named an entry the source cannot place
+                // (typically a provisional live entry not in saved history yet).
+                // Nothing installed can be protected, so retry once unanchored:
+                // the source either serves its real saved tail or answers
+                // `Unsupported`/an empty page instead of a retryable failure.
+                session.tail_unanchored = true;
+                session.read = ReadState::Waiting {
+                    due: clock.now(),
+                    generation,
+                    direction: HistoryRequest::Tail,
+                    retry_spent: true,
+                };
+                session.error = None;
+                if let Some(wake) = wake.as_ref() {
+                    wake();
+                }
+                true
+            }
             Err(error) => {
                 logging::page_failed(
                     logger.as_ref(),
@@ -1467,6 +1498,7 @@ impl HistoryPager {
                     session.view = None;
                     session.pages = 0;
                     session.next_older = None;
+                    session.tail_unanchored = false;
                     session.revision = session.revision.saturating_add(1);
                     session.join = HistoryJoin::NoBoundary;
                     session.jump_pending = true;
@@ -1711,6 +1743,7 @@ impl HistoryPager {
             session.recovery = Recovery::Idle;
             session.view = None;
             session.next_older = None;
+            session.tail_unanchored = false;
             session.stale = session.pages > 0;
         }
     }
@@ -2021,6 +2054,7 @@ fn reopen_newer(
         session.chain = session.chain.saturating_add(1);
         session.tail_detached = false;
         session.next_older = None;
+        session.tail_unanchored = false;
         session.view = None;
         session.pages = 0;
         session.stale = false;
@@ -2062,15 +2096,19 @@ fn admit_page(
         HistoryRequest::Newer => return Ok(()),
         HistoryRequest::Tail => (
             None,
-            match session.entries.as_slice() {
-                [] => session.tail_anchor.clone(),
-                // Anchors are exclusive. Request before the first identified
-                // record after `entries[0]` so the reopened page can prove the
-                // first record is unchanged.
-                [_, rest @ ..] => rest
-                    .iter()
-                    .find_map(|entry| entry.meta.id.clone())
-                    .or_else(|| session.tail_anchor.clone()),
+            if session.tail_unanchored {
+                None
+            } else {
+                match session.entries.as_slice() {
+                    [] => session.tail_anchor.clone(),
+                    // Anchors are exclusive. Request before the first identified
+                    // record after `entries[0]` so the reopened page can prove the
+                    // first record is unchanged.
+                    [_, rest @ ..] => rest
+                        .iter()
+                        .find_map(|entry| entry.meta.id.clone())
+                        .or_else(|| session.tail_anchor.clone()),
+                }
             },
             "tail",
         ),

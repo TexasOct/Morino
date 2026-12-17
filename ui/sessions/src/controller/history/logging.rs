@@ -22,6 +22,7 @@ const ERROR_CODES: &[&str] = &[
     "queue_full",
     "read_failed",
     "history_reset_required",
+    "not_found",
     "stale_generation",
     "stale_service",
     "unsupported",
@@ -461,6 +462,7 @@ fn error_code(code: Option<ErrorCode>) -> &'static str {
         Some(ErrorCode::QueueFull) => "queue_full",
         Some(ErrorCode::ReadFailed) => "read_failed",
         Some(ErrorCode::HistoryResetRequired) => "history_reset_required",
+        Some(ErrorCode::NotFound) => "not_found",
         Some(ErrorCode::StaleGeneration) => "stale_generation",
         Some(ErrorCode::StaleService) => "stale_service",
         // A source without a page port answers `Unsupported`; it is a
@@ -3083,5 +3085,91 @@ mod tests {
         );
         assert_eq!(failed[0]["fields"]["stage"], "poll");
         assert_eq!(failed[0]["fields"]["error_code"], "unsupported");
+    }
+
+    #[test]
+    fn an_unplaceable_initial_tail_anchor_retries_unanchored_once() {
+        let (_root, guard, logger) = test_logger();
+        let (service, key) = identity();
+        let backend = TestBackend::start(&service);
+        backend.strict_anchors.store(true, Ordering::SeqCst);
+        let handle: BackendHandle = backend.clone();
+        let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+
+        let mut snapshot = paging_snapshot(&key);
+        snapshot.opening.as_mut().unwrap().incarnation = 1;
+        let anchor = entry("live-pending", Some("parent"));
+        let SessionEntryKind::Message(message) = anchor.kind else {
+            unreachable!()
+        };
+        snapshot.conversation.timeline =
+            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.history_entries = vec![anchor.meta];
+
+        pager
+            .request_direction(&handle, &service, &snapshot, 1, HistoryRequest::Tail)
+            .unwrap();
+        let first = backend.receiver.lock().unwrap().try_recv().unwrap();
+        assert!(matches!(
+            &first.payload,
+            Query::SessionHistoryPage { anchor: Some(anchor), strict_anchor: true, .. }
+                if anchor == "live-pending"
+        ));
+        assert!(first.completion.begin_execution().unwrap());
+        first
+            .completion
+            .complete(Err(BackendError::new(
+                ErrorCode::NotFound,
+                "anchor is a provisional live entry",
+            )))
+            .unwrap();
+        assert!(pager.poll_current(&key, 1));
+
+        let waiting = pager.view(&key).unwrap();
+        assert!(waiting.loading);
+        assert_eq!(waiting.error, None);
+        assert!(waiting.has_older);
+
+        let snapshots = std::collections::HashMap::from([(key.clone(), Arc::new(snapshot))]);
+        assert_eq!(
+            pager.advance_retries(1, 1, Some(&handle), &snapshots),
+            vec![key.clone()]
+        );
+        let retry = backend.receiver.lock().unwrap().try_recv().unwrap();
+        assert!(matches!(
+            &retry.payload,
+            Query::SessionHistoryPage {
+                anchor: None,
+                before: None,
+                strict_anchor: false,
+                ..
+            }
+        ));
+        assert!(retry.completion.begin_execution().unwrap());
+        retry
+            .completion
+            .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+                &key,
+                &service,
+                1,
+                "saved",
+                Vec::new(),
+                None,
+            )))))
+            .unwrap();
+        assert!(pager.poll_current(&key, 1));
+
+        let view = pager.view(&key).unwrap();
+        assert!(!view.loading);
+        assert_eq!(view.error, None);
+        assert_eq!(view.pages, 1);
+        assert!(!view.has_older);
+
+        let (json, _text) = finish(guard, &logger);
+        assert_eq!(
+            records(&json, "ui.history.page.failed").len(),
+            0,
+            "the silent unanchored retry is not a read failure"
+        );
     }
 }

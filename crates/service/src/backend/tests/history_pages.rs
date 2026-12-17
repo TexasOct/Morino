@@ -1709,3 +1709,91 @@ fn corrupt_runtime_history_cache_is_ignored_without_failing_open() {
         RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported
     ));
 }
+
+#[test]
+fn runtime_history_with_only_provisional_entries_answers_unsupported_when_attached() {
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(octarium_agents::test_support::Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: octarium_agents::test_support::Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace,
+        },
+        runtime_history: true,
+    });
+    let mut h = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    let key = h.session_key("saved");
+    let locator = octarium_agent_protocol::NativeSessionRef::opaque("acp", "saved");
+    h.worker
+        .state
+        .services
+        .registry
+        .admit_native_sessions(
+            &h.workspace.workspace,
+            vec![(
+                key.session.clone(),
+                octarium_agent_protocol::AgentKey::new("acp"),
+                octarium_agent_protocol::NativeSessionIdentity::new(
+                    key.session.clone(),
+                    locator.clone(),
+                ),
+            )],
+        )
+        .unwrap();
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let attach = h
+        .backend
+        .command(Command::EnsureSessionRuntime {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    h.settle_start(&key.session);
+    assert!(matches!(
+        attach.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    assert!(h.worker.attached_generation(&key).is_some());
+
+    // The current live turn emits `EntryAppended` observations that stay pending
+    // until a runtime history response confirms them. The retained page source
+    // only carries confirmed entries, so there is no page port to bind yet.
+    let pending = make_runtime_entry("pending-1", Some("root"), "hello");
+    h.worker
+        .state
+        .sessions
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .apply_appended_entry(pending);
+
+    for strict_anchor in [true, false] {
+        let page_req = h
+            .backend
+            .query(Query::SessionHistoryPage {
+                session: key.clone(),
+                before: None,
+                anchor: Some("pending-1".into()),
+                strict_anchor,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        run_jobs(&mut h);
+        assert!(matches!(
+            page_req.try_poll().unwrap(),
+            RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported
+        ));
+    }
+}

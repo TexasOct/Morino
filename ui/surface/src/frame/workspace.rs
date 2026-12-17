@@ -2725,8 +2725,8 @@ impl WorkspaceFrame {
                 s.border(px(dimension::BORDER))
                     .border_color(style::surface_edge(SurfaceRole::Popover))
                     .rounded(px(shape::PANE))
-                    .shadow(style::popover_shadows())
-                    .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+                    .shadow(style::canvas_shadows())
+                    .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
             })
             .style_when(
                 is_overlay && stage.mode == DrawerLayoutMode::BottomSheet,
@@ -2734,8 +2734,8 @@ impl WorkspaceFrame {
                     s.border_t(px(dimension::BORDER))
                         .border_color(style::surface_edge(SurfaceRole::Popover))
                         .rounded_t(px(shape::SHEET))
-                        .shadow(style::popover_shadows())
-                        .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+                        .shadow(style::canvas_shadows())
+                        .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
                 },
             )
             .child(header)

@@ -1344,7 +1344,6 @@ impl WorkspaceFrame {
             .flex_none()
             .h(relative(1.0))
             .w(move || px(docked_slot_width.get()))
-            .overflow_hidden()
             .style_when(
                 move || drawer_closing.get(),
                 |s| s.pointer_events(PointerEvents::None),
@@ -1370,7 +1369,6 @@ impl WorkspaceFrame {
                             .w(move || px(drawer_panel_width.get() + DIVIDER_GAP))
                             .pl(px(DIVIDER_GAP))
                             .flex_col()
-                            .overflow_hidden()
                             .child(frame.drawer_content(stage, docked_drawer.clone(), revision))
                     } else {
                         view().hidden()
@@ -2589,9 +2587,9 @@ impl WorkspaceFrame {
                 s.shadow(style::canvas_shadows_for(true))
             })
             .style_when(is_overlay && stage.mode == DrawerLayoutMode::Overlay, |s| {
-                s.border_l(px(dimension::BORDER))
+                s.border(px(dimension::BORDER))
                     .border_color(style::surface_edge(SurfaceRole::Popover))
-                    .rounded_l(px(shape::PANE))
+                    .rounded(px(shape::PANE))
                     .shadow(style::popover_shadows())
                     .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
             })

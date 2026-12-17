@@ -9,7 +9,7 @@ fn part(style: StyleRefinement) -> Option<PartStyle> {
 }
 
 /// Technical group payloads share their row's single inset, while user message
-/// bubbles use the compact Dia message role (`USER_MESSAGE`).
+/// bubbles use the compact user message role (`USER_MESSAGE`).
 pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewStyles {
     let mut styles = reading_styles();
     if compact {

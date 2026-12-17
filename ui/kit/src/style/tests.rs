@@ -789,7 +789,7 @@ fn scrim_tokens_dim_both_light_and_dark_surfaces() {
 }
 
 #[test]
-fn dia_kit_primitives_and_presets_resolve_cleanly() {
+fn kit_primitives_and_presets_resolve_cleanly() {
     use octarium_domain::settings::appearance::ThemePreset;
 
     let runtime = nsh_core::element::reactive::Runtime::default();
@@ -799,7 +799,7 @@ fn dia_kit_primitives_and_presets_resolve_cleanly() {
         let _ = crate::surface::composer_frame().into_element();
         let _ = crate::surface::sidebar_group_card(|| true).into_element();
         let _ = crate::surface::sidebar_group_card(|| false).into_element();
-        let _ = view().dia_composer_surface().into_element();
+        let _ = view().composer_card_surface().into_element();
         let _ = crate::button::pill_button(
             crate::button::ButtonTone::Primary,
             crate::button::ButtonSize::Dense,

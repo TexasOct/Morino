@@ -29,6 +29,11 @@ impl Occlusion {
         self.2.try_get().is_some_and(|count| count > 0)
     }
 
+    /// Total currently active occlusion leases (full-window modal covers + popups/menus).
+    pub fn active_count(self) -> usize {
+        self.0.try_get().unwrap_or(0)
+    }
+
     /// Changes whenever an overlay acquires input, even if it has since closed.
     pub fn acquisition(self) -> Option<u64> {
         self.1.try_get()

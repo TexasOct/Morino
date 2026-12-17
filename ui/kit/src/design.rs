@@ -1,6 +1,6 @@
-//! Dia visual contract: palette, surfaces, metrics, motion tokens, and NSH font weights.
+//! Octarium visual contract: palette, surfaces, metrics, motion tokens, and NSH font weights.
 //!
-//! Values come from `DESIGN.md` and `docs/previews/dia-style-redesign-prototype.html`,
+//! Values come from `DESIGN.md`,
 //! not framework defaults. RGB roles are opaque fallback colors; material alpha
 //! applies only to background fills, never foreground subtrees. Native decoration,
 //! application state, persisted appearance choices and layout selection are
@@ -200,7 +200,7 @@ pub const fn opacity(role: ColorRole) -> [f32; 2] {
     }
 }
 
-/// Per-preset Dia surface hierarchy and container palette for light and dark appearances.
+/// Per-preset surface hierarchy and container palette for light and dark appearances.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SurfacePalette {
     pub sky_top: ColorPair,
@@ -227,7 +227,7 @@ const fn cp(light: u32, dark: u32) -> ColorPair {
     ColorPair { light, dark }
 }
 
-/// Resolves the coherent Dia surface palette for `preset` (`None` uses Dia Blue).
+/// Resolves the coherent surface palette for `preset` (`None` uses the default Blue preset).
 pub(crate) const fn surface_palette(
     preset: Option<octarium_domain::settings::appearance::ThemePreset>,
 ) -> SurfacePalette {
@@ -964,7 +964,7 @@ pub mod dimension {
     pub const CANVAS_INSET: f32 = 5.0;
     pub const READING: f32 = 620.0;
     /// Compatibility spelling; not deprecated while downstream code migrates
-    /// under `-D warnings`. Both names now resolve to the Dia reading measure.
+    /// under `-D warnings`. Both names now resolve to the standard reading measure.
     pub const READING_MAX: f32 = READING;
     /// Outer composer column limit (`632.0` inner width + `2 * READING_INSET_X`),
     /// sharing the same reading center axis.
@@ -982,6 +982,8 @@ pub mod dimension {
     pub const INSPECTOR_MIN: f32 = 210.0;
     pub const INSPECTOR_MAX: f32 = 480.0;
     pub const WORKSPACE_MIN: f32 = 320.0;
+    pub const PANE_MIN_HEIGHT: f32 = 180.0;
+    pub const COMPOSER_TEXTAREA_HEIGHT_FRACTION: f32 = 0.30;
     pub const RESIZE_HANDLE: f32 = 5.0;
     pub const DRAWER_RESIZE_TARGET: f32 = 9.0;
     pub const SPLITTER_HANDLE_THICKNESS: f32 = 3.0;
@@ -1349,7 +1351,10 @@ pub mod dimension {
 
 pub mod breakpoint {
     pub const COMPACT: f32 = 560.0;
+    pub const SINGLE_PANE: f32 = 760.0;
     pub const INSPECTOR_OVERLAY: f32 = 800.0;
+    pub const DRAWER_DOCK: f32 = 960.0;
+    pub const SIDEBAR_OVERLAY: f32 = 980.0;
     pub const DENSE: f32 = 1250.0;
     // Legacy layout callers keep compiling without deprecation warnings until
     // the integration wave switches them to the four Modern breakpoints.
@@ -1522,7 +1527,7 @@ mod tests {
     }
 
     #[test]
-    fn dia_geometry_and_motion_tokens_are_explicit() {
+    fn visual_geometry_and_motion_tokens_are_explicit() {
         assert_eq!(dimension::WINDOW_HEADER, 50.0);
         assert_eq!(dimension::CANVAS_INSET, 5.0);
         assert_eq!(dimension::WINDOW_HEADER_COMPACT, 50.0);
@@ -1571,13 +1576,19 @@ mod tests {
         assert_eq!(super::motion::OVERLAY_DRAWER_ENTER_MS, 165.0);
         assert_ne!(color(ColorRole::SelectedRow), color(ColorRole::Pane));
         assert_ne!(color(ColorRole::Link), color(ColorRole::Text));
+        assert_eq!(dimension::WORKSPACE_MIN, 320.0);
+        assert_eq!(dimension::PANE_MIN_HEIGHT, 180.0);
+        assert_eq!(dimension::COMPOSER_TEXTAREA_HEIGHT_FRACTION, 0.30);
         assert_eq!(
             [
                 breakpoint::COMPACT,
+                breakpoint::SINGLE_PANE,
                 breakpoint::INSPECTOR_OVERLAY,
+                breakpoint::DRAWER_DOCK,
+                breakpoint::SIDEBAR_OVERLAY,
                 breakpoint::DENSE
             ],
-            [560.0, 800.0, 1250.0]
+            [560.0, 760.0, 800.0, 960.0, 980.0, 1250.0]
         );
     }
 
@@ -1734,7 +1745,7 @@ mod tests {
     }
 
     #[test]
-    fn all_theme_presets_have_distinct_dia_surfaces_and_wcag_contrast() {
+    fn all_theme_presets_have_distinct_surfaces_and_wcag_contrast() {
         use std::collections::HashSet;
 
         use octarium_domain::settings::appearance::ThemePreset;

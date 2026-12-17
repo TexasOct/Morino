@@ -7,7 +7,7 @@ fn adaptive(role: ColorRole, preset: ThemePreset) -> AdaptiveColor {
 }
 
 #[test]
-fn all_presets_project_accents_and_dia_surfaces_without_recoloring_text_or_status() {
+fn all_presets_project_accents_and_surfaces_without_recoloring_text_or_status() {
     for preset in ThemePreset::ALL {
         let palette = preset.palette();
         for (role, light, dark) in [

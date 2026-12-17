@@ -121,6 +121,11 @@ pub fn markup(name: &str) -> Option<&'static str> {
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m5 0h.01m5 0h.01M7 14h.01m3 0h4m3 0h.01"/></svg>"#,
         );
     }
+    if name == "grip-vertical" {
+        return Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg>"#,
+        );
+    }
     DRAWINGS
         .binary_search_by_key(&name, |(candidate, _)| *candidate)
         .ok()
@@ -157,6 +162,10 @@ mod tests {
     #[test]
     fn drawings_answer_only_kit_icon_paths() {
         assert!(drawing("icons/plus.svg").is_some());
+        assert!(drawing("icons/grip-vertical.svg").is_some());
+        let grip = markup("grip-vertical").unwrap();
+        assert!(grip.starts_with("<svg"));
+        assert!(!grip.contains('#'));
         assert!(drawing("icons/brain.svg").is_some());
         assert!(drawing("icons/brain-circuit.svg").is_some());
         assert!(drawing("plus.svg").is_none());

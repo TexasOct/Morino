@@ -49,7 +49,7 @@ pub fn reading_column() -> View {
         .px(px(dimension::READING_INSET_X))
 }
 
-/// Centered composer-measure column sharing the reading axis with Dia composer width.
+/// Centered composer-measure column sharing the reading axis width.
 pub fn composer_column() -> View {
     view()
         .flex_col()
@@ -60,16 +60,16 @@ pub fn composer_column() -> View {
         .px(px(dimension::READING_INSET_X))
 }
 
-/// Dia composer card frame with focus-within border accent highlight.
+/// Composer card frame with focus-within border accent highlight.
 pub fn composer_frame() -> View {
     view()
         .flex_col()
         .w_full()
-        .dia_composer_surface()
+        .composer_card_surface()
         .focus_within(|s| s.border_color(style::tint(ColorRole::Accent, 0.54)))
 }
 
-/// Dia sidebar project group container: translucent wash and hairline when expanded.
+/// Sidebar project group container: translucent wash and hairline when expanded.
 pub fn sidebar_group_card(expanded: impl Fn() -> bool + Copy + 'static) -> View {
     view()
         .flex_col()

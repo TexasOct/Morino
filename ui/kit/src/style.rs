@@ -212,17 +212,17 @@ fn translucent(light_alpha: f32, dark_alpha: f32) -> AdaptiveColor {
     )
 }
 
-/// Dia `--wash` translucent fill over any surface.
+/// Translucent `--wash` fill over any surface.
 pub fn wash_surface() -> AdaptiveColor {
     translucent(surface::WASH[0], surface::WASH[1])
 }
 
-/// Dia `--tile` translucent surface for segmented tracks and pill controls.
+/// Translucent `--tile` surface for segmented tracks and pill controls.
 pub fn tile_surface() -> AdaptiveColor {
     translucent(surface::TILE[0], surface::TILE[1])
 }
 
-/// Dia `--line` hairline separator and group border.
+/// Hairline `--line` separator and group border.
 pub fn line_border() -> AdaptiveColor {
     translucent(surface::LINE[0], surface::LINE[1])
 }
@@ -507,8 +507,8 @@ pub trait ModernStyled: Styled + Sized {
             .rounded(px(shape::INPUT))
     }
 
-    /// Dia floating composer card with elevated input surface and soft drop shadow.
-    fn dia_composer_surface(self) -> Self {
+    /// Elevated floating composer card with bright input surface and soft drop shadow.
+    fn composer_card_surface(self) -> Self {
         self.min_w(px(0.0))
             .bg(surface_fill(SurfaceRole::InputActive))
             .border(px(dimension::BORDER))
@@ -689,7 +689,7 @@ pub fn files_tree_guides(depth: usize) -> View {
     tree_guides(depth, dimension::FILE_TREE_DEPTH)
 }
 
-/// Rotating Dia disclosure chevron (`chevron-right`, 0° -> 90° on expand)
+/// Rotating disclosure chevron (`chevron-right`, 0° -> 90° on expand)
 /// shared by Files and Git drawer trees.
 pub fn tree_disclosure_chevron(expanded: impl Fn() -> bool + Copy + 'static) -> Svg {
     icon("chevron-right")

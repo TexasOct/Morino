@@ -1536,11 +1536,7 @@ impl AgentRuntimeHost for SessionHost {
                 })
             }
             SessionIntent::ResumeQueue => {
-                if !run.inputs.held()
-                    || run.custody == 0
-                    || run.active.is_some()
-                    || run.configuration.is_some()
-                {
+                if !run.inputs.held() || run.custody == 0 || run.configuration.is_some() {
                     return Err(AgentCommandError::InvalidCommand);
                 }
                 let revision = run.controls.facts().revision;

@@ -315,6 +315,7 @@ mod tests {
             queue: Default::default(),
             recovery_status: String::new(),
             permissions: Vec::new(),
+            extension: None,
             permission_timeout: None,
             history_error: None,
         })

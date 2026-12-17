@@ -36,6 +36,8 @@ pub struct ComposerView {
     pub context_usage: Option<crate::reading::context_usage::ContextUsage>,
     pub slot: DraftMode,
     pub mode: Option<PromptMode>,
+    /// Whether the active session agent supports steering at a running boundary.
+    pub steering: bool,
     pub edit_version: u64,
     pub binding: u64,
     pub restoration: u64,
@@ -67,6 +69,7 @@ impl Default for ComposerView {
             context_usage: None,
             slot: DraftMode::Prompt,
             mode: None,
+            steering: false,
             edit_version: 0,
             binding: 0,
             restoration: 0,
@@ -120,7 +123,7 @@ impl SendIntent {
             || snapshot.generation != self.generation
             || snapshot.opening.as_ref().map(|opening| opening.incarnation) != self.incarnation
             || view.slot != self.slot
-            || delivery(snapshot, false).mode() != Some(self.mode)
+            || view.mode != Some(self.mode)
             || !view.sendable
             || view.text != self.text
             || view.binding != self.binding
@@ -237,6 +240,7 @@ struct DraftState {
     receipt_imported: Vec<octarium_api::QueueRecoveryKey>,
     claimed_imported: Vec<octarium_api::QueueRecoveryKey>,
     bound: Option<DraftMode>,
+    preferred: DraftMode,
     binding: u64,
     context: Option<(ServiceId, Option<u64>, Option<u64>)>,
     settlement: Option<Settlement>,
@@ -299,6 +303,7 @@ impl Composers {
                 receipt_imported: Vec::new(),
                 claimed_imported: Vec::new(),
                 bound: None,
+                preferred: DraftMode::FollowUp,
                 binding: 1,
                 context: None,
                 settlement: None,
@@ -397,6 +402,26 @@ impl Composers {
         }
     }
 
+    pub(crate) fn select_queue_mode(
+        &mut self,
+        key: &SessionKey,
+        mode: DraftMode,
+    ) -> Result<(), String> {
+        let state = self
+            .states
+            .get_mut(key)
+            .ok_or("Local draft is not loaded")?;
+        if state.document.is_none() || state.fatal {
+            return Err("Local draft is unavailable".into());
+        }
+        state.preferred = if mode == DraftMode::Steer {
+            DraftMode::Steer
+        } else {
+            DraftMode::FollowUp
+        };
+        Ok(())
+    }
+
     pub(crate) fn reconcile(
         &mut self,
         snapshot: &SessionSnapshot,
@@ -410,7 +435,7 @@ impl Composers {
             return false;
         }
         let context_changed = state.fence_context(snapshot, service);
-        let next = delivery(snapshot, false).slot();
+        let next = delivery(snapshot, state.preferred, false).slot();
         let initialized = state.bound.is_some();
         let previous = state.bound.unwrap_or(next);
         if previous != next {
@@ -423,6 +448,7 @@ impl Composers {
             let source_acknowledged = state.acknowledged_restoration;
             state.acknowledged_restoration = state.restoration;
             if previous != DraftMode::Prompt && next == DraftMode::Prompt {
+                state.preferred = DraftMode::FollowUp;
                 let previous_prompt = state.drafts.prompt.clone();
                 settle_visible_queue(&mut state.drafts, previous);
                 state.attachments.settle(previous);
@@ -465,7 +491,7 @@ impl Composers {
         if state.document.is_none() || state.fatal || state.send.is_some() || state.uncertain {
             return false;
         }
-        let idle = delivery(snapshot, false).slot() == DraftMode::Prompt;
+        let idle = delivery(snapshot, state.preferred, false).slot() == DraftMode::Prompt;
         state.stage_recovery(key, payloads, idle, late)
     }
 
@@ -503,7 +529,7 @@ impl Composers {
         {
             return false;
         }
-        let idle = delivery(snapshot, false).slot() == DraftMode::Prompt;
+        let idle = delivery(snapshot, state.preferred, false).slot() == DraftMode::Prompt;
         state.stage_import(key, payloads, idle, exact_batch, true)
     }
 
@@ -520,7 +546,7 @@ impl Composers {
         };
         let mode = match state
             .bound
-            .unwrap_or_else(|| delivery(snapshot, false).slot())
+            .unwrap_or_else(|| delivery(snapshot, state.preferred, false).slot())
         {
             DraftMode::Prompt => PromptMode::Prompt,
             DraftMode::Steer => PromptMode::Steer,
@@ -585,10 +611,10 @@ impl Composers {
         snapshot: &SessionSnapshot,
         service: Option<&ServiceId>,
     ) -> ComposerView {
-        let delivery = delivery(snapshot, false);
         let Some(state) = self.states.get(&snapshot.key) else {
             return ComposerView::default();
         };
+        let delivery = delivery(snapshot, state.preferred, false);
         let ready = state.document.is_some() && !state.fatal;
         let slot = state.bound.unwrap_or_else(|| delivery.slot());
         let images = state.drafts.draft_images(slot);
@@ -665,6 +691,9 @@ impl Composers {
             context_usage: None,
             slot,
             mode: delivery.mode(),
+            steering: snapshot
+                .input_capabilities
+                .is_some_and(|capabilities| capabilities.queue_steering),
             edit_version: state.edit_version,
             binding: state.binding,
             restoration: state.restoration,
@@ -925,7 +954,11 @@ impl Composers {
     }
 }
 
-fn delivery(snapshot: &SessionSnapshot, blocked: bool) -> octarium_api::SessionDelivery {
+fn delivery(
+    snapshot: &SessionSnapshot,
+    requested: DraftMode,
+    blocked: bool,
+) -> octarium_api::SessionDelivery {
     let settings = &snapshot.settings;
     let blocked = blocked
         || snapshot.transition_prepared
@@ -938,7 +971,7 @@ fn delivery(snapshot: &SessionSnapshot, blocked: bool) -> octarium_api::SessionD
         });
     session_delivery(
         &snapshot.runtime,
-        DraftMode::FollowUp,
+        requested,
         snapshot.input_capabilities,
         snapshot.queue_state.is_some()
             && snapshot
@@ -1870,6 +1903,7 @@ mod tests {
             receipt_imported: Vec::new(),
             claimed_imported: Vec::new(),
             bound: None,
+            preferred: DraftMode::FollowUp,
             binding: 1,
             context: None,
             settlement: None,
@@ -2922,5 +2956,41 @@ mod tests {
             composers.states.insert(key.clone(), state);
             assert!(!composers.view(&test_snapshot(&key), None).all_drafts_empty);
         }
+    }
+
+    #[test]
+    fn queue_lane_choice_binds_steer_drafts_and_resets_when_the_turn_settles() {
+        let (key, state, _) = local_state();
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let mut running = test_snapshot(&key);
+        running.runtime = octarium_domain::RuntimeState::Running;
+        running.input_capabilities = Some(octarium_api::snapshots::InputCapabilities::new(
+            true, true, false,
+        ));
+        assert!(composers.reconcile(&running, None, false));
+        let follow = composers.view(&running, None);
+        assert_eq!(follow.slot, DraftMode::FollowUp);
+        assert_eq!(follow.mode, Some(PromptMode::FollowUp));
+        assert!(follow.steering);
+
+        composers.states.get_mut(&key).unwrap().drafts.steer = "cut in".into();
+        composers.select_queue_mode(&key, DraftMode::Steer).unwrap();
+        assert!(composers.reconcile(&running, None, false));
+        let steer = composers.view(&running, None);
+        assert_eq!(steer.slot, DraftMode::Steer);
+        assert_eq!(steer.mode, Some(PromptMode::Steer));
+        assert_eq!(steer.text, "cut in");
+
+        // Settling returns the active composer to Prompt and clears the lane
+        // preference; the next active turn starts on the default follow-up lane.
+        let mut idle = test_snapshot(&key);
+        idle.input_capabilities = running.input_capabilities;
+        assert!(composers.reconcile(&idle, None, false));
+        assert_eq!(composers.view(&idle, None).slot, DraftMode::Prompt);
+        assert!(composers.reconcile(&running, None, false));
+        assert_eq!(composers.view(&running, None).slot, DraftMode::FollowUp);
     }
 }

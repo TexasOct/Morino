@@ -132,7 +132,7 @@ impl Run {
                     follow_up: self.inputs.clear(),
                 })
             }
-            SessionIntent::ResumeQueue if control && original.is_none() && !self.busy() => {
+            SessionIntent::ResumeQueue if control && original.is_none() => {
                 self.inputs
                     .gate
                     .clone()
@@ -503,6 +503,11 @@ mod tests {
     }
 
     #[test]
+    fn send_now_promotes_the_tail_follow_up_on_the_real_backend_process() {
+        exercise_queue("codex", "follow-up-send-now");
+    }
+
+    #[test]
     fn claude_follow_ups_are_visible_before_dispatch_and_land_once_in_order() {
         exercise_queue("claude", "follow-up");
     }
@@ -737,6 +742,33 @@ mod tests {
                 s.queue.len() == 2 && s.queue.iter().all(|q| q.mutable)
             });
             assert_eq!(users(&queued), ["first"]);
+            let mut expected = vec!["first", "with attachment", "next"];
+            if mode == "follow-up-send-now" {
+                use octarium_api::commands::{QueueItemAction, QueueItemDisposition};
+                let lease = queued.settings.confirmed_lease.clone().unwrap();
+                let send_now = retry(|| {
+                    handle.command(Command::ChangeQueueItem {
+                        lease: lease.clone(),
+                        item: queued.queue[1].item.clone(),
+                        action: QueueItemAction::SendNow,
+                    })
+                });
+                let outcome = send_now.wait_timeout(Duration::from_secs(5)).unwrap();
+                assert!(
+                    matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueItemChanged(r))) if r.action == QueueItemAction::SendNow && r.disposition == QueueItemDisposition::Applied && r.error.is_none()),
+                    "{outcome:?}"
+                );
+                let reordered = await_snapshot(&handle, &session, |s| {
+                    s.queue.len() == 2
+                        && s.queue.iter().all(|q| q.mutable)
+                        && s.queue[0].text == "next"
+                });
+                assert_eq!(reordered.queue[0].text, "next");
+                assert_eq!(reordered.queue[1].text, "with attachment");
+                assert_eq!(reordered.queue[0].image_count, 0);
+                assert_eq!(reordered.queue[1].image_count, 1);
+                expected = vec!["first", "next", "with attachment"];
+            }
             if mode == "active" {
                 let lease = queued.settings.confirmed_lease.unwrap();
                 let stop = retry(|| {
@@ -783,7 +815,7 @@ mod tests {
             let complete = await_snapshot(&handle, &session, |s| {
                 s.queue.is_empty() && users(s).len() >= 3 && !s.runtime.blocks_archive()
             });
-            assert_eq!(users(&complete), ["first", "with attachment", "next"]);
+            assert_eq!(users(&complete), expected);
             assert!(complete.conversation.timeline.iter().any(|item| {
                 let (TimelineItem::Message(m) | TimelineItem::HistoryMessage(m)) = item else {
                     return false;

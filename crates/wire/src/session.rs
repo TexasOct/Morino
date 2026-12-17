@@ -83,6 +83,7 @@ pub enum WireQueueItemAction {
     Edit,
     Delete,
     Priority,
+    SendNow,
     Resume,
 }
 
@@ -92,6 +93,7 @@ impl From<api::commands::QueueItemAction> for WireQueueItemAction {
             api::commands::QueueItemAction::Edit => Self::Edit,
             api::commands::QueueItemAction::Delete => Self::Delete,
             api::commands::QueueItemAction::Priority => Self::Priority,
+            api::commands::QueueItemAction::SendNow => Self::SendNow,
             api::commands::QueueItemAction::Resume => Self::Resume,
         }
     }
@@ -103,6 +105,7 @@ impl From<WireQueueItemAction> for api::commands::QueueItemAction {
             WireQueueItemAction::Edit => Self::Edit,
             WireQueueItemAction::Delete => Self::Delete,
             WireQueueItemAction::Priority => Self::Priority,
+            WireQueueItemAction::SendNow => Self::SendNow,
             WireQueueItemAction::Resume => Self::Resume,
         }
     }

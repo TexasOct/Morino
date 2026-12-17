@@ -17,6 +17,7 @@ Service-level and complex application suites. Cases here span our own processes 
 | `cases/files.rs` | files tree and Git overview streams over a real daemon |
 | `cases/multi_daemon.rs` | multi-daemon pool, profile detach, and remote TCP workspace isolation |
 | `cases/pty.rs` | PTY lanes, output credit and agent resume over a real daemon |
+| `cases/queue.rs` | real daemon + real Codex adapter process: queue order, alternating turns and `SendNow` |
 | `cases/secure_listener.rs` | the opt-in local TLS listener lifecycle |
 | `cases/window_reentry.rs` | cross-crate macOS AppKit terminal window reentry and PTY lifecycle |
 

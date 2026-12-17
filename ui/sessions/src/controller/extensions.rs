@@ -1,0 +1,464 @@
+//! Agent extension questions and original response custody.
+//!
+//! One pending request is projected per session. Consecutive questions arrive
+//! as later request versions; each response is bound to the exact lease,
+//! incarnation, request id and version and is never replayed automatically.
+use std::time::Instant;
+
+use octarium_api::{
+    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId, RequestPoll,
+    ServiceId, SessionKey,
+    commands::ExtensionAnswer,
+    identity::{ExtensionRequestVersion, RuntimeLease},
+    snapshots::SessionSnapshot,
+};
+use octarium_domain::session::message::{ExtensionMethod, ExtensionRequest};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+
+use super::SessionController;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ExtensionTarget {
+    pub service: ServiceId,
+    pub session: SessionKey,
+    pub generation: u64,
+    pub incarnation: Option<u64>,
+    pub request: String,
+    pub version: ExtensionRequestVersion,
+}
+
+impl ExtensionTarget {
+    fn from_snapshot(service: &ServiceId, snapshot: &SessionSnapshot) -> Option<Self> {
+        let generation = snapshot.generation.filter(|generation| *generation != 0)?;
+        let version = snapshot.extension_request_version?;
+        let request = snapshot
+            .conversation
+            .pending_extension_request
+            .as_ref()?
+            .id
+            .clone();
+        if service.epoch == 0
+            || service.validate_workspace(&snapshot.key.workspace).is_err()
+            || snapshot
+                .opening
+                .as_ref()
+                .is_some_and(|opening| opening.incarnation == 0)
+        {
+            return None;
+        }
+        Some(Self {
+            service: service.clone(),
+            session: snapshot.key.clone(),
+            generation,
+            incarnation: snapshot.opening.as_ref().map(|opening| opening.incarnation),
+            request,
+            version,
+        })
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct ExtensionView {
+    pub target: ExtensionTarget,
+    pub request: ExtensionRequest,
+    /// Remaining server timeout at projection time; presentation only.
+    pub deadline_remaining_ms: Option<u64>,
+    pub enabled: bool,
+    pub status: UiText,
+}
+
+pub struct ExtensionIntent {
+    pub submission: u64,
+    pub target: ExtensionTarget,
+    pub answer: ExtensionAnswer,
+}
+
+struct Response {
+    target: ExtensionTarget,
+    request: RequestId,
+    handle: Option<RequestHandle<CommandResult>>,
+    terminal: bool,
+    blocked: bool,
+    status: UiText,
+}
+
+#[derive(Default)]
+pub(super) struct ExtensionResponses {
+    responses: Vec<Response>,
+}
+
+impl ExtensionResponses {
+    pub(super) fn inherit(&mut self, previous: &mut Self) {
+        self.responses.append(&mut previous.responses);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.responses.is_empty()
+    }
+
+    pub(super) fn settled(&self) -> bool {
+        self.responses
+            .iter()
+            .all(|response| response.terminal || response.handle.is_none())
+    }
+
+    pub(super) fn tick(&mut self) -> Vec<SessionKey> {
+        let mut changed = Vec::new();
+        for response in &mut self.responses {
+            if response.terminal {
+                continue;
+            }
+            let Some(handle) = &response.handle else {
+                continue;
+            };
+            let result = match handle.try_poll() {
+                Ok(RequestPoll::Pending) => continue,
+                Err(error) if error.code == ErrorCode::Busy => continue,
+                Err(error) => {
+                    let status = UiText::message(MessageId::SessionExtensionUnknown);
+                    if response.status != status {
+                        response.status = status;
+                        response.blocked = true;
+                        changed.push(response.target.session.clone());
+                    }
+                    let _ = error;
+                    continue;
+                }
+                Ok(RequestPoll::Ready(result)) => result,
+            };
+            let correlated = handle.id() == &response.request
+                && response.request.service == response.target.service
+                && response.request.sequence != 0;
+            response.terminal = true;
+            match result {
+                Ok(CommandResult::Applied { .. }) if correlated => {
+                    response.handle = None;
+                    response.status = UiText::message(MessageId::SessionExtensionAccepted);
+                }
+                Err(error)
+                    if correlated
+                        && matches!(
+                            error.code,
+                            ErrorCode::Rejected
+                                | ErrorCode::Denied
+                                | ErrorCode::Unsupported
+                                | ErrorCode::NotFound
+                                | ErrorCode::StaleGeneration
+                                | ErrorCode::StaleRevision
+                                | ErrorCode::ExpiredExtension
+                                | ErrorCode::Backpressure
+                                | ErrorCode::InvalidInput
+                                | ErrorCode::Busy
+                        ) =>
+                {
+                    response.handle = None;
+                    response.blocked = false;
+                    response.status = UiText::message(MessageId::SessionExtensionRefusedReason).with_arg(
+                        "reason",
+                        UiValue::Text(
+                            crate::controller::error_copy::user_facing_error_summary(&error),
+                        ),
+                    );
+                }
+                _ => {
+                    response.handle = None;
+                    response.blocked = true;
+                    response.status = UiText::message(MessageId::SessionExtensionUnknown);
+                }
+            }
+            changed.push(response.target.session.clone());
+        }
+        changed
+    }
+
+    fn admit(
+        &mut self,
+        backend: &BackendHandle,
+        service: &ServiceId,
+        snapshot: &SessionSnapshot,
+        intent: ExtensionIntent,
+    ) -> Result<(), String> {
+        let target = &intent.target;
+        let Some(derived) = ExtensionTarget::from_snapshot(service, snapshot) else {
+            return Err("Extension request is no longer available.".into());
+        };
+        let Some(request) = snapshot.conversation.pending_extension_request.as_ref() else {
+            return Err("Extension request is no longer available.".into());
+        };
+        if backend.identity() != *service
+            || derived != *target
+            || snapshot.transition_prepared
+            || request.id != target.request
+            || snapshot.extension_request_version != Some(target.version)
+            || !answer_matches(request.method, &intent.answer)
+        {
+            return Err(
+                "Extension request or connection changed. Review the latest question before responding."
+                    .into(),
+            );
+        }
+        if self
+            .responses
+            .iter()
+            .any(|response| response.target == *target && response.blocked)
+        {
+            return Err(
+                "This extension response already has an original receipt. It will not be resubmitted."
+                    .into(),
+            );
+        }
+        if self.responses.len() >= 256 {
+            return Err(
+                "Original extension receipt capacity reached; no response submitted.".into(),
+            );
+        }
+        let handle = backend
+            .command(Command::RespondToExtension {
+                lease: RuntimeLease {
+                    service: target.service.clone(),
+                    session: target.session.clone(),
+                    generation: target.generation,
+                },
+                request: target.request.clone(),
+                version: target.version,
+                answer: intent.answer,
+            })
+            .map_err(|error| {
+                crate::controller::error_copy::user_facing_error_summary(&error)
+            })?;
+        let correlated = handle.id().service == target.service && handle.id().sequence != 0;
+        self.responses
+            .retain(|response| response.target != *target);
+        self.responses.push(Response {
+            target: intent.target,
+            request: handle.id().clone(),
+            handle: Some(handle),
+            terminal: false,
+            blocked: true,
+            status: if correlated {
+                UiText::message(MessageId::SessionExtensionPending)
+            } else {
+                UiText::message(MessageId::SessionExtensionUnknown)
+            },
+        });
+        Ok(())
+    }
+}
+
+fn answer_matches(method: ExtensionMethod, answer: &ExtensionAnswer) -> bool {
+    match (method, answer) {
+        (_, ExtensionAnswer::Cancel) => true,
+        (ExtensionMethod::Confirm, ExtensionAnswer::Confirm(_)) => true,
+        (
+            ExtensionMethod::Select | ExtensionMethod::Input | ExtensionMethod::Editor,
+            ExtensionAnswer::Text(_),
+        ) => true,
+        _ => false,
+    }
+}
+
+impl SessionController {
+    pub fn respond_extension(&mut self, intent: ExtensionIntent) -> Result<(), String> {
+        let client = &self.client;
+        if client.closed || client.resync || client.subscription.is_none() {
+            return Err("No connected extension response path is available.".into());
+        }
+        let canonical = self
+            .workspace_state
+            .snapshot
+            .as_ref()
+            .ok_or("Extension observation is unavailable")?;
+        let snapshot = canonical
+            .sessions
+            .iter()
+            .find(|snapshot| snapshot.key == intent.target.session)
+            .ok_or("Extension session is no longer observed")?;
+        self.extension_responses.admit(
+            &client.backend,
+            &client.service,
+            snapshot,
+            intent,
+        )
+    }
+
+    pub fn extension_view(&self, key: &SessionKey) -> Option<ExtensionView> {
+        let client = &self.client;
+        let snapshot = self
+            .workspace_state
+            .snapshot
+            .as_ref()?
+            .sessions
+            .iter()
+            .find(|snapshot| &snapshot.key == key)?;
+        let request = snapshot
+            .conversation
+            .pending_extension_request
+            .clone()?;
+        let target = ExtensionTarget::from_snapshot(&client.service, snapshot)?;
+        let ready = !client.closed && !client.resync && client.subscription.is_some();
+        let response = self
+            .extension_responses
+            .responses
+            .iter()
+            .rev()
+            .find(|response| response.target == target);
+        let status = if snapshot.transition_prepared {
+            UiText::message(MessageId::SessionExtensionTransitionPending)
+        } else if let Some(response) = response {
+            response.status.clone()
+        } else if ready {
+            UiText::verbatim("")
+        } else {
+            UiText::message(MessageId::SessionExtensionDisconnected)
+        };
+        let deadline_remaining_ms = snapshot
+            .conversation
+            .pending_extension_deadline
+            .map(|deadline| {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(u64::MAX)
+            });
+        Some(ExtensionView {
+            target,
+            request,
+            deadline_remaining_ms,
+            enabled: ready
+                && !snapshot.transition_prepared
+                && response.is_none_or(|response| !response.blocked),
+            status,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::drafts::composer::test_snapshot;
+    use crate::controller::workspace::client::tests::CommandBackend;
+    use octarium_api::snapshots::OpeningSnapshot;
+    use std::num::NonZeroU64;
+
+    fn fixture() -> (std::sync::Arc<CommandBackend>, SessionSnapshot, ExtensionTarget) {
+        let backend = CommandBackend::new(8);
+        let mut snapshot = test_snapshot(&backend.session("extension"));
+        snapshot.generation = Some(1);
+        snapshot.opening = Some(OpeningSnapshot {
+            incarnation: 1,
+            history_loading: false,
+            history_error: None,
+            source_revision: 0,
+        });
+        snapshot.extension_request_version =
+            Some(ExtensionRequestVersion::new(NonZeroU64::new(3).unwrap()));
+        snapshot.conversation.pending_extension_request = Some(ExtensionRequest {
+            id: "question-1".into(),
+            method: ExtensionMethod::Select,
+            title: Some("Pick a range".into()),
+            message: Some("Which range?".into()),
+            options: vec!["small".into(), "large".into()],
+            placeholder: None,
+            prefill: None,
+            timeout_ms: Some(30_000),
+            raw: serde_json::Value::Null,
+        });
+        let target = ExtensionTarget::from_snapshot(&backend.service, &snapshot).unwrap();
+        (backend, snapshot, target)
+    }
+
+    #[test]
+    fn original_response_custody_blocks_duplicate_and_retires_on_refusal() {
+        let (backend, snapshot, target) = fixture();
+        let mut responses = ExtensionResponses::default();
+        let intent = |submission, answer| ExtensionIntent {
+            submission,
+            target: target.clone(),
+            answer,
+        };
+        responses
+            .admit(
+                &(backend.clone() as BackendHandle),
+                &backend.service,
+                &snapshot,
+                intent(1, ExtensionAnswer::Text("small".into())),
+            )
+            .unwrap();
+        let request = backend.try_next().unwrap();
+        assert!(matches!(
+            request.payload,
+            Command::RespondToExtension { ref request, version, .. }
+                if request == "question-1" && version == target.version
+        ));
+        assert!(
+            responses
+                .admit(
+                    &(backend.clone() as BackendHandle),
+                    &backend.service,
+                    &snapshot,
+                    intent(2, ExtensionAnswer::Text("large".into())),
+                )
+                .is_err(),
+            "a pending original blocks duplicate submission"
+        );
+        request
+            .completion
+            .complete(Err(octarium_api::BackendError::new(
+                ErrorCode::Rejected,
+                "expired",
+            )))
+            .unwrap();
+        assert_eq!(responses.tick(), vec![target.session.clone()]);
+        assert!(!responses.responses[0].blocked);
+        // Refused requests may be submitted again only by explicit user action.
+        responses
+            .admit(
+                &(backend.clone() as BackendHandle),
+                &backend.service,
+                &snapshot,
+                intent(3, ExtensionAnswer::Text("large".into())),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn stale_version_or_wrong_answer_kind_refuses_before_command() {
+        let (backend, snapshot, target) = fixture();
+        let mut responses = ExtensionResponses::default();
+        let stale = ExtensionIntent {
+            submission: 1,
+            target: ExtensionTarget {
+                version: ExtensionRequestVersion::new(NonZeroU64::new(2).unwrap()),
+                ..target.clone()
+            },
+            answer: ExtensionAnswer::Text("small".into()),
+        };
+        assert!(
+            responses
+                .admit(
+                    &(backend.clone() as BackendHandle),
+                    &backend.service,
+                    &snapshot,
+                    stale
+                )
+                .is_err()
+        );
+        let wrong = ExtensionIntent {
+            submission: 2,
+            target,
+            answer: ExtensionAnswer::Confirm(true),
+        };
+        assert!(
+            responses
+                .admit(
+                    &(backend.clone() as BackendHandle),
+                    &backend.service,
+                    &snapshot,
+                    wrong
+                )
+                .is_err()
+        );
+        assert!(backend.try_next().is_none());
+    }
+}

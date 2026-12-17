@@ -58,6 +58,7 @@ struct ItemMutation {
     originals: Vec<(QueueItemId, AcceptedPrompt)>,
     replayed_ids: Vec<QueueItemId>,
     resume_flight: bool,
+    resume_after: bool,
 }
 
 fn payload(p: AcceptedPrompt) -> QueuePayload {
@@ -756,17 +757,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )
             .into());
         }
-        if action == QueueItemAction::Resume {
-            let profile = self
-                .state
-                .services
-                .runtime
-                .session_profile(&lease.session.session);
-            let resource = &self.state.sessions.sessions[&lease.session.session];
-            if !profile.is_some_and(|p| {
+        let paused = self.state.sessions.sessions[&lease.session.session]
+            .queue_state()
+            .is_some_and(|state| state.pause.is_some());
+        let resume_capable = self
+            .state
+            .services
+            .runtime
+            .session_profile(&lease.session.session)
+            .is_some_and(|p| {
                 p.capabilities()
                     .supports(octarium_agent_protocol::Capability::QueueResume)
-            }) {
+            });
+        if action == QueueItemAction::Resume {
+            let resource = &self.state.sessions.sessions[&lease.session.session];
+            if !resume_capable {
                 return Err(queue_error(
                     &lease.session,
                     ErrorCode::Unsupported,
@@ -775,9 +780,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .into());
             }
             if owned.first().is_none_or(|(id, _)| id != &item)
-                || resource
-                    .queue_state()
-                    .is_none_or(|state| state.pause.is_none())
+                || !paused
                 || !resource.settings.synchronized
                 || resource.settings.failure.is_some()
             {
@@ -789,6 +792,27 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .into());
             }
         }
+        if action == QueueItemAction::SendNow && paused {
+            let resource = &self.state.sessions.sessions[&lease.session.session];
+            if !resume_capable {
+                return Err(queue_error(
+                    &lease.session,
+                    ErrorCode::Unsupported,
+                    "Agent cannot explicitly resume a paused queue for send-now",
+                )
+                .into());
+            }
+            if !resource.settings.synchronized || resource.settings.failure.is_some() {
+                return Err(queue_error(
+                    &lease.session,
+                    ErrorCode::StaleRevision,
+                    "send-now requires current confirmed settings",
+                )
+                .into());
+            }
+        }
+        let resume_after = action == QueueItemAction::Resume
+            || (action == QueueItemAction::SendNow && paused);
         self.begin_queue_control(
             lease.clone(),
             QueueControlKind::ClearQueue,
@@ -809,6 +833,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             recovery: Vec::new(),
             replayed_ids: Vec::new(),
             resume_flight: false,
+            resume_after,
             error: None,
             stopped_unsent: Vec::new(),
             returned_ids: Vec::new(),
@@ -1416,6 +1441,37 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         ordered.insert(index, (item.item.clone(), target));
                     }
                 }
+                QueueItemAction::SendNow => {
+                    let active = self
+                        .state
+                        .sessions
+                        .sessions
+                        .get(&slot.lease.session.session)
+                        .is_some_and(|resource| {
+                            let state = &resource.summary().runtime_state;
+                            state.blocks_archive()
+                                && !matches!(state, octarium_domain::RuntimeState::Starting)
+                        });
+                    let steering = self
+                        .state
+                        .services
+                        .runtime
+                        .session_profile(&slot.lease.session.session)
+                        .is_some_and(|profile| {
+                            profile
+                                .capabilities()
+                                .supports(octarium_agent_protocol::Capability::QueueSteering)
+                        });
+                    // Active steering-capable turns receive the item at the
+                    // next steering boundary; otherwise it becomes the very
+                    // next follow-up turn. Never interrupt the active turn.
+                    target.slot = if active && steering {
+                        DraftMode::Steer
+                    } else {
+                        DraftMode::FollowUp
+                    };
+                    ordered.insert(0, (item.item.clone(), target));
+                }
                 QueueItemAction::Resume => ordered.insert(index, (item.item.clone(), target)),
             }
         } else {
@@ -1432,7 +1488,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn advance_item_replay(&mut self, mut slot: PendingQueueControl) {
         let item = slot.item.as_mut().expect("item");
         let Some(next) = item.waiting.pop_front() else {
-            if item.action == QueueItemAction::Resume && item.error.is_none() {
+            if item.resume_after && item.error.is_none() {
                 let result = self
                     .queue_lifecycle(&slot.lease, slot.epoch)
                     .and_then(|()| {

@@ -134,6 +134,7 @@ fn SearchFixture() -> impl IntoElement {
         queue: Default::default(),
         recovery_status: String::new(),
         permissions: vec![],
+        extension: None,
         permission_timeout: None,
         history_error: None,
     });

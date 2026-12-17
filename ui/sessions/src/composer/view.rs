@@ -8,6 +8,7 @@ use std::rc::Rc;
 mod attachments;
 mod completion;
 mod context_meter;
+mod extension;
 mod controls;
 mod draft_panel;
 mod layout;
@@ -17,6 +18,7 @@ mod permissions;
 mod probes;
 mod queue;
 mod selectors;
+
 mod source_editor;
 
 pub use attachments::{

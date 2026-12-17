@@ -10,12 +10,14 @@ fn shelf_max_height(available_height: f32) -> f32 {
     if !available_height.is_finite() || available_height <= 0.0 {
         return 240.0;
     }
-    let roomy = (available_height * 0.28).clamp(150.0, 240.0);
-    let compact = (available_height * 0.34).min(150.0).max(72.0);
+    // Match the Phase B composer shelf: keep a full question card (header,
+    // options and actions) visible while still bounding temporary information.
+    let roomy = (available_height * 0.42).clamp(240.0, 340.0);
+    let compact = (available_height * 0.42).min(220.0).max(110.0);
     if available_height >= 536.0 {
         roomy
     } else {
-        compact.min(available_height * 0.45)
+        compact.min(available_height * 0.55)
     }
 }
 
@@ -67,7 +69,9 @@ pub(super) fn controls(
         .style_when(
             move || {
                 current.get().is_none_or(|row| {
-                    row.permissions.is_empty() && row.session_settings.connect.is_none()
+                    row.extension.is_none()
+                        && row.permissions.is_empty()
+                        && row.session_settings.connect.is_none()
                 })
             },
             |s| s.hidden(),
@@ -87,6 +91,7 @@ pub(super) fn controls(
                         .gap(px(space::XS))
                         .px(px(space::XS))
                         .pb(px(space::XS))
+                        .child(super::extension::question(state.clone(), copy))
                         .child(selectors::session_controls(state.clone(), copy))
                         .child(permissions::permissions(state, copy)),
                 ),

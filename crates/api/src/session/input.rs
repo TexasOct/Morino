@@ -40,14 +40,15 @@ pub fn session_delivery(
 ) -> SessionDelivery {
     let active = state.blocks_archive() && !matches!(state, RuntimeState::Starting);
     let capabilities = capabilities.unwrap_or_default();
-    let slot = if pending_follow_up && capabilities.queue_follow_up {
-        DraftMode::FollowUp
-    } else if !active {
+    let slot = if !active {
         DraftMode::Prompt
     } else {
         match requested {
-            DraftMode::FollowUp if capabilities.queue_follow_up => DraftMode::FollowUp,
+            // An explicit steering choice is an immediate cut-in request; an
+            // existing follow-up queue must not silently rewrite it.
             DraftMode::Steer if capabilities.queue_steering => DraftMode::Steer,
+            DraftMode::FollowUp if capabilities.queue_follow_up => DraftMode::FollowUp,
+            _ if pending_follow_up && capabilities.queue_follow_up => DraftMode::FollowUp,
             _ if capabilities.queue_follow_up => DraftMode::FollowUp,
             _ if capabilities.queue_steering => DraftMode::Steer,
             _ => DraftMode::Prompt,
@@ -132,5 +133,20 @@ mod tests {
         assert_eq!(delivery.mode(), Some(PromptMode::FollowUp));
         assert!(delivery.sendable());
         assert!(!delivery.defer_until_idle());
+    }
+
+    #[test]
+    fn explicit_steering_cut_in_is_not_rewritten_by_a_pending_follow_up_queue() {
+        let caps = InputCapabilities::new(true, true, false);
+        let delivery = session_delivery(
+            &RuntimeState::Running,
+            DraftMode::Steer,
+            Some(caps),
+            true,
+            false,
+        );
+        assert_eq!(delivery.slot(), DraftMode::Steer);
+        assert_eq!(delivery.mode(), Some(PromptMode::Steer));
+        assert!(delivery.sendable());
     }
 }

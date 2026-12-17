@@ -246,6 +246,7 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         computed(move || choices.status(&capture.get()))
     };
     let title = move || capture.get().permission.request.title;
+    let tool = move || capture.get().permission.request.tool;
     view()
         .test_id("composer-permission")
         .flex_col()
@@ -259,7 +260,7 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
         .min_w(px(0.0))
-        .child(operation(title, copy))
+        .child(operation(title, tool, copy))
         .child(when(
             move || !status.with(String::is_empty),
             move || text(move || status.get()).modern_secondary().min_w(px(0.0)),
@@ -284,16 +285,30 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
                         let avail_original = original.clone();
                         let avail = choices.clone();
                         let submit = choices.clone();
-                        let icon = match option.get_untracked().kind {
+                        let kind = option.get_untracked().kind;
+                        let icon = match kind {
                             PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways => {
                                 "check"
                             }
                             PermissionOptionKind::RejectOnce
                             | PermissionOptionKind::RejectAlways => "close",
                         };
+                        let tone = match kind {
+                            PermissionOptionKind::AllowOnce => {
+                                octarium_ui_kit::button::ButtonTone::AccentSoft
+                            }
+                            PermissionOptionKind::AllowAlways => {
+                                octarium_ui_kit::button::ButtonTone::SuccessSoft
+                            }
+                            PermissionOptionKind::RejectOnce
+                            | PermissionOptionKind::RejectAlways => {
+                                octarium_ui_kit::button::ButtonTone::DangerSoft
+                            }
+                        };
                         choice_button(
                             move || option.get().label,
                             icon,
+                            tone,
                             move || !gate.enabled(&gate_original),
                             move || !avail.available(&avail_original),
                             move || {
@@ -308,7 +323,11 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         )
 }
 
-fn operation(title: impl Fn() -> String + Clone + 'static, copy: Translations) -> View {
+fn operation(
+    title: impl Fn() -> String + Clone + 'static,
+    tool: impl Fn() -> String + 'static,
+    copy: Translations,
+) -> View {
     let expanded = signal(false);
     let long = computed({
         let title = title.clone();
@@ -341,6 +360,18 @@ fn operation(title: impl Fn() -> String + Clone + 'static, copy: Translations) -
                                 .font_weight(style::weight::MEDIUM),
                         )
                         .text_color(style::color(ColorRole::Muted)),
+                )
+                .child(
+                    view()
+                        .flex_none()
+                        .px(px(space::XS))
+                        .rounded_full()
+                        .bg(style::wash_surface())
+                        .child(
+                            text(tool)
+                                .modern_type(typography::COMPOSER_HINT)
+                                .text_color(style::color(ColorRole::Muted)),
+                        ),
                 )
                 .child(when(
                     move || long.get(),
@@ -415,26 +446,27 @@ fn folds(title: &str) -> bool {
 fn choice_button(
     label: impl Fn() -> String + Clone + 'static,
     icon: &str,
+    tone: octarium_ui_kit::button::ButtonTone,
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    // All responses are explicit peers; never style one as preselected.
+    // All responses remain explicit peers; color distinguishes consequence, not
+    // a preselected default.
     let accessible = label.clone();
     octarium_ui_kit::button::labeled_button(
-        octarium_ui_kit::button::ButtonTone::Secondary,
-        octarium_ui_kit::button::ButtonSize::Touch,
+        tone,
+        octarium_ui_kit::button::ButtonSize::Dense,
         icon,
     )
     .max_w(percentage(1.0))
     .min_w(px(0.0))
     .rounded(px(style::shape::COMPOSER_CONTROL))
-    .text_color(style::color(ColorRole::Text))
     .accessibility_label(move || Some(accessible().into()))
     .disabled_style(move |s| s.opacity(move || style::availability_opacity(unavailable(), 1.0)))
     .disabled(disabled)
     .on_press(press)
-    .child(text(label).min_w(px(0.0)).modern_type(typography::UI))
+    .child(text(label).min_w(px(0.0)).modern_type(typography::SECONDARY))
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::TryLockError, time::Instant};
 
 use octarium_agent_protocol::{PromptDelivery, SessionIntent};
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
-use octarium_domain::session::presentation::ComposerMode;
+use octarium_domain::session::{DraftMode, presentation::ComposerMode};
 
 use super::{DetachedQueueReceipts, ProducerState, RuntimeAdapter, RuntimeService};
 use crate::{
@@ -784,11 +784,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let Some(owned) = self.sessions.get(&key.session) else {
             return Vec::new();
         };
-        owned
+        // One visible, dispatch-ordered queue: steering items stay ahead of
+        // follow-up items, and each lane preserves its own accepted FIFO order.
+        // The host dispatch arms consume each lane in this same order.
+        let mut ordered: Vec<_> = owned
             .host
             .accepted_prompts
             .iter()
             .filter(|p| p.queued)
+            .collect();
+        ordered.sort_by_key(|p| match p.slot {
+            DraftMode::Steer => 0,
+            DraftMode::FollowUp => 1,
+            DraftMode::Prompt => 2,
+        });
+        ordered
+            .into_iter()
             .filter_map(|p| {
                 Some(octarium_api::snapshots::QueueItemSnapshot {
                     item: octarium_api::identity::QueueItemId::new(

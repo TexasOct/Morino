@@ -23,6 +23,7 @@ pub struct QueueCard {
     pub mutable: bool,
     pub resume: bool,
     pub priority: bool,
+    pub send_now: bool,
 }
 #[derive(Clone, PartialEq)]
 pub struct QueueView {
@@ -58,6 +59,7 @@ impl QueueView {
                     && match intent.action {
                         QueueItemAction::Resume => card.resume,
                         QueueItemAction::Priority => card.priority,
+                        QueueItemAction::SendNow => card.send_now,
                         QueueItemAction::Edit | QueueItemAction::Delete => true,
                     }
             })
@@ -105,6 +107,12 @@ impl Items {
             || original.is_some_and(|o| snapshot.revision <= o.revision);
         let capabilities = snapshot.input_capabilities.unwrap_or_default();
         let paused = snapshot.queue_state.is_some_and(|s| s.pause.is_some());
+        let resumable = capabilities.queue_resume
+            && !snapshot.settings.pending
+            && snapshot.settings.operation.is_none()
+            && snapshot.settings.failure.is_none()
+            && snapshot.settings.confirmed_lease.as_ref()
+                == target.as_ref().map(|t| &t.lease);
         let cards = snapshot
             .queue
             .iter()
@@ -129,15 +137,8 @@ impl Items {
                     mutable,
                     priority: mutable
                         && (capabilities.queue_steering || capabilities.queue_follow_up),
-                    resume: mutable
-                        && index == 0
-                        && paused
-                        && capabilities.queue_resume
-                        && !snapshot.settings.pending
-                        && snapshot.settings.operation.is_none()
-                        && snapshot.settings.failure.is_none()
-                        && snapshot.settings.confirmed_lease.as_ref()
-                            == target.as_ref().map(|t| &t.lease),
+                    send_now: mutable && (!paused || resumable),
+                    resume: mutable && index == 0 && paused && resumable,
                 }
             })
             .collect();
@@ -372,7 +373,7 @@ mod tests {
             row.queue
                 .cards
                 .iter()
-                .all(|c| !c.mutable && !c.resume && !c.priority)
+                .all(|c| !c.mutable && !c.resume && !c.priority && !c.send_now)
         );
     }
     #[test]
@@ -381,6 +382,7 @@ mod tests {
             QueueItemAction::Edit,
             QueueItemAction::Delete,
             QueueItemAction::Priority,
+            QueueItemAction::SendNow,
             QueueItemAction::Resume,
         ] {
             let (backend, mut snapshot, item) = fixture();
@@ -510,6 +512,35 @@ mod tests {
         let mut stale = intent(&snapshot, &backend.service, &item, QueueItemAction::Edit);
         stale.target.incarnation += 1;
         assert!(items.submit(&handle, &snapshot, stale).is_err());
+        assert!(backend.try_next().is_none());
+    }
+    #[test]
+    fn send_now_requires_resume_authority_only_while_paused() {
+        let (backend, mut snapshot, item) = fixture();
+        let service = &backend.service;
+        let mut items = Items::default();
+        let view = items.view(&snapshot, Some(service));
+        assert!(view.cards[0].send_now);
+        snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
+            octarium_domain::session::queue::QueuePauseReason::Stopped,
+        )));
+        snapshot.settings.confirmed_lease = Some(item.lease().clone());
+        let view = items.view(&snapshot, Some(service));
+        assert!(view.cards[0].send_now, "paused with resume authority");
+        assert!(view.cards[0].resume);
+        snapshot.input_capabilities = Some(InputCapabilities::new(true, true, false));
+        let view = items.view(&snapshot, Some(service));
+        assert!(!view.cards[0].send_now);
+        assert!(!view.cards[0].resume);
+        assert!(
+            items
+                .submit(
+                    &(backend.clone() as BackendHandle),
+                    &snapshot,
+                    intent(&snapshot, service, &item, QueueItemAction::SendNow)
+                )
+                .is_err()
+        );
         assert!(backend.try_next().is_none());
     }
     #[test]

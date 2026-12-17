@@ -768,10 +768,12 @@ html[data-theme="dark"] .sp-term-wrap {
   border-top: 1px solid color-mix(in srgb, var(--warning) 34%, transparent);
   font-size: 12px; color: #f8d48b; flex: none;
 }
-.sp-term-perm > span { flex: 1; min-width: 0; }
+.sp-term-perm > span, .sp-term-perm-body { flex: 1; min-width: 0; }
+.sp-term-perm-body { display: flex; flex-direction: column; gap: 3px; }
+.sp-term-perm-body strong { font-size: 11.5px; font-weight: 600; color: #f8d48b; }
 .sp-term-perm code {
-  margin-left: 6px; padding: 1px 6px; border-radius: 5px; font: 11.5px var(--font-mono);
-  background: rgba(0, 0, 0, .28); color: #fff4dc;
+  margin-left: 0; padding: 4px 7px; border-radius: 6px; font: 11.5px/1.45 var(--font-mono);
+  background: rgba(0, 0, 0, .28); color: #fff4dc; overflow-wrap: anywhere;
 }
 .sp-term-perm button {
   padding: 3px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 560;
@@ -782,6 +784,7 @@ html[data-theme="dark"] .sp-term-wrap {
 .sp-write { container: write / inline-size; flex: none; width: min(100% - 36px, 632px); margin: 0 auto 8px; --hit: 30px; --gap: 4px; position: relative; }
 .sp-above, .sp-toolbar, .sp-pick, .sp-request, .sp-pending { display: flex; align-items: center; gap: var(--gap); }
 .sp-above { justify-content: space-between; margin-bottom: 6px; position: relative; color: var(--secondary); font-size: 12px; }
+.sp-above .sp-state { margin-left: auto; color: var(--secondary); font-size: 11.5px; white-space: nowrap; }
 .sp-pick { height: var(--hit); padding: 0 6px; white-space: nowrap; flex: none; font-size: 12.5px; font-weight: 520; }
 .sp-pick .ico:last-child { width: 12px; color: var(--dim); }
 .sp-above .sp-pick { background: var(--wash); border-radius: 18px; padding: 0 9px; max-width: 47%; }
@@ -808,12 +811,158 @@ html[data-theme="dark"] .sp-term-wrap {
 .sp-send .ico, .sp-toolbar [data-sp="stop"] .ico { width: 19px; height: 19px; stroke-width: 2.4; }
 .sp-hint { display: block; margin: 6px 9px 0; color: var(--secondary); font-size: 11.5px; line-height: 17px; }
 .sp-pane:not(.current) .sp-hint { visibility: hidden; }
-.sp-shelf:not(:empty) { margin-bottom: 6px; }
+.sp-shelf { display: flex; flex-direction: column; gap: 6px; }
+.sp-shelf:not(:empty) {
+  margin-bottom: 6px; max-height: clamp(120px, 38vh, 300px); overflow: auto;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+}
 .sp-request { padding: 5px 7px 5px 10px; font-size: 12px; background: var(--selected); border-radius: 13px; }
 .sp-request > span { flex: 1; min-width: 0; font-weight: 550; margin-left: 4px; }
 .sp-request code { font-weight: 400; display: block; overflow-wrap: anywhere; font-size: 11px; margin-top: 2px; color: var(--secondary); }
 .sp-request button { flex: none; min-height: var(--hit); padding: 0 8px; }
 .sp-request [data-sp="allow"] { color: var(--link); background: var(--tile); }
+.sp-shelf-btn {
+  flex: none; height: 26px; padding: 0 9px; border-radius: 8px;
+  font-size: 11.5px; font-weight: 560; color: var(--secondary); background: var(--wash);
+}
+.sp-shelf-btn:hover:not(:disabled) { background: var(--tile); color: var(--ink); }
+.sp-shelf-btn.is-primary { color: var(--on-accent); background: var(--primary); }
+.sp-shelf-btn.is-primary:hover:not(:disabled) { background: var(--primary-hover); color: var(--on-accent); }
+.sp-shelf-btn.is-link { color: var(--link); background: var(--tile); }
+.sp-shelf-btn.is-danger { color: var(--del); }
+.sp-shelf-btn.is-reject { color: var(--del); background: color-mix(in srgb, var(--del) 12%, transparent); }
+.sp-shelf-btn.is-reject:hover:not(:disabled) { background: color-mix(in srgb, var(--del) 20%, transparent); color: var(--del); }
+.sp-shelf-btn.is-allow-once { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); }
+.sp-shelf-btn.is-allow-once:hover:not(:disabled) { background: color-mix(in srgb, var(--link) 20%, transparent); color: var(--link); }
+.sp-shelf-btn.is-allow-always { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.sp-shelf-btn.is-allow-always:hover:not(:disabled) { background: color-mix(in srgb, var(--success) 22%, transparent); color: var(--success); }
+
+/* Permission requester in the composer shelf */
+.sp-permission-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 8px 12px;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--paper);
+  box-shadow: var(--shade); font-size: 12px;
+}
+.sp-permission-card.flash { animation: spReqFlash 560ms ease-out; }
+.sp-permission-head { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 11.5px; }
+.sp-permission-head > .ico { width: 14px; height: 14px; color: var(--warning); }
+.sp-permission-eyebrow { flex: 1; min-width: 0; font-weight: 560; color: var(--ink); }
+.sp-permission-tool {
+  flex: none; padding: 1px 6px; border-radius: 99px;
+  background: var(--wash); color: var(--secondary); font-size: 10.5px;
+}
+.sp-permission-command {
+  margin: 0; padding: 7px 9px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--wash); color: var(--ink); font: 11.5px/1.5 var(--font-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sp-permission-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.sp-permission-actions .sp-shelf-btn { display: inline-flex; align-items: center; gap: 4px; }
+.sp-permission-actions .sp-shelf-btn .ico { width: 13px; height: 13px; }
+
+/* Agent question selector in the composer shelf */
+.sp-question-card {
+  display: flex; flex-direction: column; gap: 5px; padding: 8px 10px 8px 12px;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--paper);
+  box-shadow: var(--shade); font-size: 12px;
+}
+.sp-question-card.flash { animation: spReqFlash 560ms ease-out; }
+.sp-question-head { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 11.5px; }
+.sp-question-head > .ico { width: 14px; height: 14px; color: var(--link); }
+.sp-question-eyebrow { flex: 1; min-width: 0; font-weight: 560; }
+.sp-question-method {
+  flex: none; padding: 1px 6px; border-radius: 99px;
+  background: var(--wash); color: var(--secondary); font-size: 10.5px;
+}
+.sp-question-expire { flex: none; color: var(--dim); font-size: 10.5px; white-space: nowrap; }
+.sp-question-title { color: var(--ink); font-size: 13px; font-weight: 600; line-height: 1.35; }
+.sp-question-message { color: var(--secondary); line-height: 1.45; }
+.sp-question-options { display: flex; flex-direction: column; gap: 3px; }
+.sp-question-option {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 5px 8px;
+  text-align: left; border-radius: 10px; border: 1px solid transparent;
+  background: var(--wash); color: var(--ink); font-size: 12.5px; line-height: 1.35;
+  transition: background-color var(--feedback), border-color var(--feedback), box-shadow var(--feedback);
+}
+.sp-question-option:hover { background: var(--tile); }
+.sp-question-option[aria-pressed="true"] {
+  background: var(--selected); border-color: var(--accent-border); box-shadow: var(--shade); font-weight: 560;
+}
+.sp-question-radio {
+  width: 14px; height: 14px; margin-top: 1px; flex: none; border-radius: 50%;
+  border: 1.5px solid var(--line); display: grid; place-items: center;
+}
+.sp-question-option[aria-pressed="true"] .sp-question-radio { border-color: var(--link); }
+.sp-question-option[aria-pressed="true"] .sp-question-radio::after {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--link);
+}
+.sp-question-hint { display: block; margin-top: 2px; color: var(--secondary); font-size: 11px; font-weight: 400; line-height: 1.35; }
+.sp-question-field {
+  width: 100%; min-height: 32px; padding: 7px 9px; border: 1px solid var(--line);
+  border-radius: 10px; outline: 0; background: var(--wash); font-size: 12.5px; line-height: 1.45; resize: vertical;
+}
+.sp-question-field:focus { border-color: var(--accent-border); background: var(--selected); }
+.sp-question-trail {
+  display: flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 8px;
+  background: var(--wash); color: var(--secondary); font-size: 11px; line-height: 1.35;
+}
+.sp-question-trail .ico { width: 12px; height: 12px; color: var(--success); flex: none; }
+.sp-question-trail > span { flex: 1; min-width: 0; }
+.sp-question-steps { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.sp-question-steps i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); display: block; }
+.sp-question-steps i.is-done { background: var(--success); }
+.sp-question-steps i.is-current { background: var(--link); box-shadow: 0 0 0 2px color-mix(in srgb, var(--link) 18%, transparent); }
+.sp-question-footnote { margin-right: auto; color: var(--dim); font-size: 10.5px; }
+.sp-question-card.is-submitting .sp-question-options { opacity: .62; }
+.sp-question-card.is-submitting .sp-question-options button { pointer-events: none; }
+.sp-question-footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+
+/* Bounded message queue stack */
+.sp-queue-card {
+  display: flex; flex-direction: column; gap: 4px; padding: 5px;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--paper); box-shadow: var(--shade);
+}
+.sp-queue-head { display: flex; align-items: center; gap: 6px; padding: 1px 4px; font-size: 11.5px; color: var(--secondary); }
+.sp-queue-title { display: flex; align-items: center; gap: 5px; font-weight: 560; color: var(--ink); }
+.sp-queue-title .ico { width: 13px; height: 13px; color: var(--link); }
+.sp-queue-summary { flex: 1; min-width: 0; color: var(--secondary); }
+.sp-queue-head .sp-shelf-btn { height: 24px; padding: 0 7px; }
+.sp-queue-pause {
+  display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 8px;
+  border-radius: 9px; background: color-mix(in srgb, var(--warning) 12%, var(--wash));
+  color: var(--ink); font-size: 11.5px; line-height: 1.35;
+}
+.sp-queue-pause > .ico { width: 14px; height: 14px; color: var(--warning); }
+.sp-queue-pause > span { flex: 1; min-width: 0; color: var(--secondary); }
+.sp-queue-list { display: flex; flex-direction: column; gap: 2px; max-height: 108px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.sp-queue-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 3px 3px 3px 6px; border-radius: 9px; color: var(--ink); font-size: 12.5px; }
+.sp-queue-row:hover { background: var(--wash); }
+.sp-queue-ord { width: 14px; flex: none; text-align: center; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.sp-queue-lane { flex: none; padding: 1px 6px; border-radius: 99px; font-size: 10.5px; font-weight: 560; }
+.sp-queue-lane.is-steer { background: var(--accent-soft); color: var(--link); }
+.sp-queue-lane.is-follow { background: var(--wash); color: var(--secondary); }
+.sp-queue-text { flex: 1; min-width: 0; }
+.sp-queue-images { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--secondary); font-size: 11px; }
+.sp-queue-images .ico { width: 12px; height: 12px; }
+.sp-queue-actions { flex: none; display: flex; align-items: center; gap: 1px; opacity: .62; transition: opacity var(--feedback); }
+.sp-queue-row:hover .sp-queue-actions, .sp-queue-row:focus-within .sp-queue-actions { opacity: 1; }
+.sp-queue-actions .sp-icon { width: 24px; height: 24px; border-radius: 7px; }
+.sp-queue-actions .sp-icon .ico { width: 14px; height: 14px; }
+.sp-queue-actions [data-sp^="qDelete"]:hover { color: var(--del); }
+.sp-toolbar [data-sp="lanePick"] {
+  height: 26px; padding: 0 7px; border-radius: 8px; background: var(--wash); margin-left: 2px;
+}
+.sp-toolbar [data-sp="lanePick"] .ico:first-child { width: 13px; height: 13px; }
+.sp-toolbar [data-sp="lanePick"] .ico:last-child { width: 12px; height: 12px; color: var(--dim); }
+.sp-toolbar [data-sp="lanePick"] .sp-trunc { max-width: 44px; }
+.sp-pop .sp-row small { display: block; color: var(--secondary); font-size: 11px; line-height: 1.35; }
+@container write (max-width: 430px) {
+  .sp-toolbar .sp-think, .sp-toolbar .sp-mode { display: none; }
+  .sp-toolbar .sp-model .sp-trunc { max-width: 84px; }
+}
+@container write (max-width: 350px) {
+  .sp-toolbar .sp-model .sp-trunc { max-width: 64px; }
+}
 
 /* ---------- Right Drawer ---------- */
 .sp-shade { position: fixed; inset: 0; background: #10263840; z-index: 12; backdrop-filter: blur(2px); }
@@ -1125,6 +1274,13 @@ html[data-theme="dark"] .sp-term-wrap {
   <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="14" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="14" r="1.2" fill="currentColor"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 0 1 5 .8c0 1.6-2.5 2-2.5 3.4"/><path d="M12 17h.01"/></symbol>
   <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2.828 2.828 0 1 0-4-4L4 16v4"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 5v14M18 11l-6-6M6 11l6-6"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M5 6h.01M5 12h.01M5 18h.01"/></symbol>
   <symbol id="sp-agent-0" viewBox="0 0 800 800"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></symbol>
   <symbol id="sp-agent-1" viewBox="0 0 248 248"><path d="M52.4285 162.873L98.7844 136.879L99.5485 134.602L98.7844 133.334H96.4921L88.7237 132.862L62.2346 132.153L39.3113 131.207L17.0249 130.026L11.4214 128.844L6.2 121.873L6.7094 118.447L11.4214 115.257L18.171 115.847L33.0711 116.911L55.485 118.447L71.6586 119.392L95.728 121.873H99.5485L100.058 120.337L98.7844 119.392L97.7656 118.447L74.5877 102.732L49.4995 86.1905L36.3823 76.62L29.3779 71.7757L25.8121 67.2858L24.2839 57.3608L30.6515 50.2716L39.3113 50.8623L41.4763 51.4531L50.2636 58.1879L68.9842 72.7209L93.4357 90.6804L97.0015 93.6343L98.4374 92.6652L98.6571 91.9801L97.0015 89.2625L83.757 65.2772L69.621 40.8192L63.2534 30.6579L61.5978 24.632C60.9565 22.1032 60.579 20.0111 60.579 17.4246L67.8381 7.49965L71.9133 6.19995L81.7193 7.49965L85.7946 11.0443L91.9074 24.9865L101.714 46.8451L116.996 76.62L121.453 85.4816L123.873 93.6343L124.764 96.1155H126.292V94.6976L127.566 77.9197L129.858 57.3608L132.15 30.8942L132.915 23.4505L136.608 14.4708L143.994 9.62643L149.725 12.344L154.437 19.0788L153.8 23.4505L150.998 41.6463L145.522 70.1215L141.957 89.2625H143.994L146.414 86.7813L156.093 74.0206L172.266 53.698L179.398 45.6635L187.803 36.802L193.152 32.5484H203.34L210.726 43.6549L207.415 55.1159L196.972 68.3492L188.312 79.5739L175.896 96.2095L168.191 109.585L168.882 110.689L170.738 110.53L198.755 104.504L213.91 101.787L231.994 98.7149L240.144 102.496L241.036 106.395L237.852 114.311L218.495 119.037L195.826 123.645L162.07 131.592L161.696 131.893L162.137 132.547L177.36 133.925L183.855 134.279H199.774L229.447 136.524L237.215 141.605L241.8 147.867L241.036 152.711L229.065 158.737L213.019 154.956L175.45 145.977L162.587 142.787H160.805V143.85L171.502 154.366L191.242 172.089L215.82 195.011L217.094 200.682L213.91 205.172L210.599 204.699L188.949 188.394L180.544 181.069L161.696 165.118H160.422V166.772L164.752 173.152L187.803 207.771L188.949 218.405L187.294 221.832L181.308 223.959L174.813 222.777L161.187 203.754L147.305 182.486L136.098 163.345L134.745 164.2L128.075 235.42L125.019 239.082L117.887 241.8L111.902 237.31L108.718 229.984L111.902 215.452L115.722 196.547L118.779 181.541L121.58 162.873L123.291 156.636L123.14 156.219L121.773 156.449L107.699 175.752L86.304 204.699L69.3663 222.777L65.291 224.431L58.2867 220.768L58.9235 214.27L62.8713 208.48L86.304 178.705L100.44 160.155L109.551 149.507L109.462 147.967L108.959 147.924L46.6977 188.512L35.6182 189.93L30.7788 185.44L31.4156 178.115L33.7079 175.752L52.4285 162.873Z" fill="#D97757"/></symbol>
   <symbol id="sp-agent-2" viewBox="0 0 24 24"><path d="M9.94494 9.59163V8.13227C9.94494 8.00935 9.99105 7.91713 10.0985 7.85575L13.0327 6.16599C13.4321 5.93558 13.9083 5.8281 14.3998 5.8281C16.2432 5.8281 17.4108 7.25677 17.4108 8.77751C17.4108 8.885 17.4108 9.00792 17.3953 9.13083L14.3537 7.34884C14.1694 7.24135 13.985 7.24135 13.8007 7.34884L9.94494 9.59163ZM16.7963 15.2755V11.7883C16.7963 11.5732 16.704 11.4196 16.5197 11.3121L12.664 9.0693L13.9236 8.34725C14.0311 8.28587 14.1234 8.28587 14.2308 8.34725L17.165 10.037C18.0099 10.5287 18.5782 11.5732 18.5782 12.587C18.5782 13.7544 17.887 14.8298 16.7963 15.2753V15.2755ZM9.03861 12.2031L7.77896 11.4658C7.67146 11.4045 7.62535 11.3122 7.62535 11.1893V7.8098C7.62535 6.16613 8.88501 4.92176 10.5902 4.92176C11.2354 4.92176 11.8344 5.13689 12.3415 5.52089L9.31526 7.27218C9.13097 7.37968 9.03875 7.53328 9.03875 7.74841V12.2033L9.03861 12.2031ZM11.75 13.77L9.94494 12.7562V10.6056L11.75 9.59178L13.5549 10.6056V12.7562L11.75 13.77ZM12.9098 18.44C12.2645 18.44 11.6655 18.2249 11.1585 17.8409L14.1847 16.0896C14.369 15.9821 14.4612 15.8285 14.4612 15.6134V11.1585L15.7363 11.8958C15.8438 11.9572 15.8899 12.0494 15.8899 12.1723V15.5519C15.8899 17.1955 14.6148 18.44 12.9098 18.44ZM9.26901 15.0144L6.33486 13.3246C5.4899 12.833 4.92161 11.7885 4.92161 10.7746C4.92161 9.59177 5.62824 8.53183 6.71886 8.0863V11.5887C6.71886 11.8039 6.81109 11.9575 6.99538 12.065L10.8359 14.2923L9.57621 15.0144C9.46872 15.0758 9.37649 15.0758 9.26901 15.0144ZM9.10013 17.5337C7.36426 17.5337 6.08919 16.2279 6.08919 14.6149C6.08919 14.492 6.1046 14.3691 6.11988 14.2462L9.1461 15.9975C9.33039 16.105 9.51483 16.105 9.69912 15.9975L13.5549 13.7702V15.2295C13.5549 15.3524 13.5088 15.4446 13.4013 15.506L10.4671 17.1958C10.0677 17.4262 9.59148 17.5337 9.09999 17.5337H9.10013ZM12.9098 19.3616C14.7685 19.3616 16.32 18.0406 16.6735 16.2893C18.3939 15.8438 19.5 14.2308 19.5 12.5872C19.5 11.5118 19.0391 10.4673 18.2096 9.71454C18.2864 9.39192 18.3326 9.0693 18.3326 8.74682C18.3326 6.55014 16.5505 4.90634 14.4921 4.90634C14.0774 4.90634 13.6779 4.96772 13.2785 5.10605C12.5872 4.43011 11.6347 4 10.5902 4C8.7314 4 7.17996 5.32103 6.8265 7.07232C5.10605 7.51786 4 9.13083 4 10.7745C4 11.8498 4.4608 12.8944 5.29035 13.6471C5.21354 13.9697 5.16743 14.2923 5.16743 14.6148C5.16743 16.8114 6.94941 18.4552 9.00792 18.4552C9.42261 18.4552 9.82204 18.3939 10.2215 18.2556C10.9127 18.9315 11.8651 19.3616 12.9098 19.3616Z" fill="currentColor"/></symbol>
@@ -1174,6 +1330,7 @@ html[data-theme="dark"] .sp-term-wrap {
     if (!s) return { code: 'idle', text: '就绪', rank: 0, pulse: false, unread: false };
     if (s.error) return { code: 'error', text: '错误', rank: 4, pulse: false, unread: !!s.unread };
     if (s.permission) return { code: 'wait', text: '等待授权', rank: 3, pulse: true, unread: false };
+    if (s.questionPrompt) return { code: 'wait', text: '等待回答', rank: 3, pulse: true, unread: false };
     if (s.busy) return { code: 'run', text: '运行中', rank: 2, pulse: true, unread: false };
     if (s.done && s.unread) return { code: 'done', text: '已完成', rank: 1, pulse: false, unread: true };
     return { code: 'idle', text: '就绪', rank: 0, pulse: false, unread: false };
@@ -1261,7 +1418,7 @@ html[data-theme="dark"] .sp-term-wrap {
   }
 
   function seedData() {
-    for (const old of state.sessions.values()) clearTimeout(old.replyTimer);
+    for (const old of state.sessions.values()) { clearTimeout(old.replyTimer); clearTimeout(old.questionTimer); }
     state.sessions.clear();
     state.projects = [
       { id: 'p-octarium', host: 'Studio Mac', name: 'Octarium', defaultBranch: 'main', root: '~/Workspace/Octarium', color: '#488bc0', workspaces: ['ws-recovery', 'ws-mobile', 'ws-uikit'] },
@@ -1326,11 +1483,20 @@ html[data-theme="dark"] .sp-term-wrap {
         error: !!opts.error,
         unread: !!opts.unread,
         permission: opts.permission || null,
+        permissionTool: opts.permissionTool || '命令',
         paused: false,
         replyTimer: null,
         prefs: { model: 0, think: 2, mode: (opts.agent ?? 1) === 2 ? 1 : 0 },
         files: [],
-        queue: [],
+        queue: (opts.queue || []).map((entry, i) => ({ id: `q${i + 1}`, lane: entry.lane || 'follow', text: entry.text, images: entry.images || 0 })),
+        queuePaused: opts.queuePaused || null,
+        queueLane: opts.queueLane || 'follow',
+        questionPrompt: opts.questionPrompt || null,
+        questionQueue: (opts.questionQueue || []).map(q => ({ ...q })),
+        questionHistory: [],
+        questionSubmitting: false,
+        questionTimer: null,
+        questionDraft: '',
         draft: opts.draft || '',
         termLog: opts.termLog || null,
         offset: 0,
@@ -1346,6 +1512,13 @@ html[data-theme="dark"] .sp-term-wrap {
       id: 'chat1', ws: 'ws-recovery', name: '恢复进度', agent: 2, busy: true,
       checkout: { kind: 'worktree', branch: 'feat/dia-redesign', worktree: 'wt-recovery' },
       permission: 'cargo test -p octarium-client',
+      permissionTool: 'Terminal',
+      queue: [
+        { lane: 'steer', text: '优先补一条草稿恢复的边界用例', images: 2 },
+        { lane: 'follow', text: '把队列暂停原因也补进测试' },
+        { lane: 'follow', text: '收尾时检查提交回执的本地化文案' },
+      ],
+      queuePaused: '设置已更改，队列已暂停',
       question: '上次没做完的事情还有哪些？', time: '1 分 40 秒',
       steps: '对照了最近两次提交，查看了会话恢复逻辑和测试记录。',
       answer: `<p>上次停在 <b>会话恢复</b> 这一步。每个会话现在自带执行环境（<code>当前目录</code> 或独立 <code>Worktree</code>），不再死绑在单个 Workspace 上。</p>
@@ -1361,6 +1534,19 @@ html[data-theme="dark"] .sp-term-wrap {
       checkout: { kind: 'worktree', branch: 'feat/dia-redesign', worktree: 'wt-recovery' },
       question: '帮我设计一组分屏恢复测试', time: '22 秒',
       steps: '检查了会话自带 Worktree / 当前目录环境与跨工作区移动策略。',
+      questionPrompt: {
+        method: 'select',
+        title: '这次回归先覆盖哪一层？',
+        message: 'Agent 需要你确认范围后再继续执行。',
+        options: ['仅 Composer 与队列', 'Composer + Controller 回执', '全量门禁与实窗验收'],
+        hints: ['只验证本轮新增的输入区交互。', '同时核对命令准入与暂停/恢复回执。', '包含 AppKit / GPUI 实窗与多进程套件。'],
+        selected: 1,
+        expires: '剩余 28 秒',
+      },
+      questionQueue: [
+        { method: 'input', title: '第一个要补的回归用例叫什么？', message: '输入用例名后继续，下一题会按原始请求顺序到达。', placeholder: '例如：队列暂停后恢复投递', expires: '剩余 28 秒' },
+        { method: 'select', title: '提交后是否立即恢复待发队列？', message: '连续提问期间不会自动投递待发队列。', options: ['立即恢复并继续运行', '先保持暂停，稍后手动继续'], hints: ['等待当前回答回执后再继续投递。', '队列保持暂停状态，由你显式继续。'], selected: 0, expires: '剩余 28 秒' },
+      ],
       answer: `<p>现在同一个 Workspace 下可以同时包含 <b>Worktree 会话</b> 和 <b>当前目录会话</b>，也可以按任务把同项目会话随意拖动到其他 Workspace。</p>
         <h3>需要覆盖的场景</h3><ul>
         <li><b>同项目跨工作区移动。</b> 拖动会话到左侧同项目另一个工作区，保留原 Worktree / 当前目录环境不变。</li>
@@ -2302,9 +2488,9 @@ html[data-theme="dark"] .sp-term-wrap {
       name: opts.tool === 'term' ? (opts.name || `终端 · ${checkout.branch}`) : (opts.name || `新会话 ${serial}`),
       agent: opts.agent ?? 1, tool: opts.tool || null,
       question: '', time: '刚刚', steps: '', answer: '', followUp: null, ctxDividers: [],
-      busy: false, done: false, error: false, unread: false, permission: null, paused: false, replyTimer: null,
+      busy: false, done: false, error: false, unread: false, permission: null, permissionTool: '命令', paused: false, replyTimer: null,
       prefs: { model: 0, think: 2, mode: (opts.agent ?? 1) === 2 ? 1 : 0 },
-      files: [], queue: [], draft: '',
+      files: [], queue: [], queuePaused: null, queueLane: 'follow', questionPrompt: null, questionQueue: [], questionHistory: [], questionSubmitting: false, questionTimer: null, questionDraft: '', draft: '',
       termLog: opts.tool === 'term' ? (opts.termLog || [
         { kind: 'osc', text: `[OSC 7501] Octarium Shell Integration · 已附着 ${checkoutLabel(checkout, true)}` },
         { kind: 'cmd', text: `$ git status --short --branch` },
@@ -2366,7 +2552,7 @@ html[data-theme="dark"] .sp-term-wrap {
     item.node = node;
     renderPaneFeed(item);
     if (!item.tool) {
-      const ta = node.querySelector('textarea');
+      const ta = node.querySelector('.sp-compose textarea');
       ta.value = item.draft || '';
       const scroll = node.querySelector('.sp-scroll');
       const latest = node.querySelector('[data-sp="latest"]');
@@ -2394,7 +2580,7 @@ html[data-theme="dark"] .sp-term-wrap {
       if (permEl) {
         if (item.permission) {
           permEl.hidden = false;
-          permEl.innerHTML = `${ico('shield')}<span>[OSC 7501] 等待终端授权<code>${esc(item.permission)}</code></span><button type="button" data-sp="deny">拒绝</button><button type="button" data-sp="allow">允许一次</button>`;
+          permEl.innerHTML = `${ico('shield')}<div class="sp-term-perm-body"><strong>终端操作授权</strong><code>${esc(item.permission)}</code></div><button type="button" data-sp="deny">拒绝</button><button type="button" data-sp="allow">允许一次</button>`;
         } else {
           permEl.hidden = true;
           permEl.innerHTML = '';
@@ -2449,12 +2635,26 @@ html[data-theme="dark"] .sp-term-wrap {
       } else {
         headDot.hidden = false;
         headDot.className = `sp-head-dot sp-tab-dot is-${st.code}` + (st.pulse ? ' is-pulse' : '');
-        headDot.title = st.code === 'wait' ? '等待授权 · 点击定位到授权请求' : st.text;
+        headDot.title = st.code === 'wait' ? (item.permission ? '等待授权 · 点击定位到授权请求' : '等待回答 · 点击定位到提问选择器') : st.text;
         headDot.setAttribute('aria-label', st.text);
         if (st.code === 'wait') headDot.dataset.sp = `jumpPermission:${item.id}`;
         else headDot.removeAttribute('data-sp');
       }
     }
+  }
+
+  function permissionHtml(item) {
+    if (!item.permission) return '';
+    return `<div class="sp-permission-card" role="group" aria-label="操作授权">
+      <div class="sp-permission-head">${ico('shield')}<span class="sp-permission-eyebrow">操作授权</span>
+        <span class="sp-permission-tool">${esc(item.permissionTool || '命令')}</span></div>
+      <pre class="sp-permission-command">${esc(item.permission)}</pre>
+      <div class="sp-permission-actions">
+        <button type="button" class="sp-shelf-btn is-reject" data-sp="deny">${ico('close')}<span>拒绝</span></button>
+        <button type="button" class="sp-shelf-btn is-allow-once" data-sp="allow">${ico('check')}<span>允许一次</span></button>
+        <button type="button" class="sp-shelf-btn is-allow-always" data-sp="allowAlways">${ico('check')}<span>始终允许</span></button>
+      </div>
+    </div>`;
   }
 
   function composerHtml(item) {
@@ -2472,12 +2672,91 @@ html[data-theme="dark"] .sp-term-wrap {
         <div class="sp-toolbar">
           ${action('attach', 'attach', '添加示例附件')}
           ${Object.keys(options).filter(k => choices(item, k).length).map(k => `<button class="sp-pick sp-${k}" data-sp="pick:${k}"></button>`).join('')}
+          <button class="sp-pick" data-sp="lanePick" hidden></button>
           <button class="sp-icon" data-sp="usage"></button>
           ${action('stop', 'stop', '停止当前任务')}
           <button class="sp-icon sp-send" data-sp="send" disabled>${ico('send')}</button>
         </div>
       </div>
       <small class="sp-hint"></small>
+    </div>`;
+  }
+
+  function questionHtml(item) {
+    const q = item.questionPrompt;
+    if (!q) return '';
+    const methods = { select: '选择', confirm: '确认', input: '输入', editor: '编辑' };
+    const history = item.questionHistory || [];
+    const consecutive = history.length > 0 || (item.questionQueue && item.questionQueue.length) || item.questionSubmitting;
+    const eyebrow = consecutive ? `Agent 连续提问 · 第 ${history.length + 1} 题` : 'Agent 提问';
+    const submitting = !!item.questionSubmitting;
+    const doneDots = history.map(() => '<i class="is-done"></i>').join('');
+    const steps = consecutive ? `<span class="sp-question-steps" aria-label="已回答 ${history.length} 题，当前第 ${history.length + 1} 题">${doneDots}<i class="is-current"></i></span>` : '';
+    const trail = history.length ? (() => {
+      const last = history[history.length - 1];
+      return `<div class="sp-question-trail">${ico('check')}<span class="sp-trunc">已回答 ${history.length} 题 · 最近：${esc(last.title)} — ${esc(last.answer)}</span></div>`;
+    })() : '';
+    const title = q.title ? `<div class="sp-question-title">${esc(q.title)}</div>` : '';
+    const message = q.message ? `<div class="sp-question-message">${esc(q.message)}</div>` : '';
+    let body = '';
+    if (q.method === 'select') {
+      body = `<div class="sp-question-options" role="radiogroup" aria-label="${esc(q.title || '选择回答')}">` +
+        (q.options || []).map((opt, i) => `<button type="button" class="sp-question-option" role="radio" aria-checked="${q.selected === i}" aria-pressed="${q.selected === i}" data-sp="chooseQuestion:${i}" ${submitting ? 'disabled' : ''}>
+          <span class="sp-question-radio" aria-hidden="true"></span>
+          <span><span>${esc(opt)}</span>${q.hints && q.hints[i] ? `<small class="sp-question-hint">${esc(q.hints[i])}</small>` : ''}</span>
+        </button>`).join('') + `</div>`;
+    } else if (q.method === 'confirm') {
+      body = '';
+    } else {
+      body = `<textarea class="sp-question-field" rows="${q.method === 'editor' ? 3 : 1}" placeholder="${esc(q.placeholder || '输入回复…')}" data-question-field="1" ${submitting ? 'disabled' : ''}>${esc(item.questionDraft || '')}</textarea>`;
+    }
+    const submitLabel = submitting ? '提交中…' : q.method === 'confirm' ? '确认' : q.method === 'select' ? '提交选择' : '发送回复';
+    const footnote = submitting ? `<span class="sp-question-footnote">等待原始回执，下一题将按序到达</span>` : '';
+    return `<div class="sp-question-card${submitting ? ' is-submitting' : ''}" role="group" aria-label="Agent 提问">
+      <div class="sp-question-head">${ico('help')}<span class="sp-question-eyebrow">${eyebrow}</span>
+        ${steps}<span class="sp-question-method">${methods[q.method] || '回复'}</span>
+        ${q.expires ? `<span class="sp-question-expire">${esc(q.expires)}</span>` : ''}</div>
+      ${trail}${title}${message}${body}
+      <div class="sp-question-footer">
+        ${footnote}
+        <button type="button" class="sp-shelf-btn" data-sp="cancelQuestion" ${submitting ? 'disabled' : ''}>取消</button>
+        <button type="button" class="sp-shelf-btn is-primary" data-sp="answerQuestion" ${submitting ? 'disabled' : ''}>${submitLabel}</button>
+      </div>
+    </div>`;
+  }
+
+  function queueHtml(item) {
+    const queue = item.queue || [];
+    if (!queue.length && !item.queuePaused) return '';
+    const steerCount = queue.filter(q => q.lane === 'steer').length;
+    const followCount = queue.length - steerCount;
+    const summary = [steerCount ? `插话 ${steerCount}` : '', followCount ? `后续 ${followCount}` : ''].filter(Boolean).join(' · ') || '空';
+    const pause = item.queuePaused
+      ? `<div class="sp-queue-pause">${ico('alert')}<span>${esc(item.queuePaused)}</span><button type="button" class="sp-shelf-btn is-link" data-sp="qResume">继续队列</button></div>`
+      : '';
+    const rows = queue.map((draft, i) => {
+      const steer = draft.lane === 'steer';
+      return `<div class="sp-queue-row">
+        <span class="sp-queue-ord" aria-hidden="true">${i + 1}</span>
+        <span class="sp-queue-lane ${steer ? 'is-steer' : 'is-follow'}">${steer ? '插话' : '后续'}</span>
+        <span class="sp-trunc sp-queue-text" title="${esc(draft.text)}">${esc(draft.text)}</span>
+        ${draft.images ? `<span class="sp-queue-images" title="包含 ${draft.images} 张图片">${ico('attach')}<span>${draft.images}</span></span>` : ''}
+        <span class="sp-queue-actions">
+          ${action(`qSendNow:${i}`, 'arrow-right', '立即插队发送')}
+          ${action(`qFirst:${i}`, 'arrow-up', '移到队首')}
+          ${action(`qEdit:${i}`, 'pencil', '取回到草稿')}
+          ${action(`qDelete:${i}`, 'trash', '删除排队消息')}
+        </span>
+      </div>`;
+    }).join('');
+    return `<div class="sp-queue-card" role="group" aria-label="待发队列">
+      <div class="sp-queue-head">
+        <span class="sp-queue-title">${ico('list')}<span>待发队列</span></span>
+        <span class="sp-queue-summary">${summary}</span>
+        <button type="button" class="sp-shelf-btn is-danger" data-sp="qClear">清空</button>
+      </div>
+      ${pause}
+      <div class="sp-queue-list">${rows}</div>
     </div>`;
   }
 
@@ -2489,6 +2768,14 @@ html[data-theme="dark"] .sp-term-wrap {
       const val = choices(item, k)[item.prefs[k]];
       c.innerHTML = (k === 'model' ? '' : ico(k === 'think' ? 'think' : 'shield')) + `<span class="sp-trunc">${val}</span>${ico('chev-down')}`;
     }
+    const lane = node.querySelector('[data-sp="lanePick"]');
+    if (lane) {
+      lane.hidden = !item.busy;
+      const steer = item.queueLane === 'steer';
+      lane.title = steer ? '发送方式 · 插话：在运行中的下一个边界发送' : '发送方式 · 后续：当前回合结束后按顺序发送';
+      lane.setAttribute('aria-label', lane.title);
+      lane.innerHTML = ico(steer ? 'arrow-up' : 'list') + `<span class="sp-trunc">${steer ? '插话' : '后续'}</span>` + ico('chev-down');
+    }
     const percent = item.question ? 37 : 0;
     for (const m of node.querySelectorAll('[data-sp="usage"]')) {
       m.innerHTML = `<svg class="sp-meter" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="${percent} 100"/></svg>`;
@@ -2496,11 +2783,15 @@ html[data-theme="dark"] .sp-term-wrap {
     const st = sessionStatus(item);
     node.querySelector('.sp-state').textContent = (st.code === 'idle' || st.code === 'done') ? '' : st.text;
     node.querySelector('[data-sp="stop"]').hidden = !item.busy;
-    node.querySelector('.sp-hint').textContent = 'Enter 换行 · ⌘ Enter ' + (item.busy ? '加入队列' : '发送');
-    node.querySelector('.sp-shelf').innerHTML = item.permission ? `<div class="sp-request">${ico('shield')}
-      <span>操作授权<code>${esc(item.permission)}</code></span>
-      <button data-sp="deny">拒绝</button><button data-sp="allow">允许一次</button></div>` : '';
-    autoResizeTa(node.querySelector('textarea'));
+    const busy = item.busy || (item.queue && item.queue.length);
+    const ta = node.querySelector('.sp-compose textarea');
+    if (ta) {
+      ta.placeholder = busy ? '输入消息加入队列…' : '输入指令，或 @ 引用文件…';
+    }
+    const laneName = item.queueLane === 'steer' ? '插话加入队列' : '加入队列';
+    node.querySelector('.sp-hint').textContent = 'Enter 换行 · ⌘ Enter ' + (busy ? laneName : '发送');
+    node.querySelector('.sp-shelf').innerHTML = questionHtml(item) + permissionHtml(item) + queueHtml(item);
+    autoResizeTa(ta);
   }
 
   function autoResizeTa(ta) {
@@ -2874,8 +3165,8 @@ html[data-theme="dark"] .sp-term-wrap {
     ghost.classList.add('sp-pane-ghost');
     ghost.dataset.ghostId = sid;
     ghost.querySelectorAll('[draggable="true"]').forEach(el => el.removeAttribute('draggable'));
-    const srcTa = sourceNode.querySelector('textarea');
-    const dstTa = ghost.querySelector('textarea');
+    const srcTa = sourceNode.querySelector('.sp-compose textarea');
+    const dstTa = ghost.querySelector('.sp-compose textarea');
     if (srcTa && dstTa) dstTa.value = srcTa.value;
     ghost.style.cssText = `left:${absRect.left - layerRect.left}px;top:${absRect.top - layerRect.top}px;width:${absRect.width}px;height:${absRect.height}px;flex:none;`;
     layer.appendChild(ghost);
@@ -2965,7 +3256,7 @@ html[data-theme="dark"] .sp-term-wrap {
       if (s?.node) {
         const sc = s.node.querySelector('.sp-scroll, .sp-term-out');
         if (sc) sc.scrollTop = s.offset || 0;
-        autoResizeTa(s.node.querySelector('textarea'));
+        autoResizeTa(s.node.querySelector('.sp-compose textarea'));
       }
     }
 
@@ -3127,7 +3418,7 @@ html[data-theme="dark"] .sp-term-wrap {
     if (focus && view.activeId) {
       const act = state.sessions.get(view.activeId);
       if (act?.node) {
-        const targetFocus = act.node.querySelector('textarea') || act.node.querySelector('.sp-scroll, .sp-term-out');
+        const targetFocus = act.node.querySelector('.sp-compose textarea') || act.node.querySelector('.sp-scroll, .sp-term-out');
         if (targetFocus && document.activeElement !== targetFocus) targetFocus.focus({ preventScroll: true });
       }
     }
@@ -4401,8 +4692,8 @@ html[data-theme="dark"] .sp-term-wrap {
         ghost.removeAttribute('id');
         ghost.classList.remove('is-dragging-card', 'is-drag-placeholder', 'is-detaching', 'well-pulse', 'dragging-source', 'current');
         ghost.classList.add('sp-pane-floating');
-        const srcTa = drag.card.querySelector('textarea');
-        const dstTa = ghost.querySelector('textarea');
+        const srcTa = drag.card.querySelector('.sp-compose textarea');
+        const dstTa = ghost.querySelector('.sp-compose textarea');
         if (srcTa && dstTa) dstTa.value = srcTa.value;
         ghost.style.cssText = `left:${origRect.left}px;top:${origRect.top}px;width:${origRect.width}px;height:${origRect.height}px;flex:none;opacity:0.94;`;
         paneDragLayer.appendChild(ghost);
@@ -4690,7 +4981,8 @@ html[data-theme="dark"] .sp-term-wrap {
             <p style="margin:0 0 6px"><b>3. 同项目工作区自由移动：</b>拖动会话到同项目其他工作区行（或项目标题新建工作区），完整保留原有目录/Worktree；跨项目仅空草稿可改绑，活跃会话自动变为跨区并排。</p>
             <p style="margin:0 0 6px"><b>4. Dia 拖卡物理与消除动效：</b>按住 <code>::</code> 拖拽自带弹簧阻力、3D 速度倾角与镜面高光，移经相邻分栏直接磁吸实时让位，底色露出柔和发光落地槽；从侧栏/顶部拖入舞台时胶囊自动形变为迷你预览卡片并实时让开边界；点 <code>×</code> / <code>−</code> 原地缩卡消除或飞入顶部胶囊；左下 <code>1x/0.35x</code> 可慢放检查每一帧。</p>
             <p style="margin:0 0 6px"><b>5. 递归混合切割与布局翻转：</b>在分屏内支持<b>全局外边缘</b>（全宽顶部/底部通栏、全高左侧/右侧主栏）与<b>单栏 4 向边缘</b>（在当前栏左/右/上/下局部切分，最多支持 4 栏含 2×2 四宫格），拖到单栏中心自动触发磁吸换位或替换；也可点栏头切分图标、右键分割线快速翻转上下 ↔ 左右并排；<code>⌘Z</code> 随时撤销。</p>
-            <p style="margin:0"><b>6. 统一状态指示（StatusLight）：</b>栏头、侧栏会话行、顶部胶囊条与工作区行共享一套流转（<code>错误 &gt; 等待授权 &gt; 运行中 &gt; 已完成 &gt; 就绪</code>）；「运行中 / 等待授权」带轻脉冲，「已完成 / 错误」聚焦读取即自动消退；发送消息、点击停止、授权确认或右键会话卡片均可实时预览各状态切换。</p>
+            <p style="margin:0 0 6px"><b>6. 统一状态指示（StatusLight）：</b>栏头、侧栏会话行、顶部胶囊条与工作区行共享一套流转（<code>错误 &gt; 等待授权 &gt; 运行中 &gt; 已完成 &gt; 就绪</code>）；「运行中 / 等待授权」带轻脉冲，「已完成 / 错误」聚焦读取即自动消退；发送消息、点击停止、授权确认或右键会话卡片均可实时预览各状态切换。</p>
+            <p style="margin:0"><b>7. Composer 授权器、提问选择器与待发队列（Dia 新样式）：</b>操作授权卡片（等权选项：拒绝 / 允许一次 / 始终允许，命令使用代码框）、Agent 提问卡片（选择项、超时提示、取消/提交）与有界待发队列（插话/后续泳道标记、暂停原因与继续、移到队首、取回草稿、删除、清空）共用同一套 Dia 卡片层级；运行中可通过工具栏「后续 / 插话」选择发送方式，⌘ Enter 按该方式入队并保留当前草稿。连续提问按一次一个请求到达：提交中禁用重复提交与切换，提交后显示已回答轨迹与下一题到达；取消或停止会清除后续问题，输入与错误不自动重放。待发队列按顺序逐轮与 Agent 回合交替发送，每条独立成轮；「立即插队发送」把目标移到最前并在下一可用时机发送（运行中插话能力者在下一引导边界发送，否则紧接着的下一轮；暂停队列在确认设置后显式恢复，不中断当前工作）。</p>
           </div>`);
         break;
       case 'reset': undoStack.length = 0; seedData(); notice('已重置示例状态', false); render(true); break;
@@ -4958,7 +5250,7 @@ html[data-theme="dark"] .sp-term-wrap {
         }
         break;
       }
-      case 'allow': case 'deny': {
+      case 'allow': case 'allowAlways': case 'deny': {
         const s = state.sessions.get(btn.closest('article')?.dataset.id);
         if (s) {
           clearTimeout(s.replyTimer);
@@ -4966,7 +5258,8 @@ html[data-theme="dark"] .sp-term-wrap {
           s.permission = null;
           s.busy = false;
           s.error = false;
-          if (cmd === 'allow') {
+          const allowed = cmd === 'allow' || cmd === 'allowAlways';
+          if (allowed) {
             s.done = true;
             s.unread = getActiveStageView().activeId !== s.id;
             if (s.tool && s.termLog) s.termLog.push({ kind: 'pass', text: '        PASS [ 0.642s] 授权命令已执行完毕 (exit code 0)' });
@@ -4976,7 +5269,7 @@ html[data-theme="dark"] .sp-term-wrap {
             if (s.tool && s.termLog) s.termLog.push({ kind: 'warn', text: '[OSC 7501] 已拒绝授权 · 命令中止' });
           }
           syncAllStatusViews(s);
-          notice(cmd === 'allow' ? '已模拟允许执行' : '已拒绝操作授权', false);
+          notice(cmd === 'allow' ? '已模拟允许本次操作' : cmd === 'allowAlways' ? '已模拟始终允许此命令' : '已拒绝操作授权', false);
         }
         break;
       }
@@ -4985,10 +5278,19 @@ html[data-theme="dark"] .sp-term-wrap {
         if (s) {
           clearTimeout(s.replyTimer);
           s.replyTimer = null;
+          clearTimeout(s.questionTimer);
+          s.questionTimer = null;
           s.busy = false;
           s.permission = null;
+          s.questionPrompt = null;
+          s.questionQueue = [];
+          s.questionHistory = [];
+          s.questionSubmitting = false;
+          s.questionDraft = '';
+          s.queue = [];
+          s.queuePaused = null;
           syncAllStatusViews(s);
-          notice(`已停止「${s.name}」的运行任务`, false);
+          notice(`已停止「${s.name}」的运行任务并清理待发队列`, false);
         }
         break;
       }
@@ -4997,7 +5299,7 @@ html[data-theme="dark"] .sp-term-wrap {
         if (s?.node) {
           const view = getActiveStageView();
           if (view.activeId !== s.id) showSession(s.id);
-          const req = s.node.querySelector('.sp-request');
+          const req = s.node.querySelector('.sp-permission-card, .sp-request, .sp-question-card');
           if (req) {
             req.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             req.classList.remove('flash');
@@ -5014,8 +5316,16 @@ html[data-theme="dark"] .sp-term-wrap {
           pushUndo();
           clearTimeout(s.replyTimer);
           s.replyTimer = null;
+          clearTimeout(s.questionTimer);
+          s.questionTimer = null;
+          s.questionPrompt = null;
+          s.questionQueue = [];
+          s.questionHistory = [];
+          s.questionSubmitting = false;
+          s.questionDraft = '';
           s.busy = b === 'run' || b === 'wait';
           s.permission = b === 'wait' ? 'cargo nextest run -p octarium-ui-surface' : null;
+          s.permissionTool = 'Terminal';
           s.done = b === 'done';
           s.error = b === 'error';
           s.unread = b === 'done' || b === 'error';
@@ -5024,10 +5334,141 @@ html[data-theme="dark"] .sp-term-wrap {
         }
         break;
       }
+      case 'chooseQuestion': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (s?.questionPrompt && !s.questionSubmitting) {
+          s.questionPrompt.selected = Number(a);
+          refreshComposer(s);
+        }
+        break;
+      }
+      case 'answerQuestion': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        const q = s?.questionPrompt;
+        if (!q || s.questionSubmitting) break;
+        if (q.method === 'select' && q.selected == null) { notice('请先选择一个选项', false); break; }
+        if ((q.method === 'input' || q.method === 'editor') && !String(s.questionDraft || '').trim()) {
+          notice('请输入回复内容', false); break;
+        }
+        const answer = q.method === 'select'
+          ? (q.options?.[q.selected] || '已选择')
+          : q.method === 'confirm' ? '已确认' : String(s.questionDraft || '').trim();
+        s.questionSubmitting = true;
+        refreshComposer(s);
+        clearTimeout(s.questionTimer);
+        s.questionTimer = setTimeout(() => {
+          s.questionTimer = null;
+          if (!state.sessions.has(s.id) || !s.questionPrompt || s.questionSubmitting === false) return;
+          s.questionHistory = [...(s.questionHistory || []), { title: q.title || '提问', answer }];
+          const next = (s.questionQueue || []).shift();
+          s.questionDraft = '';
+          s.questionSubmitting = false;
+          if (next) {
+            s.questionPrompt = next;
+            syncAllStatusViews(s);
+            notice('已提交回答，下一题按序到达（原型模拟）', false);
+          } else {
+            s.questionPrompt = null;
+            syncAllStatusViews(s);
+            notice('已提交全部回答（原型模拟）', false);
+            if (!s.busy) drainQueue(s);
+          }
+        }, 380);
+        break;
+      }
+      case 'cancelQuestion': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (!s?.questionPrompt || s.questionSubmitting) break;
+        clearTimeout(s.questionTimer);
+        s.questionTimer = null;
+        s.questionPrompt = null;
+        s.questionQueue = [];
+        s.questionHistory = [];
+        s.questionSubmitting = false;
+        s.questionDraft = '';
+        syncAllStatusViews(s);
+        notice('已取消连续提问（原型模拟）', false);
+        break;
+      }
+      case 'lanePick': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (!s) break;
+        showPop(btn, `<div class="sp-label">发送方式</div>
+          <button class="sp-row" data-sp="setLane:${s.id}:steer">${ico('arrow-up')}<span class="sp-row-body"><b>插话</b><small>在当前回合的下一个边界发送</small></span></button>
+          <button class="sp-row" data-sp="setLane:${s.id}:follow">${ico('list')}<span class="sp-row-body"><b>后续</b><small>当前回合结束后按顺序发送</small></span></button>`);
+        break;
+      }
+      case 'setLane': {
+        const s = state.sessions.get(a);
+        if (!s) break;
+        s.queueLane = b === 'steer' ? 'steer' : 'follow';
+        pop.hidePopover();
+        refreshComposer(s);
+        break;
+      }
+      case 'qResume': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (!s) break;
+        s.queuePaused = null;
+        if (!s.busy && !s.questionPrompt) drainQueue(s);
+        else syncAllStatusViews(s);
+        notice('队列已恢复，可在下一回合继续投递（原型模拟）', false);
+        break;
+      }
+      case 'qClear': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (!s) break;
+        s.queue = [];
+        s.queuePaused = null;
+        syncAllStatusViews(s);
+        notice('已清空待发队列', false);
+        break;
+      }
+      case 'qSendNow': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (!s) break;
+        const idx = Number(a);
+        const draft = s.queue.splice(idx, 1)[0];
+        if (!draft) break;
+        if (s.busy) draft.lane = 'steer';
+        s.queue.unshift(draft);
+        s.queuePaused = null;
+        if (!s.busy && !s.questionPrompt) {
+          const cut = s.queue.shift();
+          const ta = s.node.querySelector('.sp-compose textarea');
+          ta.value = cut.text;
+          sendComposer(s.id, { fromQueue: true });
+          notice('已立即插队发送（原型模拟）', false);
+        } else {
+          syncAllStatusViews(s);
+          notice('已插队到队首，将在下一引导边界发送（原型模拟）', false);
+        }
+        break;
+      }
+      case 'qFirst': case 'qEdit': case 'qDelete': {
+        const s = state.sessions.get(btn.closest('article')?.dataset.id);
+        if (!s) break;
+        const idx = Number(a);
+        const draft = s.queue[idx];
+        if (!draft) break;
+        s.queue.splice(idx, 1);
+        if (cmd === 'qFirst') s.queue.unshift(draft);
+        if (cmd === 'qEdit') {
+          const ta = s.node.querySelector('.sp-compose textarea');
+          ta.value = [ta.value, draft.text].filter(Boolean).join('\n');
+          s.draft = ta.value;
+          autoResizeTa(ta);
+          ta.focus();
+        }
+        if (!s.queue.length) s.queuePaused = null;
+        syncAllStatusViews(s);
+        notice(cmd === 'qFirst' ? '已移到队首' : cmd === 'qEdit' ? '已取回到当前草稿' : '已删除排队消息', false);
+        break;
+      }
       case 'send': sendComposer(btn.closest('article').dataset.id); break;
       case 'copy': notice('已复制回答', false); break;
       case 'quote': {
-        const art = btn.closest('article'), s = state.sessions.get(art.dataset.id), ta = art.querySelector('textarea');
+        const art = btn.closest('article'), s = state.sessions.get(art.dataset.id), ta = art.querySelector('.sp-compose textarea');
         ta.value = '> ' + (art.querySelector('.sp-answer p')?.innerText.slice(0, 44) || '') + '\n\n' + ta.value;
         s.draft = ta.value; autoResizeTa(ta); ta.focus();
         break;
@@ -5085,12 +5526,31 @@ html[data-theme="dark"] .sp-term-wrap {
     }
   });
 
-  function sendComposer(sid) {
+  function drainQueue(s) {
+    if (!s || s.tool || s.busy || s.questionPrompt || s.queuePaused) return false;
+    if (!s.queue.length) return false;
+    const draft = s.queue.shift();
+    const ta = s.node.querySelector('.sp-compose textarea');
+    ta.value = draft.text;
+    sendComposer(s.id, { fromQueue: true });
+    return true;
+  }
+
+  function sendComposer(sid, opt = {}) {
     const s = state.sessions.get(sid);
     if (!s || s.tool) return;
-    const ta = s.node.querySelector('textarea');
+    const ta = s.node.querySelector('.sp-compose textarea');
     const txt = ta.value.trim();
     if (!txt) return;
+    if (!opt.fromQueue && (s.busy || s.queue.length || s.questionPrompt)) {
+      s.queue.push({ id: `q${Date.now()}`, lane: s.queueLane || 'follow', text: txt, images: 0 });
+      s.draft = '';
+      ta.value = '';
+      autoResizeTa(ta);
+      refreshComposer(s);
+      notice(s.queueLane === 'steer' ? '已加入插话队列（原型模拟）' : '已加入后续队列（原型模拟）', false);
+      return;
+    }
     clearTimeout(s.replyTimer);
     s.draft = ''; ta.value = '';
     s.busy = true;
@@ -5123,6 +5583,7 @@ html[data-theme="dark"] .sp-term-wrap {
         if (sc) sc.scrollTop = sc.scrollHeight;
       }
       syncAllStatusViews(s);
+      drainQueue(s);
     }, 2200);
   }
 
@@ -5141,7 +5602,10 @@ html[data-theme="dark"] .sp-term-wrap {
   }
 
   root.addEventListener('input', ev => {
-    if (ev.target.matches('textarea')) {
+    if (ev.target.matches('[data-question-field]')) {
+      const s = state.sessions.get(ev.target.closest('article').dataset.id);
+      if (s) s.questionDraft = ev.target.value;
+    } else if (ev.target.matches('textarea')) {
       const s = state.sessions.get(ev.target.closest('article').dataset.id);
       if (s) { s.draft = ev.target.value; autoResizeTa(ev.target); }
     } else if (ev.target.matches('[data-search]')) {

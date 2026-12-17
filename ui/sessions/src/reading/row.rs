@@ -59,6 +59,7 @@ pub struct RowRecord {
     pub queue: QueueView,
     pub recovery_status: String,
     pub permissions: Vec<PermissionView>,
+    pub extension: Option<crate::controller::ExtensionView>,
     pub permission_timeout: Option<String>,
     /// Typed opening failure; only SourceMissing proves exact native absence.
     pub history_error: Option<octarium_api::BackendError>,
@@ -114,6 +115,7 @@ impl SessionRow {
             queue: crate::controller::queue_view_from_snapshot(snapshot),
             recovery_status: String::new(),
             permissions: Vec::new(),
+            extension: None,
             permission_timeout: snapshot.permission_timeout.as_ref().map(
                 |(generation, request)| {
                     format!("Permission request {request} expired in generation {generation}.")
@@ -136,6 +138,7 @@ impl SessionRow {
             card.mutable = false;
             card.resume = false;
             card.priority = false;
+            card.send_now = false;
         }
         row.completion = Default::default();
         row.subagents = Default::default();
@@ -147,6 +150,12 @@ impl SessionRow {
             permission.status =
                 "Responding connection was withdrawn. Reconnect or select the workspace again."
                     .into();
+        }
+        if let Some(extension) = &mut row.extension {
+            extension.enabled = false;
+            extension.status = octarium_i18n::message::UiText::message(
+                octarium_i18n::message::MessageId::SessionExtensionDisconnected,
+            );
         }
     }
 }

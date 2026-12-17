@@ -13,6 +13,7 @@ pub enum ButtonTone {
     Secondary,
     Surface,
     AccentSoft,
+    SuccessSoft,
     Danger,
     DangerSoft,
     Ghost,
@@ -126,6 +127,11 @@ fn tone_bg(tone: ButtonTone, hover: bool) -> AdaptiveColor {
         ButtonTone::Surface if hover => style::hover_surface(),
         ButtonTone::Surface => style::color(ColorRole::Pane).into(),
         ButtonTone::AccentSoft => style::selection_surface().into(),
+        ButtonTone::SuccessSoft => style::tint(
+            ColorRole::Success,
+            if hover { 0.22 } else { 0.14 },
+        )
+        .into(),
         ButtonTone::Danger => style::color(ColorRole::Danger).into(),
         ButtonTone::DangerSoft => style::tint(
             ColorRole::DangerWash,
@@ -152,6 +158,8 @@ fn tone_border(tone: ButtonTone, hover: bool) -> AdaptiveColor {
         ButtonTone::Surface => style::color(ColorRole::SoftBorder).into(),
         ButtonTone::AccentSoft if hover => style::color(ColorRole::Accent).into(),
         ButtonTone::AccentSoft => style::selection_border().into(),
+        ButtonTone::SuccessSoft if hover => style::color(ColorRole::Success).into(),
+        ButtonTone::SuccessSoft => style::tint(ColorRole::Success, 0.4).into(),
         ButtonTone::DangerSoft => style::tint(ColorRole::DangerWash, surface::DANGER_EDGE).into(),
         ButtonTone::Glass => style::neutral(surface::GLASS_EDGE),
         ButtonTone::Primary
@@ -169,6 +177,7 @@ fn tone_ink(tone: ButtonTone, hover: bool) -> style::RoleColor {
         ButtonTone::Surface if hover => style::color(ColorRole::Text),
         ButtonTone::Surface => style::color(ColorRole::Muted),
         ButtonTone::AccentSoft | ButtonTone::ElevatedRound => style::color(ColorRole::Accent),
+        ButtonTone::SuccessSoft => style::color(ColorRole::Success),
         ButtonTone::Danger => style::color(ColorRole::OnDanger),
         ButtonTone::DangerSoft => style::color(ColorRole::Danger),
         ButtonTone::Ghost | ButtonTone::Glass if hover => style::color(ColorRole::Text),
@@ -207,6 +216,7 @@ pub(crate) fn apply_reactive_tone(
             ButtonTone::Secondary
             | ButtonTone::Surface
             | ButtonTone::AccentSoft
+            | ButtonTone::SuccessSoft
             | ButtonTone::Ghost => s.bg(style::raised_surface()),
         })
         .selected_style(move |s| match tone() {

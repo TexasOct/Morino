@@ -39,6 +39,7 @@ fn row_with_incarnation(key: SessionKey, incarnation: Option<u64>) -> SessionRow
         queue: QueueView::default(),
         recovery_status: String::new(),
         permissions: Vec::new(),
+        extension: None,
         permission_timeout: None,
         history_error: None,
     })

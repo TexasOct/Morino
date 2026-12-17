@@ -36,9 +36,9 @@ use octarium_ui_message::navigation::{
 };
 
 use super::{
-    AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent,
-    RemoveAttachment, SendIntent, SessionController, SessionHandle, SettingsSubmission, StopIntent,
-    details::DemandSlot, history::HistoryPager,
+    AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ExtensionIntent,
+    ImportAttachments, QueueIntent, RemoveAttachment, SendIntent, SessionController, SessionHandle,
+    SettingsSubmission, StopIntent, details::DemandSlot, history::HistoryPager,
 };
 use crate::subagents::view_model::InspectionIntent;
 use crate::{
@@ -83,7 +83,9 @@ enum Command {
     RemoveAttachment(RemoveAttachment),
     ImportAttachments(ImportAttachments),
     Send(u64, SendIntent),
+    QueueMode(u64, SessionKey, DraftMode),
     Decide(u64, DecisionIntent),
+    RespondExtension(u64, ExtensionIntent),
     StopWork(u64, StopIntent),
     ChangeQueueItem(u64, QueueIntent),
     DiscoverCommands(u64, DiscoveryIntent),
@@ -110,7 +112,9 @@ impl Command {
             Command::RemoveAttachment(intent) => &intent.key,
             Command::ImportAttachments(intent) => &intent.key,
             Command::Send(_, intent) => &intent.key,
+            Command::QueueMode(_, key, _) => key,
             Command::Decide(_, intent) => &intent.target.session,
+            Command::RespondExtension(_, intent) => &intent.target.session,
             Command::StopWork(_, intent) => &intent.target.lease.session,
             Command::ChangeQueueItem(_, intent) => &intent.target.lease.session,
             Command::DiscoverCommands(_, intent) => &intent.target.session,
@@ -483,6 +487,17 @@ impl SessionPort for SessionMailbox {
             .map_err(|_| "Delivery was not queued; review the draft and try again".into())
     }
 
+    fn select_queue_mode(
+        &self,
+        request: u64,
+        key: SessionKey,
+        mode: DraftMode,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::QueueMode(request, key, mode))
+            .map_err(|_| "Queue lane selection was not admitted; try again".into())
+    }
+
     fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
         self.commands
             .try_send(Command::ChangeQueueItem(request, intent))
@@ -521,6 +536,14 @@ impl SessionPort for SessionMailbox {
             .try_send(Command::Decide(request, intent))
             .map_err(|_| {
                 "Permission response admission is busy or closed. No decision was submitted.".into()
+            })
+    }
+
+    fn respond_extension(&self, request: u64, intent: ExtensionIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::RespondExtension(request, intent))
+            .map_err(|_| {
+                "Extension response admission is busy or closed. No response was submitted.".into()
             })
     }
 
@@ -965,7 +988,9 @@ impl SessionInbox {
                 | Command::Focus(request, _)
                 | Command::Restore(request, _, _)
                 | Command::Send(request, _)
+                | Command::QueueMode(request, _, _)
                 | Command::Decide(request, _)
+                | Command::RespondExtension(request, _)
                 | Command::StopWork(request, _)
                 | Command::ChangeQueueItem(request, _)
                 | Command::InspectChild(request, _)
@@ -986,6 +1011,7 @@ impl SessionInbox {
                     Command::ChangeQueueItem(_, _) => outcome.fail("Queue action was not submitted because the connection changed.".into()),
                     Command::StopWork(_, _) => outcome.fail("Stop was not submitted because the connection changed.".into()),
                     Command::Decide(_, _) => outcome.fail("Permission response was not submitted because the connection changed. Review the latest request.".into()),
+                    Command::RespondExtension(_, _) => outcome.fail("Extension response was not submitted because the connection changed. Review the latest question.".into()),
                     _ => {}
                 }
                 continue; // A stale UI intent is never retargeted into a new connection.
@@ -1084,6 +1110,11 @@ impl SessionInbox {
                         outcome.fail(error);
                     }
                 }
+                Command::QueueMode(_, key, mode) => {
+                    if let Err(error) = session.select_queue_mode(&key, mode) {
+                        outcome.fail(error);
+                    }
+                }
                 Command::Send(_, intent) => {
                     if self.composing(&intent.key) {
                         session.feedback(
@@ -1171,6 +1202,21 @@ impl SessionInbox {
                                 .as_deref_mut()
                                 .ok_or_else(|| "Permission observation is unavailable".to_owned())?
                                 .decide_permission(intent)
+                        });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::RespondExtension(_, intent) => {
+                    let result = snapshots
+                        .get(&intent.target.session)
+                        .ok_or_else(|| "Extension session is no longer observed".into())
+                        .and_then(|_| {
+                            admission
+                                .owner
+                                .as_deref_mut()
+                                .ok_or_else(|| "Extension observation is unavailable".to_owned())?
+                                .respond_extension(intent)
                         });
                     if let Err(error) = result {
                         outcome.fail(error);
@@ -1433,12 +1479,13 @@ impl SessionInbox {
                     .queue
                     .cards
                     .iter()
-                    .any(|card| card.mutable || card.resume || card.priority)
+                    .any(|card| card.mutable || card.resume || card.priority || card.send_now)
                 {
                     for card in &mut row.queue.cards {
                         card.mutable = false;
                         card.resume = false;
                         card.priority = false;
+                        card.send_now = false;
                     }
                 }
                 continue;
@@ -1527,6 +1574,11 @@ impl SessionInbox {
                 if row.permissions != permissions {
                     row.permissions = permissions;
                 }
+                let extension = owner.and_then(|owner| owner.extension_view(&row.key));
+                if row.extension != extension {
+                    row.extension = extension;
+                }
+            } else if row.extension.take().is_some() {
             }
         }
         let live = rows

@@ -10,8 +10,8 @@ use octarium_domain::session::DraftMode;
 
 use super::edits::EditAck;
 use crate::controller::{
-    AgentIntent, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent, RemoveAttachment,
-    SendIntent, SettingsSubmission, StopIntent,
+    AgentIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments, QueueIntent,
+    RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
 };
 
 /// One editor’s protection for its adopted draft. Dropping it releases only this owner.
@@ -55,6 +55,17 @@ pub trait SessionPort {
 
     fn send(&self, request: u64, intent: SendIntent) -> Result<(), String>;
 
+    /// Choose the delivery lane for the next draft submission in this session.
+    /// Local selection only; Backend still validates every sent mode.
+    fn select_queue_mode(
+        &self,
+        _request: u64,
+        _key: SessionKey,
+        _mode: DraftMode,
+    ) -> Result<(), String> {
+        Err("Queue lane selection is unavailable on this session port".into())
+    }
+
     fn change_queue_item(&self, _request: u64, _intent: QueueIntent) -> Result<(), String> {
         Err("Queue item actions are unavailable on this port".into())
     }
@@ -71,6 +82,10 @@ pub trait SessionPort {
     fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String>;
 
     fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String>;
+
+    fn respond_extension(&self, _request: u64, _intent: ExtensionIntent) -> Result<(), String> {
+        Err("Extension responses are unavailable on this session port".into())
+    }
 
     fn new_agent_session(&self, request: u64, intent: AgentIntent) -> Result<(), String>;
 
@@ -111,6 +126,15 @@ impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
         (**self).send(request, intent)
     }
 
+    fn select_queue_mode(
+        &self,
+        request: u64,
+        key: SessionKey,
+        mode: DraftMode,
+    ) -> Result<(), String> {
+        (**self).select_queue_mode(request, key, mode)
+    }
+
     fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
         (**self).change_queue_item(request, intent)
     }
@@ -133,6 +157,10 @@ impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
 
     fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String> {
         (**self).decide(request, intent)
+    }
+
+    fn respond_extension(&self, request: u64, intent: ExtensionIntent) -> Result<(), String> {
+        (**self).respond_extension(request, intent)
     }
 
     fn new_agent_session(&self, request: u64, intent: AgentIntent) -> Result<(), String> {

@@ -1183,6 +1183,35 @@ fn clear(h: &mut Harness, key: &SessionKey, lease: &RuntimeLease) {
 }
 
 #[test]
+fn send_now_moves_the_exact_tail_first_and_preserves_queue_occurrences() {
+    let mut h = harness();
+    let (key, lease, ids) = queued(&mut h);
+    let command = begin(&mut h, &lease, &ids[2], QueueItemAction::SendNow);
+    clear(&mut h, &key, &lease);
+    let expected = [ids[2].clone(), ids[0].clone(), ids[1].clone()];
+    for (index, expected_id) in expected.iter().enumerate() {
+        let replay = h.issued("prompt");
+        h.reply(
+            &key,
+            lease.generation,
+            &replay,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        let inventory = h.worker.state.services.runtime.queue_inventory(&lease);
+        assert_eq!(inventory.len(), index + 1);
+        assert_eq!(inventory[index].0, *expected_id);
+    }
+    let result = receipt(&command);
+    assert_eq!(result.action, QueueItemAction::SendNow);
+    assert_eq!(result.item, ids[2]);
+    assert_eq!(result.disposition, QueueItemDisposition::Applied);
+    assert!(result.error.is_none());
+    assert!(result.recovery.is_empty());
+    assert_eq!(h.command_count("resume_queue"), 0);
+}
+
+#[test]
 fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained_outcomes() {
     for action in [
         QueueItemAction::Edit,

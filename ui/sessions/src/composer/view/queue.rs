@@ -1,7 +1,7 @@
 //! Compact authoritative queue stack. Keys/receipts and commands stay worker-owned.
 use nsh_core::prelude::*;
 use octarium_api::commands::QueueItemAction;
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
     design::FeedbackLevel,
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
@@ -93,6 +93,21 @@ pub(super) fn status(
             })
             .unwrap_or_default()
     });
+    let summary = computed(move || {
+        let rows = rows.get();
+        let steer = rows
+            .iter()
+            .filter(|capture| {
+                matches!(
+                    capture.card.mode,
+                    octarium_api::commands::PromptMode::Steer
+                )
+            })
+            .count() as u64;
+        let followup = rows.len() as u64 - steer;
+        (steer, followup)
+    });
+    let paused = computed(move || current.get().is_some_and(|row| row.queue.paused));
     let notify = use_context::<super::ComposerFeedback>();
     let last: std::cell::RefCell<Option<(octarium_api::SessionKey, Vec<Notice>)>> =
         std::cell::RefCell::new(None);
@@ -122,10 +137,85 @@ pub(super) fn status(
     });
     let render = state;
     view()
+        .test_id("session-queue-card")
         .flex_col()
         .w_full()
         .min_w(px(0.0))
         .flex_none()
+        .gap(px(space::XXS))
+        .p(px(space::XXS))
+        .rounded(px(style::shape::SHELF_CARD))
+        .border(px(dimension::BORDER))
+        .border_color(style::line_border())
+        .bg(style::color(ColorRole::SelectedRow))
+        .shadow(style::selected_row_shadows())
+        .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::XXS))
+                .px(px(space::XXS))
+                .pt(px(space::XXS))
+                .min_w(px(0.0))
+                .child(
+                    style::icon("list")
+                        .w(px(dimension::COMPACT_ICON))
+                        .h(px(dimension::COMPACT_ICON))
+                        .text_color(style::color(ColorRole::Muted))
+                        .accessibility_elements_hidden(true),
+                )
+                .child(
+                    text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
+                        .modern_type(typography::COMPOSER_HINT)
+                        .font_weight(style::weight::MEDIUM)
+                        .text_color(style::color(ColorRole::Muted)),
+                )
+                .child(
+                    text(move || {
+                        let (steer, followup) = summary.get();
+                        tr(
+                            copy,
+                            MessageId::SessionQueueSummary,
+                            &[
+                                ("steer", UiValue::Unsigned(steer)),
+                                ("followup", UiValue::Unsigned(followup)),
+                            ],
+                        )
+                    })
+                    .modern_type(typography::COMPOSER_HINT)
+                    .text_color(style::color(ColorRole::Quiet))
+                    .min_w(px(0.0))
+                    .truncate(),
+                ),
+        )
+        .child(when(
+            move || paused.get(),
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::XXS))
+                    .px(px(space::XS))
+                    .py(px(space::XXS))
+                    .rounded(px(style::shape::CONTROL))
+                    .bg(style::tint(ColorRole::Warning, 0.12))
+                    .child(
+                        style::icon("alert-circle")
+                            .w(px(dimension::COMPACT_ICON))
+                            .h(px(dimension::COMPACT_ICON))
+                            .text_color(style::color(ColorRole::Warning))
+                            .accessibility_elements_hidden(true),
+                    )
+                    .child(
+                        text(move || tr(copy, MessageId::SessionQueuePaused, &[]))
+                            .modern_type(typography::COMPOSER_HINT)
+                            .text_color(style::color(ColorRole::Body))
+                            .min_w(px(0.0))
+                            .truncate(),
+                    )
+            },
+        ))
         .child(
             scroll()
                 // Keep the bounded native viewport and scrolling; only its
@@ -168,14 +258,8 @@ pub(super) fn status(
                                     // the last action with the toolbar's trailing edge.
                                     .pl(px(dimension::COMPOSER_HINT_INSET_X))
                                     .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
-                                    .rounded(px(style::shape::SHELF_CARD))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .bg(style::color(ColorRole::SelectedRow))
-                                    .shadow(style::selected_row_shadows())
-                                    .style_when(dark, |s| {
-                                        s.shadow(style::selected_row_shadows_for(true))
-                                    })
+                                    .rounded(px(style::shape::CONTROL))
+                                    .bg(AdaptiveColor::TRANSPARENT)
                                     .hover(|s| s.bg(style::color(ColorRole::Hover)))
                                     .test_id("session-queue-row")
                                     .child(
@@ -186,6 +270,53 @@ pub(super) fn status(
                                             .w(px(space::LG))
                                             .mr(px(space::XXS))
                                             .flex_none(),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_none()
+                                            .px(px(space::XS))
+                                            .rounded_full()
+                                            .bg(move || {
+                                                if matches!(
+                                                    capture.get().card.mode,
+                                                    octarium_api::commands::PromptMode::Steer
+                                                ) {
+                                                    style::tint(ColorRole::Accent, 0.14)
+                                                        .into()
+                                                } else {
+                                                    style::wash_surface()
+                                                }
+                                            })
+                                            .child(
+                                                text(move || {
+                                                    let steer = matches!(
+                                                        capture.get().card.mode,
+                                                        octarium_api::commands::PromptMode::Steer
+                                                    );
+                                                    tr(
+                                                        copy,
+                                                        if steer {
+                                                            MessageId::SessionSteer
+                                                        } else {
+                                                            MessageId::SessionFollowUp
+                                                        },
+                                                        &[],
+                                                    )
+                                                })
+                                                .modern_type(typography::COMPOSER_HINT)
+                                                .text_color(move || {
+                                                    style::color(
+                                                        if matches!(
+                                                            capture.get().card.mode,
+                                                            octarium_api::commands::PromptMode::Steer
+                                                        ) {
+                                                            ColorRole::Accent
+                                                        } else {
+                                                            ColorRole::Muted
+                                                        },
+                                                    )
+                                                }),
+                                    )
                                     )
                                     .child(
                                         text(move || capture.get().card.text)
@@ -242,6 +373,19 @@ pub(super) fn status(
                                         )
                                         .style_when(
                                             move || !capture.get().card.mutable,
+                                            |s| s.hidden(),
+                                        ),
+                                    )
+                                    .child(
+                                        action(
+                                            render.clone(),
+                                            initial.clone(),
+                                            QueueItemAction::SendNow,
+                                            MessageId::SessionQueueSendNow,
+                                            copy,
+                                        )
+                                        .style_when(
+                                            move || !capture.get().card.send_now,
                                             |s| s.hidden(),
                                         ),
                                     )
@@ -312,7 +456,8 @@ fn action(
                     QueueItemAction::Edit => "pencil",
                     QueueItemAction::Delete => "trash",
                     QueueItemAction::Priority => "arrow-up",
-                    QueueItemAction::Resume => "arrow-right",
+                    QueueItemAction::SendNow => "arrow-right",
+                    QueueItemAction::Resume => "refresh-cw",
                 },
             )
             .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
@@ -816,6 +961,7 @@ mod tests {
             queue: QueueView::default(),
             recovery_status: String::new(),
             permissions: vec![],
+            extension: None,
             permission_timeout: None,
             history_error: None,
         });
@@ -836,6 +982,7 @@ mod tests {
                 mutable: true,
                 resume: sequence == 1,
                 priority: true,
+                send_now: true,
             })
             .collect();
         if let Some(count) = STACK_COUNT.get() {
@@ -1023,7 +1170,11 @@ mod tests {
             texts.iter().any(|text| text == "git status --short"),
             "mounted text: {texts:?}; buttons: {buttons:?}"
         );
-        assert!(!texts.iter().any(|text| text.contains("internal-")
+        assert!(
+            texts.iter().any(|text| text == "internal-tool"),
+            "the permission header names the requesting tool"
+        );
+        assert!(!texts.iter().any(|text| text.contains("internal-request-id")
             || text.contains("Choose a response")
             || text.contains("git diff --stat")));
         let deny = core.measure(buttons[DENY]).unwrap();
@@ -1349,23 +1500,32 @@ mod tests {
                     _ => None,
                 })
                 .expect("mounted queue row");
-            let assert_fill = |items: &[MountItem], role| {
+            let card = initial
+                .iter()
+                .find_map(|item| match item {
+                    MountItem::ViewProps { id, props }
+                        if props.test_id.as_deref() == Some("session-queue-card") =>
+                    {
+                        Some(*id)
+                    }
+                    _ => None,
+                })
+                .expect("mounted queue card");
+            let assert_fill = |items: &[MountItem], target_id: u32, role| {
                 let pair = design::color(role);
                 let expected =
                     nsh_core::color::rgb(if dark { pair.dark } else { pair.light }).to_packed();
                 assert!(
                     items.iter().any(|item| matches!(item,
                         MountItem::ViewStyle { id, style }
-                            if *id == row && style.background_color == expected
+                            if *id == target_id && style.background_color == expected
                     )),
-                    "queue row should resolve {role:?} (dark = {dark})"
+                    "queue element should resolve {role:?} (dark = {dark})"
                 );
             };
-            assert_fill(&initial, ColorRole::SelectedRow);
+            assert_fill(&initial, card, ColorRole::SelectedRow);
             core.set_states(row, HOVERED);
-            assert_fill(&core.commit().unwrap().items, ColorRole::Hover);
-            core.set_states(row, 0);
-            assert_fill(&core.commit().unwrap().items, ColorRole::SelectedRow);
+            assert_fill(&core.commit().unwrap().items, row, ColorRole::Hover);
         }
         STACK_COUNT.set(None);
     }

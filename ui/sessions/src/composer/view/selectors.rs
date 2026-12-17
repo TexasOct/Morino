@@ -103,7 +103,105 @@ pub(super) fn agent_selector(state: Composer, copy: Translations) -> impl IntoEl
 pub(super) fn toolbar(state: Composer, copy: Translations) -> impl IntoElement {
     super::composer_picker_group()
         .child(selector_rows(state.clone(), copy))
+        .child(queue_mode_picker(state.clone(), copy))
         .child(secondary_overflow(state, copy))
+}
+
+/// Delivery lane for the next active-turn prompt: steering at the next boundary
+/// or follow-up after the current turn settles. Only shown when the agent
+/// advertises steering and the session is accepting queued input.
+fn queue_mode_picker(state: Composer, copy: Translations) -> impl IntoElement {
+    let current = state.current();
+    let picker_state = state;
+    each(
+        move || {
+            current
+                .get()
+                .and_then(|row| {
+                    if !row.composer.steering {
+                        return None;
+                    }
+                    match row.composer.mode {
+                        Some(
+                            octarium_api::commands::PromptMode::Steer
+                            | octarium_api::commands::PromptMode::FollowUp,
+                        ) => Some(
+                            row.composer
+                                .mode
+                                .unwrap_or(octarium_api::commands::PromptMode::FollowUp),
+                        ),
+                        _ => None,
+                    }
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        },
+        |mode| u8::from(*mode == octarium_api::commands::PromptMode::Steer),
+        move |mode, _| {
+            let search = picker_state.picker_search();
+            let inventory_state = picker_state.clone();
+            picker_with_options(
+                || ComposerPickerKind::QueueMode,
+                copy,
+                search,
+                || false,
+                move || {
+                    tr(
+                        copy,
+                        if mode.get() == octarium_api::commands::PromptMode::Steer {
+                            MessageId::SessionModeSteer
+                        } else {
+                            MessageId::SessionModeFollowUp
+                        },
+                        &[],
+                    )
+                },
+                move || {
+                    tr(
+                        copy,
+                        if mode.get() == octarium_api::commands::PromptMode::Steer {
+                            MessageId::SessionModeSteer
+                        } else {
+                            MessageId::SessionModeFollowUp
+                        },
+                        &[],
+                    )
+                },
+                move || {
+                    let current = mode.get();
+                    let select = inventory_state.clone();
+                    let option = |choice, label, id: &'static str| {
+                        let select = select.clone();
+                        ComposerPickerOption {
+                            id: id.into(),
+                            label: tr(copy, label, &[]),
+                            mark: None,
+                            description: None,
+                            tooltip: None,
+                            aria_label: None,
+                            group: None,
+                            selected: current == choice,
+                            enabled: Rc::new(|| true),
+                            select: Rc::new(move || select.select_queue_mode(choice)),
+                        }
+                    };
+                    vec![
+                        option(
+                            octarium_api::commands::PromptMode::Steer,
+                            MessageId::SessionModeSteer,
+                            "queue-mode-steer",
+                        ),
+                        option(
+                            octarium_api::commands::PromptMode::FollowUp,
+                            MessageId::SessionModeFollowUp,
+                            "queue-mode-follow-up",
+                        ),
+                    ]
+                },
+                PickerStyle::default(),
+            )
+        },
+    )
 }
 
 pub(super) fn settings_feedback(state: Composer) -> Memo<String> {
@@ -613,7 +711,9 @@ fn settings_picker_with_style(
                     MessageId::SessionThinkingSelect,
                     &[("level", UiValue::Text(value()))],
                 ),
-                ComposerPickerKind::Project | ComposerPickerKind::Options => value(),
+                ComposerPickerKind::Project
+                | ComposerPickerKind::Options
+                | ComposerPickerKind::QueueMode => value(),
             }
         },
         displayed,
@@ -694,6 +794,7 @@ pub enum ComposerPickerKind {
     Model,
     Thinking,
     Options,
+    QueueMode,
 }
 
 pub use crate::composer::state::PickerSearch as ComposerPickerSearch;
@@ -795,6 +896,7 @@ fn picker_with_options(
     let project = move || kind() == ComposerPickerKind::Project;
     let thinking = move || kind() == ComposerPickerKind::Thinking;
     let model = move || kind() == ComposerPickerKind::Model;
+    let queue_mode = move || kind() == ComposerPickerKind::QueueMode;
     let options = move || kind() == ComposerPickerKind::Options;
     let density = super::layout::current_density();
     let compact_options =
@@ -804,7 +906,7 @@ fn picker_with_options(
     let opening = signal(0_u64);
     let trigger = style::menu_trigger()
         .text_color(move || {
-            style::color(if model() || pill {
+            style::color(if model() || queue_mode() || pill {
                 ColorRole::Text
             } else {
                 ColorRole::Muted
@@ -934,7 +1036,7 @@ fn picker_with_options(
                             .modern_type(typography::COMPOSER_PICKER)
                             .font_weight(style::weight::SELECTED_ROW)
                             .text_color(move || {
-                                style::color(if model() || pill {
+                                style::color(if model() || queue_mode() || pill {
                                     ColorRole::Text
                                 } else {
                                     ColorRole::Muted
@@ -1249,9 +1351,10 @@ fn picker_popup_width(kind: ComposerPickerKind) -> f32 {
     match kind {
         ComposerPickerKind::Thinking => dimension::COMPOSER_THINKING_POPUP,
         ComposerPickerKind::Agent => dimension::COMPOSER_AGENT_PICKER_POPUP,
-        ComposerPickerKind::Project | ComposerPickerKind::Model | ComposerPickerKind::Options => {
-            dimension::COMPOSER_PICKER_POPUP
-        }
+        ComposerPickerKind::Project
+        | ComposerPickerKind::Model
+        | ComposerPickerKind::Options
+        | ComposerPickerKind::QueueMode => dimension::COMPOSER_PICKER_POPUP,
     }
 }
 

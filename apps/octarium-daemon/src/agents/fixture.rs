@@ -24,7 +24,10 @@ use octarium_domain::{
     SessionId,
     session::{
         event::SessionEvent,
-        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        message::{
+            ContentBlock, ExtensionMethod, ExtensionRequest, MessageDelta, MessageRole,
+            NormalizedMessage,
+        },
         permission::{
             PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
         },
@@ -67,6 +70,7 @@ impl AgentProfile for Profile {
     fn capabilities(&self) -> AgentCapabilities {
         let mut capabilities = AgentCapabilities::none()
             .with(Capability::Approvals)
+            .with(Capability::ExtensionUi)
             .with(Capability::SubagentEvents)
             .with(Capability::SubagentControl);
         if std::env::var_os(QUEUE_HOLD).is_some() {
@@ -149,6 +153,8 @@ struct Host {
     shutdown_hold: Option<(PathBuf, PathBuf)>,
     queue_hold: Option<(PathBuf, PathBuf)>,
     queue_inventory: HashMap<SessionId, ClearedQueue>,
+    question_queue: HashMap<SessionId, std::collections::VecDeque<ExtensionRequest>>,
+    active_question: HashMap<SessionId, String>,
     held_clears: Vec<(SessionId, u64, PathBuf, AgentEvent)>,
     stream_append: Option<PathBuf>,
     held_appends: Vec<(SessionId, u64, PathBuf)>,
@@ -175,6 +181,8 @@ impl Default for Host {
                 Some((PathBuf::from(marker), PathBuf::from(release)))
             }),
             queue_inventory: HashMap::new(),
+            question_queue: HashMap::new(),
+            active_question: HashMap::new(),
             held_clears: Vec::new(),
             stream_append: std::env::var_os("OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND")
                 .map(PathBuf::from),
@@ -195,6 +203,48 @@ impl Drop for Host {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+fn fixture_questions() -> Vec<ExtensionRequest> {
+    vec![
+        ExtensionRequest {
+            id: "fixture-question-1".into(),
+            method: ExtensionMethod::Select,
+            title: Some("选择验证范围".into()),
+            message: Some("这次回归先覆盖哪一层？".into()),
+            options: vec![
+                "仅 Composer 与队列".into(),
+                "Composer + Controller 回执".into(),
+                "全量门禁与实窗验收".into(),
+            ],
+            placeholder: None,
+            prefill: None,
+            timeout_ms: Some(600_000),
+            raw: serde_json::Value::Null,
+        },
+        ExtensionRequest {
+            id: "fixture-question-2".into(),
+            method: ExtensionMethod::Input,
+            title: Some("第一个要补的回归用例叫什么？".into()),
+            message: Some("输入用例名后继续，下一题会按序到达。".into()),
+            options: Vec::new(),
+            placeholder: Some("例如：队列暂停后恢复投递".into()),
+            prefill: None,
+            timeout_ms: Some(600_000),
+            raw: serde_json::Value::Null,
+        },
+        ExtensionRequest {
+            id: "fixture-question-3".into(),
+            method: ExtensionMethod::Confirm,
+            title: Some("提交后是否立即恢复待发队列？".into()),
+            message: Some("连续提问期间不会自动投递待发队列。".into()),
+            options: Vec::new(),
+            placeholder: None,
+            prefill: None,
+            timeout_ms: Some(600_000),
+            raw: serde_json::Value::Null,
+        },
+    ]
 }
 
 impl Host {
@@ -582,6 +632,21 @@ impl AgentRuntimeHost for Host {
                 return <Self as SubagentObserver>::discover(self, id);
             }
             SessionIntent::Prompt { text, images, .. } => {
+                if text.starts_with("fixture-question") {
+                    let receipt = self.receipt();
+                    let questions = fixture_questions();
+                    let mut questions = std::collections::VecDeque::from(questions);
+                    let first = questions.pop_front().expect("fixture questions");
+                    self.active_question
+                        .insert(id.clone(), first.id.clone());
+                    self.question_queue.insert(id.clone(), questions);
+                    self.queue(id, AgentEvent::Session(SessionEvent::TurnStart));
+                    self.queue(
+                        id,
+                        AgentEvent::Session(SessionEvent::ExtensionRequest(first)),
+                    );
+                    return Ok(Receipt::new(receipt));
+                }
                 if text == "fixture-stream-append"
                     && let Some(release) = self.stream_append.clone()
                 {
@@ -769,9 +834,30 @@ impl AgentRuntimeHost for Host {
 
     fn extension_response_typed(
         &mut self,
-        _: &SessionId,
-        _: ExtensionReply,
+        id: &SessionId,
+        reply: ExtensionReply,
     ) -> Result<(), AgentCommandError> {
+        if self.active_question.get(id) != Some(&reply.id) {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        self.queue(
+            id,
+            AgentEvent::Session(SessionEvent::ExtensionRequestResolved {
+                id: reply.id.clone(),
+            }),
+        );
+        if let Some(next) = self
+            .question_queue
+            .get_mut(id)
+            .and_then(std::collections::VecDeque::pop_front)
+        {
+            self.active_question.insert(id.clone(), next.id.clone());
+            self.queue(id, AgentEvent::Session(SessionEvent::ExtensionRequest(next)));
+        } else {
+            self.active_question.remove(id);
+            self.question_queue.remove(id);
+            self.settled(id);
+        }
         Ok(())
     }
 

@@ -98,6 +98,66 @@ fn resume_reply(h: &mut Harness, lease: &RuntimeLease, receipt: &str, payload: R
 }
 
 #[test]
+fn send_now_rebuilds_any_paused_item_to_head_then_explicitly_resumes() {
+    let (mut h, key, lease, ids, held) = paused();
+    let command = begin(&mut h, &lease, &ids[2], QueueItemAction::SendNow);
+    clear(&mut h, &key, &lease);
+    let expected = [ids[2].clone(), ids[0].clone(), ids[1].clone()];
+    for (index, expected_id) in expected.iter().enumerate() {
+        let replay = h.issued("prompt");
+        h.reply(
+            &key,
+            lease.generation,
+            &replay,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        let inventory = h.worker.state.services.runtime.queue_inventory(&lease);
+        assert_eq!(inventory.len(), index + 1);
+        assert_eq!(
+            inventory[index].0, *expected_id,
+            "send-now replays the exact target first, then the remaining queue"
+        );
+    }
+    assert_eq!(h.command_count("resume_queue"), 1);
+    assert!(matches!(command.try_poll().unwrap(), RequestPoll::Pending));
+    let resume = h.issued("resume_queue");
+    resume_reply(&mut h, &lease, &resume, ResponsePayload::Ack);
+    let result = receipt(&command);
+    assert_eq!(result.action, QueueItemAction::SendNow);
+    assert_eq!(result.item, ids[2]);
+    assert_eq!(result.disposition, QueueItemDisposition::Applied);
+    assert!(result.error.is_none());
+    assert!(result.recovery.is_empty());
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn send_now_on_paused_queue_without_resume_capability_is_refused_before_clear() {
+    let mut h = harness();
+    let (key, lease, ids) = queued(&mut h);
+    emit(
+        &mut h,
+        &lease,
+        AgentEvent::QueueStateChanged(QueueState::new(Some(QueuePauseReason::Stopped))),
+    );
+    let command = h
+        .backend
+        .command(Command::ChangeQueueItem {
+            lease,
+            item: ids[2].clone(),
+            action: QueueItemAction::SendNow,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported)
+    );
+    assert_eq!(h.command_count("clear_queue"), 0);
+    let _ = key;
+}
+
+#[test]
 fn resume_requires_paused_head_and_preserves_every_canonical_item_until_exact_ack() {
     let (mut h, key, lease, ids, held) = paused();
     let stale = h

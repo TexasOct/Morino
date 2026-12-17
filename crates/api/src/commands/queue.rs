@@ -30,6 +30,12 @@ pub enum QueueItemAction {
     Edit,
     Delete,
     Priority,
+    /// Promote this exact item to the head of the pending queue and dispatch
+    /// at the next available boundary: at the next steering boundary for
+    /// steering-capable agents while a turn is active, otherwise at the next
+    /// settled turn (immediately when idle). Explicitly resumes a paused queue
+    /// only under confirmed settings. Never interrupts active work.
+    SendNow,
     /// Rebuild the unchanged queue and explicitly authorize known-unsent items
     /// under the current confirmed settings. The target must be its head.
     Resume,

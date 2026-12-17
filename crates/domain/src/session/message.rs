@@ -107,7 +107,7 @@ pub struct ExtensionRequest {
     pub raw: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExtensionMethod {
     Select,
     Confirm,

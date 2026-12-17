@@ -150,6 +150,14 @@ impl SessionHandle {
         self.with_composers(|owner| owner.send(backend, snapshot, intent))?
     }
 
+    pub fn select_queue_mode(
+        &mut self,
+        key: &SessionKey,
+        mode: octarium_domain::session::DraftMode,
+    ) -> Result<(), String> {
+        self.with_composers(|owner| owner.select_queue_mode(key, mode))?
+    }
+
     pub fn acknowledge_submission(&mut self, key: &SessionKey, submission: u64) {
         let _ = self.with_composers(|owner| owner.acknowledge_submission(key, submission));
     }

@@ -48,6 +48,10 @@ name = "pty"
 path = "cases/pty.rs"
 
 [[test]]
+name = "queue"
+path = "cases/queue.rs"
+
+[[test]]
 name = "runtime"
 path = "cases/runtime.rs"
 

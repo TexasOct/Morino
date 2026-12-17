@@ -254,6 +254,7 @@ impl SessionController {
             client,
             workspace_state,
             permission_decisions: Default::default(),
+            extension_responses: Default::default(),
             custody: None,
         })
     }
@@ -319,6 +320,9 @@ impl SessionController {
         result
             .dirty_sessions
             .extend(self.permission_decisions.tick());
+        result
+            .dirty_sessions
+            .extend(self.extension_responses.tick());
         // Removal may already be canonical before this original becomes terminal.
         // Record only valid current authority, then reclaim from retained proofs.
         self.record_permission_removals();
@@ -439,7 +443,7 @@ impl SessionController {
     }
 
     pub fn permission_receipts_settled(&self) -> bool {
-        self.permission_decisions.settled()
+        self.permission_decisions.settled() && self.extension_responses.settled()
     }
 
     /// Move exact original observers and unknown-outcome tombstones from a
@@ -453,6 +457,8 @@ impl SessionController {
         }
         self.permission_decisions
             .inherit(&mut previous.permission_decisions);
+        self.extension_responses
+            .inherit(&mut previous.extension_responses);
         // A current full bootstrap may already prove absence before inherited
         // originals arrive; capture that proof before drain advances its cursor.
         self.record_permission_removals();
@@ -460,6 +466,6 @@ impl SessionController {
     }
 
     pub fn has_permission_receipts(&self) -> bool {
-        !self.permission_decisions.is_empty()
+        !self.permission_decisions.is_empty() || !self.extension_responses.is_empty()
     }
 }

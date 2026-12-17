@@ -125,6 +125,9 @@ impl SessionSnapshot {
             &octarium_domain::session::projection::ConversationState::default(),
         );
         conversation.work_completion = self.conversation.work_completion;
+        conversation.pending_extension_request =
+            self.conversation.pending_extension_request.clone();
+        conversation.pending_extension_deadline = self.conversation.pending_extension_deadline;
         let mut control = self.with_reading(conversation, Default::default(), None);
         // Unnamed tabs may use the first message as their title. Never send
         // the full prompt through that fallback.

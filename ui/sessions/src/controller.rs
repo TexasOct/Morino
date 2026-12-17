@@ -25,6 +25,7 @@ pub struct SessionController {
     client: workspace::client::WorkspaceClient,
     workspace_state: workspace::WorkspaceState,
     permission_decisions: permissions::PermissionDecisions,
+    extension_responses: extensions::ExtensionResponses,
     custody: Option<Arc<Mutex<custody::Custody>>>,
 }
 
@@ -54,6 +55,8 @@ pub(crate) mod error_copy;
 mod inspections;
 pub mod mailbox;
 pub mod naming;
+mod extensions;
+pub use extensions::{ExtensionIntent, ExtensionTarget, ExtensionView};
 mod permissions;
 pub use permissions::{DecisionIntent, PermissionTarget, PermissionView};
 mod queue;

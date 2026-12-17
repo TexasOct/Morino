@@ -1136,6 +1136,55 @@ impl Composer {
     ) -> bool {
         self.permission_source().is_none() || self.queue_unavailable(target, item, action)
     }
+    pub fn respond_extension(
+        &self,
+        target: &crate::controller::ExtensionTarget,
+        answer: octarium_api::commands::ExtensionAnswer,
+    ) {
+        let Some(port) = &self.port else {
+            return;
+        };
+        let request = self.model.with(ComposerModel::request);
+        if let Err(error) = port.respond_extension(
+            request,
+            crate::controller::ExtensionIntent {
+                submission: 0,
+                target: target.clone(),
+                answer,
+            },
+        ) {
+            self.model.update(|model| model.set_error(error));
+        }
+    }
+
+    pub fn select_queue_mode(&self, mode: octarium_api::commands::PromptMode) {
+        if !matches!(
+            mode,
+            octarium_api::commands::PromptMode::Steer
+                | octarium_api::commands::PromptMode::FollowUp
+        ) {
+            return;
+        }
+        let slot = if mode == octarium_api::commands::PromptMode::Steer {
+            DraftMode::Steer
+        } else {
+            DraftMode::FollowUp
+        };
+        let Some(row) = self.current.get() else {
+            return;
+        };
+        if row.composer.mode != Some(mode) || row.composer.slot == slot {
+            return;
+        }
+        let Some(port) = &self.port else {
+            return;
+        };
+        let request = self.model.with(ComposerModel::request);
+        if let Err(error) = port.select_queue_mode(request, row.key.clone(), slot) {
+            self.model.update(|model| model.set_error(error));
+        }
+    }
+
     pub fn change_queue_item(
         &self,
         target: crate::controller::StopTarget,
@@ -1713,6 +1762,7 @@ mod tests {
                 queue: Default::default(),
                 recovery_status: String::new(),
                 permissions: vec![],
+                extension: None,
                 permission_timeout: None,
                 history_error: None,
             });
@@ -1743,6 +1793,7 @@ mod tests {
                 mutable: true,
                 resume: true,
                 priority: true,
+                send_now: true,
             });
             let settings = std::sync::Arc::make_mut(&mut row.session_settings);
             settings.target = Some(target);

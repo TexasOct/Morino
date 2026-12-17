@@ -210,6 +210,8 @@ mod tests {
             active_leaf: Some(0),
             drawer: Default::default(),
             maximized_leaf: None,
+            stages: Vec::new(),
+            active_stage: None,
         }
     }
 

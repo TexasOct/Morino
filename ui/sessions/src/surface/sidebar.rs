@@ -19,7 +19,7 @@ use octarium_ui_kit::{
     },
 };
 use octarium_ui_surface::{
-    frame::navigation_blocked,
+    frame::{SpatialSlot, StageId, navigation_blocked},
     plugin::{HostBridge, HostCommand, PlacementHint, SurfaceSlot},
 };
 
@@ -66,27 +66,108 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
     });
 
     let placements = host.snapshot.placements;
+    let stage_placements = host.snapshot.stage_placements;
     let tucked_resources = host.snapshot.tucked_resources;
     let visible_resources = host.snapshot.visible_resources;
     let active_resource = host.snapshot.active_resource;
 
-    let open_keys = computed(move || {
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum OpenSidebarEntry {
+        SplitGroup {
+            stage_id: StageId,
+            sessions: Vec<(SessionKey, SpatialSlot)>,
+        },
+        Single {
+            key: SessionKey,
+            slot: Option<SpatialSlot>,
+        },
+    }
+
+    let open_entries = computed(move || {
         let Some(workspace) = scope.get().workspace else {
             return Vec::new();
         };
+        let stage_list = stage_placements.get();
         let open_set = placements.get();
         let tucked_set = tucked_resources.get();
         store.with(|s| {
-            s.rows
-                .iter()
-                .filter(|row| row.key.workspace == workspace)
-                .filter(|row| {
-                    let res = identity::resource(&row.key);
-                    open_set.iter().any(|(item, _)| item == &res)
-                        || tucked_set.contains(&res)
-                })
-                .map(|row| row.key.clone())
-                .collect::<Vec<_>>()
+            let mut entries = Vec::new();
+            let mut handled = std::collections::HashSet::new();
+
+            if !stage_list.is_empty() {
+                let mut visible_counts: std::collections::HashMap<StageId, usize> =
+                    std::collections::HashMap::new();
+                for p in &stage_list {
+                    if !p.tucked {
+                        *visible_counts.entry(p.stage_id).or_default() += 1;
+                    }
+                }
+                let mut ordered_stages: Vec<StageId> = Vec::new();
+                let mut by_stage: std::collections::HashMap<
+                    StageId,
+                    Vec<(SessionKey, bool, SpatialSlot)>,
+                > = std::collections::HashMap::new();
+                for p in &stage_list {
+                    if !ordered_stages.contains(&p.stage_id) {
+                        ordered_stages.push(p.stage_id);
+                    }
+                    let Some(row) = s.rows.iter().find(|row| {
+                        row.key.workspace == workspace
+                            && identity::resource(&row.key) == p.resource
+                    }) else {
+                        continue;
+                    };
+                    handled.insert(row.key.clone());
+                    by_stage
+                        .entry(p.stage_id)
+                        .or_default()
+                        .push((row.key.clone(), p.tucked, p.slot));
+                }
+                for stage_id in ordered_stages {
+                    let Some(items) = by_stage.remove(&stage_id) else {
+                        continue;
+                    };
+                    let visible_in_stage = visible_counts.get(&stage_id).copied().unwrap_or(0);
+                    if visible_in_stage >= 2 {
+                        let mut grouped = Vec::new();
+                        let mut extras = Vec::new();
+                        for (key, tucked, slot) in items {
+                            if !tucked {
+                                grouped.push((key, slot));
+                            } else {
+                                extras.push(key);
+                            }
+                        }
+                        if !grouped.is_empty() {
+                            entries.push(OpenSidebarEntry::SplitGroup {
+                                stage_id,
+                                sessions: grouped,
+                            });
+                        }
+                        for key in extras {
+                            entries.push(OpenSidebarEntry::Single { key, slot: None });
+                        }
+                    } else {
+                        for (key, _, _) in items {
+                            entries.push(OpenSidebarEntry::Single { key, slot: None });
+                        }
+                    }
+                }
+            }
+
+            for row in &s.rows {
+                if row.key.workspace != workspace || handled.contains(&row.key) {
+                    continue;
+                }
+                let res = identity::resource(&row.key);
+                if open_set.iter().any(|(item, _)| item == &res) || tucked_set.contains(&res) {
+                    entries.push(OpenSidebarEntry::Single {
+                        key: row.key.clone(),
+                        slot: None,
+                    });
+                }
+            }
+            entries
         })
     });
 
@@ -110,7 +191,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         })
     });
 
-    let total_empty = computed(move || open_keys.get().is_empty() && history_keys.get().is_empty());
+    let total_empty = computed(move || open_entries.get().is_empty() && history_keys.get().is_empty());
 
     let create_state = state.clone();
     let create_host = host.clone();
@@ -200,28 +281,63 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(px(shape::WORKSPACE_ROW))
-        .bg(style::tile_surface())
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .style_when(move || open_keys.get().is_empty(), |s| s.hidden())
+        .gap(px(space::XXS))
+        .style_when(move || open_entries.get().is_empty(), |s| s.hidden())
         .child(each(
-            move || open_keys.get(),
-            |key| key.clone(),
-            move |key, _| {
-                session_row(
-                    key.get_untracked(),
-                    open_state.clone(),
-                    open_host.clone(),
-                    blocked,
-                    compact,
-                    placements,
-                    tucked_resources,
-                    visible_resources,
-                    active_resource,
-                )
+            move || open_entries.get(),
+            |entry| match entry {
+                OpenSidebarEntry::SplitGroup { stage_id, sessions } => (Some(*stage_id), sessions.clone(), None),
+                OpenSidebarEntry::Single { key, slot } => (None, Vec::new(), Some((key.clone(), *slot))),
+            },
+            move |entry, _| match entry.get_untracked() {
+                OpenSidebarEntry::SplitGroup { sessions, .. } => view()
+                    .test_id("sidebar-split-group")
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
+                    .p(px(2.0))
+                    .rounded(px(shape::WORKSPACE_ROW))
+                    .bg(style::tile_surface())
+                    .border(px(dimension::BORDER))
+                    .border_color(style::line_border())
+                    .children(sessions.into_iter().map(|(key, slot)| {
+                        session_row(
+                            key,
+                            Some(slot),
+                            open_state.clone(),
+                            open_host.clone(),
+                            blocked,
+                            compact,
+                            placements,
+                            tucked_resources,
+                            visible_resources,
+                            active_resource,
+                        )
+                    }))
+                    .into_element(),
+                OpenSidebarEntry::Single { key, slot } => view()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .p(px(2.0))
+                    .rounded(px(shape::WORKSPACE_ROW))
+                    .bg(style::tile_surface())
+                    .border(px(dimension::BORDER))
+                    .border_color(style::line_border())
+                    .child(session_row(
+                        key,
+                        slot,
+                        open_state.clone(),
+                        open_host.clone(),
+                        blocked,
+                        compact,
+                        placements,
+                        tucked_resources,
+                        visible_resources,
+                        active_resource,
+                    ))
+                    .into_element(),
             },
         ));
 
@@ -240,6 +356,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             move |key, _| {
                 session_row(
                     key.get_untracked(),
+                    None,
                     history_state.clone(),
                     history_host.clone(),
                     blocked,
@@ -279,6 +396,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
 #[allow(clippy::too_many_arguments)]
 fn session_row(
     key: SessionKey,
+    spatial_slot: Option<SpatialSlot>,
     state: Rc<SessionBinding>,
     host: HostBridge,
     blocked: Memo<bool>,
@@ -373,7 +491,10 @@ fn session_row(
                 copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorSessionStateDraft, &[])),
             );
         }
-        if let Some(place_msg) = placement_label(placement.get()) {
+        if let Some(place_msg) = spatial_slot
+            .and_then(slot_label)
+            .or_else(|| placement_label(placement.get()))
+        {
             parts.push(copy.with(|i| i.borrow_mut().tr(place_msg, &[])));
         }
         parts.join(" · ")
@@ -397,6 +518,14 @@ fn session_row(
                 copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorSessionStateDraft, &[])),
                 ColorRole::Muted,
             ));
+        }
+        if let Some(msg) = spatial_slot.and_then(slot_label) {
+            let tone = if placement.get() == SessionPlacement::Active {
+                ColorRole::Text
+            } else {
+                ColorRole::Quiet
+            };
+            return Some((copy.with(|i| i.borrow_mut().tr(msg, &[])), tone));
         }
         placement_label(placement.get()).map(|msg| {
             let tone = if placement.get() == SessionPlacement::Active {
@@ -481,7 +610,7 @@ fn session_row(
                     press_host.dispatch(HostCommand::OpenPanel {
                         slot: SurfaceSlot::Tiling,
                         resource: press_resource.clone(),
-                        placement: PlacementHint::Companion,
+                        placement: PlacementHint::NewStage,
                     });
                 }
             }
@@ -539,6 +668,22 @@ fn session_row(
                     ))
             },
         ))
+}
+
+fn slot_label(slot: SpatialSlot) -> Option<MessageId> {
+    match slot {
+        SpatialSlot::Single => None,
+        SpatialSlot::Left => Some(MessageId::WorkspacePositionLeft),
+        SpatialSlot::Right => Some(MessageId::WorkspacePositionRight),
+        SpatialSlot::Top => Some(MessageId::WorkspacePositionTop),
+        SpatialSlot::Bottom => Some(MessageId::WorkspacePositionBottom),
+        SpatialSlot::TopLeft => Some(MessageId::WorkspacePositionTopLeft),
+        SpatialSlot::TopRight => Some(MessageId::WorkspacePositionTopRight),
+        SpatialSlot::BottomLeft => Some(MessageId::WorkspacePositionBottomLeft),
+        SpatialSlot::BottomRight => Some(MessageId::WorkspacePositionBottomRight),
+        SpatialSlot::TopSpan => Some(MessageId::WorkspacePositionTopSpan),
+        SpatialSlot::BottomSpan => Some(MessageId::WorkspacePositionBottomSpan),
+    }
 }
 
 fn placement_label(placement: SessionPlacement) -> Option<MessageId> {

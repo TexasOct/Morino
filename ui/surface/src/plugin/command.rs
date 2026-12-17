@@ -4,7 +4,7 @@ use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 
 use crate::{
-    frame::{LeafId, SplitAxis},
+    frame::{LeafId, SplitAxis, SplitEdge, StageId},
     plugin::{ResourceKey, descriptor::SurfaceSlot},
 };
 
@@ -12,6 +12,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlacementHint {
     ActivePane,
+    NewStage,
     Companion,
     SplitRight,
     SplitDown,
@@ -66,6 +67,32 @@ pub enum HostCommand {
     ToggleMaximizeLeaf(LeafId),
     TuckLeaf(LeafId),
     RestoreTucked(ResourceKey),
+    ActivateStage(StageId),
+    FocusStageLeaf {
+        stage: StageId,
+        leaf: LeafId,
+    },
+    CombineIntoSplit {
+        source: ResourceKey,
+        target: ResourceKey,
+        edge: SplitEdge,
+    },
+    DetachLeafToStage(LeafId),
+    ReorderStages {
+        stage: StageId,
+        to_index: usize,
+    },
+    SwapStageLeaves {
+        stage: StageId,
+        first: LeafId,
+        second: LeafId,
+    },
+    ReorderSplitLeaf {
+        stage: StageId,
+        source: LeafId,
+        target: LeafId,
+        after: bool,
+    },
     CloseOtherPanels(ResourceKey),
     CloseLeaf(LeafId),
     FocusLeaf(LeafId),

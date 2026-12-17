@@ -15,7 +15,7 @@ use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
     brand::agent_icon,
     design::FeedbackLevel,
-    style::{self, StatusLight},
+    style::{self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography},
 };
 use octarium_ui_surface::{
     frame::{
@@ -160,7 +160,7 @@ impl PanelProvider for TerminalProvider {
         entries
     }
 
-    fn invoke_add_menu(&self, id: &'static str, leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
         let agent = match id {
             "open-terminal" => None,
             "terminal-profiles" => return,
@@ -176,7 +176,6 @@ impl PanelProvider for TerminalProvider {
             }
         };
         let state = shared_state(&self.state);
-        host.dispatch(HostCommand::FocusLeaf(leaf));
         if let Err(error) = state.open_terminal(&host, agent) {
             host.dispatch(HostCommand::ShowToast {
                 message: UiText::verbatim(error),
@@ -540,6 +539,105 @@ impl PanelInstance for TerminalInstance {
                 leading.into_element()
             }),
         })
+    }
+
+    fn header_badge(&self) -> Option<AnyElement> {
+        let vcs = self
+            .host
+            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>()?;
+        let state = self.state.clone();
+        let request = self.request;
+        let restored_ws = self.restored.as_ref().map(|r| r.workspace.clone());
+        let facts = computed(move || {
+            let _ = state.binding_version.get();
+            let ws = state
+                .backend
+                .as_ref()
+                .and_then(|backend| backend.binding(request))
+                .map(|binding| binding.scope.workspace().clone())
+                .or_else(|| restored_ws.clone())
+                .or_else(|| state.scope.get().workspace)?;
+            vcs.0.summary_for(&ws)
+        });
+        let branch = move || facts.get().and_then(|summary| summary.branch);
+        let worktree = move || {
+            facts.get().and_then(|summary| {
+                summary.linked_worktree.then(|| {
+                    summary
+                        .worktree
+                        .file_name()
+                        .unwrap_or(summary.worktree.as_os_str())
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            })
+        };
+        Some(
+            view()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(space::XXS))
+                .child(when(
+                    move || branch().is_some(),
+                    move || {
+                        view()
+                            .test_id("pane-header-branch-chip")
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .h(px(22.0))
+                            .px(px(6.0))
+                            .gap(px(space::XXS))
+                            .rounded(px(shape::TAB_CLOSE))
+                            .bg(style::wash_surface())
+                            .border(px(dimension::BORDER))
+                            .border_color(style::line_border())
+                            .child(
+                                style::icon("git-branch")
+                                    .size(px(12.0))
+                                    .text_color(style::color(ColorRole::Muted))
+                                    .flex_none(),
+                            )
+                            .child(
+                                text(move || branch().unwrap_or_default())
+                                    .truncate()
+                                    .modern_type(typography::WORKSPACE_METADATA)
+                                    .text_color(style::color(ColorRole::Muted)),
+                            )
+                    },
+                ))
+                .child(when(
+                    move || worktree().is_some(),
+                    move || {
+                        view()
+                            .test_id("pane-header-worktree-chip")
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .h(px(22.0))
+                            .px(px(6.0))
+                            .gap(px(space::XXS))
+                            .rounded(px(shape::TAB_CLOSE))
+                            .bg(style::wash_surface())
+                            .border(px(dimension::BORDER))
+                            .border_color(style::line_border())
+                            .child(
+                                style::icon("worktree")
+                                    .size(px(12.0))
+                                    .text_color(style::color(ColorRole::Link))
+                                    .flex_none(),
+                            )
+                            .child(
+                                text(move || worktree().unwrap_or_default())
+                                    .truncate()
+                                    .modern_type(typography::WORKSPACE_METADATA)
+                                    .text_color(style::color(ColorRole::Link)),
+                            )
+                    },
+                ))
+                .into_element(),
+        )
     }
 
     fn tab_status(&self) -> Option<Memo<StatusLight>> {

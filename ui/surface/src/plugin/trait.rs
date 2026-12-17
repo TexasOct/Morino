@@ -172,6 +172,12 @@ pub trait PanelInstance: 'static {
         None
     }
 
+    /// Optional compact context badge rendered on the trailing side of the
+    /// pane's single-tab card header (for example, VCS branch or path context).
+    fn header_badge(&self) -> Option<AnyElement> {
+        None
+    }
+
     /// Optional live activity status light for this panel's tab.
     fn tab_status(&self) -> Option<Memo<StatusLight>> {
         None

@@ -227,7 +227,7 @@ fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
             open_host.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
                 resource: ResourceKey::new(GIT_KIND, key),
-                placement: PlacementHint::ActivePane,
+                placement: PlacementHint::NewStage,
             });
         }),
         open_worktree,

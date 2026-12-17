@@ -13,11 +13,14 @@ pub use draft::local::{
     DraftHost, DraftHostChoice, DraftHostManage, DraftRegistration, DraftSubmission,
     DraftWorkspaceCreation, DraftWorkspaceCreator, LocalDraft, RegistrationHost,
 };
-use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, effect};
+use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::SessionTabLabel;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
+use octarium_ui_kit::{
+    design::FeedbackLevel,
+    style::{self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography},
+};
 use octarium_ui_surface::{
     frame::{
         LeafId,
@@ -199,7 +202,7 @@ impl PanelProvider for SessionProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
         if id != "create-session" {
             return;
         }
@@ -215,7 +218,7 @@ impl PanelProvider for SessionProvider {
         {
             return;
         }
-        state.awaiting_leaf.set(Some(leaf));
+        state.awaiting_leaf.set(None);
         if let Err(error) =
             crate::window::create_session(handle, workspace, state.awaiting_create, None, |_, _| {})
         {
@@ -483,6 +486,97 @@ impl PanelInstance for SessionInstance {
                 move || tab().decoration()
             }),
         })
+    }
+
+    fn header_badge(&self) -> Option<AnyElement> {
+        let vcs = self
+            .host
+            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>()?;
+        let state = self.state.clone();
+        let session_ws = self.key.as_ref().map(|key| key.workspace.clone());
+        let facts = computed(move || {
+            let ws = session_ws.clone().or_else(|| state.scope.get().workspace)?;
+            vcs.0.summary_for(&ws)
+        });
+        let branch = move || facts.get().and_then(|summary| summary.branch);
+        let worktree = move || {
+            facts.get().and_then(|summary| {
+                summary.linked_worktree.then(|| {
+                    summary
+                        .worktree
+                        .file_name()
+                        .unwrap_or(summary.worktree.as_os_str())
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            })
+        };
+        Some(
+            view()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(space::XXS))
+                .child(when(
+                    move || branch().is_some(),
+                    move || {
+                        view()
+                            .test_id("pane-header-branch-chip")
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .h(px(22.0))
+                            .px(px(6.0))
+                            .gap(px(space::XXS))
+                            .rounded(px(shape::TAB_CLOSE))
+                            .bg(style::wash_surface())
+                            .border(px(dimension::BORDER))
+                            .border_color(style::line_border())
+                            .child(
+                                style::icon("git-branch")
+                                    .size(px(12.0))
+                                    .text_color(style::color(ColorRole::Muted))
+                                    .flex_none(),
+                            )
+                            .child(
+                                text(move || branch().unwrap_or_default())
+                                    .truncate()
+                                    .modern_type(typography::WORKSPACE_METADATA)
+                                    .text_color(style::color(ColorRole::Muted)),
+                            )
+                    },
+                ))
+                .child(when(
+                    move || worktree().is_some(),
+                    move || {
+                        view()
+                            .test_id("pane-header-worktree-chip")
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .h(px(22.0))
+                            .px(px(6.0))
+                            .gap(px(space::XXS))
+                            .rounded(px(shape::TAB_CLOSE))
+                            .bg(style::wash_surface())
+                            .border(px(dimension::BORDER))
+                            .border_color(style::line_border())
+                            .child(
+                                style::icon("worktree")
+                                    .size(px(12.0))
+                                    .text_color(style::color(ColorRole::Link))
+                                    .flex_none(),
+                            )
+                            .child(
+                                text(move || worktree().unwrap_or_default())
+                                    .truncate()
+                                    .modern_type(typography::WORKSPACE_METADATA)
+                                    .text_color(style::color(ColorRole::Link)),
+                            )
+                    },
+                ))
+                .into_element(),
+        )
     }
 
     fn persisted_label(&self) -> Option<String> {

@@ -80,7 +80,7 @@ pub(super) fn install_effects(
                     let _ = frame.state_mut().open_panel(
                         SurfaceSlot::Tiling,
                         pending.resource,
-                        PlacementHint::Companion,
+                        PlacementHint::NewStage,
                     );
                 });
             }
@@ -369,6 +369,8 @@ mod tests {
                     active_leaf: Some(0),
                     drawer: Default::default(),
                     maximized_leaf: None,
+                    stages: Vec::new(),
+                    active_stage: None,
                 },
             );
 

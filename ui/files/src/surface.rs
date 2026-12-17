@@ -247,7 +247,7 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
     host.dispatch(HostCommand::OpenPanel {
         slot: SurfaceSlot::Tiling,
         resource: identity::tab_key(&files_scope.workspace, &file),
-        placement: PlacementHint::ReuseOrActive,
+        placement: PlacementHint::NewStage,
     });
     true
 }
@@ -839,7 +839,7 @@ impl PanelInstance for FilesDrawerInstance {
                 host.dispatch(HostCommand::OpenPanel {
                     slot: SurfaceSlot::Tiling,
                     resource: identity::tab_key(&scope.workspace, &file),
-                    placement: PlacementHint::ReuseOrActive,
+                    placement: PlacementHint::NewStage,
                 });
                 Ok(())
             })

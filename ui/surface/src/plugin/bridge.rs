@@ -93,6 +93,8 @@ pub struct HostSnapshot {
     pub visible_resources: Memo<Vec<ResourceKey>>,
     /// Resources currently tucked while another leaf is maximized.
     pub tucked_resources: Memo<Vec<ResourceKey>>,
+    /// Stage & spatial slot placement across every open tiling resource.
+    pub stage_placements: Memo<Vec<crate::frame::ResourceStagePlacement>>,
     pub workspace_id: Memo<Option<String>>,
     pub locale: ReadSignal<Rc<RefCell<I18n>>>,
     pub font_tokens: Memo<FontTokens>,
@@ -119,6 +121,7 @@ impl HostSnapshot {
             leaves: nsh_core::prelude::computed(Vec::new),
             visible_resources: nsh_core::prelude::computed(Vec::new),
             tucked_resources: nsh_core::prelude::computed(Vec::new),
+            stage_placements: nsh_core::prelude::computed(Vec::new),
             workspace_id: nsh_core::prelude::computed(|| None),
             locale,
             font_tokens: nsh_core::prelude::computed(FontTokens::default),
@@ -329,6 +332,7 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
         leaves: computed(Vec::new),
         visible_resources: computed(Vec::new),
         tucked_resources: computed(Vec::new),
+        stage_placements: computed(Vec::new),
         workspace_id: computed(|| Some("workspace".to_owned())),
         locale,
         font_tokens: computed(FontTokens::default),

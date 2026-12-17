@@ -52,7 +52,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                 dispatch.dispatch(HostCommand::FocusLeaf(leaf));
                 PlacementHint::ActivePane
             } else {
-                PlacementHint::Companion
+                PlacementHint::NewStage
             };
             dispatch.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,

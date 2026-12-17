@@ -175,7 +175,7 @@ fn browser_api(state: BrowserWindowState, host: &HostBridge) -> BrowserApi {
             open_host.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
                 resource: tab::resource(&id),
-                placement: PlacementHint::ActivePane,
+                placement: PlacementHint::NewStage,
             });
         }),
         request_links: Rc::new(move |workspace: &WorkspaceKey, action| {
@@ -231,15 +231,14 @@ impl PanelProvider for BrowserProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
         if id != "open-browser" {
             return;
         }
-        host.dispatch(HostCommand::FocusLeaf(leaf));
         host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource: tab::resource(&BrowserTabId::new()),
-            placement: PlacementHint::ActivePane,
+            placement: PlacementHint::NewStage,
         });
     }
 
@@ -372,6 +371,7 @@ mod tests {
             leaves: computed(Vec::new),
             visible_resources: computed(Vec::new),
             tucked_resources: computed(Vec::new),
+            stage_placements: computed(Vec::new),
             workspace_id: computed(|| Some("workspace".to_owned())),
             locale,
             font_tokens: computed(FontTokens::default),

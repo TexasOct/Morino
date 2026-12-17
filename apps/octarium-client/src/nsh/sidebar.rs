@@ -33,7 +33,6 @@ use self::{
 };
 use crate::nsh::{
     app::Locale,
-    hosts,
     projects::{naming, registration as projects},
     shell::ShellState,
 };
@@ -75,14 +74,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
 
     let mode = signal(Mode::Projects);
     let nav_naming = use_context::<naming::NamingState>().expect("naming state");
-    let host_filter = signal::<Option<String>>(None);
-    effect(move || {
-        if let Some(selected) = host_filter.get()
-            && !model.with(|m| m.daemons.iter().any(|row| row.key == selected))
-        {
-            host_filter.set(None);
-        }
-    });
+    let host_filter = state.host_filter;
 
     let projection = Rc::new(RefCell::new(SidebarProjection::default()));
     let disclosure_revision = signal(0_u64);
@@ -260,21 +252,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .style_when(move || active_page.get().is_some(), |s| s.hidden())
                 .child(
                     view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .pt(px(4.0))
-                        .pb(px(6.0))
-                        .px(inset)
-                        .style_when(move || compact.get(), |s| s.py(px(space::MD)))
-                        .child(hosts::host_menu_pill(state.clone(), host_filter, copy)),
-                )
-                .child(
-                    view()
                         .flex_none()
+                        .pt(px(4.0))
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
+                        .style_when(move || compact.get(), |s| s.pt(px(space::MD)))
                         .child(when(
                             move || {
                                 visible.get() && active_page.get().is_none() && !modal_open.get()

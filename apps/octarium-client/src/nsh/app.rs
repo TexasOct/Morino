@@ -197,6 +197,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             &state,
             copy,
             nav_width,
+            super::hosts::host_menu_pill(state.clone(), state.host_filter, copy).into_element(),
             naming::resume_button(state.clone(), copy).into_element(),
         ))
         .child(
@@ -547,7 +548,10 @@ mod tests {
         let remove_state = state.clone();
         let drawer_state = state.clone();
         let split_state = state.clone();
+        let solo_state = state.clone();
+        let session_state = state.clone();
         let git_key = meta.as_ref().map(|(_, _, _, k)| k.clone());
+        let session_ws = git_key.clone();
         let rename_meta = meta.clone();
         let remove_meta = meta;
         view()
@@ -639,6 +643,44 @@ mod tests {
                                     ),
                                     placement: octarium_ui_surface::plugin::PlacementHint::SplitRight,
                                 });
+                            }),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test open solo stage".into()))
+                            .on_press(move || {
+                                let sink = solo_state.read(|s| s.command_sink());
+                                sink(octarium_ui_surface::plugin::HostCommand::OpenPanel {
+                                    slot: octarium_ui_surface::plugin::SurfaceSlot::Tiling,
+                                    resource: octarium_ui_surface::plugin::ResourceKey::new(
+                                        octarium_ui_files::surface::FILE_KIND,
+                                        "NOTES.md",
+                                    ),
+                                    placement: octarium_ui_surface::plugin::PlacementHint::NewStage,
+                                });
+                            }),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test open session".into()))
+                            .on_press(move || {
+                                if let Some(workspace) = session_ws.clone() {
+                                    let session_key = octarium_api::SessionKey {
+                                        workspace,
+                                        session: octarium_domain::SessionId::new("s-vcs"),
+                                    };
+                                    let encoded = serde_json::to_string(&session_key)
+                                        .expect("serialize test session key");
+                                    let sink = session_state.read(|s| s.command_sink());
+                                    sink(octarium_ui_surface::plugin::HostCommand::OpenPanel {
+                                        slot: octarium_ui_surface::plugin::SurfaceSlot::Tiling,
+                                        resource: octarium_ui_surface::plugin::ResourceKey::new(
+                                            octarium_ui_sessions::surface::SESSION_KIND,
+                                            encoded,
+                                        ),
+                                        placement: octarium_ui_surface::plugin::PlacementHint::ActivePane,
+                                    });
+                                }
                             }),
                     )
                     .child(
@@ -887,17 +929,21 @@ mod tests {
         let actions = app.ids["sidebar-footer-actions"];
         let settings = app.ids["sidebar-footer-settings"];
         let archive = app.ids["sidebar-footer-archive"];
+        let theme = app.ids["sidebar-footer-theme"];
 
         assert!(abs_x(&app, settings) < abs_x(&app, archive));
+        assert!(abs_x(&app, archive) < abs_x(&app, theme));
         assert!(abs_x(&app, settings) >= abs_x(&app, actions));
         let settings_width = app.frames[&settings].size.width.0;
         let archive_width = app.frames[&archive].size.width.0;
+        let theme_width = app.frames[&theme].size.width.0;
         assert!((settings_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
         assert!((archive_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
+        assert!((theme_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
         assert!(
-            !app.texts
-                .values()
-                .any(|t| t == &en(T::SettingsTitle) || t == &en(T::NavigatorDaemonArchives))
+            !app.texts.values().any(|t| t == &en(T::SettingsTitle)
+                || t == &en(T::NavigatorDaemonArchives)
+                || t == &en(T::SettingsTheme))
         );
     }
 
@@ -935,14 +981,40 @@ mod tests {
     }
 
     #[test]
-    fn titlebar_shows_git_branch_and_linked_worktree_chips() {
+    fn pane_header_shows_git_branch_and_linked_worktree_chips() {
         let mut app = mount_seeded();
+        app.press("Test open session");
         app.press("Test seed git");
 
-        assert!(app.has_test_id("shell-titlebar-branch-chip"));
-        assert!(app.has_test_id("shell-titlebar-worktree-chip"));
+        assert!(!app.has_test_id("shell-titlebar-branch-chip"));
+        assert!(!app.has_test_id("shell-titlebar-worktree-chip"));
+        assert!(app.has_test_id("pane-header-branch-chip"));
+        assert!(app.has_test_id("pane-header-worktree-chip"));
         assert!(app.texts.values().any(|t| t == "feat/phase-2"));
         assert!(app.texts.values().any(|t| t == "repo-wt"));
+    }
+
+    #[test]
+    fn top_tab_strip_switches_between_split_group_and_standalone_stages_and_keeps_single_pane_headers()
+    {
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1320., 840.);
+
+        app.press("Test split companion");
+        assert!(app.has_test_id("top-tab-split-group"));
+        assert!(app.has_test_id("top-tab-split-segment"));
+        assert!(app.has_test_id("top-tab-split-menu"));
+        assert!(app.has_test_id("top-tab-new-button"));
+        assert!(app.has_test_id("pane-split-menu"));
+        assert!(app.has_test_id("pane-close-button"));
+
+        app.press("Test open solo stage");
+        assert!(app.has_test_id("top-tab-standalone"));
+        assert!(!app.has_test_id("pane-tuck-button"));
+
+        app.press("README.md");
+        assert!(app.has_test_id("pane-tuck-button"));
     }
 
     #[component]

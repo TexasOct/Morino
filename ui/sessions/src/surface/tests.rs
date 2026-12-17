@@ -2447,7 +2447,7 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
     assert!(dispatched.borrow().iter().any(|cmd| matches!(
         cmd,
         octarium_ui_surface::plugin::HostCommand::OpenPanel {
-            placement: octarium_ui_surface::plugin::PlacementHint::Companion,
+            placement: octarium_ui_surface::plugin::PlacementHint::NewStage,
             ..
         }
     )));
@@ -2736,4 +2736,135 @@ fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_
         projected_stale_incarnation.sessions.is_empty(),
         "stale incarnation must fence late receipts"
     );
+}
+
+#[test]
+fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
+    use nsh_core::{
+        Core, MountItem, NodeId, Points, Size,
+        element::{ParentElement, Styled},
+    };
+    use octarium_api::{ServiceId, SessionKey};
+    use octarium_domain::{SessionId, settings::locale::SupportedLocale};
+    use octarium_i18n::{I18n, message::MessageId};
+    use octarium_ui_surface::{
+        frame::{FrameServices, FrameState},
+        plugin::{PlacementHint, PluginRegistry, SurfaceSlot},
+    };
+    use std::collections::HashMap;
+
+    #[component]
+    fn MultiSplitSidebarHarness() -> impl IntoElement {
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        let plugin = seeded();
+        let state = super::shared_state(&plugin.state);
+        let ws = key().workspace;
+        let service = ServiceId {
+            backend: ws.backend.clone(),
+            epoch: 1,
+        };
+        let s_left = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("split-left"),
+        };
+        let s_right = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("split-right"),
+        };
+        let s_solo = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("solo-stage"),
+        };
+        let mut rows = Vec::new();
+        for (sk, title) in [
+            (&s_left, "Left Split Session"),
+            (&s_right, "Right Split Session"),
+            (&s_solo, "Solo Stage Session"),
+        ] {
+            let mut row = crate::reading::row::SessionRow::from_snapshot(
+                &crate::controller::test_snapshot(sk),
+                Default::default(),
+                0,
+            );
+            row.title = title.into();
+            rows.push(row);
+        }
+        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(ws),
+        });
+        state.window.store.update(|store| store.rows = rows);
+
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        let mut frame = FrameState::new(
+            registry,
+            snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+        frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                crate::window::identity::resource(&s_left),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                crate::window::identity::resource(&s_right),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                crate::window::identity::resource(&s_solo),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+
+        let section = frame.sidebar_sections().into_iter().next().unwrap();
+        nsh_core::prelude::view()
+            .w(nsh_core::prelude::px(280.0))
+            .flex_col()
+            .child(section)
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(300.0), Points(700.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<MultiSplitSidebarHarness>(|| ()));
+    let mut split_groups = Vec::<NodeId>::new();
+    let mut texts = HashMap::<NodeId, String>::new();
+    for _ in 0..8 {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if props.test_id.as_deref() == Some("sidebar-split-group") {
+                            split_groups.push(id);
+                        }
+                    }
+                    MountItem::Text { id, text, .. } => {
+                        texts.insert(id, text.text.to_string());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut events = Vec::new();
+        core.take_events(&mut events);
+        if events.is_empty() {
+            break;
+        }
+    }
+
+    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
+    assert_eq!(split_groups.len(), 1);
+    assert!(texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
+    assert!(texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
+    assert!(texts.values().any(|t| t == &en(MessageId::NavigatorSessionStateActive)));
 }

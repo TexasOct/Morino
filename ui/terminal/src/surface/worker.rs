@@ -326,7 +326,7 @@ impl TerminalBinding {
         host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource: ResourceKey::new(TERMINAL_KIND, request.to_string()),
-            placement: PlacementHint::ActivePane,
+            placement: PlacementHint::NewStage,
         });
         Ok(request)
     }

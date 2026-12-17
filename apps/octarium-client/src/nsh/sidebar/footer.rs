@@ -33,6 +33,9 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
         })
     });
     let settings_blocked = state.clone();
+    let theme = use_context::<crate::nsh::preferences::ShellTheme>().expect("shell preferences");
+    let theme_blocked = state.clone();
+    let theme_press = state.clone();
     let scope = computed(move || {
         model.with(|m| {
             m.registry_service
@@ -101,6 +104,33 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 .disabled(move || settings_blocked.blocked())
                 .on_press(move || settings.settings()),
         );
+    let theme_button = view()
+        .test_id("sidebar-footer-theme")
+        .flex_none()
+        .tooltip(tooltip(move || tr(copy, MessageId::SettingsTheme)))
+        .child(
+            footer_action("sun")
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.w(px(dimension::MOBILE_TOUCH))
+                            .h(px(dimension::MOBILE_TOUCH))
+                    },
+                )
+                .disabled_style(|s| s.opacity(1.0))
+                .selected(move || theme.dark.get())
+                .selected_style(|s| {
+                    s.bg(style::color(ColorRole::SelectedRow))
+                        .text_color(style::color(ColorRole::Text))
+                })
+                .accessibility_label(move || Some(tr(copy, MessageId::SettingsTheme).into()))
+                .disabled(move || theme_blocked.blocked())
+                .on_press(move || {
+                    if !theme_press.blocked() {
+                        (theme.toggle)();
+                    }
+                }),
+        );
     view()
         .flex_col()
         .flex_none()
@@ -145,7 +175,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                         .justify_start()
                         .gap(px(space::XS))
                         .child(settings_button)
-                        .child(archive_button),
+                        .child(archive_button)
+                        .child(theme_button),
                 ),
         )
 }

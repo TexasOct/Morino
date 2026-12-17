@@ -8,15 +8,13 @@ use nsh_core::{
 };
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
-    design::{motion, state as ui_state},
+    design::motion,
     menu::{fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator},
     occlusion::Popup,
-    style::{
-        self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography, weight,
-    },
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
 use octarium_ui_surface::{
-    frame::{FrameState, TuckedTab},
+    frame::FrameState,
     plugin::{AddMenuIcon, HostCommand, PlacementHint, SurfaceSlot},
 };
 
@@ -47,6 +45,7 @@ pub(in crate::nsh) fn titlebar(
     state: &ShellState,
     copy: Locale,
     nav_width: Memo<f32>,
+    host_pill: AnyElement,
     rename_status: AnyElement,
 ) -> View {
     let compact = state.compact;
@@ -61,11 +60,6 @@ pub(in crate::nsh) fn titlebar(
         }
     });
     let model = state.link.model;
-    let theme = use_context::<crate::nsh::preferences::ShellTheme>().expect("shell preferences");
-    let tucked_state = state.clone();
-    let tucked_tabs = computed(move || tucked_state.read(FrameState::tucked_tabs));
-    let has_tucked = computed(move || !tucked_tabs.get().is_empty());
-    let appearance = state.clone();
     let inspect = state.clone();
     let toggle = state.clone();
     let label = state.clone();
@@ -73,24 +67,8 @@ pub(in crate::nsh) fn titlebar(
     let back = state.clone();
     let page = computed(move || back.read(|s| s.main_page().map(|k| k.resource.kind)));
     let showing_page = computed(move || page.get().is_some());
-    let vcs_state = state.clone();
-    let facts = computed(move || {
-        let workspace = model.with(|m| m.selected.clone())?;
-        vcs_state.vcs()?.summary_for(&workspace)
-    });
-    let branch = move || facts.get().and_then(|facts| facts.branch);
-    let worktree = move || {
-        facts.get().and_then(|facts| {
-            facts.linked_worktree.then(|| {
-                facts
-                    .worktree
-                    .file_name()
-                    .unwrap_or(facts.worktree.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
-            })
-        })
-    };
+    let strip_state = state.clone();
+    let has_selected_workspace = computed(move || model.with(|m| m.selected.is_some()));
     let sidebar_trigger = element_ref();
     let drawer_trigger = element_ref();
     view()
@@ -110,19 +88,46 @@ pub(in crate::nsh) fn titlebar(
         .pr(move || desktop::title_bar().right)
         .child(
             view()
+                .window_drag(false)
                 .flex_row()
                 .flex_none()
                 .items_center()
-                .w(move || (px(nav_width.get()) - desktop::title_bar().left).max(Points::ZERO))
-                .pl(px(dimension::BRAND_INSET_X))
-                .style_when(move || floating.get() || !visible.get(), |s| s.hidden())
+                .gap(px(space::XS))
+                .pr(px(space::SM))
+                .min_w(move || {
+                    if !floating.get() && visible.get() {
+                        (px(nav_width.get()) - desktop::title_bar().left).max(Points::ZERO)
+                    } else {
+                        px(0.0)
+                    }
+                })
                 .child(
-                    text(move || tr(copy, T::ShellBrand))
-                        .truncate()
-                        .modern_type(typography::BRAND)
-                        .font_weight(weight::BRAND)
-                        .text_color(style::color(ColorRole::Link)),
-                ),
+                    style::disclosure_action("panel-left-open")
+                        .element_ref(&sidebar_trigger)
+                        .disabled_style(|s| s.opacity(1.0))
+                        .optional_label(move || {
+                            Some(
+                                tr(
+                                    copy,
+                                    if visible.get() {
+                                        T::ShellHideSidebar
+                                    } else {
+                                        T::ShellShowSidebar
+                                    },
+                                )
+                                .into(),
+                            )
+                        })
+                        .on_press(move || {
+                            if toggle.sidebar_overlay.get_untracked()
+                                && !toggle.overlay.get_untracked()
+                            {
+                                toggle.set_return_focus_trigger(sidebar_trigger);
+                            }
+                            toggle.toggle_sidebar();
+                        }),
+                )
+                .child(host_pill),
         )
         .child(
             view()
@@ -130,251 +135,29 @@ pub(in crate::nsh) fn titlebar(
                 .items_center()
                 .flex_1()
                 .min_w(px(0.0))
-                .px(px(dimension::BREADCRUMB_INSET_LEFT))
-                .gap(px(dimension::BREADCRUMB_GAP))
-                .child(
-                    view().window_drag(false).child(
-                        style::disclosure_action("panel-left-open")
-                            .element_ref(&sidebar_trigger)
-                            .disabled_style(|s| s.opacity(1.0))
-                            .optional_label(move || {
-                                Some(
-                                    tr(
-                                        copy,
-                                        if visible.get() {
-                                            T::ShellHideSidebar
-                                        } else {
-                                            T::ShellShowSidebar
-                                        },
-                                    )
-                                    .into(),
-                                )
-                            })
-                            .on_press(move || {
-                                if toggle.sidebar_overlay.get_untracked()
-                                    && !toggle.overlay.get_untracked()
-                                {
-                                    toggle.set_return_focus_trigger(sidebar_trigger);
-                                }
-                                toggle.toggle_sidebar();
-                            }),
-                    ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(space::XS))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .flex_shrink(1.0)
-                                .min_w(px(0.0))
-                                .gap(px(dimension::BREADCRUMB_GAP))
-                                .style_when(
-                                    move || {
-                                        !compact.get()
-                                            && !showing_page.get()
-                                            && model.with(|m| m.selected.is_some())
-                                    },
-                                    |s| {
-                                        s.h(px(dimension::TITLEBAR_CHIP_HEIGHT))
-                                            .px(px(space::MD))
-                                            .rounded(px(shape::TAB))
-                                            .bg(style::wash_surface())
-                                            .border(px(dimension::BORDER))
-                                            .border_color(style::line_border())
-                                    },
-                                )
-                                .child(
-                                    text(move || {
-                                        model.with(|m| {
-                                            m.workspaces
-                                                .iter()
-                                                .find(|row| Some(&row.key) == m.selected.as_ref())
-                                                .map(|row| row.project.clone())
-                                                .unwrap_or_default()
-                                        })
-                                    })
-                                    .truncate()
-                                    .modern_type(typography::BREADCRUMB)
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .min_w(px(0.0))
-                                    .style_when(
-                                        move || {
-                                            compact.get()
-                                                || showing_page.get()
-                                                || model.with(|m| m.selected.is_none())
-                                        },
-                                        |s| s.hidden(),
-                                    ),
-                                )
-                                .child(
-                                    text(move || tr(copy, T::ShellSeparator))
-                                        .flex_none()
-                                        .modern_type(typography::BREADCRUMB)
-                                        .text_color(style::color(ColorRole::Quiet))
-                                        .style_when(
-                                            move || {
-                                                compact.get()
-                                                    || showing_page.get()
-                                                    || model.with(|m| m.selected.is_none())
-                                            },
-                                            |s| s.hidden(),
-                                        ),
-                                )
-                                .child(
-                                    text(move || {
-                                        if let Some(kind) = page.get() {
-                                            return tr(
-                                                copy,
-                                                if kind
-                                                    == octarium_ui_settings::surface::SETTINGS_KIND
-                                                {
-                                                    T::SettingsTitle
-                                                } else {
-                                                    T::WorkspaceDraftTitle
-                                                },
-                                            );
-                                        }
-                                        model.with(|m| {
-                                            m.workspaces
-                                                .iter()
-                                                .find(|row| Some(&row.key) == m.selected.as_ref())
-                                                .map(|row| row.title.clone())
-                                                .unwrap_or_else(|| tr(copy, T::ShellBrand))
-                                        })
-                                    })
-                                    .truncate()
-                                    .test_id("shell-titlebar-primary-title")
-                                    .flex_shrink(1.0)
-                                    .min_w(px(0.0))
-                                    .modern_type(typography::BREADCRUMB)
-                                    .font_weight(weight::SELECTED_ROW)
-                                    .text_color(style::color(ColorRole::Text)),
-                                )
-                                .child(when(
-                                    move || {
-                                        branch().is_some() && !compact.get() && !showing_page.get()
-                                    },
-                                    move || {
-                                        view()
-                                            .test_id("shell-titlebar-branch-chip")
-                                            .flex_row()
-                                            .items_center()
-                                            .flex_shrink(1.0)
-                                            .min_w(px(0.0))
-                                            .gap(px(space::XXS))
-                                            .px(px(space::SM))
-                                            .py(px(2.0))
-                                            .rounded(px(shape::TAB_CLOSE))
-                                            .bg(style::tile_surface())
-                                            .border(px(dimension::BORDER))
-                                            .border_color(style::line_border())
-                                            .child(
-                                                style::icon("git-branch")
-                                                    .size(px(typography::BRANCH.size))
-                                                    .text_color(style::color(ColorRole::Muted))
-                                                    .flex_none(),
-                                            )
-                                            .child(
-                                                text(move || branch().unwrap_or_default())
-                                                    .truncate()
-                                                    .modern_type(typography::BRANCH)
-                                                    .text_color(style::color(ColorRole::Muted))
-                                                    .flex_shrink(1.0)
-                                                    .min_w(px(0.0)),
-                                            )
-                                    },
-                                ))
-                                .child(when(
-                                    move || {
-                                        worktree().is_some()
-                                            && !compact.get()
-                                            && !showing_page.get()
-                                    },
-                                    move || {
-                                        view()
-                                            .test_id("shell-titlebar-worktree-chip")
-                                            .flex_row()
-                                            .items_center()
-                                            .flex_shrink(1.0)
-                                            .min_w(px(0.0))
-                                            .gap(px(space::XXS))
-                                            .child(
-                                                style::icon("worktree")
-                                                    .size(px(dimension::FILE_TREE_ICON))
-                                                    .text_color(style::color(ColorRole::Link))
-                                                    .flex_none(),
-                                            )
-                                            .child(
-                                                text(move || worktree().unwrap_or_default())
-                                                    .truncate()
-                                                    .modern_type(typography::SECONDARY)
-                                                    .text_color(style::color(ColorRole::Muted))
-                                                    .flex_shrink(1.0)
-                                                    .min_w(px(0.0)),
-                                            )
-                                    },
-                                )),
-                        )
-                        .child(when(
-                            move || {
-                                has_tucked.get()
-                                    && !showing_page.get()
-                                    && model.with(|m| m.selected.is_some())
-                            },
-                            {
-                                let restore_state = state.clone();
-                                move || tucked_strip(copy, &restore_state, tucked_tabs, compact)
-                            },
-                        )),
-                ),
+                .h_full()
+                .child(when(
+                    move || !showing_page.get() && has_selected_workspace.get(),
+                    move || strip_state.tab_strip(),
+                )),
         )
         .child(
             view()
                 .window_drag(false)
                 .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .style_when(
-                    move || showing_page.get() || model.with(|m| m.selected.is_none()),
-                    |s| s.hidden(),
-                )
-                .child(
-                    state
-                        .read(|s| s.primary_launcher())
-                        .unwrap_or_else(|| view().into_element()),
-                )
-                .child(titlebar_add_menu(copy, state)),
-        )
-        .child(
-            view()
-                .window_drag(false)
-                .flex_row()
+                .flex_none()
                 .items_center()
                 .gap(px(dimension::TITLE_ACTION_GAP))
-                .pl(px(space::MD))
+                .pl(px(space::SM))
                 .pr(px(dimension::TITLE_ACTION_INSET))
-                .child(rename_status)
                 .child(
-                    style::glass_icon("sun")
-                        .selected(move || theme.dark.get())
-                        .selected_style(|s| {
-                            s.bg(style::color(ColorRole::SelectedRow))
-                                .border_color(style::line_border())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .accessibility_label(move || Some(tr(copy, T::SettingsTheme).into()))
-                        .on_press(move || {
-                            if !appearance.blocked() {
-                                (theme.toggle)()
-                            }
-                        }),
+                    view().hidden().child(
+                        state
+                            .read(|s| s.primary_launcher())
+                            .unwrap_or_else(|| view().into_element()),
+                    ),
                 )
+                .child(rename_status)
                 .child(when(move || showing_page.get(), {
                     let inspect = inspect.clone();
                     move || {
@@ -386,10 +169,19 @@ pub(in crate::nsh) fn titlebar(
                 }))
                 .child(
                     view()
+                        .style_when(
+                            move || showing_page.get() || !has_selected_workspace.get(),
+                            |s| s.hidden(),
+                        )
+                        .child(titlebar_add_menu(copy, state)),
+                )
+                .child(
+                    view()
                         .style_when(move || showing_page.get(), |s| s.hidden())
                         .child(
                             style::glass_icon("panel-right-open")
                                 .element_ref(&drawer_trigger)
+                                .rounded(px(shape::TAB_CLOSE))
                                 .selected(move || drawer_visible.get())
                                 .selected_style(|s| {
                                     s.bg(style::color(ColorRole::SelectedRow))
@@ -463,19 +255,44 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
             })
         })
         .trigger(
-            titlebar_chip_button()
+            nsh_base::button()
                 .test_id("titlebar-add-menu")
+                .flex_row()
                 .flex_none()
-                .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
+                .items_center()
+                .justify_center()
+                .h(px(dimension::TOP_ADD_BUTTON_HEIGHT))
+                .px(px(space::SM + 2.0))
+                .gap(px(space::XS))
+                .rounded(px(shape::TAB))
+                .bg(style::color(ColorRole::Accent))
+                .text_color(style::color(ColorRole::OnAccent))
+                .hover(|s| s.opacity(0.92))
+                .active(|s| s.opacity(0.84))
+                .focus_visible(|s| {
+                    s.outline(px(dimension::FOCUS_RING))
+                        .outline_color(style::color(ColorRole::Focus))
+                })
                 .disabled_style(move |s| {
                     s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
                 })
                 .disabled(move || trigger_state.blocked() || !has_entries)
+                .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
                 .child(
                     style::icon("plus")
                         .size(px(dimension::FILE_TREE_ICON))
-                        .text_color(style::color(ColorRole::Text))
+                        .text_color(style::color(ColorRole::OnAccent))
                         .flex_none(),
+                )
+                .child(
+                    text(move || tr(copy, T::WorkspaceAddTitle))
+                        .modern_type(typography::SECONDARY)
+                        .font_weight(weight::MEDIUM)
+                        .text_color(style::color(ColorRole::OnAccent)),
                 ),
         )
         .child(each(
@@ -548,7 +365,7 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                                 item_sink(HostCommand::OpenPanel {
                                     slot: SurfaceSlot::Tiling,
                                     resource: resource.clone(),
-                                    placement: PlacementHint::Companion,
+                                    placement: PlacementHint::NewStage,
                                 });
                             })
                             .into_element(),
@@ -556,196 +373,6 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                     }
                 }
                 fit_menu_body(add_height).children(rows).into_element()
-            },
-        ))
-        .into_element()
-}
-
-fn titlebar_chip_button() -> nsh_base::ButtonElement {
-    nsh_base::button()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .h(px(dimension::TITLEBAR_CHIP_HEIGHT))
-        .px(px(space::SM))
-        .gap(px(space::XS))
-        .rounded(px(shape::TAB))
-        .bg(style::wash_surface())
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .text_color(style::color(ColorRole::Text))
-        .modern_type(typography::SECONDARY)
-        .hover(|s| {
-            s.bg(style::color(ColorRole::SelectedRow))
-                .border_color(style::line_border())
-                .shadow(style::selected_row_shadows())
-        })
-        .active(|s| s.bg(style::raised_surface()))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(|s| s.opacity(ui_state::DISABLED_OPACITY))
-        .style_when(
-            || !reduce_motion(),
-            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-        )
-}
-
-fn tucked_chip(copy: Locale, state: &ShellState, tab: ReadSignal<TuckedTab>) -> AnyElement {
-    let tab = tab.get_untracked();
-    let press_state = state.clone();
-    let disabled_state = state.clone();
-    let resource = tab.resource.clone();
-    let title = tab.title.clone();
-    let a11y_title = tab.title.clone();
-    let icon = tab.icon.unwrap_or("panel-right-open");
-    titlebar_chip_button()
-        .test_id("titlebar-tucked-item")
-        .accessibility_label(move || {
-            Some(format!("{}: {}", tr(copy, T::WorkspaceRestoreCollapsed), a11y_title).into())
-        })
-        .flex_shrink(1.0)
-        .min_w(px(0.0))
-        .max_w(px(175.0))
-        .disabled(move || disabled_state.blocked())
-        .on_press(move || {
-            if !press_state.blocked() {
-                press_state.read(|s| s.command_sink())(HostCommand::RestoreTucked(resource.clone()));
-            }
-        })
-        .children(
-            tab.status
-                .filter(|status| *status != StatusLight::Normal)
-                .map(|status| {
-                    view()
-                        .flex_none()
-                        .child(style::status_light(computed(move || status)))
-                }),
-        )
-        .child(
-            style::icon(icon)
-                .size(px(dimension::FILE_TREE_ICON))
-                .text_color(style::color(ColorRole::Muted))
-                .flex_none(),
-        )
-        .child(
-            text(move || title.clone())
-                .truncate()
-                .modern_type(typography::SECONDARY)
-                .text_color(style::color(ColorRole::Text))
-                .flex_shrink(1.0)
-                .min_w(px(0.0)),
-        )
-        .into_element()
-}
-
-fn tucked_strip(
-    copy: Locale,
-    state: &ShellState,
-    tucked_tabs: Memo<Vec<TuckedTab>>,
-    compact: Memo<bool>,
-) -> AnyElement {
-    let visible_limit = move || if compact.get() { 1 } else { 2 };
-    let chip_state = state.clone();
-    let overflow_state = state.clone();
-    view()
-        .test_id("titlebar-tucked-strip")
-        .window_drag(false)
-        .flex_row()
-        .items_center()
-        .flex_shrink(1.0)
-        .min_w(px(0.0))
-        .gap(px(space::XXS))
-        .child(each(
-            move || {
-                tucked_tabs
-                    .get()
-                    .into_iter()
-                    .take(visible_limit())
-                    .collect::<Vec<_>>()
-            },
-            |tab| tab.resource.clone(),
-            move |tab, _| tucked_chip(copy, &chip_state, tab),
-        ))
-        .child(when(
-            move || tucked_tabs.get().len() > visible_limit(),
-            move || {
-                let overflow_popup = Popup::new();
-                let overflow_open = signal(false);
-                let overflow_height = signal(None::<f32>);
-                let blocked_state = overflow_state.clone();
-                let menu_state = overflow_state.clone();
-                let count = move || tucked_tabs.get().len().saturating_sub(visible_limit());
-                overflow_popup
-                    .menu()
-                    .open(move || Some(overflow_open.get()))
-                    .on_open_change(move |event: &nsh_base::MenuEvent| {
-                        if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                            let next = *next && !blocked_state.blocked();
-                            overflow_popup.open_change(next);
-                            overflow_open.set(next);
-                        }
-                    })
-                    .align(Align::Start)
-                    .offset(Points(space::XS))
-                    .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
-                    .popup_style(move |s| {
-                        fit_menu_popup_style(
-                            s,
-                            overflow_height,
-                            dimension::COMPOSER_POPUP_MAX,
-                            dimension::COMPOSER_POPUP_MAX,
-                        )
-                        .min_h(move || {
-                            px(overflow_height.get().unwrap_or_default()
-                                + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                        })
-                    })
-                    .trigger(
-                        titlebar_chip_button()
-                            .test_id("titlebar-tucked-menu")
-                            .flex_none()
-                            .accessibility_label(move || {
-                                Some(tr(copy, T::WorkspaceRestoreCollapsed).into())
-                            })
-                            .child(
-                                text(move || format!("+{}", count()))
-                                    .modern_type(typography::SECONDARY)
-                                    .text_color(style::color(ColorRole::Muted)),
-                            ),
-                    )
-                    .child(
-                        fit_menu_body(overflow_height).child(each(
-                            move || {
-                                tucked_tabs
-                                    .get()
-                                    .into_iter()
-                                    .skip(visible_limit())
-                                    .collect::<Vec<_>>()
-                            },
-                            |tab| tab.resource.clone(),
-                            move |tab, _| {
-                                let tab = tab.get_untracked();
-                                let resource = tab.resource.clone();
-                                let menu_state = menu_state.clone();
-                                let icon = tab.icon.unwrap_or("panel-right-open");
-                                let leading = style::icon(icon)
-                                    .w(px(dimension::MENU_ICON))
-                                    .h(px(dimension::MENU_ICON))
-                                    .text_color(style::color(ColorRole::Quiet));
-                                menu_item_with_leading(leading, tab.title)
-                                    .on_select(move || {
-                                        if !menu_state.blocked() {
-                                            menu_state.read(|s| s.command_sink())(
-                                                HostCommand::RestoreTucked(resource.clone()),
-                                            );
-                                        }
-                                    })
-                                    .into_element()
-                            },
-                        )),
-                    )
             },
         ))
         .into_element()

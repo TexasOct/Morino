@@ -2064,7 +2064,7 @@ fn frame_rolls_up_tab_and_provider_statuses_and_renders_accessible_tab_light() {
             .open_panel(
                 SurfaceSlot::Tiling,
                 ResourceKey::new("mock.status.a", "t2"),
-                PlacementHint::ActivePane,
+                PlacementHint::SplitRight,
             )
             .unwrap();
 
@@ -2685,7 +2685,7 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
             .open_panel(
                 SurfaceSlot::Tiling,
                 ResourceKey::new("mock.glyph", "glyph-tab"),
-                PlacementHint::ActivePane,
+                PlacementHint::SplitRight,
             )
             .unwrap();
         assert_eq!(
@@ -4191,17 +4191,17 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
         assert_eq!(frame.instance(&p2).unwrap().leaf, 1);
         assert_eq!(frame.active_leaf(), 1);
 
-        // 2. Focus leaf 0, open p3 with Companion: replaces inactive primary leaf 1, keeps p2 alive in tab stack.
+        // 2. Focus leaf 0, open p3 with Companion: replaces inactive primary leaf 1,
+        //    promoting displaced p2 to its own standalone background stage cleanly without disposing it.
         frame.focus_leaf(0).unwrap();
         let p3 = open(&mut frame, "mock.primary", "p3", PlacementHint::Companion);
         assert_eq!(frame.panes().len(), 2);
+        assert_eq!(frame.stages().len(), 2);
         assert_eq!(frame.instance(&p3).unwrap().leaf, 1);
-        assert_eq!(
-            frame.pane(1).unwrap().items,
-            vec![p2.resource.clone(), p3.resource.clone()]
-        );
+        assert_eq!(frame.pane(1).unwrap().items, vec![p3.resource.clone()]);
         assert_eq!(frame.pane(1).unwrap().selected, Some(p3.resource.clone()));
         assert!(!recorder.events_for("p2").contains(&LifecycleEvent::Disposed));
+        assert_ne!(frame.instance(&p2).unwrap().leaf, 1);
 
         // 3. Opening an already-open resource (p1 or p2) focuses & reveals it without splitting.
         let refocus_p1 = open(&mut frame, "mock.primary", "p1", PlacementHint::Companion);
@@ -4783,6 +4783,8 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
             active_leaf: Some(0),
             drawer: Default::default(),
             maximized_leaf: None,
+            stages: Vec::new(),
+            active_stage: None,
         };
         FrameLayoutDocument::restore(&mut frame, &blank_b).unwrap();
         assert_eq!(frame.queued_commands(), 0);
@@ -5015,11 +5017,432 @@ fn restore_layout_degrades_cleanly_when_persisted_drawer_id_is_unregistered() {
                 width: Some(360.0),
             },
             maximized_leaf: None,
+            stages: Vec::new(),
+            active_stage: None,
         };
         FrameLayoutDocument::restore(&mut frame, &doc).unwrap();
         assert!(!frame.drawer_stage().visible);
         assert_eq!(frame.drawer().active, None);
         assert_eq!(frame.drawer().last_active, None);
         assert_eq!(frame.drawer().width, Some(360.0));
+    });
+}
+
+#[test]
+fn multi_stage_workspace_retains_retained_instances_across_split_groups_and_standalone_stages() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = crate::frame::WorkspaceFrame::new(FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        ));
+
+        let a1 = ResourceKey::new("mock.retained", "a1");
+        let a2 = ResourceKey::new("mock.retained", "a2");
+        let b1 = ResourceKey::new("mock.retained", "b1");
+        let b2 = ResourceKey::new("mock.retained", "b2");
+        let c1 = ResourceKey::new("mock.retained", "c1");
+
+        frame
+            .state_mut()
+            .open_panel(SurfaceSlot::Tiling, a1.clone(), PlacementHint::ActivePane)
+            .unwrap();
+        frame
+            .state_mut()
+            .open_panel(SurfaceSlot::Tiling, a2.clone(), PlacementHint::SplitRight)
+            .unwrap();
+        let stage_a = frame.state().active_stage();
+
+        frame
+            .state_mut()
+            .open_panel(SurfaceSlot::Tiling, b1.clone(), PlacementHint::NewStage)
+            .unwrap();
+        frame
+            .state_mut()
+            .open_panel(SurfaceSlot::Tiling, b2.clone(), PlacementHint::SplitDown)
+            .unwrap();
+        let stage_b = frame.state().active_stage();
+
+        frame
+            .state_mut()
+            .open_panel(SurfaceSlot::Tiling, c1.clone(), PlacementHint::NewStage)
+            .unwrap();
+        let stage_c = frame.state().active_stage();
+        frame.sync();
+
+        assert_eq!(frame.state().stages().len(), 3);
+        assert!(frame.state().stage(stage_a).unwrap().is_split());
+        assert!(frame.state().stage(stage_b).unwrap().is_split());
+        assert!(!frame.state().stage(stage_c).unwrap().is_split());
+
+        let placements = frame.state().host_bridge().snapshot.stage_placements.get_untracked();
+        assert_eq!(placements.len(), 5);
+        assert!(placements.iter().any(|p| p.resource == a1 && p.in_split_group && !p.active_stage));
+        assert!(placements.iter().any(|p| p.resource == c1 && !p.in_split_group && p.active_stage));
+
+        // Switch back to Split Group A, then Split Group B, then Standalone C:
+        // every retained slot stays mounted exactly once with zero premature disposal.
+        frame.state_mut().activate_stage(stage_a);
+        frame.sync();
+        assert!(!frame.layers().cards.is_empty());
+        assert!(frame.layers().retained.iter().filter(|r| r.visible).count() == 2);
+
+        frame.state_mut().activate_stage(stage_b);
+        frame.sync();
+        assert!(frame.layers().retained.iter().filter(|r| r.visible).count() == 2);
+
+        frame.state_mut().activate_stage(stage_c);
+        frame.sync();
+        assert!(frame.layers().retained.iter().filter(|r| r.visible).count() == 1);
+
+        for id in ["a1", "a2", "b1", "b2", "c1"] {
+            let res = ResourceKey::new("mock.retained", id);
+            let key = frame.state().instance_for_resource(&res).unwrap().key.clone();
+            assert_eq!(frame.retained().mounts(&key), 1);
+            assert!(!recorder.events_for(id).contains(&LifecycleEvent::Disposed));
+        }
+    });
+}
+
+#[test]
+fn top_strip_drag_targets_merge_swap_reorder_and_detach_stages() {
+    use crate::frame::{SplitEdge, TopStripGeometry, TopStripStageRect};
+
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+
+        let r1 = ResourceKey::new("mock.retained", "s1");
+        let r2 = ResourceKey::new("mock.retained", "s2");
+        let r3 = ResourceKey::new("mock.retained", "s3");
+
+        frame
+            .open_panel(SurfaceSlot::Tiling, r1.clone(), PlacementHint::ActivePane)
+            .unwrap();
+        let st1 = frame.active_stage();
+        let k2 = frame
+            .open_panel(SurfaceSlot::Tiling, r2.clone(), PlacementHint::NewStage)
+            .unwrap();
+        let st2 = frame.active_stage();
+        let k3 = frame
+            .open_panel(SurfaceSlot::Tiling, r3.clone(), PlacementHint::NewStage)
+            .unwrap();
+        let st3 = frame.active_stage();
+
+        // Merge standalone stage st2 onto st1 via top strip drop.
+        frame.drag_mut().set_top_strip_geometry(TopStripGeometry {
+            strip_rect: Some([0.0, -40.0, 700.0, 40.0]),
+            stages: vec![
+                TopStripStageRect {
+                    stage_id: st1,
+                    rect: [10.0, -34.0, 160.0, 31.0],
+                    single_resource: Some(r1.clone()),
+                    leaf_rects: Vec::new(),
+                },
+                TopStripStageRect {
+                    stage_id: st2,
+                    rect: [180.0, -34.0, 160.0, 31.0],
+                    single_resource: Some(r2.clone()),
+                    leaf_rects: Vec::new(),
+                },
+                TopStripStageRect {
+                    stage_id: st3,
+                    rect: [350.0, -34.0, 160.0, 31.0],
+                    single_resource: Some(r3.clone()),
+                    leaf_rects: Vec::new(),
+                },
+            ],
+        });
+
+        frame.begin_drag(&k2).unwrap();
+        frame.update_drag([120.0, -20.0]);
+        assert_eq!(
+            frame.drag().state().and_then(|d| d.target.clone()),
+            Some(DragTarget::TopStageMerge {
+                target: r1.clone(),
+                edge: SplitEdge::Right,
+            })
+        );
+        assert!(frame.finish_drag().unwrap());
+        assert_eq!(frame.stages().len(), 2);
+        let split_stage = frame.stages()[0].id;
+        let leaves = frame.stages()[0].leaf_order();
+        assert_eq!(leaves.len(), 2);
+
+        // Merge standalone stage st3 into the split group via TopSplitMerge.
+        frame.drag_mut().set_top_strip_geometry(TopStripGeometry {
+            strip_rect: Some([0.0, -40.0, 700.0, 40.0]),
+            stages: vec![
+                TopStripStageRect {
+                    stage_id: split_stage,
+                    rect: [10.0, -34.0, 300.0, 32.0],
+                    single_resource: None,
+                    leaf_rects: vec![
+                        (leaves[0], [12.0, -31.0, 140.0, 26.0]),
+                        (leaves[1], [156.0, -31.0, 140.0, 26.0]),
+                    ],
+                },
+                TopStripStageRect {
+                    stage_id: st3,
+                    rect: [320.0, -34.0, 160.0, 31.0],
+                    single_resource: Some(r3.clone()),
+                    leaf_rects: Vec::new(),
+                },
+            ],
+        });
+        frame.begin_drag(&k3).unwrap();
+        frame.update_drag([260.0, -20.0]);
+        assert_eq!(
+            frame.drag().state().and_then(|d| d.target.clone()),
+            Some(DragTarget::TopSplitMerge {
+                target_leaf: leaves[1],
+                edge: SplitEdge::Right,
+            })
+        );
+        assert!(frame.finish_drag().unwrap());
+        assert_eq!(frame.stages().len(), 1);
+        assert_eq!(frame.stages()[0].leaf_order().len(), 3);
+
+        // Swap leaves & reorder inside the split group, then detach a leaf back into its own stage.
+        let group_leaves = frame.stages()[0].leaf_order();
+        assert!(frame.swap_stage_leaves(split_stage, group_leaves[0], group_leaves[2]));
+        assert_eq!(frame.stages()[0].leaf_order()[0], group_leaves[2]);
+
+        let detached_stage = frame.detach_leaf_to_stage(group_leaves[2]).unwrap();
+        assert_eq!(frame.stages().len(), 2);
+        assert_ne!(detached_stage, split_stage);
+        assert!(frame.reorder_stages(detached_stage, 0));
+        assert_eq!(frame.stages()[0].id, detached_stage);
+    });
+}
+
+#[test]
+fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
+    use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
+
+    thread_local! {
+        static STRIP_STATE: RefCell<Option<(Rc<RefCell<crate::frame::WorkspaceFrame>>, crate::frame::StageId, crate::frame::StageId)>> =
+            const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn TopStripHarness() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "LeftPane"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "RightPane"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        let split_stage = state.active_stage();
+        state.tuck_leaf(state.active_leaf());
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "SoloPane"),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+        let solo_stage = state.active_stage();
+
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        STRIP_STATE.with(|slot| *slot.borrow_mut() = Some((frame.clone(), split_stage, solo_stage)));
+
+        let revision = signal(0_u64);
+        let drain_frame = frame.clone();
+        view()
+            .flex_col()
+            .size_full()
+            .child(crate::frame::WorkspaceFrame::mount_tab_strip(
+                frame.clone(),
+                revision.read_only(),
+            ))
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame.clone(),
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Sync strip commands")
+                    .on_press(move || {
+                        drain_frame.borrow_mut().drain_commands();
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1280.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<TopStripHarness>(|| ()));
+
+    let mut ids: HashMap<String, Vec<NodeId>> = HashMap::new();
+    let mut labels: HashMap<String, NodeId> = HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 ids: &mut HashMap<String, Vec<NodeId>>,
+                 labels: &mut HashMap<String, NodeId>| {
+        for _ in 0..8 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(tid) = props.test_id {
+                                let list = ids.entry(tid.to_string()).or_default();
+                                if !list.contains(&id) {
+                                    list.push(id);
+                                }
+                            }
+                            if let Some(lbl) = props.accessibility.label {
+                                labels.insert(lbl.to_string(), id);
+                            }
+                        }
+                        MountItem::Delete { id } => {
+                            for list in ids.values_mut() {
+                                list.retain(|node| *node != id);
+                            }
+                            labels.retain(|_, node| *node != id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            if events.is_empty() {
+                break;
+            }
+        }
+    };
+
+    drain(&mut core, &mut ids, &mut labels);
+    let (frame, split_stage, solo_stage) = STRIP_STATE
+        .with(|slot| slot.borrow_mut().take())
+        .expect("strip state");
+    assert_eq!(ids.get("top-tab-split-group").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("top-tab-split-segment").map_or(0, Vec::len), 2);
+    assert_eq!(ids.get("top-tab-standalone").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("top-tab-split-menu").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("top-tab-new-button").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("pane-split-menu").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("pane-close-button").map_or(0, Vec::len), 1);
+
+    // Click the LeftPane segment inside the split group to switch stage + focus leaf.
+    let left_btn = *labels.get("LeftPane").expect("LeftPane segment");
+    assert!(core.component_event(left_btn, EventKind::Press, &EventPayload::None));
+    assert!(core.component_event(
+        labels["Sync strip commands"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain(&mut core, &mut ids, &mut labels);
+    assert_ne!(frame.borrow().state().active_stage(), solo_stage);
+    assert_eq!(frame.borrow().state().active_stage(), split_stage);
+    assert_eq!(ids.get("titlebar-tucked-strip").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("titlebar-tucked-item").map_or(0, Vec::len), 1);
+}
+
+#[test]
+fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_tabs() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+
+        let a1 = ResourceKey::new("mock.inline", "a1");
+        let a2 = ResourceKey::new("mock.inline", "a2");
+        let b1 = ResourceKey::new("mock.inline", "b1");
+        frame
+            .open_panel(SurfaceSlot::Tiling, a1.clone(), PlacementHint::ActivePane)
+            .unwrap();
+        frame
+            .open_panel(SurfaceSlot::Tiling, a2.clone(), PlacementHint::SplitRight)
+            .unwrap();
+        frame
+            .open_panel(SurfaceSlot::Tiling, b1.clone(), PlacementHint::NewStage)
+            .unwrap();
+
+        let doc = FrameLayoutDocument::capture(&frame);
+        assert_eq!(doc.stages.len(), 2);
+        let mut restored = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+        FrameLayoutDocument::restore(&mut restored, &doc).unwrap();
+        assert_eq!(restored.stages().len(), 2);
+        assert_eq!(FrameLayoutDocument::capture(&restored), doc);
+
+        // Legacy V2 doc (`stages` empty, 2 tabs stacked in one leaf) auto-promotes each tab to its own stage.
+        let legacy = FrameLayoutDocument {
+            schema_version: crate::frame::SCHEMA_VERSION,
+            workspace_scope: Some("ws".to_owned()),
+            tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
+            panes: vec![crate::frame::PaneSnapshot {
+                leaf_id: 0,
+                items: vec![
+                    crate::frame::PersistedResource {
+                        kind: "mock.inline".to_owned(),
+                        key: "legacy-1".to_owned(),
+                        label: None,
+                    },
+                    crate::frame::PersistedResource {
+                        kind: "mock.inline".to_owned(),
+                        key: "legacy-2".to_owned(),
+                        label: None,
+                    },
+                ],
+                selected: Some(crate::frame::PersistedResource {
+                    kind: "mock.inline".to_owned(),
+                    key: "legacy-2".to_owned(),
+                    label: None,
+                }),
+            }],
+            active_leaf: Some(0),
+            drawer: Default::default(),
+            maximized_leaf: None,
+            stages: Vec::new(),
+            active_stage: None,
+        };
+        FrameLayoutDocument::restore(&mut restored, &legacy).unwrap();
+        assert_eq!(restored.stages().len(), 2);
+        assert_eq!(
+            restored.stages()[0].panes.values().next().unwrap().items.len(),
+            1
+        );
+        assert_eq!(
+            restored.stages()[1].panes.values().next().unwrap().items.len(),
+            1
+        );
     });
 }

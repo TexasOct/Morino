@@ -72,6 +72,7 @@ pub(in crate::nsh) struct ShellState {
     pub overlay: Signal<bool>,
     pub sidebar_search: Signal<String>,
     pub nav_user_width: Signal<Option<f32>>,
+    pub host_filter: Signal<Option<String>>,
 }
 
 impl ShellState {
@@ -122,6 +123,15 @@ impl ShellState {
         snapshot.single_pane = single_pane;
         snapshot.window_foreground = computed(move || window_foreground.get());
         let (link, store) = connect(&mut host, &mut snapshot);
+        let host_filter = signal::<Option<String>>(None);
+        let filter_model = link.model;
+        effect(move || {
+            if let Some(selected) = host_filter.get()
+                && !filter_model.with(|m| m.daemons.iter().any(|row| row.key == selected))
+            {
+                host_filter.set(None);
+            }
+        });
         let scope = snapshot.workspace_id;
         let initial_layouts = store
             .as_ref()
@@ -163,6 +173,7 @@ impl ShellState {
             overlay: signal(false),
             sidebar_search: signal(String::new()),
             nav_user_width: signal(None),
+            host_filter,
         };
 
         layout::install_effects(&shell, scope, initial_layouts, empty, writer);
@@ -292,6 +303,10 @@ impl ShellState {
         self.frame.borrow().state().mount_shell_overlays()
     }
 
+    pub fn tab_strip(&self) -> AnyElement {
+        WorkspaceFrame::mount_tab_strip(self.frame.clone(), self.revision.read_only())
+    }
+
     pub fn sidebar_sections(&self) -> Vec<AnyElement> {
         self.frame.borrow().state().sidebar_sections()
     }
@@ -399,7 +414,7 @@ impl ShellState {
             self.read(|s| s.command_sink())(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
                 resource,
-                placement: PlacementHint::Companion,
+                placement: PlacementHint::NewStage,
             });
         } else {
             *self.pending_resource_focus.borrow_mut() = Some(PendingResourceFocus {
@@ -418,7 +433,6 @@ impl ShellState {
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .overflow_hidden()
             .on_layout(move |bounds: &Bounds<Points>| {
                 let rect = [0.0, 0.0, bounds.size.width.0, bounds.size.height.0];
                 if resize.frame.borrow().state().viewport() != rect {

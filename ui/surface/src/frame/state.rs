@@ -20,6 +20,7 @@ use crate::{
         closing::{CloseOutcome, CloseQueue},
         drag::SplitEdge,
         drawer::DrawerStage,
+        stage::{ResourceStagePlacement, StageId, StageState},
     },
     plugin::ResourceKey,
     plugin::{
@@ -129,6 +130,35 @@ impl TilingNode {
             Self::Split { first, second, .. } => {
                 first.collect_leaves(leaves);
                 second.collect_leaves(leaves);
+            }
+        }
+    }
+
+    /// Reassign leaf IDs in tree pre-order using `order`, which must be an exact
+    /// permutation of [`Self::leaves`].
+    pub fn reorder_leaves(&mut self, order: &[LeafId]) -> bool {
+        let mut current = self.leaves();
+        let mut target = order.to_vec();
+        current.sort_unstable();
+        target.sort_unstable();
+        if current.len() != order.len() || current != target {
+            return false;
+        }
+        let mut iter = order.iter().copied();
+        self.apply_leaf_order(&mut iter);
+        true
+    }
+
+    fn apply_leaf_order(&mut self, order: &mut impl Iterator<Item = LeafId>) {
+        match self {
+            Self::Leaf(id) => {
+                if let Some(next) = order.next() {
+                    *id = next;
+                }
+            }
+            Self::Split { first, second, .. } => {
+                first.apply_leaf_order(order);
+                second.apply_leaf_order(order);
             }
         }
     }
@@ -856,6 +886,7 @@ struct FrameProjectionFacts {
     leaves: Vec<LeafId>,
     visible_resources: Vec<ResourceKey>,
     tucked_resources: Vec<ResourceKey>,
+    stage_placements: Vec<ResourceStagePlacement>,
     maximized: bool,
 }
 
@@ -871,11 +902,10 @@ pub struct FrameState {
     frame_facts: Rc<RefCell<FrameProjectionFacts>>,
     facts_counter: u64,
     facts_version: Stored<Signal<u64>>,
-    tiling: TilingNode,
-    panes: BTreeMap<LeafId, PaneState>,
+    stages: Vec<StageState>,
+    active_stage: StageId,
+    next_stage: StageId,
     next_leaf: LeafId,
-    active_leaf: LeafId,
-    maximized: Option<LeafId>,
     instances: BTreeMap<InstanceKey, Instance>,
     main_page: Option<InstanceKey>,
     drawer: DrawerState,
@@ -907,11 +937,10 @@ impl FrameState {
             frame_facts: Rc::new(RefCell::new(FrameProjectionFacts::default())),
             facts_counter: 0,
             facts_version: stored(signal(0)),
-            tiling: TilingNode::leaf(0),
-            panes: BTreeMap::from([(0, PaneState::default())]),
+            stages: vec![StageState::single(0, 0)],
+            active_stage: 0,
+            next_stage: 1,
             next_leaf: 1,
-            active_leaf: 0,
-            maximized: None,
             instances: BTreeMap::new(),
             main_page: None,
             drawer: DrawerState::default(),
@@ -983,24 +1012,65 @@ impl FrameState {
         self.sync_facts();
     }
 
+    fn stage_index(&self, id: StageId) -> Option<usize> {
+        self.stages.iter().position(|s| s.id == id)
+    }
+
+    fn stage_index_for_leaf(&self, leaf: LeafId) -> Option<usize> {
+        self.stages.iter().position(|s| s.contains_leaf(leaf))
+    }
+
+    fn current_stage(&self) -> &StageState {
+        let idx = self.stage_index(self.active_stage).unwrap_or(0);
+        &self.stages[idx]
+    }
+
+    fn current_stage_mut(&mut self) -> &mut StageState {
+        let idx = self.stage_index(self.active_stage).unwrap_or(0);
+        &mut self.stages[idx]
+    }
+
+    pub fn stages(&self) -> &[StageState] {
+        &self.stages
+    }
+
+    pub fn active_stage(&self) -> StageId {
+        self.active_stage
+    }
+
+    pub fn stage(&self, id: StageId) -> Option<&StageState> {
+        self.stages.iter().find(|s| s.id == id)
+    }
+
+    pub fn stage_for_leaf(&self, leaf: LeafId) -> Option<StageId> {
+        self.stages
+            .iter()
+            .find(|s| s.contains_leaf(leaf))
+            .map(|s| s.id)
+    }
+
     pub fn tiling(&self) -> &TilingNode {
-        &self.tiling
+        &self.current_stage().tiling
     }
 
     pub fn panes(&self) -> &BTreeMap<LeafId, PaneState> {
-        &self.panes
+        &self.current_stage().panes
     }
 
     pub fn pane(&self, leaf: LeafId) -> Option<&PaneState> {
-        self.panes.get(&leaf)
+        self.stages.iter().find_map(|s| s.panes.get(&leaf))
+    }
+
+    fn pane_mut(&mut self, leaf: LeafId) -> Option<&mut PaneState> {
+        self.stages.iter_mut().find_map(|s| s.panes.get_mut(&leaf))
     }
 
     pub fn active_leaf(&self) -> LeafId {
-        self.active_leaf
+        self.current_stage().active_leaf
     }
 
     pub fn maximized_leaf(&self) -> Option<LeafId> {
-        self.maximized
+        self.current_stage().maximized_leaf
     }
 
     pub fn layout_generation(&self) -> u64 {
@@ -1070,24 +1140,31 @@ impl FrameState {
         if policy == DragPolicy::Fixed {
             return Err(FrameError::FixedPanel);
         }
+        let stage_id = self
+            .stage_for_leaf(leaf)
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
+        let single_pane_source_stage = self
+            .stage(stage_id)
+            .is_some_and(|stage| !stage.is_split());
         let stage = self.stage_geometry();
         let viewport = stage.tiling_viewport;
         let base_tiling = match stage.single_pane.leaf() {
             Some(only) => TilingNode::Leaf(only),
-            None => self.tiling.clone(),
+            None => self.tiling().clone(),
         };
         let base_rects = stage.leaf_rects;
         let single_tab_source = self
-            .panes
-            .get(&leaf)
+            .pane(leaf)
             .is_some_and(|pane| pane.items.len() <= 1);
         self.drag.begin(
             key.clone(),
+            stage_id,
             leaf,
             viewport,
             base_tiling,
             base_rects,
             single_tab_source,
+            single_pane_source_stage,
         );
         self.sync_facts();
         Ok(())
@@ -1177,8 +1254,7 @@ impl FrameState {
     pub fn leaf_min_size(&self, leaf: LeafId) -> (f32, f32) {
         let fallback = crate::plugin::PaneSizeConstraints::default();
         let resource = self
-            .panes
-            .get(&leaf)
+            .pane(leaf)
             .and_then(|pane| pane.selected.as_ref().or_else(|| pane.items.first()));
         let Some(resource) = resource else {
             return (fallback.min_width, fallback.min_height);
@@ -1196,14 +1272,18 @@ impl FrameState {
         let viewport = sanitize_rect(self.viewport);
         let compact = self.snapshot.compact.get();
         let window_single_pane = self.snapshot.single_pane.get();
-        let full_min = self
+        let current = self.current_stage();
+        let active_leaf = current.active_leaf;
+        let full_min = current
             .tiling
             .min_size(DIVIDER_GAP, &|leaf| self.leaf_min_size(leaf));
-        let maximized_leaf = self.maximized.filter(|leaf| self.tiling.contains(*leaf));
+        let maximized_leaf = current
+            .maximized_leaf
+            .filter(|leaf| current.tiling.contains(*leaf));
         let visible_tree_min = if let Some(leaf) = maximized_leaf {
             self.leaf_min_size(leaf)
         } else if window_single_pane {
-            self.leaf_min_size(self.active_leaf)
+            self.leaf_min_size(active_leaf)
         } else {
             full_min
         };
@@ -1223,14 +1303,14 @@ impl FrameState {
         ];
         let single_pane = if let Some(leaf) = maximized_leaf {
             SinglePaneReason::Maximized(leaf)
-        } else if self.panes.len() > 1 && window_single_pane {
-            SinglePaneReason::NarrowViewport(self.active_leaf)
-        } else if self.panes.len() > 1
+        } else if current.panes.len() > 1 && window_single_pane {
+            SinglePaneReason::NarrowViewport(active_leaf)
+        } else if current.panes.len() > 1
             && tiling_viewport[2] > 0.0
             && tiling_viewport[3] > 0.0
             && (tiling_viewport[2] + 0.01 < full_min.0 || tiling_viewport[3] + 0.01 < full_min.1)
         {
-            SinglePaneReason::NarrowViewport(self.active_leaf)
+            SinglePaneReason::NarrowViewport(active_leaf)
         } else {
             SinglePaneReason::None
         };
@@ -1240,7 +1320,7 @@ impl FrameState {
                 Vec::new(),
                 Vec::new(),
             ),
-            None => self
+            None => current
                 .tiling
                 .project_clamped(tiling_viewport, DIVIDER_GAP, &|leaf| {
                     self.leaf_min_size(leaf)
@@ -1339,7 +1419,7 @@ impl FrameState {
 
     /// Resize one split; returns false for an unknown index.
     pub fn set_split_ratio(&mut self, index: usize, ratio: f32) -> bool {
-        if self.tiling.set_ratio(index, ratio) {
+        if self.current_stage_mut().tiling.set_ratio(index, ratio) {
             self.sync_facts();
             true
         } else {
@@ -1349,7 +1429,7 @@ impl FrameState {
 
     /// Flip `Horizontal <-> Vertical` on one split; returns false for an unknown index.
     pub fn flip_split_axis(&mut self, index: usize) -> bool {
-        if self.tiling.flip_split(index) {
+        if self.current_stage_mut().tiling.flip_split(index) {
             self.sync_facts();
             true
         } else {
@@ -1359,7 +1439,7 @@ impl FrameState {
 
     /// Swap the two children of one split; returns false for an unknown index.
     pub fn swap_split_children(&mut self, index: usize) -> bool {
-        if self.tiling.swap_split_children(index) {
+        if self.current_stage_mut().tiling.swap_split_children(index) {
             self.sync_facts();
             true
         } else {
@@ -1369,7 +1449,7 @@ impl FrameState {
 
     /// Reset all split ratios to 50/50.
     pub fn equalize_splits(&mut self) {
-        self.tiling.equalize_all();
+        self.current_stage_mut().tiling.equalize_all();
         self.sync_facts();
     }
 
@@ -1396,30 +1476,56 @@ impl FrameState {
             .map(|preview| preview.leaf_rects.clone())
             .unwrap_or_else(|| stage.leaf_rects.clone());
         let hidden_leaf = self.drag_hidden_leaf();
-        let active = self.active_leaf;
+        let active_stage_id = self.active_stage;
+        let current = self.current_stage();
+        let active = current.active_leaf;
         let maximized = matches!(stage.single_pane, SinglePaneReason::Maximized(_));
         let compact = self.snapshot.compact.get();
         let visible_leaf = stage.single_pane.leaf();
-        let active_resource = self
+        let active_resource = current
             .panes
             .get(&active)
             .and_then(|pane| pane.selected.clone());
-        let placements: Vec<(ResourceKey, LeafId)> = self
-            .panes
-            .iter()
-            .flat_map(|(leaf, pane)| pane.items.iter().map(|item| (item.clone(), *leaf)))
-            .collect();
-        let leaves: Vec<LeafId> = self.panes.keys().copied().collect();
+        let mut placements: Vec<(ResourceKey, LeafId)> = Vec::new();
+        let mut stage_placements: Vec<ResourceStagePlacement> = Vec::new();
+        for stage_entry in &self.stages {
+            let is_active_stage = stage_entry.id == active_stage_id;
+            let in_split_group = stage_entry.is_split();
+            let tucked_survivor = is_active_stage
+                .then_some(stage.single_pane.leaf())
+                .flatten();
+            for leaf in stage_entry.leaf_order() {
+                let Some(pane) = stage_entry.panes.get(&leaf) else {
+                    continue;
+                };
+                let tucked = tucked_survivor.is_some_and(|survivor| survivor != leaf);
+                let slot = stage_entry.spatial_slot(leaf);
+                for item in &pane.items {
+                    placements.push((item.clone(), leaf));
+                    stage_placements.push(ResourceStagePlacement {
+                        resource: item.clone(),
+                        stage_id: stage_entry.id,
+                        leaf,
+                        active_stage: is_active_stage,
+                        in_split_group,
+                        tucked,
+                        slot,
+                    });
+                }
+            }
+        }
+        let leaves: Vec<LeafId> = current.panes.keys().copied().collect();
         let mut facts = BTreeMap::new();
         for instance in self.instances.values() {
+            let in_active_stage = self.stage_for_leaf(instance.leaf) == Some(active_stage_id);
             let selected = self
-                .panes
-                .get(&instance.leaf)
+                .pane(instance.leaf)
                 .and_then(|pane| pane.selected.as_ref())
                 == Some(&instance.key.resource);
             let visible = match instance.slot {
                 SurfaceSlot::Tiling => {
-                    self.main_page.is_none()
+                    in_active_stage
+                        && self.main_page.is_none()
                         && selected
                         && visible_leaf.is_none_or(|only| only == instance.leaf)
                         && hidden_leaf != Some(instance.leaf)
@@ -1461,7 +1567,7 @@ impl FrameState {
                 },
             );
         }
-        let visible_resources: Vec<ResourceKey> = self
+        let visible_resources: Vec<ResourceKey> = current
             .panes
             .iter()
             .filter(|(leaf, _)| {
@@ -1482,6 +1588,7 @@ impl FrameState {
             leaves: leaves.clone(),
             visible_resources,
             tucked_resources,
+            stage_placements,
             maximized,
         };
         *self.facts.borrow_mut() = facts.clone();
@@ -1560,6 +1667,7 @@ impl FrameState {
         snapshot.leaves = self.frame_facts_memo(|facts| facts.leaves.clone());
         snapshot.visible_resources = self.frame_facts_memo(|facts| facts.visible_resources.clone());
         snapshot.tucked_resources = self.frame_facts_memo(|facts| facts.tucked_resources.clone());
+        snapshot.stage_placements = self.frame_facts_memo(|facts| facts.stage_placements.clone());
         snapshot
     }
 
@@ -1724,9 +1832,17 @@ impl FrameState {
                     return Ok(key);
                 }
                 let leaf = match placement {
-                    PlacementHint::ActivePane | PlacementHint::ReuseOrActive => self.active_leaf,
+                    PlacementHint::ActivePane | PlacementHint::ReuseOrActive => self.active_leaf(),
+                    PlacementHint::NewStage => self.open_new_stage(),
                     PlacementHint::Companion => {
-                        self.companion_target_leaf(descriptor.min_size.min_width)
+                        let target = self.companion_target_leaf(descriptor.min_size.min_width);
+                        if target != self.active_leaf()
+                            && self.current_stage().panes.len() == 2
+                            && self.pane(target).is_some_and(|pane| !pane.items.is_empty())
+                        {
+                            self.promote_leaf_items_to_stages(target);
+                        }
+                        target
                     }
                     PlacementHint::SplitRight => self.split_active(SplitAxis::Horizontal),
                     PlacementHint::SplitDown => self.split_active(SplitAxis::Vertical),
@@ -1748,12 +1864,16 @@ impl FrameState {
                         last_facts: InstanceFacts::default(),
                     },
                 );
-                let pane = self.panes.entry(leaf).or_default();
-                if !pane.items.contains(&resource) {
-                    pane.items.push(resource.clone());
+                if let Some(pane) = self.pane_mut(leaf) {
+                    if !pane.items.contains(&resource) {
+                        pane.items.push(resource.clone());
+                    }
+                    pane.selected = Some(resource);
                 }
-                pane.selected = Some(resource);
-                self.active_leaf = leaf;
+                if let Some(stage_idx) = self.stage_index_for_leaf(leaf) {
+                    self.active_stage = self.stages[stage_idx].id;
+                    self.stages[stage_idx].active_leaf = leaf;
+                }
                 Ok(key)
             }
             SurfaceSlot::RightDrawer => {
@@ -1777,7 +1897,7 @@ impl FrameState {
                         key.clone(),
                         Instance {
                             key: key.clone(),
-                            leaf: self.active_leaf,
+                            leaf: self.active_leaf(),
                             slot,
                             kind: descriptor.kind,
                             merge,
@@ -1794,8 +1914,71 @@ impl FrameState {
         }
     }
 
+    fn open_new_stage(&mut self) -> LeafId {
+        let active_empty = {
+            let current = self.current_stage();
+            current.panes.len() == 1
+                && current
+                    .panes
+                    .get(&current.active_leaf)
+                    .is_some_and(|pane| pane.items.is_empty())
+        };
+        if active_empty {
+            return self.active_leaf();
+        }
+        let stage_id = self.next_stage;
+        self.next_stage += 1;
+        let leaf = self.next_leaf;
+        self.next_leaf += 1;
+        let insert_at = self
+            .stage_index(self.active_stage)
+            .map_or(self.stages.len(), |idx| idx + 1);
+        self.stages
+            .insert(insert_at, StageState::single(stage_id, leaf));
+        self.active_stage = stage_id;
+        leaf
+    }
+
+    fn promote_leaf_items_to_stages(&mut self, leaf: LeafId) {
+        let displaced = {
+            let Some(pane) = self.pane_mut(leaf) else {
+                return;
+            };
+            let items = std::mem::take(&mut pane.items);
+            pane.selected = None;
+            items
+        };
+        if displaced.is_empty() {
+            return;
+        }
+        let mut insert_at = self
+            .stage_index_for_leaf(leaf)
+            .or_else(|| self.stage_index(self.active_stage))
+            .map_or(self.stages.len(), |idx| idx + 1);
+        for resource in displaced {
+            let stage_id = self.next_stage;
+            self.next_stage += 1;
+            let fresh_leaf = self.next_leaf;
+            self.next_leaf += 1;
+            let mut stage = StageState::single(stage_id, fresh_leaf);
+            if let Some(pane) = stage.panes.get_mut(&fresh_leaf) {
+                pane.items.push(resource.clone());
+                pane.selected = Some(resource.clone());
+            }
+            if let Some(key) = self
+                .instance_for_resource(&resource)
+                .map(|instance| instance.key.clone())
+                && let Some(instance) = self.instances.get_mut(&key)
+            {
+                instance.leaf = fresh_leaf;
+            }
+            self.stages.insert(insert_at, stage);
+            insert_at += 1;
+        }
+    }
+
     fn is_companion_replaceable(&self, leaf: LeafId) -> bool {
-        let Some(pane) = self.panes.get(&leaf) else {
+        let Some(pane) = self.pane(leaf) else {
             return false;
         };
         let Some(resource) = pane.selected.as_ref().or_else(|| pane.items.first()) else {
@@ -1812,54 +1995,56 @@ impl FrameState {
     }
 
     fn companion_target_leaf(&mut self, incoming_min_width: f32) -> LeafId {
+        let active_leaf = self.active_leaf();
         if self.snapshot.compact.get() || self.snapshot.single_pane.get() {
-            return self.active_leaf;
+            return active_leaf;
         }
         let stage = self.stage_geometry();
-        match self.panes.len() {
-            0 => self.active_leaf,
+        let pane_count = self.current_stage().panes.len();
+        match pane_count {
+            0 => active_leaf,
             1 => {
                 let active_empty = self
-                    .panes
-                    .get(&self.active_leaf)
+                    .pane(active_leaf)
                     .is_some_and(|pane| pane.items.is_empty());
                 if active_empty {
-                    return self.active_leaf;
+                    return active_leaf;
                 }
-                let active_min = self.leaf_min_size(self.active_leaf).0;
+                let active_min = self.leaf_min_size(active_leaf).0;
                 let min_split_width = active_min + DIVIDER_GAP + incoming_min_width;
                 if stage.tiling_viewport[2] > 0.0
                     && stage.tiling_viewport[2] + 0.01 < min_split_width
                 {
-                    return self.active_leaf;
+                    return active_leaf;
                 }
                 self.split_leaf_inner(
-                    self.active_leaf,
+                    active_leaf,
                     SplitEdge::Right,
                     DEFAULT_COMPANION_SPLIT_RATIO,
                 )
-                .unwrap_or(self.active_leaf)
+                .unwrap_or(active_leaf)
             }
             2 => {
                 if stage.single_pane != SinglePaneReason::None {
-                    return self.active_leaf;
+                    return active_leaf;
                 }
                 let other = self
+                    .current_stage()
                     .tiling
                     .leaves()
                     .into_iter()
-                    .find(|candidate| *candidate != self.active_leaf);
+                    .find(|candidate| *candidate != active_leaf);
                 match other {
                     Some(leaf) if self.is_companion_replaceable(leaf) => leaf,
-                    _ => self.active_leaf,
+                    _ => active_leaf,
                 }
             }
-            _ => self.active_leaf,
+            _ => active_leaf,
         }
     }
 
     fn split_active(&mut self, axis: SplitAxis) -> LeafId {
-        self.split_leaf(self.active_leaf, axis)
+        self.split_leaf(self.active_leaf(), axis)
             .expect("the active leaf exists")
     }
 
@@ -1869,10 +2054,9 @@ impl FrameState {
         edge: SplitEdge,
         ratio: f32,
     ) -> Result<LeafId, FrameError> {
-        if !self.panes.contains_key(&leaf) {
-            return Err(FrameError::UnknownLeaf(leaf));
-        }
-        self.maximized = None;
+        let stage_idx = self
+            .stage_index_for_leaf(leaf)
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
         let fresh = self.next_leaf;
         self.next_leaf += 1;
         let (first, second) = if edge.before() {
@@ -1886,9 +2070,12 @@ impl FrameState {
             first: Box::new(first),
             second: Box::new(second),
         };
-        self.tiling.replace_leaf(leaf, replacement);
-        self.panes.insert(fresh, PaneState::default());
-        self.active_leaf = fresh;
+        let stage = &mut self.stages[stage_idx];
+        stage.maximized_leaf = None;
+        stage.tiling.replace_leaf(leaf, replacement);
+        stage.panes.insert(fresh, PaneState::default());
+        stage.active_leaf = fresh;
+        self.active_stage = stage.id;
         self.sync_facts();
         Ok(fresh)
     }
@@ -1914,26 +2101,29 @@ impl FrameState {
 
     /// Wrap the whole tiling tree against an outer edge (`Left`/`Right`/`Top`/`Bottom`).
     pub fn split_root_edge(&mut self, edge: SplitEdge) -> LeafId {
-        self.maximized = None;
         let fresh = self.next_leaf;
         self.next_leaf += 1;
-        self.tiling.wrap_root(edge, fresh, 0.5);
-        self.panes.insert(fresh, PaneState::default());
-        self.active_leaf = fresh;
+        let stage = self.current_stage_mut();
+        stage.maximized_leaf = None;
+        stage.tiling.wrap_root(edge, fresh, 0.5);
+        stage.panes.insert(fresh, PaneState::default());
+        stage.active_leaf = fresh;
         self.sync_facts();
         fresh
     }
 
     /// Swap two existing leaves in place in the tiling tree.
     pub fn swap_leaves(&mut self, a: LeafId, b: LeafId) -> Result<(), FrameError> {
-        if !self.panes.contains_key(&a) {
-            return Err(FrameError::UnknownLeaf(a));
-        }
-        if !self.panes.contains_key(&b) {
+        let stage_idx = self
+            .stage_index_for_leaf(a)
+            .ok_or(FrameError::UnknownLeaf(a))?;
+        if !self.stages[stage_idx].contains_leaf(b) {
             return Err(FrameError::UnknownLeaf(b));
         }
-        self.maximized = None;
-        self.tiling.swap_leaves(a, b);
+        let stage = &mut self.stages[stage_idx];
+        stage.maximized_leaf = None;
+        stage.tiling.swap_leaves(a, b);
+        self.active_stage = stage.id;
         self.sync_facts();
         Ok(())
     }
@@ -1944,23 +2134,32 @@ impl FrameState {
         };
         let leaf = instance.leaf;
         let resource = instance.key.resource.clone();
-        let hidden_by_maximize = self.maximized.is_some_and(|max| max != leaf);
-        let already_active = !hidden_by_maximize
-            && self.active_leaf == leaf
-            && self
+        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+            return;
+        };
+        let stage_id = self.stages[stage_idx].id;
+        let hidden_by_maximize = self.stages[stage_idx]
+            .maximized_leaf
+            .is_some_and(|max| max != leaf);
+        let already_active = self.active_stage == stage_id
+            && !hidden_by_maximize
+            && self.stages[stage_idx].active_leaf == leaf
+            && self.stages[stage_idx]
                 .panes
                 .get(&leaf)
                 .is_some_and(|pane| pane.selected.as_ref() == Some(&resource));
         if already_active {
             return;
         }
+        let stage = &mut self.stages[stage_idx];
         if hidden_by_maximize {
-            self.maximized = None;
+            stage.maximized_leaf = None;
         }
-        if let Some(pane) = self.panes.get_mut(&leaf) {
+        if let Some(pane) = stage.panes.get_mut(&leaf) {
             pane.select(&resource);
         }
-        self.active_leaf = leaf;
+        stage.active_leaf = leaf;
+        self.active_stage = stage_id;
         self.sync_facts();
     }
 
@@ -2005,16 +2204,19 @@ impl FrameState {
     }
 
     pub fn focus_leaf(&mut self, leaf: LeafId) -> Result<(), FrameError> {
-        if !self.panes.contains_key(&leaf) {
-            return Err(FrameError::UnknownLeaf(leaf));
-        }
-        let mut changed = false;
-        if self.maximized.is_some_and(|max| max != leaf) {
-            self.maximized = None;
+        let stage_idx = self
+            .stage_index_for_leaf(leaf)
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
+        let stage_id = self.stages[stage_idx].id;
+        let mut changed = self.active_stage != stage_id;
+        self.active_stage = stage_id;
+        let stage = &mut self.stages[stage_idx];
+        if stage.maximized_leaf.is_some_and(|max| max != leaf) {
+            stage.maximized_leaf = None;
             changed = true;
         }
-        if self.active_leaf != leaf {
-            self.active_leaf = leaf;
+        if stage.active_leaf != leaf {
+            stage.active_leaf = leaf;
             changed = true;
         }
         if changed {
@@ -2025,8 +2227,7 @@ impl FrameState {
 
     pub fn close_leaf(&mut self, leaf: LeafId) -> Result<(), FrameError> {
         let items = self
-            .panes
-            .get(&leaf)
+            .pane(leaf)
             .map(|pane| pane.items.clone())
             .ok_or(FrameError::UnknownLeaf(leaf))?;
         if items.is_empty() {
@@ -2046,8 +2247,7 @@ impl FrameState {
             .map(|instance| instance.leaf)
             .ok_or_else(|| FrameError::UnknownPanel(keep.clone()))?;
         let others: Vec<ResourceKey> = self
-            .panes
-            .get(&leaf)
+            .pane(leaf)
             .map(|pane| {
                 pane.items
                     .iter()
@@ -2066,12 +2266,16 @@ impl FrameState {
     }
 
     pub fn select(&mut self, leaf: LeafId, resource: &ResourceKey) -> bool {
-        let selected = self
+        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+            return false;
+        };
+        let selected = self.stages[stage_idx]
             .panes
             .get_mut(&leaf)
             .is_some_and(|pane| pane.select(resource));
         if selected {
-            self.active_leaf = leaf;
+            self.active_stage = self.stages[stage_idx].id;
+            self.stages[stage_idx].active_leaf = leaf;
             self.sync_facts();
         }
         selected
@@ -2079,9 +2283,9 @@ impl FrameState {
 
     /// Move one instance to another leaf without changing its identity.
     pub fn move_panel(&mut self, key: &InstanceKey, target: LeafId) -> Result<(), FrameError> {
-        if !self.panes.contains_key(&target) {
+        let Some(target_stage_idx) = self.stage_index_for_leaf(target) else {
             return Err(FrameError::UnknownLeaf(target));
-        }
+        };
         let (resource, source, policy) = {
             let instance = self
                 .instances
@@ -2099,45 +2303,62 @@ impl FrameState {
         if source == target {
             return Ok(());
         }
-        if let Some(pane) = self.panes.get_mut(&source) {
+        if let Some(pane) = self.pane_mut(source) {
             pane.remove(&resource);
         }
-        let pane = self.panes.entry(target).or_default();
-        if !pane.items.contains(&resource) {
-            pane.items.push(resource.clone());
+        let target_stage_id = self.stages[target_stage_idx].id;
+        if let Some(pane) = self.stages[target_stage_idx].panes.get_mut(&target) {
+            if !pane.items.contains(&resource) {
+                pane.items.push(resource.clone());
+            }
+            pane.selected = Some(resource);
         }
-        pane.selected = Some(resource);
+        self.stages[target_stage_idx].active_leaf = target;
+        self.active_stage = target_stage_id;
         if let Some(instance) = self.instances.get_mut(key) {
             instance.leaf = target;
         }
-        self.active_leaf = target;
         self.collapse_leaf(source);
         self.sync_facts();
         Ok(())
     }
 
-    /// Remove an empty leaf, giving its space to the sibling.
+    /// Remove an empty leaf, giving its space to the sibling, or remove an
+    /// empty stage when other stages remain.
     pub fn collapse_leaf(&mut self, leaf: LeafId) -> bool {
-        if self.panes.len() <= 1 {
+        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
             return false;
-        }
-        if self
+        };
+        if self.stages[stage_idx]
             .panes
             .get(&leaf)
             .is_none_or(|pane| !pane.items.is_empty())
         {
             return false;
         }
-        let Some(tiling) = self.tiling.without_leaf(leaf) else {
+        if self.stages[stage_idx].panes.len() <= 1 {
+            if self.stages.len() <= 1 {
+                return false;
+            }
+            let removed = self.stages.remove(stage_idx);
+            if self.active_stage == removed.id {
+                let fallback_idx = stage_idx.min(self.stages.len() - 1);
+                self.active_stage = self.stages[fallback_idx].id;
+            }
+            self.sync_facts();
+            return true;
+        }
+        let stage = &mut self.stages[stage_idx];
+        let Some(tiling) = stage.tiling.without_leaf(leaf) else {
             return false;
         };
-        self.tiling = tiling;
-        self.panes.remove(&leaf);
-        if self.active_leaf == leaf {
-            self.active_leaf = self.panes.keys().next().copied().unwrap_or(0);
+        stage.tiling = tiling;
+        stage.panes.remove(&leaf);
+        if stage.active_leaf == leaf {
+            stage.active_leaf = stage.panes.keys().next().copied().unwrap_or(0);
         }
-        if self.maximized == Some(leaf) || self.panes.len() <= 1 {
-            self.maximized = None;
+        if stage.maximized_leaf == Some(leaf) || stage.panes.len() <= 1 {
+            stage.maximized_leaf = None;
         }
         self.sync_facts();
         true
@@ -2154,8 +2375,7 @@ impl FrameState {
         closed: Option<&ResourceKey>,
     ) -> Result<Option<InstanceKey>, FrameError> {
         if self
-            .panes
-            .get(&leaf)
+            .pane(leaf)
             .is_none_or(|pane| !pane.items.is_empty())
         {
             return Ok(None);
@@ -2180,15 +2400,20 @@ impl FrameState {
         if Some(&resource) == closed || self.instance_for_resource(&resource).is_some() {
             return Ok(None);
         }
-        self.active_leaf = leaf;
+        let _ = self.focus_leaf(leaf);
         self.open_panel(SurfaceSlot::Tiling, resource, PlacementHint::ActivePane)
             .map(Some)
     }
 
     pub fn maximize(&mut self, leaf: LeafId) -> bool {
-        if self.panes.len() > 1 && self.tiling.contains(leaf) {
-            self.maximized = Some(leaf);
-            self.active_leaf = leaf;
+        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+            return false;
+        };
+        let stage = &mut self.stages[stage_idx];
+        if stage.panes.len() > 1 && stage.tiling.contains(leaf) {
+            stage.maximized_leaf = Some(leaf);
+            stage.active_leaf = leaf;
+            self.active_stage = stage.id;
             self.sync_facts();
             true
         } else {
@@ -2197,12 +2422,12 @@ impl FrameState {
     }
 
     pub fn restore_maximize(&mut self) {
-        self.maximized = None;
+        self.current_stage_mut().maximized_leaf = None;
         self.sync_facts();
     }
 
     pub fn toggle_maximize(&mut self, leaf: LeafId) -> bool {
-        if self.maximized == Some(leaf) {
+        if self.maximized_leaf() == Some(leaf) {
             self.restore_maximize();
             true
         } else {
@@ -2211,21 +2436,29 @@ impl FrameState {
     }
 
     pub fn can_tuck_leaf(&self, leaf: LeafId) -> bool {
-        self.panes.len() > 1 && self.maximized.is_none() && self.tiling.contains(leaf)
+        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+            return false;
+        };
+        let stage = &self.stages[stage_idx];
+        stage.panes.len() > 1 && stage.maximized_leaf.is_none() && stage.tiling.contains(leaf)
     }
 
     pub fn tuck_leaf(&mut self, leaf: LeafId) -> bool {
         if !self.can_tuck_leaf(leaf) {
             return false;
         }
-        let survivor = if self.active_leaf != leaf && self.tiling.contains(self.active_leaf) {
-            self.active_leaf
+        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+            return false;
+        };
+        let stage = &self.stages[stage_idx];
+        let survivor = if stage.active_leaf != leaf && stage.tiling.contains(stage.active_leaf) {
+            stage.active_leaf
         } else {
-            let Some(other) = self
+            let Some(other) = stage
                 .tiling
                 .leaves()
                 .into_iter()
-                .find(|candidate| *candidate != leaf && self.panes.contains_key(candidate))
+                .find(|candidate| *candidate != leaf && stage.panes.contains_key(candidate))
             else {
                 return false;
             };
@@ -2235,15 +2468,19 @@ impl FrameState {
     }
 
     pub fn tucked_tabs(&self) -> Vec<TuckedTab> {
-        let Some(survivor) = self.maximized.filter(|leaf| self.tiling.contains(*leaf)) else {
+        let current = self.current_stage();
+        let Some(survivor) = current
+            .maximized_leaf
+            .filter(|leaf| current.tiling.contains(*leaf))
+        else {
             return Vec::new();
         };
         let mut tabs = Vec::new();
-        for leaf in self.tiling.leaves() {
+        for leaf in current.tiling.leaves() {
             if leaf == survivor {
                 continue;
             }
-            let Some(pane) = self.panes.get(&leaf) else {
+            let Some(pane) = current.panes.get(&leaf) else {
                 continue;
             };
             for resource in &pane.items {
@@ -2276,10 +2513,197 @@ impl FrameState {
             .instance_for_resource(&resource)
             .map(|instance| instance.key.clone())
             .ok_or_else(|| FrameError::UnknownPanel(resource.clone()))?;
-        self.maximized = None;
+        if let Some(leaf) = self.instances.get(&key).map(|i| i.leaf)
+            && let Some(stage_idx) = self.stage_index_for_leaf(leaf)
+        {
+            self.stages[stage_idx].maximized_leaf = None;
+        }
         self.focus_instance(&key);
         self.sync_facts();
         Ok(())
+    }
+
+    pub fn activate_stage(&mut self, stage: StageId) -> bool {
+        if self.stage_index(stage).is_none() {
+            return false;
+        }
+        if self.active_stage != stage {
+            self.active_stage = stage;
+            self.sync_facts();
+        }
+        true
+    }
+
+    pub fn focus_stage_leaf(&mut self, stage: StageId, leaf: LeafId) -> Result<(), FrameError> {
+        let stage_idx = self
+            .stage_index(stage)
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
+        if !self.stages[stage_idx].contains_leaf(leaf) {
+            return Err(FrameError::UnknownLeaf(leaf));
+        }
+        self.active_stage = stage;
+        if self.stages[stage_idx]
+            .maximized_leaf
+            .is_some_and(|max| max != leaf)
+        {
+            self.stages[stage_idx].maximized_leaf = None;
+        }
+        self.stages[stage_idx].active_leaf = leaf;
+        self.sync_facts();
+        Ok(())
+    }
+
+    pub fn combine_into_split(
+        &mut self,
+        source: &ResourceKey,
+        target: &ResourceKey,
+        edge: SplitEdge,
+    ) -> Result<LeafId, FrameError> {
+        let (src_key, src_leaf, policy) = self
+            .instance_for_resource(source)
+            .map(|i| (i.key.clone(), i.leaf, i.drag_policy))
+            .ok_or_else(|| FrameError::UnknownPanel(source.clone()))?;
+        if policy == DragPolicy::Fixed {
+            return Err(FrameError::FixedPanel);
+        }
+        let target_leaf = self
+            .instance_for_resource(target)
+            .map(|i| i.leaf)
+            .ok_or_else(|| FrameError::UnknownPanel(target.clone()))?;
+        if src_leaf == target_leaf {
+            return Ok(target_leaf);
+        }
+        let ratio = if edge.axis() == SplitAxis::Horizontal
+            && self
+                .stage_for_leaf(target_leaf)
+                .and_then(|id| self.stage(id))
+                .is_some_and(|s| s.panes.len() == 1)
+        {
+            DEFAULT_COMPANION_SPLIT_RATIO
+        } else {
+            0.5
+        };
+        let fresh = self.split_leaf_inner(target_leaf, edge, ratio)?;
+        self.move_panel(&src_key, fresh)?;
+        Ok(fresh)
+    }
+
+    pub fn detach_leaf_to_stage(&mut self, leaf: LeafId) -> Result<StageId, FrameError> {
+        let stage_idx = self
+            .stage_index_for_leaf(leaf)
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
+        if self.stages[stage_idx].panes.len() <= 1 {
+            let id = self.stages[stage_idx].id;
+            self.active_stage = id;
+            self.sync_facts();
+            return Ok(id);
+        }
+        let Some(pane) = self.stages[stage_idx].panes.remove(&leaf) else {
+            return Err(FrameError::UnknownLeaf(leaf));
+        };
+        let updated = self.stages[stage_idx]
+            .tiling
+            .without_leaf(leaf)
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
+        self.stages[stage_idx].tiling = updated;
+        if self.stages[stage_idx].active_leaf == leaf {
+            self.stages[stage_idx].active_leaf = self.stages[stage_idx]
+                .panes
+                .keys()
+                .next()
+                .copied()
+                .unwrap_or(0);
+        }
+        if self.stages[stage_idx].maximized_leaf == Some(leaf)
+            || self.stages[stage_idx].panes.len() <= 1
+        {
+            self.stages[stage_idx].maximized_leaf = None;
+        }
+        let new_stage_id = self.next_stage;
+        self.next_stage += 1;
+        let standalone = StageState {
+            id: new_stage_id,
+            tiling: TilingNode::Leaf(leaf),
+            panes: BTreeMap::from([(leaf, pane)]),
+            active_leaf: leaf,
+            maximized_leaf: None,
+        };
+        self.stages.insert(stage_idx + 1, standalone);
+        self.active_stage = new_stage_id;
+        self.sync_facts();
+        Ok(new_stage_id)
+    }
+
+    pub fn reorder_stages(&mut self, stage: StageId, to_index: usize) -> bool {
+        let Some(from_index) = self.stage_index(stage) else {
+            return false;
+        };
+        let len = self.stages.len();
+        let target = to_index.min(len);
+        let adjusted = if from_index < target {
+            target.saturating_sub(1)
+        } else {
+            target
+        }
+        .min(len.saturating_sub(1));
+        if adjusted == from_index {
+            return false;
+        }
+        let entry = self.stages.remove(from_index);
+        self.stages.insert(adjusted, entry);
+        self.sync_facts();
+        true
+    }
+
+    pub fn swap_stage_leaves(&mut self, stage: StageId, first: LeafId, second: LeafId) -> bool {
+        let Some(stage_idx) = self.stage_index(stage) else {
+            return false;
+        };
+        if !self.stages[stage_idx].contains_leaf(first)
+            || !self.stages[stage_idx].contains_leaf(second)
+        {
+            return false;
+        }
+        if !self.stages[stage_idx].tiling.swap_leaves(first, second) {
+            return false;
+        }
+        self.stages[stage_idx].maximized_leaf = None;
+        self.stages[stage_idx].active_leaf = first;
+        self.active_stage = stage;
+        self.sync_facts();
+        true
+    }
+
+    pub fn reorder_split_leaf(
+        &mut self,
+        stage: StageId,
+        source: LeafId,
+        target: LeafId,
+        after: bool,
+    ) -> bool {
+        let Some(stage_idx) = self.stage_index(stage) else {
+            return false;
+        };
+        if source == target
+            || !self.stages[stage_idx].contains_leaf(source)
+            || !self.stages[stage_idx].contains_leaf(target)
+        {
+            return false;
+        }
+        let mut order = self.stages[stage_idx].tiling.leaves();
+        order.retain(|leaf| *leaf != source);
+        let Some(pos) = order.iter().position(|leaf| *leaf == target) else {
+            return false;
+        };
+        order.insert(pos + usize::from(after), source);
+        if !self.stages[stage_idx].tiling.reorder_leaves(&order) {
+            return false;
+        }
+        self.stages[stage_idx].maximized_leaf = None;
+        self.stages[stage_idx].active_leaf = source;
+        self.active_stage = stage;
+        self.sync_facts();
+        true
     }
 
     pub fn show_drawer(&mut self, id: &'static str) -> Result<(), FrameError> {
@@ -2300,7 +2724,7 @@ impl FrameState {
                 key.clone(),
                 Instance {
                     key,
-                    leaf: self.active_leaf,
+                    leaf: self.active_leaf(),
                     slot: SurfaceSlot::RightDrawer,
                     kind: id,
                     merge: None,
@@ -2590,7 +3014,7 @@ impl FrameState {
             return;
         };
         instance.instance.on_lifecycle(LifecycleEvent::Disposed);
-        if let Some(pane) = self.panes.get_mut(&instance.leaf) {
+        if let Some(pane) = self.pane_mut(instance.leaf) {
             pane.remove(&instance.key.resource);
         }
         if instance.slot == SurfaceSlot::RightDrawer && self.drawer.active == Some(instance.kind) {
@@ -2681,6 +3105,38 @@ impl FrameState {
                 Ok(())
             }
             HostCommand::RestoreTucked(resource) => self.restore_tucked(resource),
+            HostCommand::ActivateStage(stage) => {
+                self.activate_stage(stage);
+                Ok(())
+            }
+            HostCommand::FocusStageLeaf { stage, leaf } => self.focus_stage_leaf(stage, leaf),
+            HostCommand::CombineIntoSplit {
+                source,
+                target,
+                edge,
+            } => self.combine_into_split(&source, &target, edge).map(|_| ()),
+            HostCommand::DetachLeafToStage(leaf) => self.detach_leaf_to_stage(leaf).map(|_| ()),
+            HostCommand::ReorderStages { stage, to_index } => {
+                self.reorder_stages(stage, to_index);
+                Ok(())
+            }
+            HostCommand::SwapStageLeaves {
+                stage,
+                first,
+                second,
+            } => {
+                self.swap_stage_leaves(stage, first, second);
+                Ok(())
+            }
+            HostCommand::ReorderSplitLeaf {
+                stage,
+                source,
+                target,
+                after,
+            } => {
+                self.reorder_split_leaf(stage, source, target, after);
+                Ok(())
+            }
             HostCommand::CloseOtherPanels(resource) => self.close_other_panels(&resource),
             HostCommand::CloseLeaf(leaf) => self.close_leaf(leaf),
             HostCommand::FocusLeaf(leaf) => self.focus_leaf(leaf),
@@ -2746,7 +3202,7 @@ impl FrameState {
                 let leaf = source
                     .and_then(|key| self.instances.get(key))
                     .map(|instance| instance.leaf)
-                    .unwrap_or(self.active_leaf);
+                    .unwrap_or_else(|| self.active_leaf());
                 self.toggle_maximize(leaf);
                 Ok(())
             }
@@ -2796,14 +3252,8 @@ impl FrameState {
         })
     }
 
-    /// Replace the whole layout; used by persistence after validation.
-    pub(crate) fn reset_layout(
-        &mut self,
-        tiling: TilingNode,
-        panes: BTreeMap<LeafId, PaneState>,
-        active_leaf: LeafId,
-        maximized: Option<LeafId>,
-    ) {
+    /// Replace all stages in the frame cleanly; used by persistence after validation.
+    pub(crate) fn reset_stages(&mut self, stages: Vec<StageState>, active_stage: StageId) {
         self.drag.cancel();
         self.commands.borrow_mut().clear();
         let existing: Vec<Instance> = std::mem::take(&mut self.instances)
@@ -2812,11 +3262,30 @@ impl FrameState {
         for instance in existing {
             instance.instance.on_lifecycle(LifecycleEvent::Disposed);
         }
-        self.tiling = tiling;
-        self.panes = panes;
-        self.active_leaf = active_leaf;
-        self.maximized = maximized;
-        self.next_leaf = self.panes.keys().copied().max().unwrap_or(0) + 1;
+        self.stages = if stages.is_empty() {
+            vec![StageState::single(0, 0)]
+        } else {
+            stages
+        };
+        self.active_stage = if self.stage_index(active_stage).is_some() {
+            active_stage
+        } else {
+            self.stages[0].id
+        };
+        self.next_stage = self
+            .stages
+            .iter()
+            .map(|stage| stage.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        self.next_leaf = self
+            .stages
+            .iter()
+            .flat_map(|stage| stage.panes.keys().copied())
+            .max()
+            .unwrap_or(0)
+            + 1;
         self.persisted_labels.clear();
         self.main_page = None;
         self.close_queue = CloseQueue::new();
@@ -2878,7 +3347,7 @@ impl FrameState {
         items: Vec<ResourceKey>,
         selected: Option<ResourceKey>,
     ) {
-        if let Some(pane) = self.panes.get_mut(&leaf) {
+        if let Some(pane) = self.pane_mut(leaf) {
             pane.selected = selected.filter(|selected| items.contains(selected));
             pane.items = items;
             if pane.selected.is_none() {

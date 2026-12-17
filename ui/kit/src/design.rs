@@ -1028,6 +1028,16 @@ pub mod dimension {
     pub const TAB_CLOSE_INSET: f32 = 4.0;
     pub const TAB_CLOSE_TARGET: f32 = 20.0;
     pub const TAB_CLOSE_ICON: f32 = 11.25;
+    /// Top tab strip geometry (standalone tabs, split-group capsules, and primary Add button).
+    pub const TOP_TAB_HEIGHT: f32 = 31.0;
+    pub const TOP_TAB_MAX: f32 = 176.0;
+    pub const TOP_SPLIT_GROUP_HEIGHT: f32 = 32.0;
+    pub const TOP_SPLIT_SEG_HEIGHT: f32 = 26.0;
+    pub const TOP_SPLIT_SEG_MAX: f32 = 156.0;
+    pub const TOP_SPLIT_SEP_HEIGHT: f32 = 14.0;
+    pub const TOP_TAB_ICON: f32 = 15.0;
+    pub const TOP_TAB_DOT: f32 = 6.0;
+    pub const TOP_ADD_BUTTON_HEIGHT: f32 = 29.0;
     // Completion picker geometry: one option row and the field it sits in.
     pub const PICKER_OPTION_GAP: f32 = 8.25;
     pub const PICKER_OPTION_INSET_X: f32 = 9.75;

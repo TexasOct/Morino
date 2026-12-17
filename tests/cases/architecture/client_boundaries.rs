@@ -146,13 +146,20 @@ fn nsh_shell_hosts_and_projects_form_an_acyclic_dag() {
 fn git_workspace_summary_logic_stays_in_ui_git() {
     let titlebar = code_only(&source(&client_root().join("src/nsh/shell/titlebar.rs")));
     assert!(
-        titlebar.contains("summary_for"),
-        "titlebar.rs must read workspace summaries via GitState::summary_for"
-    );
-    assert!(
         !titlebar.contains("GitPresence"),
         "titlebar.rs must not inspect raw GitPresence states"
     );
+    for panel_rel in ["ui/sessions/src/surface.rs", "ui/terminal/src/surface.rs"] {
+        let panel_src = code_only(&source(&client_root().join("../..").join(panel_rel)));
+        assert!(
+            panel_src.contains("summary_for"),
+            "{panel_rel} must read workspace summaries via WorkspaceVcsProvider::summary_for"
+        );
+        assert!(
+            !panel_src.contains("GitPresence"),
+            "{panel_rel} must not inspect raw GitPresence states"
+        );
+    }
 }
 
 #[test]

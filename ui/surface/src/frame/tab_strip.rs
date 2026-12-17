@@ -1,0 +1,1522 @@
+//! Top tab strip for Workspace Stages (standalone tabs, multi-pane split
+//! group capsules, tucked pane restore chips, and trailing `+` launch action).
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use nsh_core::{
+    geometry::{Bounds, Points},
+    overlay::Align,
+    prelude::{SharedString, *},
+};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiValue},
+};
+
+type LocaleSignal = ReadSignal<Rc<RefCell<I18n>>>;
+use octarium_ui_kit::{
+    design::{dimension, motion, state},
+    menu::{fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item},
+    occlusion::{Popup, context_menu, modal as occlusion_modal},
+    style::{
+        self, ColorRole, ModernStyled, StatusLight, shape, space, typography, weight,
+    },
+};
+
+use crate::{
+    frame::{
+        LeafId, SplitAxis, StageId, TuckedTab, navigation_blocked,
+        drag::{DragTarget, TopStripGeometry, TopStripStageRect},
+        workspace::{
+            DragMotion, DragResponderSpec, WorkspaceFrame, attach_drag_responder,
+            tab_leading_badges,
+        },
+    },
+    plugin::{DragPolicy, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
+};
+
+#[derive(Clone, PartialEq)]
+struct LeafTabSpec {
+    leaf: LeafId,
+    resource: ResourceKey,
+    title: String,
+    tucked: bool,
+}
+
+#[derive(Clone, PartialEq)]
+struct StageChipSpec {
+    stage_id: StageId,
+    is_split: bool,
+    leaves: Vec<LeafTabSpec>,
+}
+
+fn collect_stage_specs(frame: &WorkspaceFrame) -> Vec<StageChipSpec> {
+    let mut specs = Vec::new();
+    for stage in frame.state.stages() {
+        let tucked_set = stage.active_leaf;
+        let _ = tucked_set;
+        let mut leaves = Vec::new();
+        for leaf in stage.leaf_order() {
+            let Some(pane) = stage.panes.get(&leaf) else {
+                continue;
+            };
+            let Some(resource) = pane.selected.as_ref().or_else(|| pane.items.first()) else {
+                continue;
+            };
+            let title = frame
+                .state
+                .instance_for_resource(resource)
+                .and_then(|inst| inst.instance.tab_presentation())
+                .map(|pres| pres.title.get_untracked())
+                .unwrap_or_else(|| resource.key.clone());
+            leaves.push(LeafTabSpec {
+                leaf,
+                resource: resource.clone(),
+                title,
+                tucked: stage.maximized_leaf.is_some_and(|max| max != leaf),
+            });
+        }
+        if leaves.is_empty() {
+            continue;
+        }
+        specs.push(StageChipSpec {
+            stage_id: stage.id,
+            is_split: stage.is_split(),
+            leaves,
+        });
+    }
+    specs
+}
+
+pub(super) fn sync_top_strip_to_frame(frame_ref: &Rc<RefCell<WorkspaceFrame>>, drag_motion: DragMotion) {
+    let Some((ox, oy)) = drag_motion.lane_origin.with(|cell| cell.get()) else {
+        return;
+    };
+    let mut frame = frame_ref.borrow_mut();
+    let page = frame.top_strip_page_geometry.borrow().clone();
+    let shift = |[x, y, w, h]: [f32; 4]| [x - ox, y - oy, w, h];
+    let shifted = TopStripGeometry {
+        strip_rect: page.strip_rect.map(shift),
+        stages: page
+            .stages
+            .into_iter()
+            .map(|stage| TopStripStageRect {
+                stage_id: stage.stage_id,
+                rect: shift(stage.rect),
+                single_resource: stage.single_resource,
+                leaf_rects: stage
+                    .leaf_rects
+                    .into_iter()
+                    .map(|(leaf, rect)| (leaf, shift(rect)))
+                    .collect(),
+            })
+            .collect(),
+    };
+    frame.state.drag_mut().set_top_strip_geometry(shifted);
+}
+
+fn update_page_strip_rect(
+    frame_ref: &Rc<RefCell<WorkspaceFrame>>,
+    drag_motion: DragMotion,
+    rect: [f32; 4],
+) {
+    frame_ref
+        .borrow()
+        .top_strip_page_geometry
+        .borrow_mut()
+        .strip_rect = Some(rect);
+    sync_top_strip_to_frame(frame_ref, drag_motion);
+}
+
+fn update_page_stage_rect(
+    frame_ref: &Rc<RefCell<WorkspaceFrame>>,
+    drag_motion: DragMotion,
+    stage_id: StageId,
+    rect: [f32; 4],
+) {
+    {
+        let frame = frame_ref.borrow();
+        let mut geom = frame.top_strip_page_geometry.borrow_mut();
+        if let Some(entry) = geom.stages.iter_mut().find(|s| s.stage_id == stage_id) {
+            entry.rect = rect;
+        }
+    }
+    sync_top_strip_to_frame(frame_ref, drag_motion);
+}
+
+fn update_page_leaf_rect(
+    frame_ref: &Rc<RefCell<WorkspaceFrame>>,
+    drag_motion: DragMotion,
+    stage_id: StageId,
+    leaf: LeafId,
+    rect: [f32; 4],
+) {
+    {
+        let frame = frame_ref.borrow();
+        let mut geom = frame.top_strip_page_geometry.borrow_mut();
+        if let Some(stage) = geom.stages.iter_mut().find(|s| s.stage_id == stage_id) {
+            if let Some((_, existing)) = stage.leaf_rects.iter_mut().find(|(id, _)| *id == leaf) {
+                *existing = rect;
+            } else {
+                stage.leaf_rects.push((leaf, rect));
+            }
+        }
+    }
+    sync_top_strip_to_frame(frame_ref, drag_motion);
+}
+
+/// Mount the titlebar-hosted stage tab strip (`WorkspaceFrame::mount_tab_strip`).
+pub(super) fn mount_tab_strip(
+    frame: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+) -> AnyElement {
+    let drag_motion = frame.borrow().ensure_drag_motion();
+    let strip_frame = frame.clone();
+    let key_frame = frame;
+    each(
+        move || {
+            revision.get();
+            let frame = key_frame.borrow();
+            if frame.state.main_page().is_some() {
+                Vec::new()
+            } else {
+                vec![frame.tab_strip_version]
+            }
+        },
+        |version| *version,
+        move |_, _| render_strip(strip_frame.clone(), revision, drag_motion),
+    )
+    .into_element()
+}
+
+fn render_strip(
+    frame: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+    drag_motion: DragMotion,
+) -> impl IntoElement {
+    let (specs, tucked, sink, locale, guards, closing) = {
+        let f = frame.borrow();
+        let specs = collect_stage_specs(&f);
+        let tucked = f.layers.tucked.clone();
+        let mut seed = TopStripGeometry::default();
+        for spec in &specs {
+            seed.stages.push(TopStripStageRect {
+                stage_id: spec.stage_id,
+                rect: [0.0; 4],
+                single_resource: (!spec.is_split).then(|| spec.leaves[0].resource.clone()),
+                leaf_rects: Vec::new(),
+            });
+        }
+        *f.top_strip_page_geometry.borrow_mut() = seed;
+        (
+            specs,
+            tucked,
+            f.state.command_sink(),
+            f.state.snapshot().locale,
+            f.state.guards().clone(),
+            f.state.close_queue().pending() > 0,
+        )
+    };
+    let changes = guards.snapshot();
+    let blocked = computed(move || {
+        revision.get();
+        changes.get();
+        closing || navigation_blocked(&guards)
+    });
+    let drag_target = computed({
+        let drag_frame = frame.clone();
+        move || {
+            revision.get();
+            drag_frame
+                .borrow()
+                .state
+                .drag()
+                .state()
+                .and_then(|s| s.target.clone())
+        }
+    });
+    let compact = { frame.borrow().state.snapshot().compact };
+    let window_foreground = { frame.borrow().state.snapshot().window_foreground };
+
+    let strip_ref = element_ref();
+    let strip_measure_frame = frame.clone();
+    let mut tabs_row = view()
+        .element_ref(&strip_ref)
+        .window_drag(false)
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(space::XS))
+        .on_layout(move |_: &Bounds<Points>| {
+            let measured = strip_ref.measure();
+            let target_frame = strip_measure_frame.clone();
+            spawn(async move {
+                if let Some(root) = measured.await {
+                    update_page_strip_rect(
+                        &target_frame,
+                        drag_motion,
+                        [
+                            root.page.x.0,
+                            root.page.y.0,
+                            root.frame.size.width.0,
+                            root.frame.size.height.0,
+                        ],
+                    );
+                }
+            });
+        });
+
+    let stage_count = specs.len();
+    let drop_slot_marker = move |slot_idx: usize| {
+        when(
+            move || match drag_target.get().as_ref() {
+                Some(DragTarget::TopStageReorder { index, .. }) => *index == slot_idx,
+                Some(DragTarget::TopDetachToStage { index: Some(index) }) => *index == slot_idx,
+                Some(DragTarget::TopDetachToStage { index: None }) => slot_idx == stage_count,
+                _ => false,
+            },
+            || {
+                view()
+                    .flex_none()
+                    .w(px(2.0))
+                    .h(px(20.0))
+                    .rounded_full()
+                    .bg(style::color(ColorRole::Accent))
+            },
+        )
+    };
+    for (idx, spec) in specs.into_iter().enumerate() {
+        tabs_row = tabs_row.child(drop_slot_marker(idx));
+        if spec.is_split {
+            tabs_row = tabs_row.child(split_group_stage(
+                frame.clone(),
+                revision,
+                drag_motion,
+                spec,
+                blocked,
+                drag_target,
+                window_foreground,
+                locale,
+                sink.clone(),
+            ));
+        } else {
+            tabs_row = tabs_row.child(standalone_stage(
+                frame.clone(),
+                revision,
+                drag_motion,
+                spec,
+                blocked,
+                drag_target,
+                window_foreground,
+                locale,
+                sink.clone(),
+            ));
+        }
+    }
+    tabs_row = tabs_row.child(drop_slot_marker(stage_count));
+
+    if !tucked.is_empty() {
+        tabs_row = tabs_row.child(tucked_strip(tucked, compact, blocked, locale, sink.clone()));
+    }
+    tabs_row = tabs_row.child(new_tab_button(frame, revision, blocked, locale, sink));
+
+    view()
+        .window_drag(false)
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .child(
+            style::quiet_scroll_x()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .child(
+                    view()
+                        .window_drag(false)
+                        .flex_row()
+                        .items_center()
+                        .h_full()
+                        .min_w(px(0.0))
+                        .child(tabs_row),
+                ),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn standalone_stage(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+    drag_motion: DragMotion,
+    spec: StageChipSpec,
+    blocked: Memo<bool>,
+    drag_target: Memo<Option<DragTarget>>,
+    window_foreground: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let stage_id = spec.stage_id;
+    let leaf = spec.leaves[0].clone();
+    let is_active = computed({
+        let active_frame = frame_ref.clone();
+        move || {
+            revision.get();
+            active_frame.borrow().state.active_stage() == stage_id
+        }
+    });
+    let active_foreground = move || is_active.get() && window_foreground.get();
+    let drop_targeted = computed({
+        let res = leaf.resource.clone();
+        move || {
+            matches!(
+                drag_target.get().as_ref(),
+                Some(DragTarget::TopStageMerge { target, .. }) if target == &res
+            )
+        }
+    });
+
+    let tab_ref = element_ref();
+    let tab_rect: Rc<Cell<Option<[f32; 4]>>> = Rc::new(Cell::new(None));
+    let hovered = signal(false);
+    let trigger_ref = element_ref();
+
+    let (
+        drag_policy,
+        tab_status,
+        decoration_renders_status,
+        title,
+        close_title,
+        a11y_label,
+        dirty,
+        decoration,
+        tab_menu_entries,
+    ) = read_tab_meta(&frame_ref, &leaf.resource);
+
+    let focus_sink = sink.clone();
+    let select = style::tab()
+        .element_ref(&trigger_ref)
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(dimension::TOP_TAB_HEIGHT))
+        .gap(px(space::XS))
+        .selected(move || is_active.get())
+        .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
+        .text_color(move || {
+            style::color(if is_active.get() {
+                ColorRole::TabActive
+            } else {
+                ColorRole::TabInactive
+            })
+        })
+        .font_weight(weight::REGULAR)
+        .style_when(move || is_active.get(), |s| s.font_weight(weight::MEDIUM))
+        .accessibility_label(tab_a11y_closure(
+            a11y_label,
+            leaf.title.clone(),
+            tab_status,
+            locale,
+        ))
+        .disabled_style(|s| s.opacity(1.0))
+        .disabled(move || blocked.get())
+        .on_press(move || focus_sink(HostCommand::ActivateStage(stage_id)))
+        .children(tab_leading_badges(
+            tab_status,
+            decoration,
+            decoration_renders_status,
+            dirty,
+            false,
+        ))
+        .child({
+            let title_fallback = leaf.title.clone();
+            text(move || {
+                title
+                    .as_ref()
+                    .map_or_else(|| title_fallback.clone(), |t| t.get())
+            })
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
+            .truncate()
+            .modern_type(typography::SECONDARY)
+        });
+
+    let dragging_tab = {
+        let resource = leaf.resource.clone();
+        move || drag_motion.is_dragging_resource(&resource)
+    };
+    let close_sink = sink.clone();
+    let close_res = leaf.resource.clone();
+    let close_fallback = leaf.title.clone();
+    let close_btn = view()
+        .window_drag(false)
+        .flex_none()
+        .opacity(move || {
+            if hovered.get() || is_active.get() {
+                1.0_f32
+            } else {
+                0.0_f32
+            }
+        })
+        .child(
+            style::tab_close()
+                .rounded(px(shape::TAB_CLOSE))
+                .disabled_style(|s| s.opacity(state::TAB_CLOSE_OPACITY))
+                .disabled(move || blocked.get())
+                .accessibility_label(move || {
+                    let tab_name =
+                        close_title.map_or_else(|| close_fallback.clone(), |t| t.get());
+                    Some(
+                        locale
+                            .with(|i| {
+                                i.borrow_mut().tr(
+                                    MessageId::WorkspaceCloseTabNamed,
+                                    &[("title", UiValue::Text(tab_name))],
+                                )
+                            })
+                            .into(),
+                    )
+                })
+                .on_press(move || close_sink(HostCommand::ClosePanel(close_res.clone()))),
+        );
+
+    let measure_rect = tab_rect.clone();
+    let measure_frame = frame_ref.clone();
+    let base = view()
+        .test_id("top-tab-standalone")
+        .window_drag(false)
+        .element_ref(&tab_ref)
+        .flex_row()
+        .flex_shrink(0.0)
+        .items_center()
+        .h(px(dimension::TOP_TAB_HEIGHT))
+        .max_w(px(dimension::TOP_TAB_MAX))
+        .px(px(space::SM))
+        .gap(px(space::XS))
+        .rounded(px(shape::TAB))
+        .border(px(dimension::BORDER))
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .opacity(move || if dragging_tab() { 0.42_f32 } else { 1.0_f32 })
+        .on_layout(move |_: &Bounds<Points>| {
+            let slot = measure_rect.clone();
+            let target_frame = measure_frame.clone();
+            let measured = tab_ref.measure();
+            spawn(async move {
+                if let Some(m) = measured.await {
+                    let rect = [
+                        m.page.x.0,
+                        m.page.y.0,
+                        m.frame.size.width.0,
+                        m.frame.size.height.0,
+                    ];
+                    slot.set(Some(rect));
+                    update_page_stage_rect(&target_frame, drag_motion, stage_id, rect);
+                }
+            });
+        })
+        .style_when(
+            move || is_active.get(),
+            move |s| {
+                s.bg(move || {
+                    if active_foreground() {
+                        style::color(ColorRole::SelectedRow).into()
+                    } else {
+                        style::wash_surface()
+                    }
+                })
+                .border_color(style::line_border())
+            },
+        )
+        .style_when(
+            move || active_foreground(),
+            |s| s.shadow(style::selected_row_shadows()),
+        )
+        .style_when(
+            move || active_foreground() && dark(),
+            |s| s.shadow(style::selected_row_shadows_for(true)),
+        )
+        .style_when(
+            move || hovered.get() && !is_active.get(),
+            |s| s.bg(style::wash_surface()),
+        )
+        .style_when(
+            move || drop_targeted.get(),
+            |s| {
+                s.bg(style::selection_surface())
+                    .border_color(style::color(ColorRole::Accent))
+            },
+        )
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
+        .child(select)
+        .child(close_btn);
+
+    let interactive = if drag_policy != DragPolicy::Fixed {
+        attach_drag_responder(
+            base,
+            DragResponderSpec {
+                resource: leaf.resource.clone(),
+                leaf: leaf.leaf,
+                tab_rect: Some(tab_rect),
+                drag_motion,
+                frame_ref,
+                sink: sink.clone(),
+                blocked,
+            },
+        )
+        .window_drag(false)
+    } else {
+        base
+    };
+
+    tab_context_menu(
+        interactive,
+        leaf.resource,
+        leaf.leaf,
+        false,
+        tab_menu_entries,
+        trigger_ref,
+        blocked,
+        locale,
+        sink,
+    )
+    .into_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn split_group_stage(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+    drag_motion: DragMotion,
+    spec: StageChipSpec,
+    blocked: Memo<bool>,
+    drag_target: Memo<Option<DragTarget>>,
+    window_foreground: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let stage_id = spec.stage_id;
+    let is_active_stage = computed({
+        let active_frame = frame_ref.clone();
+        move || {
+            revision.get();
+            active_frame.borrow().state.active_stage() == stage_id
+        }
+    });
+    let focused_leaf = computed({
+        let active_frame = frame_ref.clone();
+        move || {
+            revision.get();
+            active_frame
+                .borrow()
+                .state
+                .stage(stage_id)
+                .map(|s| s.active_leaf)
+        }
+    });
+
+    let group_ref = element_ref();
+    let measure_group_frame = frame_ref.clone();
+    let mut capsule = view()
+        .test_id("top-tab-split-group")
+        .window_drag(false)
+        .element_ref(&group_ref)
+        .flex_row()
+        .flex_shrink(0.0)
+        .items_center()
+        .h(px(dimension::TOP_SPLIT_GROUP_HEIGHT))
+        .p(px(2.0))
+        .gap(px(2.0))
+        .rounded(px(shape::TAB))
+        .border(px(dimension::BORDER))
+        .border_color(style::line_border())
+        .bg(move || {
+            if is_active_stage.get() {
+                style::tile_surface()
+            } else {
+                style::wash_surface()
+            }
+        })
+        .on_layout(move |_: &Bounds<Points>| {
+            let target_frame = measure_group_frame.clone();
+            let measured = group_ref.measure();
+            spawn(async move {
+                if let Some(m) = measured.await {
+                    update_page_stage_rect(
+                        &target_frame,
+                        drag_motion,
+                        stage_id,
+                        [
+                            m.page.x.0,
+                            m.page.y.0,
+                            m.frame.size.width.0,
+                            m.frame.size.height.0,
+                        ],
+                    );
+                }
+            });
+        });
+
+    let leaves_count = spec.leaves.len();
+    for (idx, leaf) in spec.leaves.iter().enumerate() {
+        if idx > 0 {
+            let prev_leaf = spec.leaves[idx - 1].leaf;
+            let cur_leaf = leaf.leaf;
+            capsule = capsule.child(
+                view()
+                    .flex_none()
+                    .w(px(dimension::BORDER))
+                    .h(px(dimension::TOP_SPLIT_SEP_HEIGHT))
+                    .bg(style::line_border())
+                    .opacity(move || {
+                        let active = is_active_stage.get();
+                        let focused = focused_leaf.get();
+                        if active && (focused == Some(prev_leaf) || focused == Some(cur_leaf)) {
+                            0.0_f32
+                        } else {
+                            1.0_f32
+                        }
+                    }),
+            );
+        }
+        capsule = capsule.child(split_segment(
+            frame_ref.clone(),
+            stage_id,
+            leaf.clone(),
+            is_active_stage,
+            focused_leaf,
+            drag_motion,
+            blocked,
+            drag_target,
+            window_foreground,
+            locale,
+            sink.clone(),
+        ));
+    }
+
+    if leaves_count > 1 {
+        capsule = capsule.child(split_group_menu(
+            frame_ref,
+            revision,
+            stage_id,
+            is_active_stage,
+            spec.leaves,
+            blocked,
+            locale,
+            sink,
+        ));
+    }
+
+    capsule.into_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn split_segment(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    stage_id: StageId,
+    leaf: LeafTabSpec,
+    is_active_stage: Memo<bool>,
+    focused_leaf: Memo<Option<LeafId>>,
+    drag_motion: DragMotion,
+    blocked: Memo<bool>,
+    drag_target: Memo<Option<DragTarget>>,
+    window_foreground: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let leaf_id = leaf.leaf;
+    let is_focused = move || is_active_stage.get() && focused_leaf.get() == Some(leaf_id);
+    let is_focused_fg = move || is_focused() && window_foreground.get();
+    let drop_targeted = computed(move || {
+        matches!(
+            drag_target.get().as_ref(),
+            Some(DragTarget::TopSplitMerge { target_leaf, .. })
+                | Some(DragTarget::TopSplitSwap { target_leaf, .. })
+                | Some(DragTarget::TopSplitReorder { target_leaf, .. })
+                if *target_leaf == leaf_id
+        )
+    });
+
+    let seg_ref = element_ref();
+    let seg_rect: Rc<Cell<Option<[f32; 4]>>> = Rc::new(Cell::new(None));
+    let hovered = signal(false);
+    let trigger_ref = element_ref();
+
+    let (
+        drag_policy,
+        tab_status,
+        decoration_renders_status,
+        title,
+        _close_title,
+        a11y_label,
+        dirty,
+        decoration,
+        tab_menu_entries,
+    ) = read_tab_meta(&frame_ref, &leaf.resource);
+
+    let click_sink = sink.clone();
+    let click_res = leaf.resource.clone();
+    let tucked = leaf.tucked;
+    let btn = style::tab()
+        .element_ref(&trigger_ref)
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
+        .gap(px(space::XS))
+        .selected(is_focused)
+        .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
+        .text_color(move || {
+            style::color(if is_focused() {
+                ColorRole::TabActive
+            } else {
+                ColorRole::TabInactive
+            })
+        })
+        .font_weight(weight::REGULAR)
+        .style_when(is_focused, |s| s.font_weight(weight::MEDIUM))
+        .accessibility_label(tab_a11y_closure(
+            a11y_label,
+            leaf.title.clone(),
+            tab_status,
+            locale,
+        ))
+        .disabled_style(|s| s.opacity(1.0))
+        .disabled(move || blocked.get())
+        .on_press(move || {
+            if tucked {
+                click_sink(HostCommand::ActivateStage(stage_id));
+                click_sink(HostCommand::RestoreTucked(click_res.clone()));
+            } else {
+                click_sink(HostCommand::FocusStageLeaf {
+                    stage: stage_id,
+                    leaf: leaf_id,
+                });
+            }
+        })
+        .children(tab_leading_badges(
+            tab_status,
+            decoration,
+            decoration_renders_status,
+            dirty,
+            false,
+        ))
+        .child({
+            let title_fallback = leaf.title.clone();
+            text(move || {
+                title
+                    .as_ref()
+                    .map_or_else(|| title_fallback.clone(), |t| t.get())
+            })
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
+            .truncate()
+            .modern_type(typography::SECONDARY)
+        });
+
+    let dragging_tab = {
+        let resource = leaf.resource.clone();
+        move || drag_motion.is_dragging_resource(&resource)
+    };
+    let measure_rect = seg_rect.clone();
+    let measure_frame = frame_ref.clone();
+    let segment = view()
+        .test_id("top-tab-split-segment")
+        .window_drag(false)
+        .element_ref(&seg_ref)
+        .flex_row()
+        .flex_shrink(0.0)
+        .items_center()
+        .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
+        .max_w(px(dimension::TOP_SPLIT_SEG_MAX))
+        .px(px(space::SM))
+        .gap(px(space::XS))
+        .rounded(px(shape::TAB_CLOSE))
+        .border(px(dimension::BORDER))
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .opacity(move || {
+            if dragging_tab() {
+                0.42_f32
+            } else if tucked {
+                0.62_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .on_layout(move |_: &Bounds<Points>| {
+            let slot = measure_rect.clone();
+            let target_frame = measure_frame.clone();
+            let measured = seg_ref.measure();
+            spawn(async move {
+                if let Some(m) = measured.await {
+                    let rect = [
+                        m.page.x.0,
+                        m.page.y.0,
+                        m.frame.size.width.0,
+                        m.frame.size.height.0,
+                    ];
+                    slot.set(Some(rect));
+                    update_page_leaf_rect(&target_frame, drag_motion, stage_id, leaf_id, rect);
+                }
+            });
+        })
+        .style_when(
+            move || is_focused(),
+            move |s| {
+                s.bg(move || {
+                    if is_focused_fg() {
+                        style::color(ColorRole::SelectedRow).into()
+                    } else {
+                        style::wash_surface()
+                    }
+                })
+                .border_color(style::line_border())
+            },
+        )
+        .style_when(is_focused_fg, |s| s.shadow(style::selected_row_shadows()))
+        .style_when(
+            move || is_focused_fg() && dark(),
+            |s| s.shadow(style::selected_row_shadows_for(true)),
+        )
+        .style_when(
+            move || hovered.get() && !is_focused(),
+            |s| s.bg(style::wash_surface()),
+        )
+        .style_when(
+            move || drop_targeted.get(),
+            |s| {
+                s.bg(style::selection_surface())
+                    .border_color(style::color(ColorRole::Accent))
+            },
+        )
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
+        .child(btn);
+
+    let interactive = if drag_policy != DragPolicy::Fixed {
+        attach_drag_responder(
+            segment,
+            DragResponderSpec {
+                resource: leaf.resource.clone(),
+                leaf: leaf_id,
+                tab_rect: Some(seg_rect),
+                drag_motion,
+                frame_ref,
+                sink: sink.clone(),
+                blocked,
+            },
+        )
+        .window_drag(false)
+    } else {
+        segment
+    };
+
+    tab_context_menu(
+        interactive,
+        leaf.resource,
+        leaf_id,
+        true,
+        tab_menu_entries,
+        trigger_ref,
+        blocked,
+        locale,
+        sink,
+    )
+    .into_element()
+}
+
+fn split_group_menu(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+    stage_id: StageId,
+    is_active_stage: Memo<bool>,
+    leaves: Vec<LeafTabSpec>,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let popup = Popup::new();
+    let open = signal(false);
+    let opening = signal(0_u64);
+    let height = signal(None::<f32>);
+    effect(move || {
+        if blocked.get() && open.get() {
+            open.set(false);
+        }
+    });
+    let first_leaf = leaves.first().map(|l| l.leaf);
+    let second_leaf = leaves.get(1).map(|l| l.leaf);
+    let _ = revision;
+    popup
+        .menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                let next = *next && !blocked.get_untracked();
+                if next && !open.get_untracked() {
+                    opening.update(|n| *n = n.wrapping_add(1));
+                }
+                popup.open_change(next);
+                open.set(next);
+            }
+        })
+        .align(Align::End)
+        .offset(Points(space::XS))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_style(move |s| {
+            fit_menu_popup_style(
+                s,
+                height,
+                dimension::COMPOSER_POPUP_MAX,
+                dimension::COMPOSER_POPUP_MAX,
+            )
+            .min_h(move || {
+                px(height.get().unwrap_or_default()
+                    + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
+            })
+        })
+        .trigger(
+            style::disclosure_action("columns-2")
+                .test_id("top-tab-split-menu")
+                .w(px(24.0))
+                .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
+                .rounded(px(shape::TAB_CLOSE))
+                .style_when(
+                    move || is_active_stage.get(),
+                    |s| {
+                        s.bg(style::tint(ColorRole::Accent, 0.14))
+                            .text_color(style::color(ColorRole::Accent))
+                    },
+                )
+                .label(move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitGroupMenu, &[]))
+                })
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get()),
+        )
+        .child(each(
+            move || vec![opening.get()],
+            |opening| *opening,
+            move |_, _| {
+                let (can_flip, active_leaf, tucked) = {
+                    let f = frame_ref.borrow();
+                    let active_leaf = f
+                        .state
+                        .stage(stage_id)
+                        .map(|s| s.active_leaf)
+                        .or(first_leaf);
+                    let can_flip = !f.layers.split_handles.is_empty();
+                    let tucked = f.layers.tucked.clone();
+                    (can_flip, active_leaf, tucked)
+                };
+                let flip_sink = sink.clone();
+                let swap_sink = sink.clone();
+                let equalize_sink = sink.clone();
+                let detach_sink = sink.clone();
+                let activate_flip = sink.clone();
+                let mut rows: Vec<AnyElement> = vec![
+                    reactive_menu_item(Some("columns-2"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceFlipSplit, &[]))
+                    })
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!can_flip, 1.0))
+                    })
+                    .disabled(move || blocked.get() || !can_flip)
+                    .on_select(move || {
+                        activate_flip(HostCommand::ActivateStage(stage_id));
+                        flip_sink(HostCommand::FlipSplitAxis(0));
+                    })
+                    .into_element(),
+                    reactive_menu_item(Some("replace"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSwapPanes, &[]))
+                    })
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                first_leaf.is_none() || second_leaf.is_none(),
+                                1.0,
+                            )
+                        })
+                    })
+                    .disabled(move || blocked.get() || first_leaf.is_none() || second_leaf.is_none())
+                    .on_select(move || {
+                        if let (Some(first), Some(second)) = (first_leaf, second_leaf) {
+                            swap_sink(HostCommand::SwapStageLeaves {
+                                stage: stage_id,
+                                first,
+                                second,
+                            });
+                        }
+                    })
+                    .into_element(),
+                    reactive_menu_item(Some("layout-dashboard"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceEqualizeSplits, &[]))
+                    })
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || blocked.get())
+                    .on_select(move || {
+                        equalize_sink(HostCommand::ActivateStage(stage_id));
+                        equalize_sink(HostCommand::EqualizeSplits);
+                    })
+                    .into_element(),
+                    reactive_menu_item(Some("external-link"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDetachPane, &[]))
+                    })
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(active_leaf.is_none(), 1.0))
+                    })
+                    .disabled(move || blocked.get() || active_leaf.is_none())
+                    .on_select(move || {
+                        if let Some(leaf) = active_leaf {
+                            detach_sink(HostCommand::DetachLeafToStage(leaf));
+                        }
+                    })
+                    .into_element(),
+                ];
+                if !tucked.is_empty() {
+                    rows.push(menu_separator().into_element());
+                    for item in tucked {
+                        let restore_sink = sink.clone();
+                        let res = item.resource;
+                        let icon = item.icon.unwrap_or("panel-right-open");
+                        let leading = style::icon(icon)
+                            .w(px(dimension::MENU_ICON))
+                            .h(px(dimension::MENU_ICON))
+                            .text_color(style::color(ColorRole::Quiet));
+                        rows.push(
+                            menu_item_with_leading(leading, item.title)
+                                .disabled_style(|s| s.opacity(1.0))
+                                .disabled(blocked.get_untracked())
+                                .on_select(move || {
+                                    restore_sink(HostCommand::RestoreTucked(res.clone()));
+                                })
+                                .into_element(),
+                        );
+                    }
+                }
+                fit_menu_body(height).children(rows)
+            },
+        ))
+        .into_element()
+}
+
+fn tucked_strip(
+    tucked: Vec<TuckedTab>,
+    compact: Memo<bool>,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let limit = if compact.get_untracked() { 1 } else { 2 };
+    let mut row = view()
+        .test_id("titlebar-tucked-strip")
+        .window_drag(false)
+        .flex_row()
+        .items_center()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .gap(px(space::XXS));
+
+    for item in tucked.iter().take(limit) {
+        row = row.child(tucked_chip(item.clone(), blocked, locale, sink.clone()));
+    }
+
+    if tucked.len() > limit {
+        let overflow_items = tucked[limit..].to_vec();
+        let count = overflow_items.len();
+        let popup = Popup::new();
+        let open = signal(false);
+        let height = signal(None::<f32>);
+        row = row.child(
+            popup
+                .menu()
+                .open(move || Some(open.get()))
+                .on_open_change(move |event: &nsh_base::MenuEvent| {
+                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                        let next = *next && !blocked.get_untracked();
+                        popup.open_change(next);
+                        open.set(next);
+                    }
+                })
+                .align(Align::Start)
+                .offset(Points(space::XS))
+                .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+                .popup_style(move |s| {
+                    fit_menu_popup_style(
+                        s,
+                        height,
+                        dimension::COMPOSER_POPUP_MAX,
+                        dimension::COMPOSER_POPUP_MAX,
+                    )
+                    .min_h(move || {
+                        px(height.get().unwrap_or_default()
+                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
+                    })
+                })
+                .trigger(
+                    tucked_chip_button()
+                        .test_id("titlebar-tucked-menu")
+                        .flex_none()
+                        .accessibility_label(move || {
+                            Some(
+                                locale
+                                    .with(|i| {
+                                        i.borrow_mut().tr(MessageId::WorkspaceRestoreCollapsed, &[])
+                                    })
+                                    .into(),
+                            )
+                        })
+                        .child(
+                            text(move || format!("+{count}"))
+                                .modern_type(typography::SECONDARY)
+                                .text_color(style::color(ColorRole::Muted)),
+                        ),
+                )
+                .child(fit_menu_body(height).children(overflow_items.into_iter().map(
+                    move |item| {
+                        let restore_sink = sink.clone();
+                        let res = item.resource;
+                        let icon = item.icon.unwrap_or("panel-right-open");
+                        let leading = style::icon(icon)
+                            .w(px(dimension::MENU_ICON))
+                            .h(px(dimension::MENU_ICON))
+                            .text_color(style::color(ColorRole::Quiet));
+                        menu_item_with_leading(leading, item.title)
+                            .on_select(move || restore_sink(HostCommand::RestoreTucked(res.clone())))
+                            .into_element()
+                    },
+                ))),
+        );
+    }
+
+    row.into_element()
+}
+
+fn tucked_chip_button() -> nsh_base::ButtonElement {
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .h(px(dimension::TITLEBAR_CHIP_HEIGHT))
+        .px(px(space::SM))
+        .gap(px(space::XS))
+        .rounded(px(shape::TAB))
+        .bg(style::wash_surface())
+        .border(px(dimension::BORDER))
+        .border_color(style::line_border())
+        .text_color(style::color(ColorRole::Text))
+        .modern_type(typography::SECONDARY)
+        .hover(|s| {
+            s.bg(style::color(ColorRole::SelectedRow))
+                .border_color(style::line_border())
+                .shadow(style::selected_row_shadows())
+        })
+        .active(|s| s.bg(style::raised_surface()))
+        .focus_visible(|s| {
+            s.outline(px(dimension::FOCUS_RING))
+                .outline_color(style::color(ColorRole::Focus))
+        })
+        .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
+}
+
+fn tucked_chip(
+    tab: TuckedTab,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let resource = tab.resource;
+    let title = tab.title;
+    let a11y_title = title.clone();
+    let icon = tab.icon.unwrap_or("panel-right-open");
+    tucked_chip_button()
+        .test_id("titlebar-tucked-item")
+        .accessibility_label(move || {
+            let prefix = locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceRestoreCollapsed, &[]));
+            Some(format!("{prefix}: {a11y_title}").into())
+        })
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .max_w(px(175.0))
+        .disabled(move || blocked.get())
+        .on_press(move || sink(HostCommand::RestoreTucked(resource.clone())))
+        .children(
+            tab.status
+                .filter(|s| *s != StatusLight::Normal)
+                .map(|status| {
+                    view()
+                        .flex_none()
+                        .child(style::status_light(computed(move || status)))
+                }),
+        )
+        .child(
+            style::icon(icon)
+                .size(px(dimension::FILE_TREE_ICON))
+                .text_color(style::color(ColorRole::Muted))
+                .flex_none(),
+        )
+        .child(
+            text(move || title.clone())
+                .truncate()
+                .modern_type(typography::SECONDARY)
+                .text_color(style::color(ColorRole::Text))
+                .flex_shrink(1.0)
+                .min_w(px(0.0)),
+        )
+        .into_element()
+}
+
+fn new_tab_button(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> AnyElement {
+    let can_launch = computed({
+        let check_frame = frame_ref.clone();
+        move || {
+            revision.get();
+            let f = check_frame.borrow();
+            f.state
+                .add_menu_entries()
+                .into_iter()
+                .any(|(_, entry)| !entry.disabled)
+                || !f.state.tiling_launch_items().is_empty()
+        }
+    });
+    style::disclosure_action("plus")
+        .test_id("top-tab-new-button")
+        .flex_none()
+        .w(px(28.0))
+        .h(px(28.0))
+        .rounded(px(shape::TAB_CLOSE))
+        .label(move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewTab, &[])))
+        .disabled_style(move |s| {
+            s.opacity(move || style::availability_opacity(!can_launch.get(), 1.0))
+        })
+        .disabled(move || blocked.get() || !can_launch.get())
+        .on_press(move || {
+            let cmd = {
+                let f = frame_ref.borrow();
+                let leaf = f.state.active_leaf();
+                if let Some((kind, entry)) = f
+                    .state
+                    .add_menu_entries()
+                    .into_iter()
+                    .find(|(_, entry)| !entry.disabled)
+                {
+                    Some(HostCommand::InvokeAddMenu {
+                        kind,
+                        id: entry.id,
+                        leaf,
+                    })
+                } else {
+                    f.state
+                        .tiling_launch_items()
+                        .into_iter()
+                        .next()
+                        .map(|(_, resource)| HostCommand::OpenPanel {
+                            slot: SurfaceSlot::Tiling,
+                            resource,
+                            placement: PlacementHint::NewStage,
+                        })
+                }
+            };
+            if let Some(cmd) = cmd {
+                sink(cmd);
+            }
+        })
+        .into_element()
+}
+
+type TabMeta = (
+    DragPolicy,
+    Option<Memo<StatusLight>>,
+    bool,
+    Option<Memo<String>>,
+    Option<Memo<String>>,
+    Option<Memo<String>>,
+    Option<Memo<bool>>,
+    Option<Rc<dyn Fn() -> AnyElement>>,
+    Vec<crate::plugin::TabMenuEntry>,
+);
+
+fn read_tab_meta(frame_ref: &Rc<RefCell<WorkspaceFrame>>, resource: &ResourceKey) -> TabMeta {
+    let frame = frame_ref.borrow();
+    let entry = frame.state.instance_for_resource(resource);
+    let drag_policy = entry.map_or(DragPolicy::Movable, |i| i.drag_policy);
+    let pres = entry.and_then(|i| i.instance.tab_presentation());
+    let tab_status = entry.and_then(|i| i.instance.tab_status());
+    let decoration_renders_status = entry.is_some_and(|i| i.instance.tab_renders_status());
+    let tab_menu_entries = entry
+        .map(|i| i.instance.tab_menu_entries())
+        .unwrap_or_default();
+    let title = pres.as_ref().map(|p| p.title);
+    let close_title = pres.as_ref().map(|p| p.close_title);
+    let a11y_label = pres.as_ref().map(|p| p.accessibility);
+    let dirty = pres.as_ref().map(|p| p.dirty);
+    let decoration = pres.as_ref().map(|p| p.decoration.clone());
+    (
+        drag_policy,
+        tab_status,
+        decoration_renders_status,
+        title,
+        close_title,
+        a11y_label,
+        dirty,
+        decoration,
+        tab_menu_entries,
+    )
+}
+
+fn tab_a11y_closure(
+    label: Option<Memo<String>>,
+    fallback: String,
+    tab_status: Option<Memo<StatusLight>>,
+    locale: LocaleSignal,
+) -> impl Fn() -> Option<SharedString> + 'static {
+    move || {
+        let base = label.map_or_else(|| fallback.clone(), |l| l.get());
+        let with_status = match tab_status.map(|s| s.get()) {
+            Some(StatusLight::Running) => {
+                let status =
+                    locale.with(|i| i.borrow_mut().tr(MessageId::NavigatorStatusRunning, &[]));
+                if base.contains(&status) {
+                    base
+                } else {
+                    format!("{base} · {status}")
+                }
+            }
+            Some(StatusLight::Done) => {
+                let status =
+                    locale.with(|i| i.borrow_mut().tr(MessageId::NavigatorStatusDone, &[]));
+                if base.contains(&status) {
+                    base
+                } else {
+                    format!("{base} · {status}")
+                }
+            }
+            Some(StatusLight::Error) => {
+                let status =
+                    locale.with(|i| i.borrow_mut().tr(MessageId::NavigatorStatusError, &[]));
+                if base.contains(&status) {
+                    base
+                } else {
+                    format!("{base} · {status}")
+                }
+            }
+            Some(StatusLight::Normal) | None => base,
+        };
+        Some(with_status.into())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tab_context_menu(
+    trigger: View,
+    resource: ResourceKey,
+    leaf: LeafId,
+    in_split_group: bool,
+    tab_menu_entries: Vec<crate::plugin::TabMenuEntry>,
+    trigger_ref: ElementRef,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> impl IntoElement {
+    let close_sink = sink.clone();
+    let close_res = resource;
+    let mut menu = context_menu(|_| {})
+        .disabled_style(|s| s.opacity(1.0))
+        .disabled(move || blocked.get())
+        .popup_style(|s| s.modern_menu_card())
+        .trigger(trigger)
+        .child(when(|| true, occlusion_modal))
+        .child(
+            reactive_menu_item(Some("close"), move || {
+                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .on_select(move || close_sink(HostCommand::ClosePanel(close_res.clone()))),
+        );
+
+    for entry in tab_menu_entries {
+        let entry_label = stored(entry.label);
+        let disabled_style = entry.disabled.clone();
+        let is_disabled = entry.disabled.clone();
+        let select_disabled = entry.disabled;
+        let on_select = entry.on_select;
+        menu = menu.child(
+            reactive_menu_item(Some(entry.icon), move || {
+                entry_label.with(|label| locale.with(|i| i.borrow_mut().render(label)))
+            })
+            .disabled_style(move |s| {
+                let disabled_style = disabled_style.clone();
+                s.opacity(move || style::availability_opacity(disabled_style(), 1.0))
+            })
+            .disabled(move || blocked.get() || is_disabled())
+            .on_select(move || {
+                if !blocked.get_untracked() && !select_disabled() {
+                    on_select(trigger_ref);
+                }
+            }),
+        );
+    }
+
+    if in_split_group {
+        let detach_sink = sink.clone();
+        menu = menu.child(menu_separator()).child(
+            reactive_menu_item(Some("external-link"), move || {
+                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDetachPane, &[]))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .on_select(move || detach_sink(HostCommand::DetachLeafToStage(leaf))),
+        );
+    } else {
+        let split_right_sink = sink.clone();
+        let split_down_sink = sink;
+        menu = menu
+            .child(menu_separator())
+            .child(
+                reactive_menu_item(Some("columns-2"), move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitHorizontal, &[]))
+                })
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get())
+                .on_select(move || {
+                    split_right_sink(HostCommand::SplitLeaf {
+                        leaf,
+                        axis: SplitAxis::Horizontal,
+                    });
+                }),
+            )
+            .child(
+                reactive_menu_item(Some("rows-2"), move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitVertical, &[]))
+                })
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get())
+                .on_select(move || {
+                    split_down_sink(HostCommand::SplitLeaf {
+                        leaf,
+                        axis: SplitAxis::Vertical,
+                    });
+                }),
+            );
+    }
+    menu
+}

@@ -5,10 +5,13 @@
 //! whole; the client then falls back to its default layout. There is no
 //! migration path by design.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    frame::state::{FrameState, LeafId, PaneState, SplitAxis, TilingNode},
+    frame::{
+        stage::{StageId, StageState},
+        state::{FrameState, LeafId, PaneState, SplitAxis, TilingNode},
+    },
     plugin::ResourceKey,
 };
 
@@ -119,6 +122,17 @@ pub struct DrawerSnapshot {
     pub width: Option<f32>,
 }
 
+/// One serialized stage (a standalone tab or split group).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StageSnapshot {
+    pub stage_id: StageId,
+    pub tiling: TilingSnapshot,
+    pub panes: Vec<PaneSnapshot>,
+    pub active_leaf: Option<LeafId>,
+    #[serde(default)]
+    pub maximized_leaf: Option<LeafId>,
+}
+
 /// The whole frame layout.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FrameLayoutDocument {
@@ -132,6 +146,12 @@ pub struct FrameLayoutDocument {
     /// The kernel's maximized leaf; older V2 documents default to `None`.
     #[serde(default)]
     pub maximized_leaf: Option<LeafId>,
+    /// Ordered top-level workspace stages; older V2 documents leave this empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<StageSnapshot>,
+    /// Active top-level stage id; older V2 documents default to `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_stage: Option<StageId>,
 }
 
 /// Why a document was refused or a layout could not be rebuilt.
@@ -161,10 +181,8 @@ impl std::fmt::Display for PersistError {
 impl std::error::Error for PersistError {}
 
 impl FrameLayoutDocument {
-    /// Read the persistable part of a frame.
-    pub fn capture(frame: &FrameState) -> Self {
-        let panes = frame
-            .panes()
+    fn capture_panes(frame: &FrameState, panes: &BTreeMap<LeafId, PaneState>) -> Vec<PaneSnapshot> {
+        panes
             .iter()
             .map(|(leaf, pane)| {
                 let items: Vec<PersistedResource> = pane
@@ -200,6 +218,22 @@ impl FrameLayoutDocument {
                     selected,
                 }
             })
+            .collect()
+    }
+
+    /// Read the persistable part of a frame.
+    pub fn capture(frame: &FrameState) -> Self {
+        let panes = Self::capture_panes(frame, frame.panes());
+        let stages = frame
+            .stages()
+            .iter()
+            .map(|stage| StageSnapshot {
+                stage_id: stage.id,
+                tiling: TilingSnapshot::from_node(&stage.tiling),
+                panes: Self::capture_panes(frame, &stage.panes),
+                active_leaf: Some(stage.active_leaf),
+                maximized_leaf: stage.maximized_leaf,
+            })
             .collect();
         Self {
             schema_version: SCHEMA_VERSION,
@@ -217,27 +251,33 @@ impl FrameLayoutDocument {
                 width: frame.drawer().width,
             },
             maximized_leaf: frame.maximized_leaf(),
+            stages,
+            active_stage: Some(frame.active_stage()),
         }
     }
 
-    /// Rebuild the persistable part of a frame into an existing one.
-    ///
-    /// Validation happens before anything is mutated. Resources whose kind
-    /// is no longer installed are dropped, not guessed.
-    pub fn restore(frame: &mut FrameState, document: &Self) -> Result<(), PersistError> {
-        if document.schema_version != SCHEMA_VERSION {
-            return Err(PersistError::UnsupportedVersion(document.schema_version));
-        }
-        let tiling = document.tiling.to_node();
+    fn resolve_stage(
+        frame: &FrameState,
+        target_scope: Option<&str>,
+        stage_id: StageId,
+        tiling_snapshot: &TilingSnapshot,
+        pane_snapshots: &[PaneSnapshot],
+        active_leaf: Option<LeafId>,
+        maximized_leaf: Option<LeafId>,
+        seen_leaves: &mut BTreeSet<LeafId>,
+        labels: &mut BTreeMap<ResourceKey, String>,
+    ) -> Result<(StageState, Vec<(LeafId, Vec<ResourceKey>, Option<ResourceKey>)>, Vec<LeafId>), PersistError> {
+        let tiling = tiling_snapshot.to_node();
         let leaves = tiling.leaves();
         if leaves.is_empty()
-            || leaves.len()
-                != leaves
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
+            || leaves.len() != leaves.iter().collect::<BTreeSet<_>>().len()
         {
             return Err(PersistError::InvalidTiling);
+        }
+        for leaf in &leaves {
+            if !seen_leaves.insert(*leaf) {
+                return Err(PersistError::DuplicatePane(*leaf));
+            }
         }
 
         let mut panes: BTreeMap<LeafId, PaneState> = BTreeMap::new();
@@ -246,9 +286,7 @@ impl FrameLayoutDocument {
         }
         let mut resolved = Vec::new();
         let mut emptied_leaves = Vec::new();
-        let mut labels = BTreeMap::new();
-        let target_scope = frame.snapshot().workspace_id.get_untracked();
-        for pane in &document.panes {
+        for pane in pane_snapshots {
             if !panes.contains_key(&pane.leaf_id) {
                 return Err(PersistError::MissingPane(pane.leaf_id));
             }
@@ -278,7 +316,7 @@ impl FrameLayoutDocument {
                     let provider = frame.registry().provider(kind)?;
                     if !provider.accepts_persisted(
                         &resource,
-                        target_scope.as_deref(),
+                        target_scope,
                         persisted.label.as_deref(),
                     ) {
                         return None;
@@ -303,13 +341,116 @@ impl FrameLayoutDocument {
             return Err(PersistError::InvalidDocument("a leaf has no pane"));
         }
 
-        let active_leaf = document
-            .active_leaf
+        let active_leaf = active_leaf
             .filter(|leaf| panes.contains_key(leaf))
             .unwrap_or(leaves[0]);
-        let maximized_leaf = document
-            .maximized_leaf
+        let maximized_leaf = maximized_leaf
             .filter(|leaf| panes.contains_key(leaf) && leaves.len() > 1);
+
+        Ok((
+            StageState {
+                id: stage_id,
+                tiling,
+                panes,
+                active_leaf,
+                maximized_leaf,
+            },
+            resolved,
+            emptied_leaves,
+        ))
+    }
+
+    /// Rebuild the persistable part of a frame into an existing one.
+    ///
+    /// Validation happens before anything is mutated. Resources whose kind
+    /// is no longer installed are dropped, not guessed.
+    pub fn restore(frame: &mut FrameState, document: &Self) -> Result<(), PersistError> {
+        if document.schema_version != SCHEMA_VERSION {
+            return Err(PersistError::UnsupportedVersion(document.schema_version));
+        }
+        if document.panes.iter().any(|pane| {
+            pane.items.iter().any(|persisted| {
+                persisted
+                    .label
+                    .as_ref()
+                    .is_some_and(|label| label.len() > MAX_PERSISTED_LABEL_BYTES)
+            })
+        }) {
+            return Err(PersistError::InvalidDocument("panel label too long"));
+        }
+
+        let target_scope = frame.snapshot().workspace_id.get_untracked();
+        let mut seen_leaves = BTreeSet::new();
+        let mut labels = BTreeMap::new();
+        let mut stages = Vec::new();
+        let mut all_resolved = Vec::new();
+        let mut all_emptied_leaves = Vec::new();
+
+        if document.stages.is_empty() {
+            let (stage, resolved, emptied) = Self::resolve_stage(
+                frame,
+                target_scope.as_deref(),
+                0,
+                &document.tiling,
+                &document.panes,
+                document.active_leaf,
+                document.maximized_leaf,
+                &mut seen_leaves,
+                &mut labels,
+            )?;
+            stages.push(stage);
+            let mut next_stage_id: StageId = 1;
+            let mut next_leaf_id: LeafId =
+                seen_leaves.iter().copied().max().unwrap_or(0) + 1;
+            for (leaf, mut items, selected) in resolved {
+                if items.len() <= 1 {
+                    all_resolved.push((leaf, items, selected));
+                    continue;
+                }
+                let primary = selected
+                    .clone()
+                    .filter(|sel| items.contains(sel))
+                    .unwrap_or_else(|| items[0].clone());
+                let extras: Vec<ResourceKey> =
+                    items.drain(..).filter(|item| *item != primary).collect();
+                all_resolved.push((leaf, vec![primary.clone()], Some(primary)));
+                for extra in extras {
+                    let stage_id = next_stage_id;
+                    next_stage_id += 1;
+                    let fresh_leaf = next_leaf_id;
+                    next_leaf_id += 1;
+                    stages.push(StageState::single(stage_id, fresh_leaf));
+                    all_resolved.push((fresh_leaf, vec![extra.clone()], Some(extra)));
+                }
+            }
+            all_emptied_leaves.extend(emptied);
+        } else {
+            let mut seen_stages = BTreeSet::new();
+            for stage_snap in &document.stages {
+                if !seen_stages.insert(stage_snap.stage_id) {
+                    return Err(PersistError::InvalidDocument("duplicate stage id"));
+                }
+                let (stage, resolved, emptied) = Self::resolve_stage(
+                    frame,
+                    target_scope.as_deref(),
+                    stage_snap.stage_id,
+                    &stage_snap.tiling,
+                    &stage_snap.panes,
+                    stage_snap.active_leaf,
+                    stage_snap.maximized_leaf,
+                    &mut seen_leaves,
+                    &mut labels,
+                )?;
+                stages.push(stage);
+                all_resolved.extend(resolved);
+                all_emptied_leaves.extend(emptied);
+            }
+        }
+
+        let active_stage = document
+            .active_stage
+            .filter(|id| stages.iter().any(|s| s.id == *id))
+            .unwrap_or(stages[0].id);
 
         let sanitized_drawer_width = document
             .drawer
@@ -340,9 +481,9 @@ impl FrameLayoutDocument {
             }
         };
 
-        frame.reset_layout(tiling, panes, active_leaf, maximized_leaf);
+        frame.reset_stages(stages, active_stage);
         frame.set_persisted_labels(labels);
-        for (leaf, items, selected) in resolved {
+        for (leaf, items, selected) in all_resolved {
             for resource in &items {
                 frame
                     .instantiate_at(resource, leaf)
@@ -350,13 +491,11 @@ impl FrameLayoutDocument {
             }
             frame.set_pane(leaf, items, selected);
         }
-        if frame.panes().len() > 1 {
-            for leaf in emptied_leaves {
-                if frame.panes().len() <= 1 {
-                    break;
-                }
-                let _ = frame.collapse_leaf(leaf);
+        for leaf in all_emptied_leaves {
+            if frame.stages().len() <= 1 && frame.panes().len() <= 1 {
+                break;
             }
+            let _ = frame.collapse_leaf(leaf);
         }
         if let Some(id) = drawer.active {
             frame
@@ -378,6 +517,16 @@ impl FrameLayoutDocument {
             .map_err(|_| PersistError::InvalidDocument("malformed json"))?;
         if document.schema_version != SCHEMA_VERSION {
             return Err(PersistError::UnsupportedVersion(document.schema_version));
+        }
+        if document.panes.iter().any(|pane| {
+            pane.items.iter().any(|persisted| {
+                persisted
+                    .label
+                    .as_ref()
+                    .is_some_and(|label| label.len() > MAX_PERSISTED_LABEL_BYTES)
+            })
+        }) {
+            return Err(PersistError::InvalidDocument("panel label too long"));
         }
         Ok(document)
     }

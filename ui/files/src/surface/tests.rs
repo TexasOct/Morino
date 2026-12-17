@@ -45,6 +45,7 @@ fn snapshot() -> HostSnapshot {
         leaves: computed(Vec::new),
         visible_resources: computed(Vec::new),
         tucked_resources: computed(Vec::new),
+        stage_placements: computed(Vec::new),
         workspace_id: computed(|| Some("workspace".to_owned())),
         locale,
         font_tokens: computed(FontTokens::default),
@@ -363,7 +364,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         [HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource,
-            placement: PlacementHint::ReuseOrActive,
+            placement: PlacementHint::NewStage,
         }] if resource == &expected_rel
     ));
     assert_eq!(
@@ -388,7 +389,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         [HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource,
-            placement: PlacementHint::ReuseOrActive,
+            placement: PlacementHint::NewStage,
         }] if resource == &expected_abs
     ));
     assert!(binding.line_jump.get_untracked().is_none());

@@ -6,8 +6,11 @@ use std::collections::BTreeMap;
 use octarium_ui_kit::design::dimension;
 
 use crate::{
-    frame::state::{DIVIDER_GAP, FrameError, FrameState, LeafId, SplitAxis, TilingNode},
-    plugin::InstanceKey,
+    frame::{
+        stage::StageId,
+        state::{DIVIDER_GAP, FrameError, FrameState, LeafId, SplitAxis, TilingNode},
+    },
+    plugin::{InstanceKey, ResourceKey},
 };
 
 /// Which edge of a target leaf a split drop creates the new pane on.
@@ -33,6 +36,22 @@ impl SplitEdge {
     }
 }
 
+/// Measured lane-relative geometry for one stage chip in the top tab strip.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopStripStageRect {
+    pub stage_id: StageId,
+    pub rect: [f32; 4],
+    pub single_resource: Option<ResourceKey>,
+    pub leaf_rects: Vec<(LeafId, [f32; 4])>,
+}
+
+/// Measured lane-relative hit boxes for the top tab strip.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopStripGeometry {
+    pub strip_rect: Option<[f32; 4]>,
+    pub stages: Vec<TopStripStageRect>,
+}
+
 /// What the pointer currently means.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DragTarget {
@@ -44,6 +63,22 @@ pub enum DragTarget {
     Split { leaf: LeafId, edge: SplitEdge },
     /// Split the full tiling root along a global outer edge.
     GlobalSplit { edge: SplitEdge },
+    /// Reorder a standalone or split-group stage within the top tab strip.
+    TopStageReorder { stage: StageId, index: usize },
+    /// Merge the dragged panel with another top tab along `edge` into a split group.
+    TopStageMerge { target: ResourceKey, edge: SplitEdge },
+    /// Merge the dragged panel into another split group beside `target_leaf`.
+    TopSplitMerge { target_leaf: LeafId, edge: SplitEdge },
+    /// Swap two sibling leaves inside the same split group via the top strip.
+    TopSplitSwap { stage: StageId, target_leaf: LeafId },
+    /// Reorder one leaf before/after a sibling inside the same split group via the top strip.
+    TopSplitReorder {
+        stage: StageId,
+        target_leaf: LeafId,
+        after: bool,
+    },
+    /// Detach a leaf out of its split group into its own standalone stage.
+    TopDetachToStage { index: Option<usize> },
 }
 
 /// Non-destructive live preview projected onto the stage while dragging.
@@ -59,6 +94,7 @@ pub struct DragPreview {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DragState {
     pub source: InstanceKey,
+    pub source_stage: StageId,
     pub source_leaf: LeafId,
     pub pointer: [f32; 2],
     pub target: Option<DragTarget>,
@@ -66,13 +102,16 @@ pub struct DragState {
     viewport: [f32; 4],
     base_tiling: TilingNode,
     base_rects: BTreeMap<LeafId, [f32; 4]>,
+    top_strip: TopStripGeometry,
     single_tab_source: bool,
+    single_pane_source_stage: bool,
 }
 
 /// The frame's drag coordinator.
 #[derive(Default)]
 pub struct DragCoordinator {
     active: Option<DragState>,
+    top_strip: TopStripGeometry,
 }
 
 const GLOBAL_EDGE_BAND: f32 = 26.0;
@@ -163,17 +202,29 @@ impl DragAnchor {
 }
 
 impl DragCoordinator {
+    pub fn set_top_strip_geometry(&mut self, top_strip: TopStripGeometry) {
+        self.top_strip = top_strip;
+    }
+
+    pub fn top_strip_geometry(&self) -> &TopStripGeometry {
+        &self.top_strip
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn begin(
         &mut self,
         source: InstanceKey,
+        source_stage: StageId,
         source_leaf: LeafId,
         viewport: [f32; 4],
         base_tiling: TilingNode,
         base_rects: BTreeMap<LeafId, [f32; 4]>,
         single_tab_source: bool,
+        single_pane_source_stage: bool,
     ) {
         self.active = Some(DragState {
             source,
+            source_stage,
             source_leaf,
             pointer: [0.0, 0.0],
             target: None,
@@ -181,7 +232,9 @@ impl DragCoordinator {
             viewport,
             base_tiling,
             base_rects,
+            top_strip: self.top_strip.clone(),
             single_tab_source,
+            single_pane_source_stage,
         });
     }
 
@@ -253,13 +306,52 @@ impl DragCoordinator {
                 Ok(true)
             }
             DragTarget::Split { leaf, edge } => {
-                let target = frame.split_leaf_edge(leaf, edge)?;
-                frame.move_panel(&state.source, target)?;
-                Ok(true)
+                if state.source_stage != frame.active_stage() {
+                    let target_res = frame
+                        .pane(leaf)
+                        .and_then(|p| p.selected.clone().or_else(|| p.items.first().cloned()))
+                        .ok_or(FrameError::UnknownLeaf(leaf))?;
+                    frame.combine_into_split(&state.source.resource, &target_res, edge)?;
+                    Ok(true)
+                } else {
+                    let target = frame.split_leaf_edge(leaf, edge)?;
+                    frame.move_panel(&state.source, target)?;
+                    Ok(true)
+                }
             }
             DragTarget::GlobalSplit { edge } => {
                 let target = frame.split_root_edge(edge);
                 frame.move_panel(&state.source, target)?;
+                Ok(true)
+            }
+            DragTarget::TopStageReorder { stage, index } => {
+                Ok(frame.reorder_stages(stage, index))
+            }
+            DragTarget::TopStageMerge { target, edge } => {
+                frame.combine_into_split(&state.source.resource, &target, edge)?;
+                Ok(true)
+            }
+            DragTarget::TopSplitMerge { target_leaf, edge } => {
+                let target_res = frame
+                    .pane(target_leaf)
+                    .and_then(|p| p.selected.clone().or_else(|| p.items.first().cloned()))
+                    .ok_or(FrameError::UnknownLeaf(target_leaf))?;
+                frame.combine_into_split(&state.source.resource, &target_res, edge)?;
+                Ok(true)
+            }
+            DragTarget::TopSplitSwap { stage, target_leaf } => {
+                Ok(frame.swap_stage_leaves(stage, state.source_leaf, target_leaf))
+            }
+            DragTarget::TopSplitReorder {
+                stage,
+                target_leaf,
+                after,
+            } => Ok(frame.reorder_split_leaf(stage, state.source_leaf, target_leaf, after)),
+            DragTarget::TopDetachToStage { index } => {
+                let new_stage = frame.detach_leaf_to_stage(state.source_leaf)?;
+                if let Some(index) = index {
+                    frame.reorder_stages(new_stage, index);
+                }
                 Ok(true)
             }
         }
@@ -290,7 +382,101 @@ fn edge_touches_multiple_leaves(
     count >= 2
 }
 
+fn rect_contains([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> bool {
+    w > 0.0 && h > 0.0 && px >= x && px <= x + w && py >= y && py <= y + h
+}
+
+fn resolve_top_strip_target(state: &DragState, pointer: [f32; 2]) -> Option<DragTarget> {
+    let strip_rect = state.top_strip.strip_rect?;
+    if !rect_contains(strip_rect, pointer) {
+        return None;
+    }
+    for (stage_index, stage) in state.top_strip.stages.iter().enumerate() {
+        if !rect_contains(stage.rect, pointer) {
+            continue;
+        }
+        if stage.leaf_rects.len() > 1 {
+            for (target_leaf, rect) in &stage.leaf_rects {
+                if !rect_contains(*rect, pointer) {
+                    continue;
+                }
+                let rel_x = ((pointer[0] - rect[0]) / rect[2].max(1.0)).clamp(0.0, 1.0);
+                if stage.stage_id == state.source_stage {
+                    if *target_leaf == state.source_leaf {
+                        return None;
+                    }
+                    if (0.26..=0.74).contains(&rel_x) {
+                        return Some(DragTarget::TopSplitSwap {
+                            stage: stage.stage_id,
+                            target_leaf: *target_leaf,
+                        });
+                    }
+                    return Some(DragTarget::TopSplitReorder {
+                        stage: stage.stage_id,
+                        target_leaf: *target_leaf,
+                        after: rel_x > 0.74,
+                    });
+                }
+                let edge = if rel_x < 0.5 {
+                    SplitEdge::Left
+                } else {
+                    SplitEdge::Right
+                };
+                return Some(DragTarget::TopSplitMerge {
+                    target_leaf: *target_leaf,
+                    edge,
+                });
+            }
+            return None;
+        }
+
+        if let Some(target_res) = &stage.single_resource {
+            let rel_x = ((pointer[0] - stage.rect[0]) / stage.rect[2].max(1.0)).clamp(0.0, 1.0);
+            if stage.stage_id == state.source_stage && state.single_pane_source_stage {
+                return None;
+            }
+            if (0.25..=0.75).contains(&rel_x) && *target_res != state.source.resource {
+                let edge = if rel_x < 0.5 {
+                    SplitEdge::Left
+                } else {
+                    SplitEdge::Right
+                };
+                return Some(DragTarget::TopStageMerge {
+                    target: target_res.clone(),
+                    edge,
+                });
+            }
+            let target_idx = stage_index + usize::from(rel_x > 0.75);
+            if !state.single_pane_source_stage {
+                return Some(DragTarget::TopDetachToStage {
+                    index: Some(target_idx),
+                });
+            }
+            return Some(DragTarget::TopStageReorder {
+                stage: state.source_stage,
+                index: target_idx,
+            });
+        }
+    }
+
+    if !state.single_pane_source_stage {
+        Some(DragTarget::TopDetachToStage { index: None })
+    } else {
+        Some(DragTarget::TopStageReorder {
+            stage: state.source_stage,
+            index: state.top_strip.stages.len(),
+        })
+    }
+}
+
 fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> Option<DragTarget> {
+    if state
+        .top_strip
+        .strip_rect
+        .is_some_and(|strip| rect_contains(strip, pointer))
+    {
+        return resolve_top_strip_target(state, pointer);
+    }
     let [vx, vy, vw, vh] = state.viewport;
     let in_stage = pointer[0] >= vx
         && pointer[0] <= vx + vw
@@ -380,8 +566,19 @@ fn seam_for_edge(drop_well: [f32; 4], edge: SplitEdge) -> [f32; 4] {
 
 fn simulate_preview(state: &DragState) -> Option<DragPreview> {
     let target = state.target.as_ref()?;
-    match *target {
-        DragTarget::Tab { leaf } => {
+    match target {
+        DragTarget::TopStageReorder { .. }
+        | DragTarget::TopStageMerge { .. }
+        | DragTarget::TopSplitMerge { .. }
+        | DragTarget::TopSplitSwap { .. }
+        | DragTarget::TopSplitReorder { .. }
+        | DragTarget::TopDetachToStage { .. } => Some(DragPreview {
+            leaf_rects: state.base_rects.clone(),
+            drop_well: [0.0; 4],
+            cut_seam: None,
+            hide_source_leaf: false,
+        }),
+        &DragTarget::Tab { leaf } => {
             let [x, y, width, height] = *state.base_rects.get(&leaf)?;
             Some(DragPreview {
                 leaf_rects: state.base_rects.clone(),
@@ -395,7 +592,7 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
                 hide_source_leaf: false,
             })
         }
-        DragTarget::Swap { leaf } => {
+        &DragTarget::Swap { leaf } => {
             let mut sim = state.base_tiling.clone();
             sim.swap_leaves(state.source_leaf, leaf);
             let mut leaf_rects = sim.rects(state.viewport, DIVIDER_GAP);
@@ -407,8 +604,10 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
                 hide_source_leaf: true,
             })
         }
-        DragTarget::Split { leaf, edge } => {
-            let collapsing_source = state.single_tab_source && leaf != state.source_leaf;
+        &DragTarget::Split { leaf, edge } => {
+            let collapsing_source = state.single_tab_source
+                && state.base_rects.contains_key(&state.source_leaf)
+                && leaf != state.source_leaf;
             let mut sim = if collapsing_source {
                 state
                     .base_tiling
@@ -441,7 +640,7 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
                 hide_source_leaf: collapsing_source,
             })
         }
-        DragTarget::GlobalSplit { edge } => {
+        &DragTarget::GlobalSplit { edge } => {
             let mut sim = if state.single_tab_source {
                 state
                     .base_tiling

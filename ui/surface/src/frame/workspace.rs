@@ -5,11 +5,9 @@ use crate::frame::{
     DIVIDER_GAP, DRAG_GHOST_HANDLE_HEIGHT, DragAnchor, DragPreview, DrawerLayoutMode,
     DrawerSegment, DrawerStage, FrameError, FrameLayoutDocument, FrameState, LeafId, PaneCardModel,
     PersistError, ResizeLimits, RetainedLayerHost, RetainedProjection, SinglePaneReason, SplitAxis,
-    SplitHandle, SplitterLayout, TuckedTab, pane_cards, pane_splitter,
+    SplitHandle, SplitterLayout, StageId, TopStripGeometry, TuckedTab, pane_cards, pane_splitter,
 };
-use crate::plugin::{
-    AddMenuIcon, DragPolicy, HostCommand, InstanceKey, PlacementHint, SurfaceSlot,
-};
+use crate::plugin::{DragPolicy, HostCommand, InstanceKey, ResourceKey};
 use nsh_base::{HandleEdge, resize_handle};
 use nsh_core::{
     AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition, geometry::Axis,
@@ -20,7 +18,7 @@ use octarium_ui_kit::menu::{
     fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
 };
 use octarium_ui_kit::{
-    design::{dimension, motion, state},
+    design::{dimension, motion},
     occlusion::{Popup, context_menu, modal as occlusion_modal},
     style::{
         self, ColorRole, ModernStyled, StatusLight, SurfaceRole, shape, space, typography, weight,
@@ -107,7 +105,7 @@ fn drawer_segment_structure_changed(current: &[DrawerSegment], next: &[DrawerSeg
 }
 
 #[derive(Clone, PartialEq)]
-struct FloatingGhostMeta {
+pub(super) struct FloatingGhostMeta {
     id: u64,
     resource: crate::plugin::ResourceKey,
     title: String,
@@ -116,17 +114,17 @@ struct FloatingGhostMeta {
 }
 
 #[derive(Clone, Copy)]
-struct DragMotion {
-    ghost: Signal<Option<FloatingGhostMeta>>,
+pub(super) struct DragMotion {
+    pub(super) ghost: Signal<Option<FloatingGhostMeta>>,
     /// `(ghost_x, ghost_y, tilt_deg)` driven directly on the UI thread per move event.
-    transform: Signal<(f32, f32, f32)>,
+    pub(super) transform: Signal<(f32, f32, f32)>,
     next_id: Stored<Cell<u64>>,
-    lane_origin: Stored<Cell<Option<(f32, f32)>>>,
-    lane_ref: Stored<Cell<Option<ElementRef>>>,
+    pub(super) lane_origin: Stored<Cell<Option<(f32, f32)>>>,
+    pub(super) lane_ref: Stored<Cell<Option<ElementRef>>>,
 }
 
 impl DragMotion {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             ghost: signal(None),
             transform: signal((0.0, 0.0, 0.0)),
@@ -182,24 +180,24 @@ impl DragMotion {
         self.transform.set((0.0, 0.0, 0.0));
     }
 
-    fn is_dragging_resource(&self, resource: &crate::plugin::ResourceKey) -> bool {
+    pub(super) fn is_dragging_resource(&self, resource: &crate::plugin::ResourceKey) -> bool {
         self.ghost
             .with(|g| g.as_ref().is_some_and(|meta| &meta.resource == resource))
     }
 }
 
 #[derive(Clone)]
-struct DragResponderSpec {
-    resource: crate::plugin::ResourceKey,
-    leaf: LeafId,
-    tab_rect: Option<Rc<Cell<Option<[f32; 4]>>>>,
-    drag_motion: DragMotion,
-    frame_ref: Rc<RefCell<WorkspaceFrame>>,
-    sink: Rc<dyn Fn(HostCommand)>,
-    blocked: Memo<bool>,
+pub(super) struct DragResponderSpec {
+    pub(super) resource: crate::plugin::ResourceKey,
+    pub(super) leaf: LeafId,
+    pub(super) tab_rect: Option<Rc<Cell<Option<[f32; 4]>>>>,
+    pub(super) drag_motion: DragMotion,
+    pub(super) frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    pub(super) sink: Rc<dyn Fn(HostCommand)>,
+    pub(super) blocked: Memo<bool>,
 }
 
-fn attach_drag_responder(element: View, spec: DragResponderSpec) -> View {
+pub(super) fn attach_drag_responder(element: View, spec: DragResponderSpec) -> View {
     let origin: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
     let latest_page: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
     let released = Rc::new(Cell::new(false));
@@ -422,16 +420,56 @@ fn attach_drag_responder(element: View, spec: DragResponderSpec) -> View {
         })
 }
 
+#[derive(Clone, PartialEq)]
+struct TabStripSignature {
+    stages: Vec<(StageId, Vec<(LeafId, Option<ResourceKey>, bool)>)>,
+    tucked: Vec<TuckedTab>,
+    main_page_open: bool,
+    layout_generation: u64,
+}
+
+impl TabStripSignature {
+    fn capture(state: &FrameState) -> Self {
+        let stages = state
+            .stages()
+            .iter()
+            .map(|stage| {
+                let leaves = stage
+                    .leaf_order()
+                    .into_iter()
+                    .filter_map(|leaf| {
+                        let pane = stage.panes.get(&leaf)?;
+                        let selected = pane.selected.clone().or_else(|| pane.items.first().cloned());
+                        let tucked = stage.maximized_leaf.is_some_and(|max| max != leaf);
+                        Some((leaf, selected, tucked))
+                    })
+                    .collect();
+                (stage.id, leaves)
+            })
+            .collect();
+        Self {
+            stages,
+            tucked: state.tucked_tabs(),
+            main_page_open: state.main_page().is_some(),
+            layout_generation: state.layout_generation(),
+        }
+    }
+}
+
 /// The engine a client mounts: state plus its one retained host.
 pub struct WorkspaceFrame {
-    state: FrameState,
+    pub(super) state: FrameState,
     retained: RetainedLayerHost,
-    layers: FrameLayers,
+    pub(super) layers: FrameLayers,
     chrome_version: u64,
     drawer_version: u64,
+    pub(super) tab_strip_version: u64,
+    last_tab_strip: TabStripSignature,
     last_layout_generation: u64,
     last_main_page: Option<InstanceKey>,
     last_pending_close: usize,
+    drag_motion: Rc<Cell<Option<DragMotion>>>,
+    pub(super) top_strip_page_geometry: Rc<RefCell<TopStripGeometry>>,
 }
 
 impl WorkspaceFrame {
@@ -439,6 +477,7 @@ impl WorkspaceFrame {
         let mut retained = RetainedLayerHost::default();
         retained.sync(&state);
         let layers = project(&state, &retained);
+        let last_tab_strip = TabStripSignature::capture(&state);
         let last_layout_generation = state.layout_generation();
         let last_main_page = state.main_page().cloned();
         let last_pending_close = state.close_queue().pending();
@@ -448,9 +487,23 @@ impl WorkspaceFrame {
             layers,
             chrome_version: 0,
             drawer_version: 0,
+            tab_strip_version: 0,
+            last_tab_strip,
             last_layout_generation,
             last_main_page,
             last_pending_close,
+            drag_motion: Rc::new(Cell::new(None)),
+            top_strip_page_geometry: Rc::new(RefCell::new(TopStripGeometry::default())),
+        }
+    }
+
+    pub(super) fn ensure_drag_motion(&self) -> DragMotion {
+        if let Some(motion) = self.drag_motion.get() {
+            motion
+        } else {
+            let motion = DragMotion::new();
+            self.drag_motion.set(Some(motion));
+            motion
         }
     }
 
@@ -458,6 +511,7 @@ impl WorkspaceFrame {
     pub fn sync(&mut self) {
         self.retained.sync(&self.state);
         let next = project(&self.state, &self.retained);
+        let next_tab_strip = TabStripSignature::capture(&self.state);
         let layout_generation = self.state.layout_generation();
         let main_page = self.state.main_page().cloned();
         let pending_close = self.state.close_queue().pending();
@@ -470,6 +524,10 @@ impl WorkspaceFrame {
             || self.last_pending_close != pending_close;
         if chrome_changed {
             self.chrome_version = self.chrome_version.wrapping_add(1);
+        }
+        if next_tab_strip != self.last_tab_strip {
+            self.tab_strip_version = self.tab_strip_version.wrapping_add(1);
+            self.last_tab_strip = next_tab_strip;
         }
         let drawer_changed = self.layers.drawer.mode != next.drawer.mode
             || self.layers.drawer.is_mounted() != next.drawer.is_mounted()
@@ -551,11 +609,21 @@ impl WorkspaceFrame {
         Self::mount(Rc::new(RefCell::new(self)), signal(0).read_only())
     }
 
+    /// Mount the workspace top tab strip into the client titlebar, sharing drag
+    /// coordination with [`WorkspaceFrame::mount`].
+    pub fn mount_tab_strip(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
+        super::tab_strip::mount_tab_strip(frame, revision)
+    }
+
     /// Keep native bodies outside the changing chrome. A new projection
     /// updates the keyed row's geometry without adopting the element twice.
     pub fn mount(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
         super::focus::FocusWindow::install();
-        frame.borrow_mut().retained.enable_live_mount();
+        let drag_motion = {
+            let mut f = frame.borrow_mut();
+            f.retained.enable_live_mount();
+            f.ensure_drag_motion()
+        };
         let chrome = frame.clone();
         let pages = frame.clone();
         let slots = frame.clone();
@@ -564,7 +632,6 @@ impl WorkspaceFrame {
         let drag = frame.clone();
         let drag_preview = frame.clone();
         let drag_escape = frame.clone();
-        let drag_motion = DragMotion::new();
         let escape_motion = drag_motion;
         effect(move || {
             revision.get();
@@ -650,14 +717,33 @@ impl WorkspaceFrame {
                 );
                 crate::frame::retained_tile_body_with_header(
                     &element_ref(),
-                    move || slot.with(|p| p.rect.unwrap_or_default()),
+                    move || {
+                        let r = slot.with(|p| p.rect.unwrap_or_default());
+                        if retained_compact.get() {
+                            r
+                        } else {
+                            let b = dimension::BORDER;
+                            [
+                                r[0] + b,
+                                r[1] + b,
+                                (r[2] - 2.0 * b).max(0.0),
+                                (r[3] - 2.0 * b).max(0.0),
+                            ]
+                        }
+                    },
                     move || slot.with(|p| p.header_visible),
                     move || slot.with(|p| p.visible),
                 )
-                .rounded_b(move || px(if retained_compact.get() { 0.0 } else { shape::PANE }))
+                .rounded_b(move || {
+                    px(if retained_compact.get() {
+                        0.0
+                    } else {
+                        (shape::PANE - dimension::BORDER).max(0.0)
+                    })
+                })
                 .style_when(
                     move || !retained_compact.get() && !slot.with(|p| p.header_visible),
-                    |s| s.rounded(px(shape::PANE)),
+                    |s| s.rounded(px((shape::PANE - dimension::BORDER).max(0.0))),
                 )
                 .child(body)
             },
@@ -731,7 +817,6 @@ impl WorkspaceFrame {
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .overflow_hidden()
             .style_when(
                 move || drag_motion.ghost.with(Option::is_some),
                 |s| s.cursor(Cursor::Grabbing),
@@ -778,18 +863,21 @@ impl WorkspaceFrame {
                     let cards_lane_ref = element_ref();
                     drag_motion.lane_ref.with(|cell| cell.set(Some(cards_lane_ref)));
                     let lane_measure = drag_motion;
+                    let lane_strip_frame = chrome.clone();
                     view()
                         .element_ref(&cards_lane_ref)
                         .absolute()
                         .inset_0()
                         .on_layout(move |_: &Bounds<Points>| {
                             let motion = lane_measure;
+                            let strip_frame = lane_strip_frame.clone();
                             let measured = cards_lane_ref.measure();
                             spawn(async move {
                                 if let Some(root) = measured.await {
                                     motion.lane_origin.with(|cell| {
                                         cell.set(Some((root.page.x.0, root.page.y.0)));
                                     });
+                                    super::tab_strip::sync_top_strip_to_frame(&strip_frame, motion);
                                 }
                             });
                         })
@@ -1332,7 +1420,6 @@ impl WorkspaceFrame {
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .overflow_hidden()
             .child(lane)
             .child(docked_slot)
             .child(floating_layer)
@@ -1402,21 +1489,30 @@ impl WorkspaceFrame {
         let window_foreground = self.state.snapshot().window_foreground;
         let active_tab = move || is_active_leaf && window_foreground.get();
         let tab_count = card.tabs.len();
-        let mut strip = view()
-            .gap(px(dimension::TABS_GAP))
-            .flex_row()
-            .items_center()
-            .flex_none();
-        for tab in &card.tabs {
+        let leaf = card.leaf;
+        let is_maximized = self.state.maximized_leaf() == Some(leaf);
+        let pane_count = self.state.panes().len();
+        let can_tuck = self.state.can_tuck_leaf(leaf);
+        let selected_tab = card
+            .tabs
+            .iter()
+            .find(|tab| tab.selected)
+            .or_else(|| card.tabs.first());
+        let selected_resource = self
+            .state
+            .pane(leaf)
+            .and_then(|pane| pane.selected.clone())
+            .or_else(|| selected_tab.map(|tab| tab.resource.clone()));
+        let header_badge = selected_resource
+            .as_ref()
+            .and_then(|res| self.state.instance_for_resource(res))
+            .and_then(|instance| instance.instance.header_badge());
+
+        let pane_identity = selected_tab.map(|tab| {
             let focus = {
                 let sink = sink.clone();
                 let resource = tab.resource.clone();
                 move || sink(HostCommand::FocusPanel(resource.clone()))
-            };
-            let close = {
-                let sink = sink.clone();
-                let resource = tab.resource.clone();
-                move || sink(HostCommand::ClosePanel(resource.clone()))
             };
             let instance_entry = self.state.instance_for_resource(&tab.resource);
             let drag_policy =
@@ -1436,30 +1532,27 @@ impl WorkspaceFrame {
             let decoration_renders_status =
                 instance_entry.is_some_and(|instance| instance.instance.tab_renders_status());
             let title = presentation.as_ref().map(|p| p.title);
-            let close_title = presentation.as_ref().map(|p| p.close_title);
             let label = presentation.as_ref().map(|p| p.accessibility);
             let dirty = presentation.as_ref().map(|p| p.dirty);
             let decoration = presentation.as_ref().map(|p| p.decoration.clone());
             let tab_dirty = tab.dirty;
-            let tab_selected = tab.selected;
             let fallback = tab.title.clone();
             let name = fallback.clone();
-            let close_fallback = fallback.clone();
             let trigger_ref = element_ref();
             let tab_active = active_tab;
             let mut select = style::tab()
                 .element_ref(&trigger_ref)
                 .flex_shrink(1.0)
-                .selected(tab_selected)
-                .selected_style(move |s| {
-                    s.bg(AdaptiveColor::TRANSPARENT).text_color(move || {
-                        style::color(if tab_active() {
-                            ColorRole::TabActive
-                        } else {
-                            ColorRole::TabInactive
-                        })
+                .min_w(px(0.0))
+                .text_color(move || {
+                    style::color(if tab_active() {
+                        ColorRole::TabActive
+                    } else {
+                        ColorRole::TabInactive
                     })
                 })
+                .font_weight(weight::REGULAR)
+                .style_when(tab_active, |s| s.font_weight(weight::MEDIUM))
                 .accessibility_label(move || {
                     let base = label.map_or_else(|| name.clone(), |label| label.get());
                     let label = match tab_status.map(|s| s.get()) {
@@ -1517,7 +1610,8 @@ impl WorkspaceFrame {
             let title = text(move || title.map_or_else(|| fallback.clone(), |title| title.get()))
                 .flex_shrink(1.0)
                 .min_w(px(0.0))
-                .truncate();
+                .truncate()
+                .modern_type(typography::SECONDARY);
 
             let tab_primary: View = if drag_policy != DragPolicy::Fixed {
                 let tab_ref = element_ref();
@@ -1568,77 +1662,6 @@ impl WorkspaceFrame {
                     .style_when(move || is_editing.get(), |s| s.hidden())
             };
 
-            let hovered = signal(false);
-            let close_visible =
-                move || !is_editing.get() && (hovered.get() || (compact.get() && tab_selected));
-            let close_overlay = view()
-                .absolute()
-                .right(px(0.0))
-                .top(px(0.0))
-                .bottom(px(0.0))
-                .w(px(dimension::TAB_CLOSE_TARGET
-                    + space::LG
-                    + dimension::TAB_CLOSE_INSET))
-                .flex_row()
-                .items_center()
-                .pl(px(space::LG))
-                .pr(px(dimension::TAB_CLOSE_INSET))
-                .rounded_r(px(shape::TAB))
-                .bg_linear_to_r()
-                .gradient_from(move || {
-                    style::color(if tab_selected && active_tab() {
-                        ColorRole::SelectedRow
-                    } else if tab_selected {
-                        ColorRole::Hover
-                    } else {
-                        ColorRole::Pane
-                    })
-                    .opacity(0.0)
-                })
-                .gradient_to_position(percentage(0.30))
-                .gradient_to(move || {
-                    style::color(if tab_selected && active_tab() {
-                        ColorRole::SelectedRow
-                    } else if tab_selected {
-                        ColorRole::Hover
-                    } else {
-                        ColorRole::Pane
-                    })
-                })
-                .opacity(move || if close_visible() { 1.0_f32 } else { 0.0_f32 })
-                .group_focus_within(|s| s.opacity(1.0_f32))
-                .style_when(move || is_editing.get(), |s| s.hidden())
-                .pointer_events(move || {
-                    if close_visible() {
-                        PointerEvents::Auto
-                    } else {
-                        PointerEvents::None
-                    }
-                })
-                .child(
-                    style::tab_close()
-                        .disabled_style(|s| s.opacity(state::TAB_CLOSE_OPACITY))
-                        .disabled(move || blocked.get())
-                        .accessibility_label(move || {
-                            let tab_name =
-                                close_title.map_or_else(|| close_fallback.clone(), |t| t.get());
-                            Some(
-                                locale
-                                    .with(|i| {
-                                        i.borrow_mut().tr(
-                                            MessageId::WorkspaceCloseTabNamed,
-                                            &[(
-                                                "title",
-                                                octarium_i18n::message::UiValue::Text(tab_name),
-                                            )],
-                                        )
-                                    })
-                                    .into(),
-                            )
-                        })
-                        .on_press(close),
-                );
-
             let inline_row = inline_editor.map(|editor| {
                 let active_token = editor.active;
                 let mount_editor = editor.mount;
@@ -1670,39 +1693,13 @@ impl WorkspaceFrame {
 
             let row = view()
                 .relative()
-                .group()
                 .flex_row()
-                .flex_shrink_0()
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
                 .items_center()
-                .max_w(px(dimension::TAB_MAX))
-                .rounded(px(shape::TAB))
+                .rounded(px(shape::TAB_CLOSE))
                 .border(px(dimension::BORDER))
                 .border_color(AdaptiveColor::TRANSPARENT)
-                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
-                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
-                .style_when(move || tab_selected && !is_editing.get(), move |s| {
-                    let active = active_tab;
-                    s.bg(move || {
-                        if active() {
-                            style::color(ColorRole::SelectedRow).into()
-                        } else {
-                            style::wash_surface()
-                        }
-                    })
-                    .border_color(style::line_border())
-                })
-                .style_when(
-                    move || tab_selected && active_tab() && !is_editing.get(),
-                    |s| s.shadow(style::selected_row_shadows()),
-                )
-                .style_when(
-                    move || tab_selected && active_tab() && !is_editing.get() && dark(),
-                    |s| s.shadow(style::selected_row_shadows_for(true)),
-                )
-                .style_when(
-                    move || hovered.get() && !tab_selected && !is_editing.get(),
-                    |s| s.bg(style::wash_surface()),
-                )
                 .style_when(move || is_editing.get(), |s| {
                     s.min_w(px(172.0))
                         .max_w(px(dimension::TAB_MAX))
@@ -1714,12 +1711,7 @@ impl WorkspaceFrame {
                     move || is_editing.get() && dark(),
                     |s| s.shadow(style::selected_row_shadows_for(true)),
                 )
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
                 .child(tab_primary)
-                .child(close_overlay)
                 .children(inline_row);
 
             let close_ctx = {
@@ -1734,7 +1726,6 @@ impl WorkspaceFrame {
             };
             let split_right_ctx = {
                 let sink = sink.clone();
-                let leaf = card.leaf;
                 move || {
                     sink(HostCommand::SplitLeaf {
                         leaf,
@@ -1744,13 +1735,16 @@ impl WorkspaceFrame {
             };
             let split_down_ctx = {
                 let sink = sink.clone();
-                let leaf = card.leaf;
                 move || {
                     sink(HostCommand::SplitLeaf {
                         leaf,
                         axis: SplitAxis::Vertical,
                     })
                 }
+            };
+            let detach_ctx = {
+                let sink = sink.clone();
+                move || sink(HostCommand::DetachLeafToStage(leaf))
             };
             let mut tab_menu = context_menu(|_| {})
                 .disabled_style(|s| s.opacity(1.0))
@@ -1815,163 +1809,25 @@ impl WorkspaceFrame {
                     .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .on_select(split_down_ctx),
-                );
-            strip = strip.child(tab_menu);
-        }
-
-        let leaf = card.leaf;
-        let has_add_entries = !self.state.add_menu_entries().is_empty()
-            || !self.state.tiling_launch_items().is_empty();
-        let add_menu = {
-            let add_frame = frame_ref.clone();
-            let add_sink = sink.clone();
-            let add_popup = Popup::new();
-            let add_open = signal(false);
-            let add_opening = signal(0_u64);
-            let add_height = signal(None::<f32>);
-            effect(move || {
-                if (blocked.get() || !has_add_entries) && add_open.get() {
-                    add_open.set(false);
-                }
-            });
-            add_popup
-                .menu()
-                .open(move || Some(add_open.get()))
-                .on_open_change(move |event: &nsh_base::MenuEvent| {
-                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                        let next = *next && !blocked.get_untracked() && has_add_entries;
-                        if next && !add_open.get_untracked() {
-                            add_opening.update(|n| *n = n.wrapping_add(1));
-                        }
-                        add_popup.open_change(next);
-                        add_open.set(next);
-                    }
-                })
-                .align(Align::End)
-                .offset(Points(space::XS))
-                .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
-                .popup_style(move |s| {
-                    fit_menu_popup_style(
-                        s,
-                        add_height,
-                        dimension::COMPOSER_POPUP_MAX,
-                        dimension::COMPOSER_POPUP_MAX,
-                    )
-                    .min_h(move || {
-                        px(add_height.get().unwrap_or_default()
-                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                    })
-                })
-                .trigger(
-                    pane_header_action("plus")
-                        .label(move || {
-                            locale.with(|i| i.borrow_mut().tr(MessageId::ShellAddTab, &[]))
-                        })
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(!has_add_entries, 1.0))
-                        })
-                        .disabled(move || blocked.get() || !has_add_entries)
-                        .style_when(
-                            move || add_open.get(),
-                            |s| {
-                                s.bg(style::color(ColorRole::Inset))
-                                    .text_color(style::color(ColorRole::Text))
-                            },
-                        ),
                 )
-                .child(each(
-                    move || vec![add_opening.get()],
-                    |opening| *opening,
-                    move |_, _| {
-                        let frame = add_frame.borrow();
-                        let entries = frame.state.add_menu_entries();
-                        let mut rows: Vec<AnyElement> = Vec::new();
-                        if !entries.is_empty() {
-                            let mut seen_sections = Vec::new();
-                            for (kind, entry) in entries {
-                                if entry.section.starts_group()
-                                    && !seen_sections.contains(&entry.section)
-                                    && !rows.is_empty()
-                                {
-                                    rows.push(menu_separator().into_element());
-                                }
-                                if !seen_sections.contains(&entry.section) {
-                                    seen_sections.push(entry.section);
-                                }
-                                let text = locale.with(|i| i.borrow_mut().render(&entry.label));
-                                let leading = match entry.icon {
-                                    AddMenuIcon::Named(icon) => style::icon(icon)
-                                        .w(px(dimension::MENU_ICON))
-                                        .h(px(dimension::MENU_ICON))
-                                        .text_color(style::color(ColorRole::Quiet))
-                                        .into_element(),
-                                    AddMenuIcon::Element(el) => *el,
-                                };
-                                let sink = add_sink.clone();
-                                let id = entry.id;
-                                let entry_disabled = entry.disabled;
-                                rows.push(
-                                    menu_item_with_leading(leading, text)
-                                        .disabled_style(move |s| {
-                                            s.opacity(style::availability_opacity(
-                                                entry_disabled,
-                                                1.0,
-                                            ))
-                                        })
-                                        .disabled(entry_disabled || blocked.get_untracked())
-                                        .on_select(move || {
-                                            sink(HostCommand::InvokeAddMenu { kind, id, leaf });
-                                        })
-                                        .into_element(),
-                                );
-                            }
-                        } else {
-                            for (descriptor, resource) in frame.state.tiling_launch_items() {
-                                let label_text = locale.with(|i| match descriptor.label {
-                                    Some(id) => i.borrow_mut().tr(id, &[]),
-                                    None => descriptor.kind.to_owned(),
-                                });
-                                let icon = descriptor.icon.unwrap_or("plus");
-                                let sink = add_sink.clone();
-                                rows.push(
-                                    menu_item_with_leading(
-                                        style::icon(icon)
-                                            .w(px(dimension::MENU_ICON))
-                                            .h(px(dimension::MENU_ICON))
-                                            .text_color(style::color(ColorRole::Quiet)),
-                                        label_text,
-                                    )
-                                    .disabled_style(|s| s.opacity(1.0))
-                                    .disabled(blocked.get_untracked())
-                                    .on_select(move || {
-                                        sink(HostCommand::FocusLeaf(leaf));
-                                        sink(HostCommand::OpenPanel {
-                                            slot: SurfaceSlot::Tiling,
-                                            resource: resource.clone(),
-                                            placement: PlacementHint::ActivePane,
-                                        });
-                                    })
-                                    .into_element(),
-                                );
-                            }
-                        }
-                        fit_menu_body(add_height).children(rows)
-                    },
-                ))
-        };
+                .child(
+                    reactive_menu_item(Some("external-link"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDetachPane, &[]))
+                    })
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(pane_count <= 1, 1.0))
+                    })
+                    .disabled(move || blocked.get() || pane_count <= 1)
+                    .on_select(detach_ctx),
+                );
+            tab_menu
+        });
 
-        let is_maximized = self.state.maximized_leaf() == Some(leaf);
-        let pane_count = self.state.panes().len();
-        let can_tuck = self.state.can_tuck_leaf(leaf);
-        let selected_resource = self
-            .state
-            .pane(leaf)
-            .and_then(|pane| pane.selected.clone())
-            .or_else(|| card.tabs.first().map(|tab| tab.resource.clone()));
         let tuck_button = can_tuck.then(|| {
             let tuck_sink = sink.clone();
             pane_header_action("minus")
                 .test_id("pane-tuck-button")
+                .rounded(px(shape::TAB_CLOSE))
                 .label(move || {
                     locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceTuckPane, &[]))
                 })
@@ -1979,7 +1835,7 @@ impl WorkspaceFrame {
                 .disabled(move || blocked.get())
                 .on_press(move || tuck_sink(HostCommand::TuckLeaf(leaf)))
         });
-        let options_menu = {
+        let split_menu = {
             let split_right = {
                 let sink = sink.clone();
                 move || {
@@ -2023,6 +1879,10 @@ impl WorkspaceFrame {
                 let sink = sink.clone();
                 move || sink(HostCommand::EqualizeSplits)
             };
+            let detach_pane = {
+                let sink = sink.clone();
+                move || sink(HostCommand::DetachLeafToStage(leaf))
+            };
             let can_toggle_max = pane_count > 1 || is_maximized;
             let can_flip_split = pane_count > 1;
             let can_close_others = tab_count > 1 && selected_resource.is_some();
@@ -2061,7 +1921,9 @@ impl WorkspaceFrame {
                     })
                 })
                 .trigger(
-                    pane_header_action("ellipsis")
+                    pane_header_action("columns-2")
+                        .test_id("pane-split-menu")
+                        .rounded(px(shape::TAB_CLOSE))
                         .label(move || {
                             locale
                                 .with(|i| i.borrow_mut().tr(MessageId::WorkspacePanelOptions, &[]))
@@ -2143,6 +2005,17 @@ impl WorkspaceFrame {
                             .disabled(move || blocked.get() || !can_flip_split)
                             .on_select(equalize),
                         )
+                        .child(
+                            reactive_menu_item(Some("external-link"), move || {
+                                locale
+                                    .with(|i| i.borrow_mut().tr(MessageId::WorkspaceDetachPane, &[]))
+                            })
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(pane_count <= 1, 1.0))
+                            })
+                            .disabled(move || blocked.get() || pane_count <= 1)
+                            .on_select(detach_pane),
+                        )
                         .child(menu_separator())
                         .child(
                             reactive_menu_item(Some("circle-x"), move || {
@@ -2170,6 +2043,21 @@ impl WorkspaceFrame {
                             .on_select(close_pane),
                         ),
                 )
+        };
+        let close_button = {
+            let can_close = pane_count > 1 || tab_count > 0;
+            let close_sink = sink.clone();
+            pane_header_action("close")
+                .test_id("pane-close-button")
+                .rounded(px(shape::TAB_CLOSE))
+                .label(move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceClosePane, &[]))
+                })
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(!can_close, 1.0))
+                })
+                .disabled(move || blocked.get() || !can_close)
+                .on_press(move || close_sink(HostCommand::CloseLeaf(leaf)))
         };
 
         let header_drag_zone = match selected_resource
@@ -2308,8 +2196,8 @@ impl WorkspaceFrame {
             .items_center()
             .flex_none()
             .h(px(dimension::PANE_HEADER))
-            .px(px(dimension::TAB_INSET_X))
-            .gap(px(dimension::TABS_GAP))
+            .px(px(space::SM))
+            .gap(px(space::XS))
             .border_b(px(dimension::BORDER))
             .border_color(style::line_border())
             .opacity(move || {
@@ -2327,18 +2215,20 @@ impl WorkspaceFrame {
                         .ease_out()
                 },
             )
-            .child(
-                style::quiet_scroll_x()
-                    .flex_shrink(1.0)
-                    .min_w(px(0.0))
-                    .h(px(dimension::PANE_HEADER))
-                    .child(view().flex_row().items_center().h_full().child(strip)),
-            )
+            .children(pane_identity)
             .child(header_drag_zone)
-            .children(pane_switcher)
-            .child(add_menu)
-            .children(tuck_button)
-            .child(options_menu);
+            .child(
+                view()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::XXS))
+                    .children(header_badge)
+                    .child(split_menu)
+                    .children(pane_switcher)
+                    .children(tuck_button)
+                    .child(close_button),
+            );
 
         let mut body = view()
             .flex_col()
@@ -2860,7 +2750,7 @@ fn pane_header_action(icon: &str) -> View {
         )
 }
 
-fn tab_leading_badges(
+pub(super) fn tab_leading_badges(
     tab_status: Option<Memo<StatusLight>>,
     decoration: Option<Rc<dyn Fn() -> AnyElement>>,
     decoration_renders_status: bool,

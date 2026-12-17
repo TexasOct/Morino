@@ -142,8 +142,8 @@ pub(super) fn status(
         .w_full()
         .min_w(px(0.0))
         .flex_none()
-        .gap(px(space::XXS))
-        .p(px(space::XXS))
+        .gap(px(space::XS))
+        .p(px(space::XS))
         .rounded(px(style::shape::SHELF_CARD))
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
@@ -154,22 +154,22 @@ pub(super) fn status(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(space::XXS))
-                .px(px(space::XXS))
-                .pt(px(space::XXS))
+                .gap(px(space::XS + space::XXS))
+                .px(px(space::XS))
+                .pt(px(space::XS))
                 .min_w(px(0.0))
                 .child(
                     style::icon("list")
                         .w(px(dimension::COMPACT_ICON))
                         .h(px(dimension::COMPACT_ICON))
-                        .text_color(style::color(ColorRole::Muted))
+                        .text_color(style::color(ColorRole::Accent))
                         .accessibility_elements_hidden(true),
                 )
                 .child(
                     text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
                         .modern_type(typography::COMPOSER_HINT)
                         .font_weight(style::weight::MEDIUM)
-                        .text_color(style::color(ColorRole::Muted)),
+                        .text_color(style::color(ColorRole::Text)),
                 )
                 .child(
                     text(move || {
@@ -184,7 +184,7 @@ pub(super) fn status(
                         )
                     })
                     .modern_type(typography::COMPOSER_HINT)
-                    .text_color(style::color(ColorRole::Quiet))
+                    .text_color(style::color(ColorRole::Muted))
                     .min_w(px(0.0))
                     .truncate(),
                 ),
@@ -195,9 +195,9 @@ pub(super) fn status(
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(space::XXS))
-                    .px(px(space::XS))
-                    .py(px(space::XXS))
+                    .gap(px(space::XS + space::XXS))
+                    .px(px(space::SM))
+                    .py(px(space::XS))
                     .rounded(px(style::shape::CONTROL))
                     .bg(style::tint(ColorRole::Warning, 0.12))
                     .child(
@@ -232,7 +232,7 @@ pub(super) fn status(
                         .flex_col()
                         .w_full()
                         .min_w(px(0.0))
-                        .gap(px(space::XS))
+                        .gap(px(space::XXS))
                         .child(each(
                             move || rows.get(),
                             |capture| {
@@ -252,11 +252,11 @@ pub(super) fn status(
                                     .items_center()
                                     .w_full()
                                     .min_w(px(0.0))
-                                    .min_h(px(dimension::CONTROL_HEIGHT))
+                                    .min_h(px(dimension::CONTROL_HEIGHT + space::XXS))
                                     .gap(px(space::XXS))
-                                    // Align the ordinal with the composer's leading inset and
-                                    // the last action with the toolbar's trailing edge.
-                                    .pl(px(dimension::COMPOSER_HINT_INSET_X))
+                                    // Keep the last action aligned with the composer's
+                                    // toolbar trailing edge.
+                                    .pl(px(space::SM))
                                     .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
                                     .rounded(px(style::shape::CONTROL))
                                     .bg(AdaptiveColor::TRANSPARENT)
@@ -268,13 +268,15 @@ pub(super) fn status(
                                             .text_color(style::color(ColorRole::Quiet))
                                             .text_center()
                                             .w(px(space::LG))
-                                            .mr(px(space::XXS))
+                                            .mr(px(space::XS))
                                             .flex_none(),
                                     )
                                     .child(
                                         view()
                                             .flex_none()
-                                            .px(px(space::XS))
+                                            .px(px(space::XS + space::XXS))
+                                            .py(px(1.0))
+                                            .mr(px(space::XS))
                                             .rounded_full()
                                             .bg(move || {
                                                 if matches!(
@@ -445,12 +447,17 @@ fn action(
     let enabled = capture.clone();
     let avail_gate = state.clone();
     let avail_capture = capture.clone();
+    let tone = match action {
+        QueueItemAction::SendNow => octarium_ui_kit::button::ButtonTone::AccentSoft,
+        QueueItemAction::Delete => octarium_ui_kit::button::ButtonTone::DangerSoft,
+        _ => octarium_ui_kit::button::ButtonTone::Ghost,
+    };
     view()
         .flex_none()
         .tooltip(octarium_ui_kit::menu::tooltip(move || tr(copy, label, &[])))
         .child(
             octarium_ui_kit::button::icon_button(
-                octarium_ui_kit::button::ButtonTone::Ghost,
+                tone,
                 octarium_ui_kit::button::ButtonSize::Compact,
                 match action {
                     QueueItemAction::Edit => "pencil",
@@ -461,7 +468,7 @@ fn action(
                 },
             )
             .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-            .h(px(dimension::CONTROL_HEIGHT))
+            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .accessibility_label(move || Some(tr(copy, label, &[]).into()))
             .disabled_style(move |s| {
                 s.opacity(move || {

@@ -172,6 +172,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &root,
         directory.path(),
         &home,
+        std::env::args().any(|argument| argument == "--serve"),
     );
     daemon.shutdown();
     result
@@ -184,6 +185,7 @@ fn seed_and_launch(
     root: &Path,
     directory: &Path,
     home: &str,
+    serve_only: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let control: &ClientControl = daemon.control();
     control.register_project(root, "UI 样式演示", None)?;
@@ -295,6 +297,17 @@ fn seed_and_launch(
         root.join("continue-turn-1").display()
     );
     println!("关闭客户端窗口后演示会自动清理临时 daemon。");
+    if serve_only {
+        let stop = directory.join("stop");
+        println!("DEMO_SOCKET={}", socket.display());
+        println!("DEMO_HOME={home}");
+        println!("DEMO_STOP={}", stop.display());
+        while !stop.exists() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        workspace.shutdown()?;
+        return Ok(());
+    }
     let status = std::process::Command::new(client_bin)
         .arg("--socket")
         .arg(socket)

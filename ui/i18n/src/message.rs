@@ -912,6 +912,7 @@ messages! {
     SessionPreparingCapacity,
     ShellResizeNavigation,
     ShellResizeInspector,
+    ShellResizeSessions,
 
     // Navigator
     NavigatorNoProjects,

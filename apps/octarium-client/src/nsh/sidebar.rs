@@ -28,7 +28,7 @@ use self::{
     footer::{footer, view_switcher},
     menu::{row_action_menu, row_has_actions, row_menu},
     model::{Mode, Row, RowFacts, SidebarProjection, Target},
-    resize::resize_edge_grip,
+    resize::{resize_edge_grip, sessions_resize_grip},
     rows::{directory_empty, row_content, row_label, section_heading},
 };
 use crate::nsh::{
@@ -96,6 +96,27 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     cleanup(move || cleanup_targets.cancel());
 
     let provider_sections = state.sidebar_sections();
+    let has_provider_sections = !provider_sections.is_empty();
+    let sessions_user_height = state.sessions_user_height;
+    let projects_available_height = signal(0.0_f32);
+    let sessions_max_height = computed(move || {
+        let available = projects_available_height.get();
+        if available > 0.0 {
+            (available - dimension::SIDEBAR_PROJECTS_MIN_HEIGHT).clamp(
+                dimension::SIDEBAR_SESSIONS_MIN_HEIGHT,
+                dimension::SIDEBAR_SESSIONS_MAX_HEIGHT,
+            )
+        } else {
+            dimension::SIDEBAR_SESSIONS_MAX_HEIGHT
+        }
+    });
+    let sessions_height = computed(move || {
+        let max = sessions_max_height.get();
+        sessions_user_height
+            .get()
+            .unwrap_or(dimension::SIDEBAR_SESSIONS_DEFAULT_HEIGHT)
+            .clamp(dimension::SIDEBAR_SESSIONS_MIN_HEIGHT, max)
+    });
     let search_state = state.clone();
     let search_proj = projection.clone();
     let on_pick_project: Rc<dyn Fn(octarium_domain::workspace::ProjectId)> =
@@ -285,7 +306,19 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                             Rc::new(move || mode.set(Mode::Projects)),
                         )),
                 )
-                .child(when(
+                .child(
+                    view()
+                        .relative()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .on_layout(move |bounds: &Bounds<Points>| {
+                            let height = bounds.size.height.0;
+                            if height.is_finite() && height > 0.0 {
+                                projects_available_height.set(height);
+                            }
+                        })
+                        .child(when(
                     move || !searching.get() && empty.get(),
                     move || {
                         dynamic(move || {
@@ -644,22 +677,48 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                 }
                             },
                         ))
+                        ),
+                )
+                .child(
+                    view()
+                        .relative()
+                        .flex_col()
+                        .flex_none()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .h(move || px(sessions_height.get()))
+                        .mt(px(space::SM))
+                        .pt(px(space::XS))
+                        .border_t(px(dimension::BORDER))
+                        .border_color(style::line_border())
+                        .style_when(
+                            move || {
+                                !has_provider_sections
+                                    || model.with(|m| m.selected.is_none())
+                            },
+                            |s| s.hidden(),
+                        )
+                        .child(sessions_resize_grip(
+                            state.clone(),
+                            sessions_height,
+                            sessions_max_height,
+                            copy,
+                        ))
+                        .child(
+                            style::quiet_scroll()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .px(inset)
+                                .pb(px(space::XS))
                                 .child(
                                     view()
                                         .flex_col()
                                         .w_full()
                                         .min_w(px(0.0))
-                                        .mt(px(space::SM))
-                                        .pt(px(space::XS))
-                                        .border_t(px(dimension::BORDER))
-                                        .border_color(style::line_border())
-                                        .style_when(
-                                            move || model.with(|m| m.selected.is_none()),
-                                            |s| s.hidden(),
-                                        )
                                         .children(provider_sections),
                                 ),
                         ),
+                )
                 )
                 .child(updates::banner(copy))
                 .child(footer(state.clone(), copy)),

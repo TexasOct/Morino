@@ -802,6 +802,7 @@ session-preparing-close = 请先处理待关闭事项，再显示更新后的对
 session-preparing-capacity = 保留的对话已达上限。请关闭已无待处理操作的对话，以显示此更新。
 shell-resize-navigation = 调整工作区侧栏宽度
 shell-resize-inspector = 调整工具面板宽度
+shell-resize-sessions = 调整会话区域高度
 
 ## Navigator
 

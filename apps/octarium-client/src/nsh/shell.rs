@@ -72,6 +72,7 @@ pub(in crate::nsh) struct ShellState {
     pub overlay: Signal<bool>,
     pub sidebar_search: Signal<String>,
     pub nav_user_width: Signal<Option<f32>>,
+    pub sessions_user_height: Signal<Option<f32>>,
     pub host_filter: Signal<Option<String>>,
 }
 
@@ -173,6 +174,7 @@ impl ShellState {
             overlay: signal(false),
             sidebar_search: signal(String::new()),
             nav_user_width: signal(None),
+            sessions_user_height: signal(None),
             host_filter,
         };
 

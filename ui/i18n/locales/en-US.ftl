@@ -859,6 +859,7 @@ session-preparing-close = Resolve the pending close before displaying the update
 session-preparing-capacity = The retained conversation limit is reached. Close settled conversations to display this update.
 shell-resize-navigation = Resize workspace sidebar
 shell-resize-inspector = Resize tools panel
+shell-resize-sessions = Resize sessions section
 
 ## Navigator
 

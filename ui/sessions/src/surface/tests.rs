@@ -2416,26 +2416,19 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
     assert!(cap.texts.values().any(|t| t == "Tucked Session"));
     assert!(cap.texts.values().any(|t| t == "Permission Session"));
     assert!(cap.texts.values().any(|t| t == "History Draft Session"));
-    assert!(
-        cap.texts
-            .values()
-            .any(|t| t == &en(MessageId::NavigatorSessionStateActive))
-    );
-    assert!(
-        cap.texts
-            .values()
-            .any(|t| t == &en(MessageId::NavigatorSessionStateTucked))
-    );
-    assert!(
-        cap.texts
-            .values()
-            .any(|t| t == &en(MessageId::NavigatorSessionStateAwaitingPermission))
-    );
-    assert!(
-        cap.texts
-            .values()
-            .any(|t| t == &en(MessageId::NavigatorSessionStateDraft))
-    );
+    for state in [
+        MessageId::NavigatorSessionStateActive,
+        MessageId::NavigatorSessionStateOpen,
+        MessageId::NavigatorSessionStateTucked,
+        MessageId::NavigatorSessionStateAwaitingPermission,
+        MessageId::NavigatorSessionStateDraft,
+    ] {
+        let label = en(state);
+        assert!(
+            !cap.texts.values().any(|t| t == &label),
+            "session rows must not render a trailing status label: {label}"
+        );
+    }
 
     let history_btn = cap
         .labels
@@ -2866,7 +2859,7 @@ fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
     assert_eq!(split_groups.len(), 1);
     assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
     assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
-    assert!(texts.values().any(|t| t == &en(MessageId::NavigatorSessionStateActive)));
+    assert!(!texts.values().any(|t| t == &en(MessageId::NavigatorSessionStateActive)));
 }
 
 #[test]

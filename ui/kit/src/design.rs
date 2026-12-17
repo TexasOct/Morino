@@ -991,6 +991,13 @@ pub mod dimension {
     pub const SPLITTER_REST_THICKNESS: f32 = 2.0;
     pub const SPLITTER_REST_LENGTH: f32 = 24.0;
     pub const RESIZE_STEP: f32 = 10.0;
+    /// Resizable current-workspace session section in the shell sidebar.
+    pub const SIDEBAR_SESSIONS_MIN_HEIGHT: f32 = 104.0;
+    pub const SIDEBAR_SESSIONS_DEFAULT_HEIGHT: f32 = 220.0;
+    pub const SIDEBAR_SESSIONS_MAX_HEIGHT: f32 = 520.0;
+    /// Keep the workspace/project list usable above the session section.
+    pub const SIDEBAR_PROJECTS_MIN_HEIGHT: f32 = 132.0;
+    pub const SESSIONS_RESIZE_HIT: f32 = 10.0;
     /// BSP boundary keyboard/accessibility step in proportional units.
     pub const TILE_RATIO_STEP: f32 = 0.05;
     pub const SPLIT_PANE_MIN: f32 = 360.0;

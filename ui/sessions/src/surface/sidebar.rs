@@ -548,32 +548,6 @@ fn session_row(
             })
             .into_element()
     };
-    let badge_label = computed(move || {
-        if awaiting_perm.get() {
-            return Some((
-                copy.with(|i| {
-                    i.borrow_mut()
-                        .tr(MessageId::NavigatorSessionStateAwaitingPermission, &[])
-                }),
-                ColorRole::Warning,
-            ));
-        }
-        if has_draft.get() {
-            return Some((
-                copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorSessionStateDraft, &[])),
-                ColorRole::Muted,
-            ));
-        }
-        placement_label(placement.get()).map(|msg| {
-            let tone = if placement.get() == SessionPlacement::Active {
-                ColorRole::Text
-            } else {
-                ColorRole::Quiet
-            };
-            (copy.with(|i| i.borrow_mut().tr(msg, &[])), tone)
-        })
-    });
-
     sidebar_open_row_button(
         "sidebar-session-row",
         resource,
@@ -586,7 +560,6 @@ fn session_row(
         light_visible,
         light_indicator,
         leading_icon.into_element(),
-        badge_label,
     )
 }
 
@@ -662,17 +635,6 @@ fn external_panel_row(
         parts.join(" · ")
     });
 
-    let badge_label = computed(move || {
-        placement_label(placement.get()).map(|msg| {
-            let tone = if placement.get() == SessionPlacement::Active {
-                ColorRole::Text
-            } else {
-                ColorRole::Quiet
-            };
-            (copy.with(|i| i.borrow_mut().tr(msg, &[])), tone)
-        })
-    });
-
     sidebar_open_row_button(
         "sidebar-panel-row",
         resource,
@@ -685,7 +647,6 @@ fn external_panel_row(
         light_visible,
         light_indicator,
         leading_icon.into_element(),
-        badge_label,
     )
 }
 
@@ -702,7 +663,6 @@ fn sidebar_open_row_button(
     light_visible: Memo<bool>,
     light_indicator: impl Fn() -> AnyElement + 'static,
     leading_icon: AnyElement,
-    badge_label: Memo<Option<(String, ColorRole)>>,
 ) -> impl IntoElement {
     nsh_base::button()
         .test_id(test_id)
@@ -792,19 +752,6 @@ fn sidebar_open_row_button(
                         .child(text(move || title.get()).w_full().truncate()),
                 ),
         )
-        .child(when(
-            move || badge_label.get().is_some(),
-            move || {
-                text(move || badge_label.get().map(|(label, _)| label).unwrap_or_default())
-                    .flex_none()
-                    .modern_type(typography::WORKSPACE_METADATA)
-                    .text_color(style::color(
-                        badge_label
-                            .get()
-                            .map_or(ColorRole::Muted, |(_, tone)| tone),
-                    ))
-            },
-        ))
 }
 
 fn placement_label(placement: SessionPlacement) -> Option<MessageId> {

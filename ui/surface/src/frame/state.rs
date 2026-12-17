@@ -1622,6 +1622,11 @@ impl FrameState {
                     continue;
                 }
                 if let Some(tab) = instance.instance.tab_presentation() {
+                    let sidebar_decoration = instance
+                        .instance
+                        .tab_sidebar_decoration()
+                        .unwrap_or_else(|| tab.decoration.clone());
+                    let sidebar_status = instance.instance.tab_sidebar_status();
                     open_panels.insert(
                         instance.key.resource.clone(),
                         OpenPanelSummary {
@@ -1631,6 +1636,8 @@ impl FrameState {
                             status: instance.instance.tab_status(),
                             renders_status: instance.instance.tab_renders_status(),
                             decoration: tab.decoration,
+                            sidebar_decoration,
+                            sidebar_status,
                         },
                     );
                 }

@@ -590,7 +590,7 @@ fn external_panel_row(
         title_summary.map_or_else(|| title_res.key.clone(), |title| title.get())
     });
 
-    let decoration = summary.as_ref().map(|s| s.decoration.clone());
+    let decoration = summary.as_ref().map(|s| s.sidebar_decoration.clone());
     let leading_icon = dynamic(move || {
         decoration
             .as_ref()
@@ -598,17 +598,24 @@ fn external_panel_row(
     });
 
     let status = summary.as_ref().and_then(|s| s.status);
+    let trailing_status = summary.as_ref().and_then(|s| s.sidebar_status.clone());
+    let has_trailing_status = trailing_status.is_some();
     let renders_status = summary.as_ref().is_some_and(|s| s.renders_status);
-    let light_visible =
-        computed(move || !renders_status && status.is_some_and(|s| s.get() != StatusLight::Normal));
+    let light_visible = computed(move || {
+        has_trailing_status
+            || (!renders_status && status.is_some_and(|s| s.get() != StatusLight::Normal))
+    });
     let light_indicator = move || {
         view()
             .flex_none()
-            .child(
+            .child(if let Some(render) = &trailing_status {
+                let render = render.clone();
+                dynamic(move || render()).into_element()
+            } else {
                 status
                     .map(|s| style::status_light(s).into_element())
-                    .unwrap_or_else(|| view().into_element()),
-            )
+                    .unwrap_or_else(|| view().into_element())
+            })
             .into_element()
     };
 
@@ -733,7 +740,6 @@ fn sidebar_open_row_button(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
-                .child(when(move || light_visible.get(), light_indicator))
                 .child(
                     view()
                         .flex_none()
@@ -750,7 +756,8 @@ fn sidebar_open_row_button(
                         .overflow_hidden()
                         .tooltip(tooltip(move || title.get()))
                         .child(text(move || title.get()).w_full().truncate()),
-                ),
+                )
+                .child(when(move || light_visible.get(), light_indicator)),
         )
 }
 

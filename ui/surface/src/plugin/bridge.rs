@@ -110,6 +110,11 @@ pub struct OpenPanelSummary {
     pub status: Option<Memo<StatusLight>>,
     pub renders_status: bool,
     pub decoration: Rc<dyn Fn() -> AnyElement>,
+    /// Sidebar-only leading artwork; defaults to `decoration`.
+    pub sidebar_decoration: Rc<dyn Fn() -> AnyElement>,
+    /// Sidebar-only always-resident trailing status indicator, when the panel
+    /// owns a custom status glyph.
+    pub sidebar_status: Option<Rc<dyn Fn() -> AnyElement>>,
 }
 
 impl HostSnapshot {

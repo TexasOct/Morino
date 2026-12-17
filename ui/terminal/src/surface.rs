@@ -649,6 +649,23 @@ impl PanelInstance for TerminalInstance {
         true
     }
 
+    fn tab_sidebar_decoration(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+        let agent = self.agent;
+        Some(std::rc::Rc::new(move || {
+            agent.get().map_or_else(
+                || view().into_element(),
+                |kind| octarium_ui_kit::brand::agent_icon(kind).into_element(),
+            )
+        }))
+    }
+
+    fn tab_sidebar_status(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+        let status = self.status;
+        Some(std::rc::Rc::new(move || {
+            style::status_glyph(status, "terminal").into_element()
+        }))
+    }
+
     fn close_kind(&self) -> CloseKind {
         let request = self.request;
         let backend = self.state.backend.clone();

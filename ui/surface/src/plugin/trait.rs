@@ -191,6 +191,20 @@ pub trait PanelInstance: 'static {
         false
     }
 
+    /// Optional leading artwork for this panel's sidebar row. `None` reuses
+    /// `tab_presentation().decoration`. A panel whose tab decoration embeds
+    /// a trailing status indicator can supply the plain leading mark here.
+    fn tab_sidebar_decoration(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+        None
+    }
+
+    /// Optional always-resident trailing status indicator for this panel's
+    /// sidebar row. When present it is rendered on the trailing edge even in
+    /// the normal state; when absent the row uses `tab_status()`.
+    fn tab_sidebar_status(&self) -> Option<std::rc::Rc<dyn Fn() -> AnyElement>> {
+        None
+    }
+
     /// Whether a Compact layout may hide the pane header and fill the screen.
     /// The memo is created once by the instance; `None` keeps the header.
     fn hides_compact_header(&self) -> Option<Memo<bool>> {

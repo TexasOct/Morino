@@ -34,6 +34,7 @@ pub enum SpatialSlot {
 pub struct ResourceStagePlacement {
     pub resource: ResourceKey,
     pub stage_id: StageId,
+    pub stage_index: usize,
     pub leaf: LeafId,
     pub active_stage: bool,
     pub in_split_group: bool,

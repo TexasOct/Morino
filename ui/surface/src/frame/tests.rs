@@ -3779,6 +3779,48 @@ fn flip_swap_and_equalize_host_commands_update_frame_layout() {
 }
 
 #[test]
+fn detach_leaf_to_stage_near_places_the_new_stage_before_or_after_the_target() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let a = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let b = open(&mut frame, "mock.inline", "b", PlacementHint::SplitRight);
+        let _c = open(&mut frame, "mock.inline", "c", PlacementHint::NewStage);
+        let target = frame.active_stage();
+        let b_leaf = frame.instance(&b).unwrap().leaf;
+        let a_leaf = frame.instance(&a).unwrap().leaf;
+        let group = frame.stages()[0].id;
+
+        let before = frame
+            .detach_leaf_to_stage_near(b_leaf, target, false)
+            .unwrap();
+        let ids: Vec<_> = frame.stages().iter().map(|s| s.id).collect();
+        let before_pos = ids.iter().position(|id| *id == before).unwrap();
+        let target_pos = ids.iter().position(|id| *id == target).unwrap();
+        assert!(before_pos < target_pos, "new stage before target: {ids:?}");
+        assert_eq!(frame.stages().len(), 3);
+        assert!(!frame.stages()[ids.iter().position(|id| *id == group).unwrap()]
+            .contains_leaf(b_leaf));
+        assert!(frame.stages()[ids.iter().position(|id| *id == group).unwrap()]
+            .contains_leaf(a_leaf));
+
+        let after = frame
+            .detach_leaf_to_stage_near(a_leaf, target, true)
+            .unwrap();
+        let ids: Vec<_> = frame.stages().iter().map(|s| s.id).collect();
+        let after_pos = ids.iter().position(|id| *id == after).unwrap();
+        let target_pos = ids.iter().position(|id| *id == target).unwrap();
+        assert!(after_pos > target_pos, "new stage after target: {ids:?}");
+    });
+}
+
+#[test]
 fn drag_ghost_tilt_tracks_pointer_velocity_with_limits() {
     use crate::frame::workspace::drag_tilt_target;
 

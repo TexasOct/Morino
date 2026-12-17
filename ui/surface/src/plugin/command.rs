@@ -78,6 +78,11 @@ pub enum HostCommand {
         edge: SplitEdge,
     },
     DetachLeafToStage(LeafId),
+    DetachLeafToStageNear {
+        leaf: LeafId,
+        target_stage: StageId,
+        after: bool,
+    },
     ReorderStages {
         stage: StageId,
         to_index: usize,

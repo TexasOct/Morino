@@ -1490,7 +1490,7 @@ impl FrameState {
             .and_then(|pane| pane.selected.clone());
         let mut placements: Vec<(ResourceKey, LeafId)> = Vec::new();
         let mut stage_placements: Vec<ResourceStagePlacement> = Vec::new();
-        for stage_entry in &self.stages {
+        for (stage_index, stage_entry) in self.stages.iter().enumerate() {
             let is_active_stage = stage_entry.id == active_stage_id;
             let in_split_group = stage_entry.is_split();
             let tucked_survivor = is_active_stage
@@ -1511,6 +1511,7 @@ impl FrameState {
                     stage_placements.push(ResourceStagePlacement {
                         resource: item.clone(),
                         stage_id: stage_entry.id,
+                        stage_index,
                         leaf,
                         active_stage: is_active_stage,
                         in_split_group,
@@ -2687,6 +2688,30 @@ impl FrameState {
         Ok(new_stage_id)
     }
 
+    /// Detach `leaf` into a standalone stage placed before or after `target_stage`.
+    pub fn detach_leaf_to_stage_near(
+        &mut self,
+        leaf: LeafId,
+        target_stage: StageId,
+        after: bool,
+    ) -> Result<StageId, FrameError> {
+        let new_stage = self.detach_leaf_to_stage(leaf)?;
+        let Some(new_idx) = self.stage_index(new_stage) else {
+            return Ok(new_stage);
+        };
+        let entry = self.stages.remove(new_idx);
+        let Some(target_idx) = self.stage_index(target_stage) else {
+            let insert = new_idx.min(self.stages.len());
+            self.stages.insert(insert, entry);
+            self.sync_facts();
+            return Ok(new_stage);
+        };
+        let insert = (target_idx + usize::from(after)).min(self.stages.len());
+        self.stages.insert(insert, entry);
+        self.sync_facts();
+        Ok(new_stage)
+    }
+
     pub fn reorder_stages(&mut self, stage: StageId, to_index: usize) -> bool {
         let Some(from_index) = self.stage_index(stage) else {
             return false;
@@ -3169,6 +3194,13 @@ impl FrameState {
                 edge,
             } => self.combine_into_split(&source, &target, edge).map(|_| ()),
             HostCommand::DetachLeafToStage(leaf) => self.detach_leaf_to_stage(leaf).map(|_| ()),
+            HostCommand::DetachLeafToStageNear {
+                leaf,
+                target_stage,
+                after,
+            } => self
+                .detach_leaf_to_stage_near(leaf, target_stage, after)
+                .map(|_| ()),
             HostCommand::ReorderStages { stage, to_index } => {
                 self.reorder_stages(stage, to_index);
                 Ok(())

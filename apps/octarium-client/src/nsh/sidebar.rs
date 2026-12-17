@@ -680,9 +680,6 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .min_w(px(0.0))
                         .h(move || px(sessions_height.get()))
                         .mt(px(space::SM))
-                        .pt(px(space::XS))
-                        .border_t(px(dimension::BORDER))
-                        .border_color(style::line_border())
                         .style_when(
                             move || {
                                 !has_provider_sections
@@ -690,6 +687,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                             },
                             |s| s.hidden(),
                         )
+                        .child(style::divider())
                         .child(sessions_resize_grip(
                             state.clone(),
                             sessions_height,
@@ -700,6 +698,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                             style::quiet_scroll()
                                 .flex_1()
                                 .min_h(px(0.0))
+                                .pt(px(space::XS))
                                 .px(inset)
                                 .pb(px(space::XS))
                                 .child(

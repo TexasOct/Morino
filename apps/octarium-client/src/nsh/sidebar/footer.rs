@@ -134,8 +134,7 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
     view()
         .flex_col()
         .flex_none()
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
+        .child(style::divider())
         .child(
             view()
                 .flex_col()

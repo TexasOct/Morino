@@ -228,6 +228,42 @@ pub fn line_border() -> AdaptiveColor {
     translucent(surface::LINE[0], surface::LINE[1])
 }
 
+/// A region boundary that keeps the 1px `--line` hairline in the middle and
+/// dissolves into the surface over [`dimension::DIVIDER_TAPER`] at both ends.
+///
+/// A full-bleed top/bottom border ends on a pixel edge and reads as the edge of
+/// a card; tapering the ends makes the same separator dissolve into the regions
+/// it divides.
+pub fn divider() -> View {
+    let solid = line_border();
+    let clear = solid.opacity(0.0);
+    let taper = px(dimension::DIVIDER_TAPER);
+    view()
+        .flex_row()
+        .w_full()
+        .flex_none()
+        .h(px(dimension::BORDER))
+        .child(
+            view()
+                .w(taper)
+                .h_full()
+                .flex_none()
+                .bg_linear_to_r()
+                .gradient_from(clear)
+                .gradient_to(solid),
+        )
+        .child(view().flex_1().min_w(px(0.0)).h_full().bg(solid))
+        .child(
+            view()
+                .w(taper)
+                .h_full()
+                .flex_none()
+                .bg_linear_to_r()
+                .gradient_from(solid)
+                .gradient_to(clear),
+        )
+}
+
 /// Subtle translucent fill for pill controls and chips, blended over any surface.
 pub fn neutral([light, dark]: [f32; 2]) -> AdaptiveColor {
     translucent(light, dark)

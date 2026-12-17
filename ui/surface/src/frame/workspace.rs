@@ -2309,14 +2309,9 @@ impl WorkspaceFrame {
         });
 
         let header = view()
-            .flex_row()
-            .items_center()
+            .flex_col()
             .flex_none()
             .h(px(dimension::PANE_HEADER))
-            .px(px(space::SM))
-            .gap(px(space::XS))
-            .border_b(px(dimension::BORDER))
-            .border_color(style::line_border())
             .opacity(move || {
                 if pane_count > 1 && !active_tab() {
                     style::surface::INACTIVE_PANE_HEADER_OPACITY
@@ -2332,20 +2327,30 @@ impl WorkspaceFrame {
                         .ease_out()
                 },
             )
-            .children(pane_identity)
-            .child(header_drag_zone)
             .child(
                 view()
                     .flex_row()
-                    .flex_none()
+                    .flex_1()
+                    .min_h(px(0.0))
                     .items_center()
-                    .gap(px(space::XXS))
-                    .children(header_badge)
-                    .child(split_menu)
-                    .children(pane_switcher)
-                    .children(tuck_button)
-                    .child(close_button),
-            );
+                    .px(px(space::SM))
+                    .gap(px(space::XS))
+                    .children(pane_identity)
+                    .child(header_drag_zone)
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(space::XXS))
+                            .children(header_badge)
+                            .child(split_menu)
+                            .children(pane_switcher)
+                            .children(tuck_button)
+                            .child(close_button),
+                    ),
+            )
+            .child(style::divider());
 
         let mut body = view()
             .flex_col()
@@ -2644,15 +2649,20 @@ impl WorkspaceFrame {
             );
         }
         let header = view()
-            .flex_row()
+            .flex_col()
             .flex_none()
-            .items_center()
             .h(px(dimension::PANE_HEADER))
-            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
-            .gap(px(dimension::SEGMENTED_GROUP_GAP))
-            .border_b(px(dimension::BORDER))
-            .border_color(style::line_border())
-            .child(tabs);
+            .child(
+                view()
+                    .flex_row()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .items_center()
+                    .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+                    .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                    .child(tabs),
+            )
+            .child(style::divider());
         let is_overlay = stage.mode.is_overlay();
         let body_key = frame_ref.clone();
         let body_frame = frame_ref;

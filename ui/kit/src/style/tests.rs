@@ -833,3 +833,86 @@ fn kit_primitives_and_presets_resolve_cleanly() {
         );
     }
 }
+
+#[component]
+fn DividerFixture() -> impl IntoElement {
+    view()
+        .w(px(300.0))
+        .child(divider().optional_label(Some("Region divider".into())))
+}
+
+#[test]
+fn region_divider_tapers_both_ends_to_transparent_and_keeps_a_solid_middle() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(300.0), Points(100.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DividerFixture>(|| ()));
+    let mut divider = None;
+    let mut frames = HashMap::<NodeId, nsh_core::Bounds<Points>>::new();
+    let mut styles = HashMap::<NodeId, ViewStyle>::new();
+    let mut parents = HashMap::<NodeId, NodeId>::new();
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else {
+            continue;
+        };
+        for item in batch.items {
+            match item {
+                MountItem::ViewProps { id, props }
+                    if props.accessibility.label.as_deref() == Some("Region divider") =>
+                {
+                    divider = Some(id);
+                }
+                MountItem::Frame { id, frame } => {
+                    frames.insert(id, frame);
+                }
+                MountItem::ViewStyle { id, style } => {
+                    styles.insert(id, *style);
+                }
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                _ => {}
+            }
+        }
+    }
+    let divider = divider.expect("divider mounts");
+    let mut children: Vec<NodeId> = parents
+        .iter()
+        .filter_map(|(&child, &parent)| (parent == divider).then_some(child))
+        .collect();
+    children.sort_by(|left, right| frames[left].origin.x.0.total_cmp(&frames[right].origin.x.0));
+    assert_eq!(children.len(), 3, "taper + solid middle + taper");
+    assert_eq!(frames[&divider].size.height.0, dimension::BORDER);
+    assert_eq!(frames[&divider].size.width.0, 300.0);
+    assert!(
+        styles
+            .get(&divider)
+            .is_none_or(|style| !style.borders.is_visible())
+    );
+    let [left, middle, right] = [children[0], children[1], children[2]];
+    assert_eq!(frames[&left].size.width.0, dimension::DIVIDER_TAPER);
+    assert_eq!(
+        frames[&middle].size.width.0,
+        300.0 - 2.0 * dimension::DIVIDER_TAPER
+    );
+    assert_eq!(frames[&right].size.width.0, dimension::DIVIDER_TAPER);
+    for child in [left, middle, right] {
+        assert_eq!(frames[&child].size.height.0, dimension::BORDER);
+    }
+    for edge in [left, right] {
+        let gradients = &styles[&edge]
+            .effects
+            .as_ref()
+            .expect("gradient")
+            .background_images;
+        assert_eq!(gradients.len(), 1);
+        assert_eq!(gradients[0].stops.len(), 2);
+    }
+    let solid = styles[&middle].background_color.0 & 0xff;
+    assert!(solid > 0, "middle keeps the visible hairline");
+    assert_eq!(styles[&left].background_color.0 & 0xff, 0);
+    assert_eq!(styles[&right].background_color.0 & 0xff, 0);
+}

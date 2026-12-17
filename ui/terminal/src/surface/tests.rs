@@ -35,6 +35,7 @@ fn snapshot() -> HostSnapshot {
     .read_only();
     HostSnapshot {
         compact: computed(|| false),
+        single_pane: computed(|| false),
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
@@ -48,6 +49,8 @@ fn snapshot() -> HostSnapshot {
         active_resource: computed(|| None),
         placements: computed(Vec::new),
         leaves: computed(Vec::new),
+        visible_resources: computed(Vec::new),
+        tucked_resources: computed(Vec::new),
         workspace_id: computed(|| {
             Some(
                 serde_json::to_string(&WorkspaceKey {

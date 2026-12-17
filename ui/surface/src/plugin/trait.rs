@@ -54,6 +54,17 @@ pub struct AddMenuEntry {
     pub disabled: bool,
 }
 
+/// One searchable entry surfaced by a provider to the shell sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchEntry {
+    pub workspace: WorkspaceKey,
+    pub resource: ResourceKey,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub icon: Option<&'static str>,
+    pub status: StatusLight,
+}
+
 /// Tab-level presentation supplied by an instance.
 pub struct TabPresentation {
     pub title: Memo<String>,
@@ -61,6 +72,13 @@ pub struct TabPresentation {
     pub accessibility: Memo<String>,
     pub dirty: Memo<bool>,
     pub decoration: std::rc::Rc<dyn Fn() -> AnyElement>,
+}
+
+/// Inline on-tab editor supplied by an instance when a tab is being renamed.
+#[derive(Clone)]
+pub struct TabInlineEditor {
+    pub active: Memo<Option<std::rc::Rc<()>>>,
+    pub mount: std::rc::Rc<dyn Fn() -> AnyElement>,
 }
 
 /// One extensible contribution to a tab's context menu.
@@ -148,6 +166,12 @@ pub trait PanelInstance: 'static {
         Vec::new()
     }
 
+    /// Optional inline on-tab editor (for example, inline rename) rendered
+    /// directly inside the tab slot in place of the static title button.
+    fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
+        None
+    }
+
     /// Optional live activity status light for this panel's tab.
     fn tab_status(&self) -> Option<Memo<StatusLight>> {
         None
@@ -198,6 +222,21 @@ pub trait PanelProvider: 'static {
 
     /// Optional overlay chrome mounted under the shell's root overlay layer.
     fn mount_shell_overlay(&self, _host: HostBridge) -> Option<AnyElement> {
+        None
+    }
+
+    /// Optional workspace-scoped list or section mounted inside the shell sidebar.
+    fn mount_sidebar_section(&self, _host: HostBridge) -> Option<AnyElement> {
+        None
+    }
+
+    /// Searchable workspace resources provided by this feature for shell search.
+    fn search_entries(&self, _query: &str) -> Vec<SearchEntry> {
+        Vec::new()
+    }
+
+    /// Display title for a persisted resource from its opaque feature label.
+    fn persisted_title(&self, _resource: &ResourceKey, _label: Option<&str>) -> Option<String> {
         None
     }
 

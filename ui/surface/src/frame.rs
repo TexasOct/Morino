@@ -27,10 +27,15 @@ pub use activation::{Intent, Origin, OriginFacts, Prepared, Step};
 pub use activity::WorkspaceStatusRollup;
 pub use arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked};
 pub use closing::{CloseEntry, CloseOutcome, ClosePhase, CloseQueue};
-pub use drag::{DragCoordinator, DragState, DragTarget, SplitEdge, TabOrder};
+pub use drag::{
+    DRAG_GHOST_HANDLE_HEIGHT, DragAnchor, DragCoordinator, DragPreview, DragState, DragTarget,
+    SplitEdge, TabOrder,
+};
 pub use drawer::{DOCK_THRESHOLD, DrawerLayoutMode, DrawerSegment, DrawerStage};
 pub use focus::PanelFocus;
-pub use naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
+pub use naming::{
+    InlineNamingOptions, NamingForm, inline_naming, naming_dialog, tab_inline_naming,
+};
 pub use native::{body_bounds, retained_tile_body, retained_tile_body_with_header};
 pub use persistence::{
     DrawerSnapshot, FrameLayoutDocument, MAX_PERSISTED_LABEL_BYTES, PaneSnapshot, PersistError,
@@ -39,10 +44,11 @@ pub use persistence::{
 pub use projection::{Boundary, Placements, Projection, Rect};
 pub use retained_content::{RetainedContent, RetainedLayerBody, RetainedLayers};
 pub use retained_layer::{RetainedLayerHost, RetainedProjection, RetainedSlot};
-pub use splitter::{ResizeLimits, SplitterLayout, hairline_splitter, splitter};
+pub use splitter::{ResizeLimits, SplitterLayout, hairline_splitter, pane_splitter, splitter};
 pub use state::{
-    DIVIDER_GAP, DrawerState, FrameError, FrameServices, FrameState, Instance, InstanceFacts,
-    LeafId, PaneState, SplitAxis, SplitHandle, TilingNode,
+    DEFAULT_COMPANION_SPLIT_RATIO, DIVIDER_GAP, DrawerState, FrameError, FrameServices, FrameState,
+    Instance, InstanceFacts, LeafId, PaneState, SinglePaneReason, SplitAxis, SplitHandle,
+    StageGeometry, TilingNode, TuckedTab,
 };
 pub use tab::{PollResult, Preparation, SettlePhase};
 pub use task::{

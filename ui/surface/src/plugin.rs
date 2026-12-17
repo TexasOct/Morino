@@ -29,8 +29,8 @@ pub use daemon::{
 };
 pub use demand::{DemandHandle, DemandKey, DemandLedger};
 pub use descriptor::{
-    DrawerSpec, DrawerWidthContext, DrawerWidthRange, MountMode, PanelDescriptor, SurfaceSlot,
-    WidthPolicy,
+    DrawerSpec, DrawerWidthContext, DrawerWidthRange, MountMode, PaneSizeConstraints,
+    PanelDescriptor, SurfaceSlot, WidthPolicy,
 };
 pub use event::{DomainEvent, EventBus, EventSubscription};
 pub use guard::{GuardArbitrator, GuardKind, GuardLease, GuardSnapshot};
@@ -42,7 +42,8 @@ pub use resource::ResourceKey;
 pub use service::ServiceContainer;
 pub use r#trait::{
     AddMenuEntry, AddMenuIcon, AddMenuSection, ContentFocus, DragPolicy, LifecycleEvent,
-    OctariumPlugin, PanelInstance, PanelProvider, TabMenuEntry, TabPresentation, WindowFocusHook,
+    OctariumPlugin, PanelInstance, PanelProvider, SearchEntry, TabInlineEditor, TabMenuEntry,
+    TabPresentation, WindowFocusHook,
 };
 pub use worker::{
     HandedOffWorker, StartedWorkers, Worker, WorkerCx, WorkerHandle, WorkerRegistry, start_workers,
@@ -56,4 +57,6 @@ pub use workspace::{
 mod tests;
 
 #[cfg(test)]
-pub(crate) use bridge::{test_snapshot, test_snapshot_with_compact};
+pub(crate) use bridge::{
+    test_snapshot, test_snapshot_with_breakpoints, test_snapshot_with_compact,
+};

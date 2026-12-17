@@ -7,7 +7,13 @@ use std::rc::Rc;
 
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, dimension};
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_kit::{
+    menu::{menu_separator, reactive_menu_item},
+    occlusion::{context_menu, modal as occlusion_modal},
+    style::{self, ColorRole, ModernStyled, dimension},
+};
+use std::cell::RefCell;
 
 /// Size bounds shared by split projections and their resize controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +56,91 @@ pub struct SplitterLayout {
     pub available: f32,
 }
 
+/// Bar-free divider inside the 6pt card gutter: double-click equalizes,
+/// right-click flips split direction or swaps child subtrees.
+#[allow(clippy::too_many_arguments)]
+pub fn pane_splitter(
+    axis: Axis,
+    layout: Memo<SplitterLayout>,
+    limits: Memo<ResizeLimits>,
+    blocked: Memo<bool>,
+    locale: ReadSignal<Rc<RefCell<I18n>>>,
+    label: impl Fn() -> String + 'static,
+    reset: impl Fn() + 'static,
+    resize: impl Fn(f32) + 'static,
+    flip: impl Fn() + 'static,
+    swap: impl Fn() + 'static,
+    equalize: impl Fn() + 'static,
+) -> impl IntoElement {
+    let reset_menu = Rc::new(reset);
+    let reset_grip = reset_menu.clone();
+    let grip = build_splitter(
+        axis,
+        layout,
+        limits,
+        blocked,
+        label,
+        resize,
+        Some(move || reset_grip()),
+        true,
+    );
+    context_menu(|_| {})
+        .disabled_style(|s| s.opacity(1.0))
+        .disabled(move || blocked.get())
+        .popup_style(|s| s.modern_menu_card())
+        .trigger(grip)
+        .child(when(|| true, occlusion_modal))
+        .child(
+            reactive_menu_item(Some("refresh-cw"), move || {
+                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceFlipSplit, &[]))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .on_select(flip),
+        )
+        .child(
+            reactive_menu_item(Some("replace"), move || {
+                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSwapPanes, &[]))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .on_select(swap),
+        )
+        .child(menu_separator())
+        .child(
+            reactive_menu_item(Some("layout-dashboard"), move || {
+                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceEqualizeSplits, &[]))
+            })
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .on_select(move || {
+                reset_menu();
+                equalize();
+            }),
+        )
+}
+
+/// The same interactive grip with a bar-free resting gutter.
+pub fn hairline_splitter(
+    axis: Axis,
+    layout: Memo<SplitterLayout>,
+    blocked: Memo<bool>,
+    label: impl Fn() -> String + 'static,
+    reset: impl Fn() + 'static,
+    resize: impl Fn(f32) + 'static,
+) -> impl IntoElement {
+    build_splitter(
+        axis,
+        layout,
+        computed(|| RATIO_LIMITS),
+        blocked,
+        label,
+        resize,
+        Some(reset),
+        true,
+    )
+}
+
 /// Mount in a stable keyed scope for one split. The host owns admission and
 /// applying the proposed ratio to its layout; the axis stays fixed per key.
 pub fn splitter(
@@ -59,30 +150,29 @@ pub fn splitter(
     label: impl Fn() -> String + 'static,
     resize: impl Fn(f32) + 'static,
 ) -> impl IntoElement {
-    build_splitter(axis, layout, blocked, label, resize, None::<fn()>)
+    build_splitter(
+        axis,
+        layout,
+        computed(|| RATIO_LIMITS),
+        blocked,
+        label,
+        resize,
+        None::<fn()>,
+        false,
+    )
 }
 
-/// The same interactive grip with a one-point resting divider.
-pub fn hairline_splitter(
-    axis: Axis,
-    layout: Memo<SplitterLayout>,
-    blocked: Memo<bool>,
-    label: impl Fn() -> String + 'static,
-    reset: impl Fn() + 'static,
-    resize: impl Fn(f32) + 'static,
-) -> impl IntoElement {
-    build_splitter(axis, layout, blocked, label, resize, Some(reset))
-}
-
+#[allow(clippy::too_many_arguments)]
 fn build_splitter(
     axis: Axis,
     layout: Memo<SplitterLayout>,
+    limits: Memo<ResizeLimits>,
     blocked: Memo<bool>,
     label: impl Fn() -> String + 'static,
     resize: impl Fn(f32) + 'static,
     reset: Option<impl Fn() + 'static>,
-) -> impl IntoElement {
-    let hairline = reset.is_some();
+    gutter: bool,
+) -> View {
     let gesture = signal(Gesture::default());
     let resize = Rc::new(resize);
     let drag_resize = resize.clone();
@@ -101,13 +191,17 @@ fn build_splitter(
         };
         gesture.set(current);
         if let Some(value) = value {
-            drag_resize(RATIO_LIMITS.clamp(value));
+            drag_resize(limits.get_untracked().clamp(value));
         }
     };
     let drag_move = update.clone();
     let step = move |delta: f32| {
         if !blocked.get_untracked() {
-            resize(RATIO_LIMITS.clamp(layout.get_untracked().ratio + delta));
+            resize(
+                limits
+                    .get_untracked()
+                    .clamp(layout.get_untracked().ratio + delta),
+            );
         }
     };
     let focus = element_ref();
@@ -143,16 +237,14 @@ fn build_splitter(
             }
         }
     });
-    // A tiled divider paints one point, but its grip must be a target the
-    // pointer can find: the band is centered on the stroke and the layout gap
-    // still comes from the host's bounds.
-    let pad = if hairline {
-        0.0
+    // Keep pointer hover and drag completely free of highlight bars;
+    // rounded floating pane cards across the 6pt gutter carry the visual separation.
+    let pad = if gutter {
+        2.0
     } else {
         TILE_DIVIDER_HIT_PADDING
     };
     let column = axis == Axis::Horizontal;
-    // Grip size: the painted stroke plus the pointer's reach on both sides.
     let grip = move || {
         let bounds = layout.get().bounds;
         (
@@ -180,37 +272,15 @@ fn build_splitter(
                 reset();
             }
         })
-        .child(
-            // Centered hairline separating tiled panes at rest.
-            view()
-                .absolute()
-                .left(move || {
-                    px(if column {
-                        (grip().0 - dimension::BORDER).max(0.0) / 2.0
-                    } else {
-                        0.0
-                    })
-                })
-                .top(move || {
-                    px(if column {
-                        0.0
-                    } else {
-                        (grip().1 - dimension::BORDER).max(0.0) / 2.0
-                    })
-                })
-                .w(move || px(if column { dimension::BORDER } else { grip().0 }))
-                .h(move || px(if column { grip().1 } else { dimension::BORDER }))
-                .pointer_events(nsh_core::PointerEvents::None)
-                .bg(style::line_border()),
-        )
         .z_index(4)
         .focusable(true)
         .disabled(move || blocked.get())
         .optional_label(move || Some(label().into()))
         .accessibility_value(move || {
+            let lim = limits.get();
             Some(AccessibilityValue {
-                min: Some(RATIO_LIMITS.min() * 100.0),
-                max: Some(RATIO_LIMITS.max() * 100.0),
+                min: Some(lim.min() * 100.0),
+                max: Some(lim.max() * 100.0),
                 now: Some(layout.get().ratio * 100.0),
                 ..Default::default()
             })
@@ -234,11 +304,11 @@ fn build_splitter(
             resize_handle()
                 .element_ref(&octarium_ui_kit::occlusion::region(move || !blocked.get()))
                 .axis(axis)
-                // Fill the grip: the responder, not just its stroke, is the target.
-                .map(|handle| match (hairline, axis) {
+                .map(|handle| match (gutter, axis) {
                     (false, Axis::Horizontal) => handle.left(px(0.0)).w(move || px(grip().0)),
                     (false, Axis::Vertical) => handle.top(px(0.0)).h(move || px(grip().1)),
-                    (true, _) => handle,
+                    (true, Axis::Horizontal) => handle.left(px(0.0)).w(move || px(grip().0)),
+                    (true, Axis::Vertical) => handle.top(px(0.0)).h(move || px(grip().1)),
                 })
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())

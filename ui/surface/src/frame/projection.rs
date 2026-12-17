@@ -196,28 +196,18 @@ impl Placements {
 }
 
 impl FrameState {
-    /// The current geometry of the tiling, respecting maximize.
+    /// The current geometry of the tiling, respecting maximize and narrow-pane fold.
     pub fn projection(&self) -> Projection {
-        let leaves = self
-            .leaf_rects()
+        let stage = self.stage_geometry();
+        let leaves = stage
+            .leaf_rects
             .into_iter()
             .map(|(leaf, rect)| (leaf, Rect::from_array(rect)))
             .collect();
-        let boundaries = if self.maximized_leaf().is_some() {
-            Vec::new()
-        } else {
-            self.tiling()
-                .boundaries(self.viewport(), crate::frame::state::DIVIDER_GAP)
-                .into_iter()
-                .map(|(axis, rect, first, second)| Boundary {
-                    axis,
-                    rect: Rect::from_array(rect),
-                    first,
-                    second,
-                })
-                .collect()
-        };
-        Projection { leaves, boundaries }
+        Projection {
+            leaves,
+            boundaries: stage.boundaries,
+        }
     }
 
     /// Where every instance currently sits.

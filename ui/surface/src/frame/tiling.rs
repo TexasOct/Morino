@@ -22,6 +22,8 @@ pub struct PaneCardModel {
     pub leaf: LeafId,
     pub rect: [f32; 4],
     pub active: bool,
+    /// Hidden while this single-tab leaf is lifted out during live drag preview.
+    pub hidden: bool,
     pub tabs: Vec<TabModel>,
     /// The body rendered inline under the tab strip, when the selected
     /// instance is an inline panel. Retained instances are absent here.
@@ -30,7 +32,13 @@ pub struct PaneCardModel {
 
 /// Project every visible leaf into a card model.
 pub fn pane_cards(frame: &FrameState) -> Vec<PaneCardModel> {
-    let rects = frame.leaf_rects();
+    let mut rects = frame.projected_leaf_rects();
+    let hidden_leaf = frame.drag_hidden_leaf();
+    if let Some(hidden) = hidden_leaf {
+        rects
+            .entry(hidden)
+            .or_insert_with(|| frame.leaf_rect(hidden).unwrap_or_default());
+    }
     let mut cards = Vec::new();
     for (leaf, rect) in rects {
         let Some(pane) = frame.pane(leaf) else {
@@ -67,6 +75,7 @@ pub fn pane_cards(frame: &FrameState) -> Vec<PaneCardModel> {
             leaf,
             rect,
             active: frame.active_leaf() == leaf,
+            hidden: hidden_leaf == Some(leaf),
             tabs,
             inline,
         });

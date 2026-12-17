@@ -103,6 +103,23 @@ impl DrawerSpec {
     }
 }
 
+/// Minimum spatial extent a tiling panel leaf requests before the stage folds
+/// to a single visible pane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneSizeConstraints {
+    pub min_width: f32,
+    pub min_height: f32,
+}
+
+impl Default for PaneSizeConstraints {
+    fn default() -> Self {
+        Self {
+            min_width: octarium_ui_kit::design::dimension::WORKSPACE_MIN,
+            min_height: octarium_ui_kit::design::dimension::PANE_MIN_HEIGHT,
+        }
+    }
+}
+
 /// Everything the frame needs to know about one provider's panels.
 #[derive(Clone)]
 pub struct PanelDescriptor {
@@ -117,6 +134,8 @@ pub struct PanelDescriptor {
     pub close_order_weight: i32,
     /// Fallback panel when a tiling leaf would otherwise be empty (session).
     pub primary_candidate: bool,
+    /// Minimum width and height this panel requests when visible in a split tree.
+    pub min_size: PaneSizeConstraints,
     pub label: Option<MessageId>,
     pub icon: Option<&'static str>,
     pub drawer: Option<DrawerSpec>,
@@ -133,6 +152,7 @@ impl PanelDescriptor {
             occludes_native: false,
             close_order_weight: 100,
             primary_candidate: false,
+            min_size: PaneSizeConstraints::default(),
             label: None,
             icon: None,
             drawer: None,
@@ -172,6 +192,22 @@ impl PanelDescriptor {
 
     pub fn occludes_native(mut self, occludes: bool) -> Self {
         self.occludes_native = occludes;
+        self
+    }
+
+    pub fn with_min_size(mut self, min_width: f32, min_height: f32) -> Self {
+        self.min_size = PaneSizeConstraints {
+            min_width: if min_width.is_finite() {
+                min_width.max(0.0)
+            } else {
+                0.0
+            },
+            min_height: if min_height.is_finite() {
+                min_height.max(0.0)
+            } else {
+                0.0
+            },
+        };
         self
     }
 }

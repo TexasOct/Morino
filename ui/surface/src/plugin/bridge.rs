@@ -68,6 +68,7 @@ impl Default for FontTokens {
 #[derive(Clone)]
 pub struct HostSnapshot {
     pub compact: Memo<bool>,
+    pub single_pane: Memo<bool>,
     pub connected: Memo<bool>,
     pub visible: Memo<bool>,
     pub focused: Memo<bool>,
@@ -88,6 +89,10 @@ pub struct HostSnapshot {
     pub placements: Memo<Vec<(ResourceKey, u64)>>,
     /// Every tiling leaf id.
     pub leaves: Memo<Vec<u64>>,
+    /// Resources currently visible in tiling panes.
+    pub visible_resources: Memo<Vec<ResourceKey>>,
+    /// Resources currently tucked while another leaf is maximized.
+    pub tucked_resources: Memo<Vec<ResourceKey>>,
     pub workspace_id: Memo<Option<String>>,
     pub locale: ReadSignal<Rc<RefCell<I18n>>>,
     pub font_tokens: Memo<FontTokens>,
@@ -98,6 +103,7 @@ impl HostSnapshot {
     pub fn new(locale: ReadSignal<Rc<RefCell<I18n>>>) -> Self {
         Self {
             compact: nsh_core::prelude::computed(|| false),
+            single_pane: nsh_core::prelude::computed(|| false),
             connected: nsh_core::prelude::computed(|| true),
             visible: nsh_core::prelude::computed(|| true),
             focused: nsh_core::prelude::computed(|| true),
@@ -111,6 +117,8 @@ impl HostSnapshot {
             active_resource: nsh_core::prelude::computed(|| None),
             placements: nsh_core::prelude::computed(Vec::new),
             leaves: nsh_core::prelude::computed(Vec::new),
+            visible_resources: nsh_core::prelude::computed(Vec::new),
+            tucked_resources: nsh_core::prelude::computed(Vec::new),
             workspace_id: nsh_core::prelude::computed(|| None),
             locale,
             font_tokens: nsh_core::prelude::computed(FontTokens::default),
@@ -305,6 +313,7 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
     .read_only();
     HostSnapshot {
         compact: computed(|| false),
+        single_pane: computed(|| false),
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
@@ -318,6 +327,8 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
         active_resource: computed(|| None),
         placements: computed(Vec::new),
         leaves: computed(Vec::new),
+        visible_resources: computed(Vec::new),
+        tucked_resources: computed(Vec::new),
         workspace_id: computed(|| Some("workspace".to_owned())),
         locale,
         font_tokens: computed(FontTokens::default),
@@ -328,5 +339,16 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
 pub(crate) fn test_snapshot_with_compact(compact: Memo<bool>) -> HostSnapshot {
     let mut snapshot = test_snapshot();
     snapshot.compact = compact;
+    snapshot
+}
+
+#[cfg(test)]
+pub(crate) fn test_snapshot_with_breakpoints(
+    compact: Memo<bool>,
+    single_pane: Memo<bool>,
+) -> HostSnapshot {
+    let mut snapshot = test_snapshot();
+    snapshot.compact = compact;
+    snapshot.single_pane = single_pane;
     snapshot
 }

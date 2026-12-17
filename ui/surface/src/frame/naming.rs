@@ -7,7 +7,9 @@ use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space};
 use crate::frame::dialog;
 
 mod inline;
+mod tab;
 pub use inline::{InlineNamingOptions, inline_naming};
+pub use tab::tab_inline_naming;
 
 type Text = Rc<dyn Fn() -> String>;
 #[derive(Clone)]

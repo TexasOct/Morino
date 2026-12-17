@@ -91,7 +91,11 @@ impl TilingSnapshot {
                 second,
             } => TilingNode::Split {
                 axis: *axis,
-                ratio: *ratio,
+                ratio: if ratio.is_finite() {
+                    ratio.clamp(0.1, 0.9)
+                } else {
+                    0.5
+                },
                 first: Box::new(first.to_node()),
                 second: Box::new(second.to_node()),
             },
@@ -307,6 +311,10 @@ impl FrameLayoutDocument {
             .maximized_leaf
             .filter(|leaf| panes.contains_key(leaf) && leaves.len() > 1);
 
+        let sanitized_drawer_width = document
+            .drawer
+            .width
+            .filter(|width| width.is_finite() && *width > 0.0);
         let drawer = {
             let active = document
                 .drawer
@@ -320,12 +328,13 @@ impl FrameLayoutDocument {
                     docked_open: true,
                     overlay_open: true,
                     closing: false,
-                    width: document.drawer.width,
+                    width: sanitized_drawer_width,
                     reveal: 1.0,
+                    close_seq: 0,
                 },
                 _ => crate::frame::state::DrawerState {
                     last_active: active,
-                    width: document.drawer.width,
+                    width: sanitized_drawer_width,
                     ..crate::frame::state::DrawerState::default()
                 },
             }

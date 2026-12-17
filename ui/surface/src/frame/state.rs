@@ -33,8 +33,21 @@ use crate::{
 /// A tiling leaf.
 pub type LeafId = u64;
 
-/// Gap between two tiled leaves.
-pub const DIVIDER_GAP: f32 = 1.0;
+/// Gap between two tiled leaves (floating card gutter).
+pub const DIVIDER_GAP: f32 = 6.0;
+
+/// Default split ratio (left : right) when opening a companion pane beside an active pane.
+pub const DEFAULT_COMPANION_SPLIT_RATIO: f32 = 0.44;
+
+/// Summary of one panel tucked out of the active view while another leaf is maximized.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TuckedTab {
+    pub leaf: LeafId,
+    pub resource: ResourceKey,
+    pub title: String,
+    pub icon: Option<&'static str>,
+    pub status: Option<StatusLight>,
+}
 
 /// Geometry and state of one split divider in tree order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +57,38 @@ pub struct SplitHandle {
     pub rect: [f32; 4],
     pub ratio: f32,
     pub available: f32,
+    pub min_ratio: f32,
+    pub max_ratio: f32,
+}
+
+/// Why the tiling stage is currently folded to a single visible leaf.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SinglePaneReason {
+    None,
+    Maximized(LeafId),
+    NarrowViewport(LeafId),
+}
+
+impl SinglePaneReason {
+    pub fn leaf(self) -> Option<LeafId> {
+        match self {
+            Self::None => None,
+            Self::Maximized(leaf) | Self::NarrowViewport(leaf) => Some(leaf),
+        }
+    }
+}
+
+/// Single-source geometric projection of the workspace stage for one frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageGeometry {
+    pub viewport: [f32; 4],
+    pub tiling_viewport: [f32; 4],
+    pub tree_min_size: (f32, f32),
+    pub drawer: DrawerStage,
+    pub single_pane: SinglePaneReason,
+    pub leaf_rects: BTreeMap<LeafId, [f32; 4]>,
+    pub split_handles: Vec<SplitHandle>,
+    pub boundaries: Vec<crate::frame::projection::Boundary>,
 }
 
 /// Which way a split divides its rectangle.
@@ -110,6 +155,132 @@ impl TilingNode {
         }
     }
 
+    /// Wrap this entire tree against an outer edge with `fresh`.
+    pub fn wrap_root(&mut self, edge: SplitEdge, fresh: LeafId, ratio: f32) {
+        let existing = std::mem::replace(self, Self::Leaf(fresh));
+        let fresh_node = Self::Leaf(fresh);
+        let (first, second) = if edge.before() {
+            (fresh_node, existing)
+        } else {
+            (existing, fresh_node)
+        };
+        *self = Self::Split {
+            axis: edge.axis(),
+            ratio: ratio.clamp(0.18, 0.82),
+            first: Box::new(first),
+            second: Box::new(second),
+        };
+    }
+
+    /// Swap two existing leaves in place across the tree.
+    pub fn swap_leaves(&mut self, a: LeafId, b: LeafId) -> bool {
+        if a == b || !self.contains(a) || !self.contains(b) {
+            return false;
+        }
+        self.swap_leaves_inner(a, b);
+        true
+    }
+
+    fn swap_leaves_inner(&mut self, a: LeafId, b: LeafId) {
+        match self {
+            Self::Leaf(id) => {
+                if *id == a {
+                    *id = b;
+                } else if *id == b {
+                    *id = a;
+                }
+            }
+            Self::Split {
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                if matches!(
+                    (&**first, &**second),
+                    (Self::Leaf(x), Self::Leaf(y))
+                        if (*x == a && *y == b) || (*x == b && *y == a)
+                ) {
+                    *ratio = (1.0 - *ratio).clamp(0.1, 0.9);
+                }
+                first.swap_leaves_inner(a, b);
+                second.swap_leaves_inner(a, b);
+            }
+        }
+    }
+
+    /// Toggle `Horizontal <-> Vertical` on the `index`-th split in tree order.
+    pub fn flip_split(&mut self, index: usize) -> bool {
+        let mut seen = 0;
+        self.flip_split_at(&mut seen, index)
+    }
+
+    fn flip_split_at(&mut self, seen: &mut usize, index: usize) -> bool {
+        match self {
+            Self::Leaf(_) => false,
+            Self::Split {
+                axis,
+                first,
+                second,
+                ..
+            } => {
+                if *seen == index {
+                    *axis = match *axis {
+                        SplitAxis::Horizontal => SplitAxis::Vertical,
+                        SplitAxis::Vertical => SplitAxis::Horizontal,
+                    };
+                    true
+                } else {
+                    *seen += 1;
+                    first.flip_split_at(seen, index) || second.flip_split_at(seen, index)
+                }
+            }
+        }
+    }
+
+    /// Swap child subtrees of the `index`-th split in tree order.
+    pub fn swap_split_children(&mut self, index: usize) -> bool {
+        let mut seen = 0;
+        self.swap_split_children_at(&mut seen, index)
+    }
+
+    fn swap_split_children_at(&mut self, seen: &mut usize, index: usize) -> bool {
+        match self {
+            Self::Leaf(_) => false,
+            Self::Split {
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                if *seen == index {
+                    *ratio = (1.0 - *ratio).clamp(0.1, 0.9);
+                    std::mem::swap(first, second);
+                    true
+                } else {
+                    *seen += 1;
+                    first.swap_split_children_at(seen, index)
+                        || second.swap_split_children_at(seen, index)
+                }
+            }
+        }
+    }
+
+    /// Reset all split ratios in this tree to `0.5`.
+    pub fn equalize_all(&mut self) {
+        if let Self::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = self
+        {
+            *ratio = 0.5;
+            first.equalize_all();
+            second.equalize_all();
+        }
+    }
+
     /// The tree without `leaf`; the sibling takes the split's place.
     pub fn without_leaf(&self, leaf: LeafId) -> Option<TilingNode> {
         match self {
@@ -154,6 +325,127 @@ impl TilingNode {
         handles
     }
 
+    /// Bottom-up minimum `(width, height)` required to display every leaf in
+    /// this tiling tree without crowding below per-leaf constraints.
+    pub fn min_size<F>(&self, gap: f32, leaf_min: &F) -> (f32, f32)
+    where
+        F: Fn(LeafId) -> (f32, f32),
+    {
+        match self {
+            Self::Leaf(leaf) => {
+                let (w, h) = leaf_min(*leaf);
+                (
+                    if w.is_finite() { w.max(0.0) } else { 0.0 },
+                    if h.is_finite() { h.max(0.0) } else { 0.0 },
+                )
+            }
+            Self::Split {
+                axis,
+                first,
+                second,
+                ..
+            } => {
+                let (fw, fh) = first.min_size(gap, leaf_min);
+                let (sw, sh) = second.min_size(gap, leaf_min);
+                match axis {
+                    SplitAxis::Horizontal => (fw + sw + gap, fh.max(sh)),
+                    SplitAxis::Vertical => (fw.max(sw), fh + sh + gap),
+                }
+            }
+        }
+    }
+
+    /// Project leaf rects, clamped split handles, and split boundaries together
+    /// from one traversal while leaving the stored ratios untouched.
+    pub fn project_clamped<F>(
+        &self,
+        viewport: [f32; 4],
+        gap: f32,
+        leaf_min: &F,
+    ) -> (
+        BTreeMap<LeafId, [f32; 4]>,
+        Vec<SplitHandle>,
+        Vec<crate::frame::projection::Boundary>,
+    )
+    where
+        F: Fn(LeafId) -> (f32, f32),
+    {
+        let mut rects = BTreeMap::new();
+        let mut handles = Vec::new();
+        let mut boundaries = Vec::new();
+        self.collect_projected_clamped(
+            viewport,
+            gap,
+            leaf_min,
+            &mut rects,
+            &mut handles,
+            &mut boundaries,
+        );
+        (rects, handles, boundaries)
+    }
+
+    fn collect_projected_clamped<F>(
+        &self,
+        rect: [f32; 4],
+        gap: f32,
+        leaf_min: &F,
+        rects: &mut BTreeMap<LeafId, [f32; 4]>,
+        handles: &mut Vec<SplitHandle>,
+        boundaries: &mut Vec<crate::frame::projection::Boundary>,
+    ) where
+        F: Fn(LeafId) -> (f32, f32),
+    {
+        match self {
+            Self::Leaf(leaf) => {
+                rects.insert(*leaf, rect);
+            }
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let first_min = first.min_size(gap, leaf_min);
+                let second_min = second.min_size(gap, leaf_min);
+                let split = divide_split(*axis, *ratio, rect, gap, first_min, second_min);
+                let index = handles.len();
+                let first_leaf = first.leaves().first().copied().unwrap_or(0);
+                let second_leaf = second.leaves().first().copied().unwrap_or(0);
+                handles.push(SplitHandle {
+                    index,
+                    axis: *axis,
+                    rect: split.divider_rect,
+                    ratio: split.effective_ratio,
+                    available: split.available,
+                    min_ratio: split.min_ratio,
+                    max_ratio: split.max_ratio,
+                });
+                boundaries.push(crate::frame::projection::Boundary {
+                    axis: *axis,
+                    rect: crate::frame::projection::Rect::from_array(split.divider_rect),
+                    first: first_leaf,
+                    second: second_leaf,
+                });
+                first.collect_projected_clamped(
+                    split.first_rect,
+                    gap,
+                    leaf_min,
+                    rects,
+                    handles,
+                    boundaries,
+                );
+                second.collect_projected_clamped(
+                    split.second_rect,
+                    gap,
+                    leaf_min,
+                    rects,
+                    handles,
+                    boundaries,
+                );
+            }
+        }
+    }
+
     fn collect_split_handles(&self, rect: [f32; 4], gap: f32, handles: &mut Vec<SplitHandle>) {
         let Self::Split {
             axis,
@@ -180,6 +472,8 @@ impl TilingNode {
                     rect: [x + first_width, y, gap, height],
                     ratio,
                     available,
+                    min_ratio: 0.05,
+                    max_ratio: 0.95,
                 });
                 first.collect_split_handles(first_rect, gap, handles);
                 second.collect_split_handles(second_rect, gap, handles);
@@ -196,6 +490,8 @@ impl TilingNode {
                     rect: [x, y + first_height, width, gap],
                     ratio,
                     available,
+                    min_ratio: 0.05,
+                    max_ratio: 0.95,
                 });
                 first.collect_split_handles(first_rect, gap, handles);
                 second.collect_split_handles(second_rect, gap, handles);
@@ -454,6 +750,8 @@ pub struct DrawerState {
     pub width: Option<f32>,
     /// Transition reveal, 0..=1.
     pub reveal: f32,
+    /// Monotonic sequence incremented on every open/close transition to fence timers.
+    pub close_seq: u64,
 }
 
 impl Default for DrawerState {
@@ -466,6 +764,7 @@ impl Default for DrawerState {
             closing: false,
             width: None,
             reveal: 1.0,
+            close_seq: 0,
         }
     }
 }
@@ -550,6 +849,16 @@ pub struct InstanceFacts {
     pub leaves: Vec<LeafId>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+struct FrameProjectionFacts {
+    active_resource: Option<ResourceKey>,
+    placements: Vec<(ResourceKey, LeafId)>,
+    leaves: Vec<LeafId>,
+    visible_resources: Vec<ResourceKey>,
+    tucked_resources: Vec<ResourceKey>,
+    maximized: bool,
+}
+
 /// The Workspace Frame state.
 pub struct FrameState {
     registry: PluginRegistry,
@@ -559,6 +868,7 @@ pub struct FrameState {
     viewport: [f32; 4],
     commands: Rc<RefCell<Vec<QueuedCommand>>>,
     facts: Rc<RefCell<BTreeMap<InstanceKey, InstanceFacts>>>,
+    frame_facts: Rc<RefCell<FrameProjectionFacts>>,
     facts_counter: u64,
     facts_version: Stored<Signal<u64>>,
     tiling: TilingNode,
@@ -594,6 +904,7 @@ impl FrameState {
             viewport,
             commands: Rc::new(RefCell::new(Vec::new())),
             facts: Rc::new(RefCell::new(BTreeMap::new())),
+            frame_facts: Rc::new(RefCell::new(FrameProjectionFacts::default())),
             facts_counter: 0,
             facts_version: stored(signal(0)),
             tiling: TilingNode::leaf(0),
@@ -700,6 +1011,10 @@ impl FrameState {
         &self.drawer
     }
 
+    pub fn drawer_close_seq(&self) -> u64 {
+        self.drawer.close_seq
+    }
+
     pub fn drawer_mut(&mut self) -> &mut DrawerState {
         &mut self.drawer
     }
@@ -755,18 +1070,39 @@ impl FrameState {
         if policy == DragPolicy::Fixed {
             return Err(FrameError::FixedPanel);
         }
-        self.drag.begin(key.clone(), leaf);
+        let stage = self.stage_geometry();
+        let viewport = stage.tiling_viewport;
+        let base_tiling = match stage.single_pane.leaf() {
+            Some(only) => TilingNode::Leaf(only),
+            None => self.tiling.clone(),
+        };
+        let base_rects = stage.leaf_rects;
+        let single_tab_source = self
+            .panes
+            .get(&leaf)
+            .is_some_and(|pane| pane.items.len() <= 1);
+        self.drag.begin(
+            key.clone(),
+            leaf,
+            viewport,
+            base_tiling,
+            base_rects,
+            single_tab_source,
+        );
+        self.sync_facts();
         Ok(())
     }
 
     pub fn cancel_drag(&mut self) {
         self.drag.cancel();
+        self.sync_facts();
     }
 
-    /// Resolve the pointer against the current tiling.
+    /// Resolve the pointer against the frozen drag tiling.
     pub fn update_drag(&mut self, pointer: [f32; 2]) {
-        let rects = self.leaf_rects();
-        self.drag.update(&rects, pointer);
+        if self.drag.update(pointer) {
+            self.sync_facts();
+        }
     }
 
     /// Apply the drop; the instance key is unchanged.
@@ -774,6 +1110,7 @@ impl FrameState {
         let mut drag = std::mem::take(&mut self.drag);
         let result = drag.finish(self);
         self.drag = drag;
+        self.sync_facts();
         result
     }
 
@@ -836,48 +1173,136 @@ impl FrameState {
         InstanceKey::new(self.snapshot.workspace_id.get(), resource.clone())
     }
 
-    /// The rect of every visible leaf, or only the maximized one.
-    fn tiling_viewport(&self) -> [f32; 4] {
-        let mut rect = self.viewport;
-        let drawer = self.drawer_stage();
-        if drawer.visible && !drawer.mode.is_overlay() {
-            rect[2] = (rect[2] - drawer.effective_width()).max(0.);
+    /// Minimum `(width, height)` requested by the visible content in `leaf`.
+    pub fn leaf_min_size(&self, leaf: LeafId) -> (f32, f32) {
+        let fallback = crate::plugin::PaneSizeConstraints::default();
+        let resource = self
+            .panes
+            .get(&leaf)
+            .and_then(|pane| pane.selected.as_ref().or_else(|| pane.items.first()));
+        let Some(resource) = resource else {
+            return (fallback.min_width, fallback.min_height);
+        };
+        self.registry
+            .descriptor(resource.kind)
+            .map_or((fallback.min_width, fallback.min_height), |descriptor| {
+                (descriptor.min_size.min_width, descriptor.min_size.min_height)
+            })
+    }
+
+    /// Compute the full stage layout projection (drawer mode/width, folded
+    /// single-pane decision, clamped leaf rects, and dividers) from one pass.
+    pub fn stage_geometry(&self) -> StageGeometry {
+        let viewport = sanitize_rect(self.viewport);
+        let compact = self.snapshot.compact.get();
+        let window_single_pane = self.snapshot.single_pane.get();
+        let full_min = self
+            .tiling
+            .min_size(DIVIDER_GAP, &|leaf| self.leaf_min_size(leaf));
+        let maximized_leaf = self.maximized.filter(|leaf| self.tiling.contains(*leaf));
+        let visible_tree_min = if let Some(leaf) = maximized_leaf {
+            self.leaf_min_size(leaf)
+        } else if window_single_pane {
+            self.leaf_min_size(self.active_leaf)
+        } else {
+            full_min
+        };
+        let drawer = DrawerStage::build_with_tree_min(
+            &self.registry,
+            &self.drawer,
+            viewport[2],
+            visible_tree_min.0,
+            compact,
+            maximized_leaf.is_some(),
+        );
+        let tiling_viewport = [
+            viewport[0],
+            viewport[1],
+            (viewport[2] - drawer.occupied_width()).max(0.0),
+            viewport[3],
+        ];
+        let single_pane = if let Some(leaf) = maximized_leaf {
+            SinglePaneReason::Maximized(leaf)
+        } else if self.panes.len() > 1 && window_single_pane {
+            SinglePaneReason::NarrowViewport(self.active_leaf)
+        } else if self.panes.len() > 1
+            && tiling_viewport[2] > 0.0
+            && tiling_viewport[3] > 0.0
+            && (tiling_viewport[2] + 0.01 < full_min.0 || tiling_viewport[3] + 0.01 < full_min.1)
+        {
+            SinglePaneReason::NarrowViewport(self.active_leaf)
+        } else {
+            SinglePaneReason::None
+        };
+        let (leaf_rects, split_handles, boundaries) = match single_pane.leaf() {
+            Some(only) => (
+                BTreeMap::from([(only, tiling_viewport)]),
+                Vec::new(),
+                Vec::new(),
+            ),
+            None => self
+                .tiling
+                .project_clamped(tiling_viewport, DIVIDER_GAP, &|leaf| {
+                    self.leaf_min_size(leaf)
+                }),
+        };
+        StageGeometry {
+            viewport,
+            tiling_viewport,
+            tree_min_size: full_min,
+            drawer,
+            single_pane,
+            leaf_rects,
+            split_handles,
+            boundaries,
         }
-        rect
+    }
+
+    pub fn single_pane_reason(&self) -> SinglePaneReason {
+        self.stage_geometry().single_pane
     }
 
     pub fn leaf_rects(&self) -> BTreeMap<LeafId, [f32; 4]> {
-        let viewport = self.tiling_viewport();
-        let all = self.tiling.rects(viewport, DIVIDER_GAP);
-        match self.maximized {
-            Some(leaf) if all.contains_key(&leaf) => BTreeMap::from([(leaf, viewport)]),
-            _ => all,
-        }
+        self.stage_geometry().leaf_rects
     }
 
     pub fn leaf_rect(&self, leaf: LeafId) -> Option<[f32; 4]> {
         self.leaf_rects().get(&leaf).copied()
     }
 
+    /// Leaf rects including any active non-destructive live drag-parting preview.
+    pub fn projected_leaf_rects(&self) -> BTreeMap<LeafId, [f32; 4]> {
+        self.drag
+            .live_preview()
+            .map(|preview| preview.leaf_rects.clone())
+            .unwrap_or_else(|| self.leaf_rects())
+    }
+
+    /// Source leaf currently hidden under an active floating drag preview.
+    pub fn drag_hidden_leaf(&self) -> Option<LeafId> {
+        self.drag
+            .state()
+            .filter(|state| state.preview.as_ref().is_some_and(|p| p.hide_source_leaf))
+            .map(|state| state.source_leaf)
+    }
+
     pub fn is_leaf_visible(&self, leaf: LeafId) -> bool {
-        self.maximized.is_none() || self.maximized == Some(leaf)
+        self.single_pane_reason()
+            .leaf()
+            .is_none_or(|only| only == leaf)
     }
 
-    /// Divider hit rects for the current tiling; none while maximized.
+    /// Divider hit rects for the current tiling; none when folded to a single pane.
     pub fn dividers(&self) -> Vec<[f32; 4]> {
-        if self.maximized.is_some() {
-            return Vec::new();
-        }
-        self.tiling.dividers(self.tiling_viewport(), DIVIDER_GAP)
+        self.split_handles()
+            .into_iter()
+            .map(|handle| handle.rect)
+            .collect()
     }
 
-    /// Interactive split handles for the current tiling; none while maximized.
+    /// Interactive split handles for the current tiling; none when folded to a single pane.
     pub fn split_handles(&self) -> Vec<SplitHandle> {
-        if self.maximized.is_some() {
-            return Vec::new();
-        }
-        self.tiling
-            .split_handles(self.tiling_viewport(), DIVIDER_GAP)
+        self.stage_geometry().split_handles
     }
 
     /// Launchable primary resources supplied by registered tiling providers.
@@ -922,15 +1347,34 @@ impl FrameState {
         }
     }
 
+    /// Flip `Horizontal <-> Vertical` on one split; returns false for an unknown index.
+    pub fn flip_split_axis(&mut self, index: usize) -> bool {
+        if self.tiling.flip_split(index) {
+            self.sync_facts();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Swap the two children of one split; returns false for an unknown index.
+    pub fn swap_split_children(&mut self, index: usize) -> bool {
+        if self.tiling.swap_split_children(index) {
+            self.sync_facts();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reset all split ratios to 50/50.
+    pub fn equalize_splits(&mut self) {
+        self.tiling.equalize_all();
+        self.sync_facts();
+    }
+
     pub fn drawer_stage(&self) -> DrawerStage {
-        let compact = self.snapshot.compact.get();
-        DrawerStage::build(
-            &self.registry,
-            &self.drawer,
-            self.viewport[2],
-            compact,
-            self.maximized.is_some(),
-        )
+        self.stage_geometry().drawer
     }
 
     pub fn escape(&self, signals: EscapeSignals) -> EscapeAction {
@@ -945,10 +1389,17 @@ impl FrameState {
     /// memos read this map through a version signal, so plugins see their own
     /// placement without touching frame state.
     pub fn sync_facts(&mut self) {
-        let rects = self.leaf_rects();
+        let stage = self.stage_geometry();
+        let rects = self
+            .drag
+            .live_preview()
+            .map(|preview| preview.leaf_rects.clone())
+            .unwrap_or_else(|| stage.leaf_rects.clone());
+        let hidden_leaf = self.drag_hidden_leaf();
         let active = self.active_leaf;
-        let maximized = self.maximized.is_some();
+        let maximized = matches!(stage.single_pane, SinglePaneReason::Maximized(_));
         let compact = self.snapshot.compact.get();
+        let visible_leaf = stage.single_pane.leaf();
         let active_resource = self
             .panes
             .get(&active)
@@ -968,14 +1419,16 @@ impl FrameState {
                 == Some(&instance.key.resource);
             let visible = match instance.slot {
                 SurfaceSlot::Tiling => {
-                    self.main_page.is_none() && selected && self.is_leaf_visible(instance.leaf)
+                    self.main_page.is_none()
+                        && selected
+                        && visible_leaf.is_none_or(|only| only == instance.leaf)
+                        && hidden_leaf != Some(instance.leaf)
                 }
                 SurfaceSlot::MainPage => self.main_page.as_ref() == Some(&instance.key),
                 SurfaceSlot::RightDrawer => {
-                    let stage = self.drawer_stage();
                     self.main_page.is_none()
                         && self.drawer.active == Some(instance.kind)
-                        && stage.is_mounted()
+                        && stage.drawer.is_mounted()
                 }
             };
             let bounds = visible
@@ -1008,6 +1461,29 @@ impl FrameState {
                 },
             );
         }
+        let visible_resources: Vec<ResourceKey> = self
+            .panes
+            .iter()
+            .filter(|(leaf, _)| {
+                self.main_page.is_none()
+                    && visible_leaf.is_none_or(|only| only == **leaf)
+                    && hidden_leaf != Some(**leaf)
+            })
+            .filter_map(|(_, pane)| pane.selected.clone())
+            .collect();
+        let tucked_resources: Vec<ResourceKey> = self
+            .tucked_tabs()
+            .into_iter()
+            .map(|tab| tab.resource)
+            .collect();
+        *self.frame_facts.borrow_mut() = FrameProjectionFacts {
+            active_resource: active_resource.clone(),
+            placements: placements.clone(),
+            leaves: leaves.clone(),
+            visible_resources,
+            tucked_resources,
+            maximized,
+        };
         *self.facts.borrow_mut() = facts.clone();
         self.facts_counter = self.facts_counter.wrapping_add(1);
         let version = self.facts_counter;
@@ -1062,10 +1538,35 @@ impl FrameState {
         })
     }
 
+    fn frame_facts_memo<T: PartialEq + 'static>(
+        &self,
+        read: impl Fn(&FrameProjectionFacts) -> T + 'static,
+    ) -> Memo<T> {
+        let frame_facts = self.frame_facts.clone();
+        let version = self.facts_version;
+        computed(move || {
+            version.try_with(|signal| {
+                let _version = signal.get();
+            });
+            read(&frame_facts.borrow())
+        })
+    }
+
+    fn frame_snapshot(&self) -> HostSnapshot {
+        let mut snapshot = self.snapshot.clone();
+        snapshot.maximized = self.frame_facts_memo(|facts| facts.maximized);
+        snapshot.active_resource = self.frame_facts_memo(|facts| facts.active_resource.clone());
+        snapshot.placements = self.frame_facts_memo(|facts| facts.placements.clone());
+        snapshot.leaves = self.frame_facts_memo(|facts| facts.leaves.clone());
+        snapshot.visible_resources = self.frame_facts_memo(|facts| facts.visible_resources.clone());
+        snapshot.tucked_resources = self.frame_facts_memo(|facts| facts.tucked_resources.clone());
+        snapshot
+    }
+
     /// The host snapshot one instance sees: global facts plus its own
     /// visibility, focus, bounds and maximized state.
     pub fn snapshot_for(&self, key: &InstanceKey) -> HostSnapshot {
-        let mut snapshot = self.snapshot.clone();
+        let mut snapshot = self.frame_snapshot();
         snapshot.visible = self.facts_memo(key, |facts| facts.visible);
         snapshot.focused = self.facts_memo(key, |facts| facts.focused);
         snapshot.bounds = self.facts_memo(key, |facts| facts.bounds);
@@ -1107,7 +1608,7 @@ impl FrameState {
         self.registry
             .providers()
             .find(|p| p.descriptor().primary_candidate)?
-            .mount_launcher(self.bridge(self.snapshot.clone(), self.command_sink()))
+            .mount_launcher(self.bridge(self.frame_snapshot(), self.command_sink()))
     }
 
     pub fn primary_empty(&self) -> Option<nsh_core::prelude::AnyElement> {
@@ -1115,13 +1616,41 @@ impl FrameState {
             .providers()
             .find(|p| p.descriptor().primary_candidate)?
             .mount_empty(
-                self.bridge(self.snapshot.clone(), self.command_sink()),
+                self.bridge(self.frame_snapshot(), self.command_sink()),
                 self.active_leaf(),
             )
     }
 
+    pub fn sidebar_sections(&self) -> Vec<nsh_core::prelude::AnyElement> {
+        let snapshot = self.frame_snapshot();
+        let sink = self.command_sink();
+        self.registry
+            .providers()
+            .filter_map(|provider| {
+                provider.mount_sidebar_section(self.bridge(snapshot.clone(), sink.clone()))
+            })
+            .collect()
+    }
+
+    pub fn search_entries(&self, query: &str) -> Vec<crate::plugin::SearchEntry> {
+        self.registry
+            .providers()
+            .flat_map(|provider| provider.search_entries(query))
+            .collect()
+    }
+
+    pub fn persisted_resource_title(
+        &self,
+        resource: &ResourceKey,
+        label: Option<&str>,
+    ) -> Option<String> {
+        self.registry
+            .provider(resource.kind)
+            .and_then(|provider| provider.persisted_title(resource, label))
+    }
+
     pub fn host_bridge(&self) -> HostBridge {
-        self.bridge(self.snapshot.clone(), self.command_sink())
+        self.bridge(self.frame_snapshot(), self.command_sink())
     }
 
     fn bridge(&self, snapshot: HostSnapshot, sink: Rc<dyn Fn(HostCommand)>) -> HostBridge {
@@ -1189,16 +1718,19 @@ impl FrameState {
 
         match slot {
             SurfaceSlot::Tiling => {
-                let leaf = match placement {
-                    PlacementHint::ActivePane | PlacementHint::ReuseOrActive => self.active_leaf,
-                    PlacementHint::SplitRight => self.split_active(SplitAxis::Horizontal),
-                    PlacementHint::SplitDown => self.split_active(SplitAxis::Vertical),
-                };
                 let key = self.instance_key(&resource);
                 if self.instances.contains_key(&key) {
                     self.focus_instance(&key);
                     return Ok(key);
                 }
+                let leaf = match placement {
+                    PlacementHint::ActivePane | PlacementHint::ReuseOrActive => self.active_leaf,
+                    PlacementHint::Companion => {
+                        self.companion_target_leaf(descriptor.min_size.min_width)
+                    }
+                    PlacementHint::SplitRight => self.split_active(SplitAxis::Horizontal),
+                    PlacementHint::SplitDown => self.split_active(SplitAxis::Vertical),
+                };
                 let bridge = self.bridge_for(key.clone());
                 let instance = provider.instantiate(resource.clone(), bridge);
                 let drag_policy = provider.drag_policy();
@@ -1262,12 +1794,81 @@ impl FrameState {
         }
     }
 
+    fn is_companion_replaceable(&self, leaf: LeafId) -> bool {
+        let Some(pane) = self.panes.get(&leaf) else {
+            return false;
+        };
+        let Some(resource) = pane.selected.as_ref().or_else(|| pane.items.first()) else {
+            return true;
+        };
+        let Some(instance) = self.instance_for_resource(resource) else {
+            return false;
+        };
+        instance.drag_policy != DragPolicy::Fixed
+            && self
+                .registry
+                .descriptor(instance.kind)
+                .is_some_and(|descriptor| descriptor.primary_candidate)
+    }
+
+    fn companion_target_leaf(&mut self, incoming_min_width: f32) -> LeafId {
+        if self.snapshot.compact.get() || self.snapshot.single_pane.get() {
+            return self.active_leaf;
+        }
+        let stage = self.stage_geometry();
+        match self.panes.len() {
+            0 => self.active_leaf,
+            1 => {
+                let active_empty = self
+                    .panes
+                    .get(&self.active_leaf)
+                    .is_some_and(|pane| pane.items.is_empty());
+                if active_empty {
+                    return self.active_leaf;
+                }
+                let active_min = self.leaf_min_size(self.active_leaf).0;
+                let min_split_width = active_min + DIVIDER_GAP + incoming_min_width;
+                if stage.tiling_viewport[2] > 0.0
+                    && stage.tiling_viewport[2] + 0.01 < min_split_width
+                {
+                    return self.active_leaf;
+                }
+                self.split_leaf_inner(
+                    self.active_leaf,
+                    SplitEdge::Right,
+                    DEFAULT_COMPANION_SPLIT_RATIO,
+                )
+                .unwrap_or(self.active_leaf)
+            }
+            2 => {
+                if stage.single_pane != SinglePaneReason::None {
+                    return self.active_leaf;
+                }
+                let other = self
+                    .tiling
+                    .leaves()
+                    .into_iter()
+                    .find(|candidate| *candidate != self.active_leaf);
+                match other {
+                    Some(leaf) if self.is_companion_replaceable(leaf) => leaf,
+                    _ => self.active_leaf,
+                }
+            }
+            _ => self.active_leaf,
+        }
+    }
+
     fn split_active(&mut self, axis: SplitAxis) -> LeafId {
         self.split_leaf(self.active_leaf, axis)
             .expect("the active leaf exists")
     }
 
-    fn split_leaf_inner(&mut self, leaf: LeafId, edge: SplitEdge) -> Result<LeafId, FrameError> {
+    fn split_leaf_inner(
+        &mut self,
+        leaf: LeafId,
+        edge: SplitEdge,
+        ratio: f32,
+    ) -> Result<LeafId, FrameError> {
         if !self.panes.contains_key(&leaf) {
             return Err(FrameError::UnknownLeaf(leaf));
         }
@@ -1281,7 +1882,7 @@ impl FrameState {
         };
         let replacement = TilingNode::Split {
             axis: edge.axis(),
-            ratio: 0.5,
+            ratio: ratio.clamp(0.1, 0.9),
             first: Box::new(first),
             second: Box::new(second),
         };
@@ -1303,12 +1904,38 @@ impl FrameState {
             SplitAxis::Horizontal => SplitEdge::Right,
             SplitAxis::Vertical => SplitEdge::Bottom,
         };
-        self.split_leaf_inner(leaf, edge)
+        self.split_leaf_inner(leaf, edge, 0.5)
     }
 
     /// Split one named leaf on a specific edge (`Left`/`Top` place the new leaf first).
     pub fn split_leaf_edge(&mut self, leaf: LeafId, edge: SplitEdge) -> Result<LeafId, FrameError> {
-        self.split_leaf_inner(leaf, edge)
+        self.split_leaf_inner(leaf, edge, 0.5)
+    }
+
+    /// Wrap the whole tiling tree against an outer edge (`Left`/`Right`/`Top`/`Bottom`).
+    pub fn split_root_edge(&mut self, edge: SplitEdge) -> LeafId {
+        self.maximized = None;
+        let fresh = self.next_leaf;
+        self.next_leaf += 1;
+        self.tiling.wrap_root(edge, fresh, 0.5);
+        self.panes.insert(fresh, PaneState::default());
+        self.active_leaf = fresh;
+        self.sync_facts();
+        fresh
+    }
+
+    /// Swap two existing leaves in place in the tiling tree.
+    pub fn swap_leaves(&mut self, a: LeafId, b: LeafId) -> Result<(), FrameError> {
+        if !self.panes.contains_key(&a) {
+            return Err(FrameError::UnknownLeaf(a));
+        }
+        if !self.panes.contains_key(&b) {
+            return Err(FrameError::UnknownLeaf(b));
+        }
+        self.maximized = None;
+        self.tiling.swap_leaves(a, b);
+        self.sync_facts();
+        Ok(())
     }
 
     pub fn focus_instance(&mut self, key: &InstanceKey) {
@@ -1317,13 +1944,18 @@ impl FrameState {
         };
         let leaf = instance.leaf;
         let resource = instance.key.resource.clone();
-        let already_active = self.active_leaf == leaf
+        let hidden_by_maximize = self.maximized.is_some_and(|max| max != leaf);
+        let already_active = !hidden_by_maximize
+            && self.active_leaf == leaf
             && self
                 .panes
                 .get(&leaf)
                 .is_some_and(|pane| pane.selected.as_ref() == Some(&resource));
         if already_active {
             return;
+        }
+        if hidden_by_maximize {
+            self.maximized = None;
         }
         if let Some(pane) = self.panes.get_mut(&leaf) {
             pane.select(&resource);
@@ -1376,11 +2008,18 @@ impl FrameState {
         if !self.panes.contains_key(&leaf) {
             return Err(FrameError::UnknownLeaf(leaf));
         }
-        if self.active_leaf == leaf {
-            return Ok(());
+        let mut changed = false;
+        if self.maximized.is_some_and(|max| max != leaf) {
+            self.maximized = None;
+            changed = true;
         }
-        self.active_leaf = leaf;
-        self.sync_facts();
+        if self.active_leaf != leaf {
+            self.active_leaf = leaf;
+            changed = true;
+        }
+        if changed {
+            self.sync_facts();
+        }
         Ok(())
     }
 
@@ -1497,7 +2136,7 @@ impl FrameState {
         if self.active_leaf == leaf {
             self.active_leaf = self.panes.keys().next().copied().unwrap_or(0);
         }
-        if self.maximized == Some(leaf) {
+        if self.maximized == Some(leaf) || self.panes.len() <= 1 {
             self.maximized = None;
         }
         self.sync_facts();
@@ -1571,6 +2210,78 @@ impl FrameState {
         }
     }
 
+    pub fn can_tuck_leaf(&self, leaf: LeafId) -> bool {
+        self.panes.len() > 1 && self.maximized.is_none() && self.tiling.contains(leaf)
+    }
+
+    pub fn tuck_leaf(&mut self, leaf: LeafId) -> bool {
+        if !self.can_tuck_leaf(leaf) {
+            return false;
+        }
+        let survivor = if self.active_leaf != leaf && self.tiling.contains(self.active_leaf) {
+            self.active_leaf
+        } else {
+            let Some(other) = self
+                .tiling
+                .leaves()
+                .into_iter()
+                .find(|candidate| *candidate != leaf && self.panes.contains_key(candidate))
+            else {
+                return false;
+            };
+            other
+        };
+        self.maximize(survivor)
+    }
+
+    pub fn tucked_tabs(&self) -> Vec<TuckedTab> {
+        let Some(survivor) = self.maximized.filter(|leaf| self.tiling.contains(*leaf)) else {
+            return Vec::new();
+        };
+        let mut tabs = Vec::new();
+        for leaf in self.tiling.leaves() {
+            if leaf == survivor {
+                continue;
+            }
+            let Some(pane) = self.panes.get(&leaf) else {
+                continue;
+            };
+            for resource in &pane.items {
+                let instance = self.instance_for_resource(resource);
+                let title = instance
+                    .and_then(|entry| entry.instance.tab_presentation())
+                    .map(|pres| pres.title.get_untracked())
+                    .or_else(|| self.persisted_labels.get(resource).cloned())
+                    .unwrap_or_else(|| resource.key.clone());
+                let icon = instance
+                    .and_then(|entry| self.registry.descriptor(entry.kind))
+                    .and_then(|descriptor| descriptor.icon);
+                let status = instance
+                    .and_then(|entry| entry.instance.tab_status())
+                    .map(|memo| memo.get_untracked());
+                tabs.push(TuckedTab {
+                    leaf,
+                    resource: resource.clone(),
+                    title,
+                    icon,
+                    status,
+                });
+            }
+        }
+        tabs
+    }
+
+    pub fn restore_tucked(&mut self, resource: ResourceKey) -> Result<(), FrameError> {
+        let key = self
+            .instance_for_resource(&resource)
+            .map(|instance| instance.key.clone())
+            .ok_or_else(|| FrameError::UnknownPanel(resource.clone()))?;
+        self.maximized = None;
+        self.focus_instance(&key);
+        self.sync_facts();
+        Ok(())
+    }
+
     pub fn show_drawer(&mut self, id: &'static str) -> Result<(), FrameError> {
         if self.registry.drawer(id).is_none() {
             return Err(FrameError::UnknownDrawer(id));
@@ -1605,6 +2316,7 @@ impl FrameState {
         self.drawer.docked_open = true;
         self.drawer.overlay_open = true;
         self.drawer.closing = false;
+        self.drawer.close_seq = self.drawer.close_seq.wrapping_add(1);
         self.sync_facts();
         Ok(())
     }
@@ -1619,6 +2331,7 @@ impl FrameState {
         self.drawer.docked_open = false;
         self.drawer.overlay_open = false;
         self.drawer.closing = true;
+        self.drawer.close_seq = self.drawer.close_seq.wrapping_add(1);
         self.sync_facts();
         true
     }
@@ -1637,6 +2350,7 @@ impl FrameState {
         self.drawer.overlay_open = false;
         self.drawer.closing = false;
         self.drawer.reveal = 1.0;
+        self.drawer.close_seq = self.drawer.close_seq.wrapping_add(1);
         self.remove_all_drawer_instances();
         self.sync_facts();
     }
@@ -1909,7 +2623,14 @@ impl FrameState {
         let queued: Vec<QueuedCommand> = self.commands.borrow_mut().drain(..).collect();
         let results: Vec<Result<(), FrameError>> = queued
             .into_iter()
-            .map(|queued| self.apply_command(queued.source.as_ref(), queued.command))
+            .filter_map(|queued| {
+                if let Some(source) = &queued.source
+                    && !self.instances.contains_key(source)
+                {
+                    return None;
+                }
+                Some(self.apply_command(queued.source.as_ref(), queued.command))
+            })
             .collect();
         self.sync_facts();
         results
@@ -1955,6 +2676,11 @@ impl FrameState {
                 self.toggle_maximize(leaf);
                 Ok(())
             }
+            HostCommand::TuckLeaf(leaf) => {
+                self.tuck_leaf(leaf);
+                Ok(())
+            }
+            HostCommand::RestoreTucked(resource) => self.restore_tucked(resource),
             HostCommand::CloseOtherPanels(resource) => self.close_other_panels(&resource),
             HostCommand::CloseLeaf(leaf) => self.close_leaf(leaf),
             HostCommand::FocusLeaf(leaf) => self.focus_leaf(leaf),
@@ -1971,6 +2697,18 @@ impl FrameState {
             }
             HostCommand::ResetSplit(index) => {
                 self.set_split_ratio(index, 0.5);
+                Ok(())
+            }
+            HostCommand::FlipSplitAxis(index) => {
+                self.flip_split_axis(index);
+                Ok(())
+            }
+            HostCommand::SwapSplitChildren(index) => {
+                self.swap_split_children(index);
+                Ok(())
+            }
+            HostCommand::EqualizeSplits => {
+                self.equalize_splits();
                 Ok(())
             }
             HostCommand::BeginTabDrag(resource) => {
@@ -2066,12 +2804,19 @@ impl FrameState {
         active_leaf: LeafId,
         maximized: Option<LeafId>,
     ) {
+        self.drag.cancel();
+        self.commands.borrow_mut().clear();
+        let existing: Vec<Instance> = std::mem::take(&mut self.instances)
+            .into_values()
+            .collect();
+        for instance in existing {
+            instance.instance.on_lifecycle(LifecycleEvent::Disposed);
+        }
         self.tiling = tiling;
         self.panes = panes;
         self.active_leaf = active_leaf;
         self.maximized = maximized;
         self.next_leaf = self.panes.keys().copied().max().unwrap_or(0) + 1;
-        self.instances.clear();
         self.persisted_labels.clear();
         self.main_page = None;
         self.close_queue = CloseQueue::new();
@@ -2145,5 +2890,80 @@ impl FrameState {
 
     pub(crate) fn set_drawer_state(&mut self, drawer: DrawerState) {
         self.drawer = drawer;
+    }
+}
+
+struct SplitDivision {
+    first_rect: [f32; 4],
+    second_rect: [f32; 4],
+    divider_rect: [f32; 4],
+    available: f32,
+    effective_ratio: f32,
+    min_ratio: f32,
+    max_ratio: f32,
+}
+
+fn sanitize_rect([x, y, width, height]: [f32; 4]) -> [f32; 4] {
+    let clean = |value: f32| if value.is_finite() { value } else { 0.0 };
+    [
+        clean(x),
+        clean(y),
+        clean(width).max(0.0),
+        clean(height).max(0.0),
+    ]
+}
+
+fn divide_split(
+    axis: SplitAxis,
+    ratio: f32,
+    rect: [f32; 4],
+    gap: f32,
+    first_min: (f32, f32),
+    second_min: (f32, f32),
+) -> SplitDivision {
+    let clamped_ratio = ratio.clamp(0.05, 0.95);
+    let [x, y, width, height] = rect;
+    let (extent, first_floor, second_floor) = match axis {
+        SplitAxis::Horizontal => (width, first_min.0.max(0.0), second_min.0.max(0.0)),
+        SplitAxis::Vertical => (height, first_min.1.max(0.0), second_min.1.max(0.0)),
+    };
+    let available = (extent - gap).max(0.0);
+    let raw = available * clamped_ratio;
+    let (first_span, min_ratio, max_ratio) =
+        if available > 0.0 && first_floor + second_floor <= available + 0.01 {
+            let max_span = (available - second_floor).max(first_floor);
+            let span = raw.clamp(first_floor, max_span);
+            let min_r = (first_floor / available).clamp(0.05, 0.95);
+            let max_r = ((available - second_floor) / available).clamp(min_r, 0.95);
+            (span, min_r, max_r)
+        } else {
+            (raw.clamp(0.0, available), 0.05, 0.95)
+        };
+    let second_span = (available - first_span).max(0.0);
+    let effective_ratio = if available > 0.0 {
+        (first_span / available).clamp(0.05, 0.95)
+    } else {
+        clamped_ratio
+    };
+    let (first_rect, second_rect, divider_rect) = match axis {
+        SplitAxis::Horizontal => (
+            [x, y, first_span, height],
+            [x + first_span + gap, y, second_span, height],
+            [x + first_span, y, gap.min(width), height],
+        ),
+        SplitAxis::Vertical => (
+            [x, y, width, first_span],
+            [x, y + first_span + gap, width, second_span],
+            [x, y + first_span, width, gap.min(height)],
+        ),
+    };
+    SplitDivision {
+        first_rect,
+        second_rect,
+        divider_rect,
+        available,
+        effective_ratio,
+        min_ratio,
+        max_ratio,
     }
 }

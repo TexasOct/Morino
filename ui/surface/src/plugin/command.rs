@@ -12,6 +12,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlacementHint {
     ActivePane,
+    Companion,
     SplitRight,
     SplitDown,
     ReuseOrActive,
@@ -63,6 +64,8 @@ pub enum HostCommand {
         axis: SplitAxis,
     },
     ToggleMaximizeLeaf(LeafId),
+    TuckLeaf(LeafId),
+    RestoreTucked(ResourceKey),
     CloseOtherPanels(ResourceKey),
     CloseLeaf(LeafId),
     FocusLeaf(LeafId),
@@ -76,6 +79,9 @@ pub enum HostCommand {
         ratio: f32,
     },
     ResetSplit(usize),
+    FlipSplitAxis(usize),
+    SwapSplitChildren(usize),
+    EqualizeSplits,
     BeginTabDrag(ResourceKey),
     UpdateTabDrag([f32; 2]),
     FinishTabDrag,

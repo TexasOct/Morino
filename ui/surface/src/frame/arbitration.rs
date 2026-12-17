@@ -12,6 +12,7 @@ use crate::plugin::{GuardArbitrator, GuardKind};
 pub struct EscapeSignals {
     pub window_close_confirm: bool,
     pub tab_close_confirm: bool,
+    pub popup_open: bool,
     pub overlay_open: bool,
 }
 
@@ -22,6 +23,7 @@ pub enum EscapeAction {
     DismissTabClose,
     CancelImeComposition,
     DismissModal,
+    DismissPopup,
     CloseOverlay,
     Ignored,
 }
@@ -45,6 +47,9 @@ pub fn escape(guards: &GuardArbitrator, signals: EscapeSignals) -> EscapeAction 
     }
     if guards.is_active(GuardKind::ModalConfirm) {
         return EscapeAction::DismissModal;
+    }
+    if signals.popup_open {
+        return EscapeAction::DismissPopup;
     }
     if signals.overlay_open {
         return EscapeAction::CloseOverlay;

@@ -35,11 +35,14 @@ pub(crate) fn run() -> ExitCode {
     platform::set_components(register_components);
     let code = platform::run_app(
         platform::AppSource::Rust(
-            platform::Root::of::<crate::nsh::App>().tokens(octarium_ui_kit::style::tokens()),
+            platform::Root::of::<crate::nsh::App>()
+                .tokens(octarium_ui_kit::style::tokens())
+                .main_window(crate::nsh::app::main_window_options()),
         ),
         platform::AppOptions {
             title: "Octarium".into(),
             size: (1180, 780),
+            data_dir: Some(crate::nsh::app::shell_storage_directory()),
             ..Default::default()
         },
     )

@@ -18,7 +18,8 @@ $HOME/.octarium/
         <backend-sha256>/<workspace-sha256>/   按工作区隔离的草稿
   sessions/                 agent 原生会话记录（按 agent 产品布局）
   worktrees/                daemon 分配的隔离 checkout（owner-only）
-  client/                   客户端全局数据：偏好、daemon 注册（`daemon-profiles-v1.json`）
+  client/                   客户端全局数据：偏好、daemon 注册（`daemon-profiles-v1.json`）、
+                            shell 本地状态（`shell/storage.json`：主窗口放置与左侧抽屉）
   run/                      owner-only 运行时目录：socket 与 token
   logs/                     成对的文本/JSONL 日志段
 ```
@@ -55,6 +56,7 @@ $HOME/.octarium/
 | `backend-state` | daemon | 项目与工作区定义、会话绑定、原生会话身份、用户文本候选、读游标 |
 | `client-state` | 客户端 | 外观、字体、语言、快捷键、语法主题、Dock 快照、导航 |
 | `client-drafts` | 客户端 | 每个工作区一份草稿命名空间，SHA-256 摘要分目录 |
+| `client/shell/storage.json` | 客户端 | 主窗口位置、大小与模式，左侧抽屉宽度、会话分区高度与显隐 |
 | `sessions/` | agent 产品（经 adapter） | 原生会话历史；Octarium 只读或按契约写入 |
 | `logs/` | 各进程自己的 logger | 成对文本/JSONL 段，见 [日志](#日志) |
 | `run/` | daemon + supervisor | socket、token、部署状态；不持久业务数据 |

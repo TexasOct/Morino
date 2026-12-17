@@ -86,7 +86,6 @@ pub enum DragTarget {
 pub struct DragPreview {
     pub leaf_rects: BTreeMap<LeafId, [f32; 4]>,
     pub drop_well: [f32; 4],
-    pub cut_seam: Option<[f32; 4]>,
     pub hide_source_leaf: bool,
 }
 
@@ -115,7 +114,6 @@ pub struct DragCoordinator {
 }
 
 const GLOBAL_EDGE_BAND: f32 = 26.0;
-const CUT_SEAM_THICKNESS: f32 = 3.0;
 const PREVIEW_LEAF_ID: LeafId = u64::MAX;
 pub const DRAG_GHOST_HANDLE_HEIGHT: f32 = dimension::COMPOSER_ACTION;
 
@@ -629,18 +627,6 @@ fn resolve_target(state: &DragState, pointer: [f32; 2], source_leaf: LeafId) -> 
     })
 }
 
-fn seam_for_edge(drop_well: [f32; 4], edge: SplitEdge) -> [f32; 4] {
-    let [x, y, w, h] = drop_well;
-    let half_gap = DIVIDER_GAP * 0.5;
-    let half_seam = CUT_SEAM_THICKNESS * 0.5;
-    match edge {
-        SplitEdge::Left => [x + w + half_gap - half_seam, y, CUT_SEAM_THICKNESS, h],
-        SplitEdge::Right => [x - half_gap - half_seam, y, CUT_SEAM_THICKNESS, h],
-        SplitEdge::Top => [x, y + h + half_gap - half_seam, w, CUT_SEAM_THICKNESS],
-        SplitEdge::Bottom => [x, y - half_gap - half_seam, w, CUT_SEAM_THICKNESS],
-    }
-}
-
 fn simulate_preview(state: &DragState) -> Option<DragPreview> {
     let target = state.target.as_ref()?;
     match target {
@@ -652,7 +638,6 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
         | DragTarget::TopDetachToStage { .. } => Some(DragPreview {
             leaf_rects: state.base_rects.clone(),
             drop_well: [0.0; 4],
-            cut_seam: None,
             hide_source_leaf: false,
         }),
         &DragTarget::Tab { leaf } => {
@@ -665,7 +650,6 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
                     width.max(0.0),
                     (height - dimension::PANE_HEADER).max(0.0),
                 ],
-                cut_seam: None,
                 hide_source_leaf: false,
             })
         }
@@ -677,7 +661,6 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
             Some(DragPreview {
                 leaf_rects,
                 drop_well,
-                cut_seam: None,
                 hide_source_leaf: true,
             })
         }
@@ -709,11 +692,9 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
             sim.replace_leaf(leaf, replacement);
             let mut leaf_rects = sim.rects(state.viewport, DIVIDER_GAP);
             let drop_well = leaf_rects.remove(&PREVIEW_LEAF_ID)?;
-            let cut_seam = Some(seam_for_edge(drop_well, edge));
             Some(DragPreview {
                 leaf_rects,
                 drop_well,
-                cut_seam,
                 hide_source_leaf: collapsing_source,
             })
         }
@@ -731,11 +712,9 @@ fn simulate_preview(state: &DragState) -> Option<DragPreview> {
             sim.wrap_root(edge, PREVIEW_LEAF_ID, 0.5);
             let mut leaf_rects = sim.rects(state.viewport, DIVIDER_GAP);
             let drop_well = leaf_rects.remove(&PREVIEW_LEAF_ID)?;
-            let cut_seam = Some(seam_for_edge(drop_well, edge));
             Some(DragPreview {
                 leaf_rects,
                 drop_well,
-                cut_seam,
                 hide_source_leaf: collapsing_source,
             })
         }

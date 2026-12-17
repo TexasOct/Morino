@@ -28,9 +28,31 @@ impl Harness {
         Self::with_motion(root, width, height, true)
     }
 
+    pub fn with_storage(
+        root: &Root,
+        width: f32,
+        height: f32,
+        storage: std::sync::Arc<dyn nsh_core::storage::StorageBackend>,
+    ) -> Self {
+        Self::with_motion_and_storage(root, width, height, false, Some(storage))
+    }
+
     fn with_motion(root: &Root, width: f32, height: f32, reduce_motion: bool) -> Self {
+        Self::with_motion_and_storage(root, width, height, reduce_motion, None)
+    }
+
+    fn with_motion_and_storage(
+        root: &Root,
+        width: f32,
+        height: f32,
+        reduce_motion: bool,
+        storage: Option<std::sync::Arc<dyn nsh_core::storage::StorageBackend>>,
+    ) -> Self {
         let size = Size::new(Points(width), Points(height));
         let mut core = Core::new(ApproxTextEngine, size);
+        if let Some(storage) = storage {
+            core.set_storage(Some(storage));
+        }
         core.set_environment(nsh_core::element::Environment {
             window: size,
             os: nsh_core::platform::Os::MacOs,

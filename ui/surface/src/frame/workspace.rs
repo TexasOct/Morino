@@ -929,46 +929,6 @@ impl WorkspaceFrame {
                             }
                         },
                     ))
-                    .child(when(
-                        {
-                            let drag = drag_preview.clone();
-                            move || {
-                                revision.get();
-                                let frame = drag.borrow();
-                                frame.state.main_page().is_none()
-                                    && frame
-                                        .layers
-                                        .live_preview
-                                        .as_ref()
-                                        .and_then(|p| p.cut_seam)
-                                        .is_some()
-                            }
-                        },
-                        {
-                            let drag = drag_preview.clone();
-                            move || {
-                                let drag = drag.clone();
-                                let seam = computed(move || {
-                                    revision.get();
-                                    drag.borrow()
-                                        .layers
-                                        .live_preview
-                                        .as_ref()
-                                        .and_then(|p| p.cut_seam)
-                                        .unwrap_or_default()
-                                });
-                                view()
-                                    .element_ref(&octarium_ui_kit::occlusion::region(|| true))
-                                    .absolute()
-                                    .left(move || px(seam.get()[0]))
-                                    .top(move || px(seam.get()[1]))
-                                    .w(move || px(seam.get()[2]))
-                                    .h(move || px(seam.get()[3]))
-                                    .rounded_full()
-                                    .bg(style::color(ColorRole::Accent))
-                            }
-                        },
-                    ))
                     .child(each(
                         move || drag_motion.ghost.get().into_iter().collect::<Vec<_>>(),
                         |meta| meta.id,

@@ -68,13 +68,14 @@ pub(super) fn install_effects(
         });
         *active_scope.borrow_mut() = id.clone();
         if let Some(id) = id {
-            let pending_focus = current
-                .pending_resource_focus
-                .borrow_mut()
-                .take()
-                .filter(|entry| {
-                    serde_json::to_string(&entry.workspace).ok().as_deref() == Some(id.as_str())
-                });
+            let pending_focus =
+                current
+                    .pending_resource_focus
+                    .borrow_mut()
+                    .take()
+                    .filter(|entry| {
+                        serde_json::to_string(&entry.workspace).ok().as_deref() == Some(id.as_str())
+                    });
             if let Some(pending) = pending_focus {
                 current.mutate(|frame| {
                     let _ = frame.state_mut().open_panel(
@@ -489,7 +490,7 @@ mod tests {
 
     #[test]
     fn rapid_workspace_switches_disconnect_settings_return_and_cross_workspace_search_focus_stay_isolated()
-    {
+     {
         #[component]
         fn LayoutFlowHarness() -> impl IntoElement {
             nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
@@ -575,7 +576,9 @@ mod tests {
                 });
                 let drawer_visible = check_shell.read(|s| s.drawer_stage().visible);
                 let ok = match step.as_str() {
-                    "rapid-a" | "reconnected-a" | "cancelled-stale" => items == vec![check_res_a.clone()],
+                    "rapid-a" | "reconnected-a" | "cancelled-stale" => {
+                        items == vec![check_res_a.clone()]
+                    }
                     "rapid-b" => items.is_empty(),
                     "drawer-open" | "settings-closed" => {
                         items == vec![check_res_a.clone()] && drawer_visible

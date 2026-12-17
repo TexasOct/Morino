@@ -94,7 +94,9 @@ pub(crate) fn run() -> ExitCode {
     };
     let focus_gate = native::FocusGate::default();
     let components = components(focus_gate.clone());
-    let root = Root::new::<PresentedApp>(move || focus_gate.clone());
+    let root = Root::new::<PresentedApp>(move || focus_gate.clone())
+        .tokens(octarium_ui_kit::style::tokens())
+        .main_window(crate::nsh::app::main_window_options());
     let mtm = MainThreadMarker::new().expect("GPUI runner must start on the main thread");
     #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
     if let Err(error) = crate::nsh::chromium::prepare(mtm, true) {
@@ -107,12 +109,13 @@ pub(crate) fn run() -> ExitCode {
     let image_budget = nsh_core::image::budget();
     image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
     let code = nsh_platform_gpui::run_app(
-        AppSource::Rust(root.tokens(octarium_ui_kit::style::tokens())),
+        AppSource::Rust(root),
         AppOptions {
             title: "Octarium".into(),
             // NSH uses these bounds for its invisible runner window. The
-            // visible window gets its initial size from the <Window> element.
+            // visible window gets its saved placement or default size.
             size: (1, 1),
+            data_dir: Some(crate::nsh::app::shell_storage_directory()),
             components,
             ..Default::default()
         },

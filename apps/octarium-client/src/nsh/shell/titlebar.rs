@@ -160,12 +160,7 @@ pub(in crate::nsh) fn titlebar(
                             .unwrap_or_else(|| view().into_element()),
                     ),
                 )
-                .child(
-                    view()
-                        .window_drag(false)
-                        .flex_none()
-                        .child(rename_status),
-                )
+                .child(view().window_drag(false).flex_none().child(rename_status))
                 .child(when(move || showing_page.get(), {
                     let inspect = inspect.clone();
                     move || {
@@ -234,9 +229,8 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
     let add_open = signal(false);
     let add_opening = signal(0_u64);
     let add_height = signal(None::<f32>);
-    let has_entries = state.read(|s| {
-        !s.add_menu_entries().is_empty() || !s.tiling_launch_items().is_empty()
-    });
+    let has_entries =
+        state.read(|s| !s.add_menu_entries().is_empty() || !s.tiling_launch_items().is_empty());
     let gate_state = state.clone();
     let blocked = computed(move || gate_state.blocked());
     let body_state = state.clone();
@@ -290,7 +284,9 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                         .outline_color(style::color(ColorRole::Focus))
                 })
                 .disabled_style(move |s| {
-                    s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
+                    s.opacity(move || {
+                        octarium_ui_kit::style::availability_opacity(!has_entries, 1.0)
+                    })
                 })
                 .disabled(move || blocked.get() || !has_entries)
                 .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))

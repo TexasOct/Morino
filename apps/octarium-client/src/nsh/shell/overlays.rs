@@ -50,8 +50,7 @@ impl ShellState {
             });
             let prev_covered = was_covered.replace(covered);
             cover.set(covered);
-            let active_now =
-                untracked(|| occlusion.map_or(total_covers, Occlusion::active_count));
+            let active_now = untracked(|| occlusion.map_or(total_covers, Occlusion::active_count));
             let popup_open = active_now > usize::from(covered);
 
             if covered && !prev_covered {

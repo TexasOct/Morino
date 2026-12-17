@@ -183,13 +183,8 @@ impl ShellState {
         let Some(worker) = connection.feature::<crate::runtime::WorkspaceHandle>() else {
             return;
         };
-        let receipt = worker.create_workspace(
-            request,
-            service.clone(),
-            project.clone(),
-            title,
-            None,
-        );
+        let receipt =
+            worker.create_workspace(request, service.clone(), project.clone(), title, None);
         if let Some(pending) = pending {
             pending.set(true);
         }

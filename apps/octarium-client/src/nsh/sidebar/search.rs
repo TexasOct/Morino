@@ -62,7 +62,11 @@ pub(super) fn filter_workspace_rows(rows: &[Row], query: &str) -> Vec<Row> {
     out
 }
 
-pub(super) fn search_bar(query: Signal<String>, state: ShellState, copy: Locale) -> impl IntoElement {
+pub(super) fn search_bar(
+    query: Signal<String>,
+    state: ShellState,
+    copy: Locale,
+) -> impl IntoElement {
     let compact = state.compact;
     let focused = signal(false);
     let composing = signal(false);
@@ -175,56 +179,50 @@ pub(super) fn search_results(
                 )
             },
         ))
-        .child(when(
-            move || !workspace_matches.get().is_empty(),
-            {
+        .child(when(move || !workspace_matches.get().is_empty(), {
+            let ws_state = ws_state.clone();
+            let on_pick_project = on_pick_project.clone();
+            move || {
                 let ws_state = ws_state.clone();
                 let on_pick_project = on_pick_project.clone();
-                move || {
-                    let ws_state = ws_state.clone();
-                    let on_pick_project = on_pick_project.clone();
-                    view()
-                        .flex_col()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .gap(px(2.0))
-                        .child(search_group_heading(
-                            move || tr(copy, MessageId::NavigatorSearchGroupWorkspaces),
-                        ))
-                        .child(each(
-                            move || workspace_matches.get(),
-                            |row| {
-                                (
-                                    row.service.clone(),
-                                    row.request,
-                                    row.target.clone(),
-                                    row.occurrence,
-                                )
-                            },
-                            move |row, _| {
-                                let captured = row.get_untracked();
-                                let ws_state = ws_state.clone();
-                                let on_pick_project = on_pick_project.clone();
-                                workspace_result_row(
-                                    row,
-                                    copy,
-                                    compact,
-                                    move || match &captured.target {
-                                        Target::Project(id) => {
-                                            on_pick_project(id.clone());
-                                            query.set(String::new());
-                                        }
-                                        Target::Workspace(_, key) => {
-                                            ws_state.select_workspace(key.clone());
-                                            query.set(String::new());
-                                        }
-                                    },
-                                )
-                            },
-                        ))
-                }
-            },
-        ))
+                view()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
+                    .child(search_group_heading(move || {
+                        tr(copy, MessageId::NavigatorSearchGroupWorkspaces)
+                    }))
+                    .child(each(
+                        move || workspace_matches.get(),
+                        |row| {
+                            (
+                                row.service.clone(),
+                                row.request,
+                                row.target.clone(),
+                                row.occurrence,
+                            )
+                        },
+                        move |row, _| {
+                            let captured = row.get_untracked();
+                            let ws_state = ws_state.clone();
+                            let on_pick_project = on_pick_project.clone();
+                            workspace_result_row(row, copy, compact, move || {
+                                match &captured.target {
+                                    Target::Project(id) => {
+                                        on_pick_project(id.clone());
+                                        query.set(String::new());
+                                    }
+                                    Target::Workspace(_, key) => {
+                                        ws_state.select_workspace(key.clone());
+                                        query.set(String::new());
+                                    }
+                                }
+                            })
+                        },
+                    ))
+            }
+        }))
         .child(when(
             move || !session_matches.get().is_empty(),
             move || {
@@ -234,9 +232,9 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
-                    .child(search_group_heading(
-                        move || tr(copy, MessageId::NavigatorSearchGroupSessions),
-                    ))
+                    .child(search_group_heading(move || {
+                        tr(copy, MessageId::NavigatorSearchGroupSessions)
+                    }))
                     .child(each(
                         move || session_matches.get(),
                         |entry| (entry.workspace.clone(), entry.resource.clone()),
@@ -413,11 +411,10 @@ fn session_result_row(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
-                .child(when(move || has_status.get(), move || {
-                    view()
-                        .flex_none()
-                        .child(style::status_light(status))
-                }))
+                .child(when(
+                    move || has_status.get(),
+                    move || view().flex_none().child(style::status_light(status)),
+                ))
                 .child(
                     style::icon(icon_name)
                         .size(px(dimension::COMPACT_ICON))
@@ -539,8 +536,10 @@ mod tests {
         );
         assert_eq!(all_octarium.len(), 3);
 
-        let only_studio =
-            filter_workspace_rows(&[local_main.clone(), local_wt.clone(), remote_main], "studio");
+        let only_studio = filter_workspace_rows(
+            &[local_main.clone(), local_wt.clone(), remote_main],
+            "studio",
+        );
         assert_eq!(only_studio.len(), 1);
         assert_eq!(only_studio[0].title, "Remote WS");
 

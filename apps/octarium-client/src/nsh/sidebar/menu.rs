@@ -89,235 +89,227 @@ fn row_menu_body(
     let naming_state = use_context::<naming::NamingState>().expect("naming state");
     let removal_state = use_context::<project_actions::Removal>().expect("removal state");
     fit_menu_body(content_height)
-                .child(when(
-                    move || matches!(row.get().target, Target::Workspace(..)),
-                    move || {
-                        view()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .child(
-                                text(move || row.get().title)
-                                    .modern_type(typography::WORKSPACE_METADATA)
-                                    .font_weight(weight::STRONG)
-                                    .text_color(style::color(ColorRole::Quiet))
-                                    .truncate(),
+        .child(when(
+            move || matches!(row.get().target, Target::Workspace(..)),
+            move || {
+                view()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .child(
+                        text(move || row.get().title)
+                            .modern_type(typography::WORKSPACE_METADATA)
+                            .font_weight(weight::STRONG)
+                            .text_color(style::color(ColorRole::Quiet))
+                            .truncate(),
+                    )
+                    .child(when(
+                        move || {
+                            row.get()
+                                .summary
+                                .as_ref()
+                                .and_then(|s| s.vcs.as_ref())
+                                .and_then(|v| v.branch.as_ref())
+                                .is_some()
+                        },
+                        move || {
+                            context_meta_row(
+                                move || tr(copy, MessageId::NavigatorContextBranch),
+                                move || {
+                                    row.get()
+                                        .summary
+                                        .and_then(|s| s.vcs)
+                                        .and_then(|v| v.branch)
+                                        .unwrap_or_default()
+                                },
                             )
-                            .child(when(
-                                move || {
-                                    row.get()
-                                        .summary
-                                        .as_ref()
-                                        .and_then(|s| s.vcs.as_ref())
-                                        .and_then(|v| v.branch.as_ref())
-                                        .is_some()
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            row.get()
+                                .summary
+                                .as_ref()
+                                .is_some_and(|s| !s.daemon.is_empty())
+                        },
+                        move || {
+                            context_meta_row(
+                                move || tr(copy, MessageId::NavigatorContextHost),
+                                move || row.get().summary.map(|s| s.daemon).unwrap_or_default(),
+                            )
+                        },
+                    ))
+                    .child(when(
+                        move || row.get().summary.is_some(),
+                        move || {
+                            context_meta_row(
+                                move || tr(copy, MessageId::NavigatorContextWorktree),
+                                move || match row.get().summary.and_then(|s| s.vcs) {
+                                    Some(vcs) if vcs.linked_worktree => vcs
+                                        .worktree
+                                        .file_name()
+                                        .and_then(|name| name.to_str())
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| vcs.worktree.display().to_string()),
+                                    _ => tr(copy, MessageId::NavigatorWorktreeMain),
                                 },
-                                move || {
-                                    context_meta_row(
-                                        move || tr(copy, MessageId::NavigatorContextBranch),
-                                        move || {
-                                            row.get()
-                                                .summary
-                                                .and_then(|s| s.vcs)
-                                                .and_then(|v| v.branch)
-                                                .unwrap_or_default()
-                                        },
-                                    )
-                                },
-                            ))
-                            .child(when(
-                                move || {
-                                    row.get()
-                                        .summary
-                                        .as_ref()
-                                        .is_some_and(|s| !s.daemon.is_empty())
-                                },
-                                move || {
-                                    context_meta_row(
-                                        move || tr(copy, MessageId::NavigatorContextHost),
-                                        move || {
-                                            row.get().summary.map(|s| s.daemon).unwrap_or_default()
-                                        },
-                                    )
-                                },
-                            ))
-                            .child(when(
-                                move || row.get().summary.is_some(),
-                                move || {
-                                    context_meta_row(
-                                        move || tr(copy, MessageId::NavigatorContextWorktree),
-                                        move || match row.get().summary.and_then(|s| s.vcs) {
-                                            Some(vcs) if vcs.linked_worktree => vcs
-                                                .worktree
-                                                .file_name()
-                                                .and_then(|name| name.to_str())
-                                                .map(str::to_owned)
-                                                .unwrap_or_else(|| {
-                                                    vcs.worktree.display().to_string()
-                                                }),
-                                            _ => tr(copy, MessageId::NavigatorWorktreeMain),
-                                        },
-                                    )
-                                },
-                            ))
-                    },
-                ))
-                .child(when(
-                    move || matches!(row.get().target, Target::Workspace(..)),
-                    menu_separator,
-                ))
-                .child(dynamic(move || {
-                    let guarded = rename_state.clone();
-                    let styled = rename_state.clone();
-                    let select = rename_state.clone();
+                            )
+                        },
+                    ))
+            },
+        ))
+        .child(when(
+            move || matches!(row.get().target, Target::Workspace(..)),
+            menu_separator,
+        ))
+        .child(dynamic(move || {
+            let guarded = rename_state.clone();
+            let styled = rename_state.clone();
+            let select = rename_state.clone();
+            menu_item(
+                Some("pencil"),
+                tr(copy, MessageId::NavigatorRenameOpen),
+                None,
+            )
+            .disabled(move || !row_can_rename(&guarded, naming_state, &row.get()))
+            .disabled_style(move |s| {
+                s.opacity(move || {
+                    style::availability_opacity(
+                        !row_can_rename_with(&styled, naming_state, &row.get(), false),
+                        1.0,
+                    )
+                })
+            })
+            .on_select(move || {
+                let captured = row.get_untracked();
+                if !row_can_rename(&select, naming_state, &captured) {
+                    return;
+                }
+                match captured.target {
+                    Target::Project(project) => {
+                        if let Some(capture) = naming::project_rename_capture(
+                            &select,
+                            naming_state,
+                            captured.request,
+                            captured.service,
+                            &project,
+                            &captured.title,
+                        ) {
+                            naming::rename_project(&select, naming_state, capture, trigger);
+                        }
+                    }
+                    Target::Workspace(_, key) => naming::rename_workspace(
+                        &select,
+                        naming_state,
+                        captured.request,
+                        captured.service,
+                        key,
+                        trigger,
+                    ),
+                }
+            })
+        }))
+        .child(when(
+            {
+                let state = open_project.clone();
+                move || {
+                    let r = row.get();
+                    matches!(&r.target, Target::Project(_))
+                        && r.diagnostic.is_none()
+                        && r.occurrence == 0
+                        && project_actions::can_open(&state, r.service.as_ref())
+                }
+            },
+            move || {
+                let state = open_project.clone();
+                menu_item(
+                    Some("folder-open"),
+                    tr(copy, MessageId::NavigatorOpenProjectFolder),
+                    None,
+                )
+                .on_select(move || {
+                    let captured = row.get_untracked();
+                    if let Target::Project(project) = &captured.target {
+                        project_actions::open_in_finder(&state, captured.service.as_ref(), project);
+                    }
+                })
+            },
+        ))
+        .child(when(
+            move || matches!(row.get().target, Target::Project(_)),
+            move || {
+                let state = remove_project.clone();
+                let enabled = state.clone();
+                let styled = state.clone();
+                menu_item(
+                    Some("trash"),
+                    tr(copy, MessageId::NavigatorRemoveProject),
+                    None,
+                )
+                .disabled(move || !row_can_remove(&enabled, &row.get(), true))
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(
+                            !row_can_remove(&styled, &row.get(), false),
+                            1.0,
+                        )
+                    })
+                })
+                .on_select(move || {
+                    let captured = row.get_untracked();
+                    if let Target::Project(project) = &captured.target
+                        && let Some(target) = project_actions::capture(
+                            &state,
+                            captured.request,
+                            captured.service.as_ref(),
+                            project,
+                            &captured.title,
+                        )
+                    {
+                        removal_state.confirm(&state, target);
+                    }
+                })
+            },
+        ))
+        .child(when(
+            move || matches!(row.get().target, Target::Workspace(..)),
+            move || {
+                let enabled = archive_state.clone();
+                let archive_state = archive_state.clone();
+                dynamic(move || {
+                    let styled = enabled.clone();
+                    let enabled = enabled.clone();
+                    let archive_state = archive_state.clone();
                     menu_item(
-                        Some("pencil"),
-                        tr(copy, MessageId::NavigatorRenameOpen),
+                        Some("inbox"),
+                        tr(copy, MessageId::NavigatorArchiveWorkspace),
                         None,
                     )
-                    .disabled(move || !row_can_rename(&guarded, naming_state, &row.get()))
+                    .disabled(move || !row_can_archive(&enabled, &row.get(), true))
                     .disabled_style(move |s| {
                         s.opacity(move || {
                             style::availability_opacity(
-                                !row_can_rename_with(&styled, naming_state, &row.get(), false),
+                                !row_can_archive(&styled, &row.get(), false),
                                 1.0,
                             )
                         })
                     })
                     .on_select(move || {
                         let captured = row.get_untracked();
-                        if !row_can_rename(&select, naming_state, &captured) {
-                            return;
-                        }
-                        match captured.target {
-                            Target::Project(project) => {
-                                if let Some(capture) = naming::project_rename_capture(
-                                    &select,
-                                    naming_state,
-                                    captured.request,
-                                    captured.service,
-                                    &project,
-                                    &captured.title,
-                                ) {
-                                    naming::rename_project(&select, naming_state, capture, trigger);
-                                }
-                            }
-                            Target::Workspace(_, key) => naming::rename_workspace(
-                                &select,
-                                naming_state,
+                        if let Target::Workspace(project, key) = captured.target {
+                            archive::archive_workspace(
+                                &archive_state,
                                 captured.request,
                                 captured.service,
+                                &project,
                                 key,
-                                trigger,
-                            ),
+                            );
                         }
                     })
-                }))
-                .child(when(
-                    {
-                        let state = open_project.clone();
-                        move || {
-                            let r = row.get();
-                            matches!(&r.target, Target::Project(_))
-                                && r.diagnostic.is_none()
-                                && r.occurrence == 0
-                                && project_actions::can_open(&state, r.service.as_ref())
-                        }
-                    },
-                    move || {
-                        let state = open_project.clone();
-                        menu_item(
-                            Some("folder-open"),
-                            tr(copy, MessageId::NavigatorOpenProjectFolder),
-                            None,
-                        )
-                        .on_select(move || {
-                            let captured = row.get_untracked();
-                            if let Target::Project(project) = &captured.target {
-                                project_actions::open_in_finder(
-                                    &state,
-                                    captured.service.as_ref(),
-                                    project,
-                                );
-                            }
-                        })
-                    },
-                ))
-                .child(when(
-                    move || matches!(row.get().target, Target::Project(_)),
-                    move || {
-                        let state = remove_project.clone();
-                        let enabled = state.clone();
-                        let styled = state.clone();
-                        menu_item(
-                            Some("trash"),
-                            tr(copy, MessageId::NavigatorRemoveProject),
-                            None,
-                        )
-                        .disabled(move || !row_can_remove(&enabled, &row.get(), true))
-                        .disabled_style(move |s| {
-                            s.opacity(move || {
-                                style::availability_opacity(
-                                    !row_can_remove(&styled, &row.get(), false),
-                                    1.0,
-                                )
-                            })
-                        })
-                        .on_select(move || {
-                            let captured = row.get_untracked();
-                            if let Target::Project(project) = &captured.target
-                                && let Some(target) = project_actions::capture(
-                                    &state,
-                                    captured.request,
-                                    captured.service.as_ref(),
-                                    project,
-                                    &captured.title,
-                                )
-                            {
-                                removal_state.confirm(&state, target);
-                            }
-                        })
-                    },
-                ))
-                .child(when(
-                    move || matches!(row.get().target, Target::Workspace(..)),
-                    move || {
-                        let enabled = archive_state.clone();
-                        let archive_state = archive_state.clone();
-                        dynamic(move || {
-                            let styled = enabled.clone();
-                            let enabled = enabled.clone();
-                            let archive_state = archive_state.clone();
-                            menu_item(
-                                Some("inbox"),
-                                tr(copy, MessageId::NavigatorArchiveWorkspace),
-                                None,
-                            )
-                            .disabled(move || !row_can_archive(&enabled, &row.get(), true))
-                            .disabled_style(move |s| {
-                                s.opacity(move || {
-                                    style::availability_opacity(
-                                        !row_can_archive(&styled, &row.get(), false),
-                                        1.0,
-                                    )
-                                })
-                            })
-                            .on_select(move || {
-                                let captured = row.get_untracked();
-                                if let Target::Workspace(project, key) = captured.target {
-                                    archive::archive_workspace(
-                                        &archive_state,
-                                        captured.request,
-                                        captured.service,
-                                        &project,
-                                        key,
-                                    );
-                                }
-                            })
-                        })
-                    },
-                ))
+                })
+            },
+        ))
 }
 
 fn context_meta_row(

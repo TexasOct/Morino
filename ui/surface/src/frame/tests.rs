@@ -3706,7 +3706,7 @@ fn live_drag_preview_supports_global_edge_swap_and_cross_dimension_parting_witho
         assert_eq!(host.mounts(&r2), 1);
 
         // Drag single-tab leaf i3 to global top outer edge spanning both top leaves (r1 & r2):
-        // expects GlobalSplit(Top), source leaf collapses in live_preview, cut_seam is present,
+        // expects GlobalSplit(Top), source leaf collapses in live_preview,
         // and source leaf's instance is hidden during drag.
         frame.begin_drag(&i3).unwrap();
         frame.update_drag([600.0, 8.0]);
@@ -3719,7 +3719,6 @@ fn live_drag_preview_supports_global_edge_swap_and_cross_dimension_parting_witho
         let preview = frame.drag().live_preview().expect("global top preview");
         assert!(preview.hide_source_leaf);
         assert!(!preview.leaf_rects.contains_key(&i3_leaf));
-        assert!(preview.cut_seam.is_some());
         assert!(!frame.instance(&i3).unwrap().last_facts.visible);
         assert!(frame.finish_drag().unwrap());
 
@@ -5534,7 +5533,6 @@ fn dragging_tab_onto_existing_window_center_adaptively_dodges_into_split() {
             "target pane must shrink/dodge rather than be covered: {dodged:?} vs {rect_a:?}"
         );
         assert!(!preview.hide_source_leaf);
-        assert!(preview.cut_seam.is_some());
 
         assert!(frame.finish_drag().unwrap());
         assert_eq!(frame.stages().len(), 1);

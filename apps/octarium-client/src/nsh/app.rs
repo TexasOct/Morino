@@ -29,6 +29,24 @@ use super::{
 
 pub(super) type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 
+const MAIN_WINDOW_WIDTH: f32 = 1180.0;
+const MAIN_WINDOW_HEIGHT: f32 = 780.0;
+
+pub(in crate::nsh) fn main_window_default_size() -> Size<Points> {
+    size(px(MAIN_WINDOW_WIDTH), px(MAIN_WINDOW_HEIGHT))
+}
+
+pub(in crate::nsh) fn main_window_options() -> nsh_core::desktop::MainWindowOptions {
+    let mut options = nsh_core::desktop::MainWindowOptions::default();
+    options.default_size = Some(main_window_default_size());
+    options.restore_bounds = true;
+    options
+}
+
+pub(in crate::nsh) fn shell_storage_directory() -> std::path::PathBuf {
+    client_directory().join("shell")
+}
+
 fn main_window<E: IntoElements>(
     open: Signal<bool>,
     content: impl Fn() -> E + 'static,
@@ -37,7 +55,8 @@ fn main_window<E: IntoElements>(
         .id("main")
         .title("Octarium")
         .attributes(titlebar_attributes(dimension::WINDOW_HEADER))
-        .default_size(size(px(1180.0), px(780.0)))
+        .default_size(main_window_default_size())
+        .restore_bounds(true)
         .open(open)
         .content(content)
 }

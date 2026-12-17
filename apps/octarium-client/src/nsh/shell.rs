@@ -28,7 +28,7 @@ use octarium_ui_surface::{
 };
 
 use super::app_host::{AppHost, ClientLink};
-use crate::persistence::layout::SurfaceLayoutStore;
+use crate::persistence::{layout::SurfaceLayoutStore, shell::ShellPreferences};
 
 pub(in crate::nsh) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)>>>;
 
@@ -148,6 +148,15 @@ impl ShellState {
             .services
             .service::<octarium_ui_surface::plugin::WorkspaceVcsService>();
         let empty = frame.layout_document();
+        let local_storage = ShellPreferences::load();
+        let sidebar_visible = local_storage.sidebar_visible.unwrap_or(true);
+        let nav_user_width = signal(local_storage.nav_width);
+        let sessions_user_height = signal(local_storage.sessions_height);
+        let last_saved_preferences = Rc::new(RefCell::new(ShellPreferences::current(
+            local_storage.nav_width,
+            local_storage.sessions_height,
+            sidebar_visible,
+        )));
         let shell = Self {
             notifications,
             presentation,
@@ -170,17 +179,31 @@ impl ShellState {
             single_pane,
             window_foreground,
             width,
-            navigation: signal(true),
+            navigation: signal(sidebar_visible),
             overlay: signal(false),
             sidebar_search: signal(String::new()),
-            nav_user_width: signal(None),
-            sessions_user_height: signal(None),
+            nav_user_width,
+            sessions_user_height,
             host_filter,
         };
 
         layout::install_effects(&shell, scope, initial_layouts, empty, writer);
         commands::install_command_drain(&shell, wake);
         closing::install_poller(&shell);
+
+        let preferences_shell = shell.clone();
+        effect(move || {
+            let next = ShellPreferences::current(
+                preferences_shell.nav_user_width.get(),
+                preferences_shell.sessions_user_height.get(),
+                preferences_shell.navigation.get(),
+            );
+            if *last_saved_preferences.borrow() == next {
+                return;
+            }
+            *last_saved_preferences.borrow_mut() = next.clone();
+            next.save();
+        });
 
         let clear_overlay = shell.overlay;
         let clear_mode = shell.sidebar_mode;
@@ -444,3 +467,7 @@ impl ShellState {
             .child(content)
     }
 }
+
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests;

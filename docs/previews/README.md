@@ -8,6 +8,7 @@
 | 入口 | 内容 |
 | --- | --- |
 | [dia-style-redesign-prototype.html](dia-style-redesign-prototype.html) | 当前目标桌面交互稿：支持 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；分阶段改造与验收顺序见 [Dia 改造计划](../dia-redesign-plan.md) |
+| [phase-b-workspace-interaction.html](phase-b-workspace-interaction.html) | Phase B 交互设计稿（沿用截图的 `项目与工作区` + `<当前工作区> · 会话` 结构与 Dia 顶部多分屏胶囊条；支持顶部/侧栏/舞台三向拖拽合并与拆出、递归 BSP 分屏树驱动的全局外缘（4 向）与单栏四向局部精准切割（最多 4 栏含 `2×2` 四宫格）、栏头快捷切分与分割线右键轴向翻转、终端与会话统一一致的 Tab/栏头圆点状态指示（含 `2/1` 底部桌面端 `构建与测试终端` 示例）、会话自选当前目录或新建 Worktree、同项目会话跨工作区自由移动，并复刻 Dia 1.62.0 分栏二阶弹簧拖卡、3D 速度倾角与高光、实时磁吸换位、下陷玻璃落地槽、胶囊↔迷你卡形变及 `×`/`−` 缩卡动画） |
 | [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 移动端三屏并列对照稿（内嵌加载桌面主稿的窄屏示例），供后续移动端专项探索，不作为本轮桌面交付定稿条件 |
 
 ## 历史稿与专项提案（已撤下当前视觉入口）
@@ -34,7 +35,7 @@
 python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 ```
 
-访问 <http://127.0.0.1:4186/dia-style-redesign-prototype.html?theme=light&drawer=on>（以及 `?theme=light&drawer=off`、`?theme=dark&drawer=on`）。设置只写入浏览器偏好。
+访问 <http://127.0.0.1:4186/dia-style-redesign-prototype.html?theme=light&drawer=on>（以及 `?theme=light&drawer=off`、`?theme=dark&drawer=on`），或打开 Phase B 工作区与拖拽交互原型 <http://127.0.0.1:4186/phase-b-workspace-interaction.html>。设置只写入浏览器偏好。
 
 设置重设计原型也可直接双击 `settings-redesign-prototype.html` 打开，无外部依赖。
 使用 `?theme=dark|light|system` 指定初始外观，

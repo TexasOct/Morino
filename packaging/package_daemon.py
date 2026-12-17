@@ -32,7 +32,7 @@ def build(output, expected):
     target, triple, kind, cpu = native
     output.mkdir(parents=True, exist_ok=False)
     messages = subprocess.check_output(
-        ["cargo", "build", "--locked", "--profile", "dist", "--target", triple,
+        ["cargo", "build", "--locked", "--profile", "dist",
          "-p", "octarium-daemon", "--bin", "octarium-daemon", "--message-format=json-render-diagnostics"],
         cwd=ROOT, text=True,
     )

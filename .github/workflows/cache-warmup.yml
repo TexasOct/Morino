@@ -1,0 +1,124 @@
+name: Rust cache warmup
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - '**/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - '.github/actions/rust-dist-cache/**'
+      - '.github/workflows/cache-warmup.yml'
+      - '.github/workflows/warmup_deps.py'
+      - '.github/workflows/test_warmup_deps.py'
+  schedule:
+    # Refresh GitHub Actions cache lastAccessedAt before the 7-day eviction window.
+    - cron: '0 3 */5 * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Platform cache scope to warm
+        type: choice
+        default: all
+        options:
+          - all
+          - macos-arm64
+          - linux-x64
+          - linux-arm64-daemon
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warmup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-arm64:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos-arm64'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - name: Restore or warm dist dependency cache
+        id: cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-macos-arm64-appkit
+          save: 'true'
+      - name: Warmup helper tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
+      - name: Compile third-party dist dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B .github/workflows/warmup_deps.py --scope dist-macos-arm64-appkit
+
+  linux-x64:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-x64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - name: Restore or warm dist dependency cache
+        id: cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-linux-x64
+          save: 'true'
+      - name: Warmup helper tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
+      - name: Linux native build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake pkg-config libasound2-dev libfontconfig-dev libglib2.0-dev libssl-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libvulkan-dev libegl1-mesa-dev libzstd-dev
+      - name: Compile third-party dist dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B .github/workflows/warmup_deps.py --scope dist-linux-x64
+
+  linux-arm64-daemon:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-arm64-daemon'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - name: Restore or warm dist dependency cache
+        id: cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-linux-arm64-daemon
+          save: 'true'
+      - name: Warmup helper tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
+      - name: Compile third-party dist dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B .github/workflows/warmup_deps.py --scope dist-linux-arm64-daemon

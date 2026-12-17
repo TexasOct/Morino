@@ -1,0 +1,35 @@
+name: Rust dist dependency cache
+description: Restore (and optionally save on main) shared Cargo dependency caches.
+
+inputs:
+  scope:
+    description: Stable cache domain shared across warmup and consumer jobs
+    required: true
+  save:
+    description: Set to 'true' only in warmup/main writer jobs; consumer jobs stay read-only
+    required: false
+    default: 'false'
+  prefix:
+    description: Global cache epoch prefix; bump to rotate all caches cleanly
+    required: false
+    default: octarium-v1
+
+outputs:
+  cache-hit:
+    description: Exact cache key hit from Swatinem/rust-cache
+    value: ${{ steps.rust-cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore Rust dependency cache
+      id: rust-cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        prefix-key: ${{ inputs.prefix }}
+        shared-key: ${{ inputs.scope }}
+        save-if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' }}
+        cache-all-crates: 'false'
+        cache-workspace-crates: 'false'
+        cache-on-failure: 'false'
+        cache-bin: 'false'

@@ -42,5 +42,15 @@ jobs:
           persist-credentials: false
       - name: Check executable agent contracts
         run: python3 scripts/agent_text_audit.py check
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - name: Restore contracts dev cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: contracts-dev
+          save: 'true'
       - name: Check workspace architecture contracts
         run: cargo test -p octarium-service-tests --test architecture --locked

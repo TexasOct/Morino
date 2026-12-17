@@ -108,8 +108,21 @@ macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执
 
 CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中客户端与其链接
 27.8min → 12.0min；整个发布流程 38.4min → 24.9min，DMG 40.2MB → 44.0MB。剩余的
-17.7min 里依赖构建已占 5.7min，再提速要看跨次运行的依赖缓存；不同 tag 之间不能互读
-缓存，得由 `main` 上的构建预热。
+17.7min 里依赖构建已占 5.7min，跨次运行的依赖缓存由 `main` 上的
+`.github/workflows/cache-warmup.yml` 预热：
+
+- **写侧隔离**：仅 `main` 上的 `cache-warmup.yml`（依赖/工具链变更触发 + 每 5 天保活，
+  只读权限、无发布凭据）与 `agent-contracts.yml` 写入缓存；`app-release.yml`、
+  `app-artifacts.yml`、`daemon-artifacts.yml` 统一经 `.github/actions/rust-dist-cache`
+  以 `save: 'false'` 只读消费，避免 Tag/PR 缓存挤占 10 GB 配额或污染 `main` 作用域。
+- **依赖预热方式**：`.github/workflows/warmup_deps.py` 临时将 workspace 成员入口替换为
+  空 stub 后执行与打包一致的 `cargo build --profile dist --locked`（覆盖全量三件套、
+  Nightly 仅客户端和独立 daemon 各自的 feature 集合），在跳过 `octarium-client` 自身编链
+  的前提下预热全部三方依赖；结束后恢复源码并由 `Swatinem/rust-cache` 仅保存三方依赖层。
+- **缓存域与轮换**：按平台分为 `dist-macos-arm64-appkit`、`dist-linux-x64`、
+  `dist-linux-arm64-daemon`（外加 `contracts-dev`）。需要全量作废并重建时，递增
+  `.github/actions/rust-dist-cache/action.yml` 中的默认 `prefix`（如 `octarium-v2`）并
+  在 `main` 触发 `cache-warmup.yml`。
 
 ## 打包
 

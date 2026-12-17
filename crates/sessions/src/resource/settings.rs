@@ -24,6 +24,8 @@ pub enum SettingsStage {
 
 #[derive(Clone, Debug)]
 pub struct SettingsOperation {
+    /// Only a correlated, settled setter may update durable preferences.
+    pub setter: Option<octarium_agent_protocol::SessionIntent>,
     pub stage: SettingsStage,
     pub deadline: Instant,
     pub state_done: bool,
@@ -66,7 +68,7 @@ pub struct SessionSettings {
     /// when attachment explicitly requires it) sets
     /// this generation-local admission fact. Notifications never do.
     pub synchronized: bool,
-    /// Transient tab choices. Only correlated runtime reads confirm a runtime.
+    /// Tab choices retained independently of observed runtime defaults. Only correlated runtime reads confirm a runtime.
     pub local: Option<SelectionSnapshot>,
     pub local_explicit: bool,
     pub recorded: Option<RecordedSelection>,
@@ -77,7 +79,7 @@ pub struct SessionSettings {
     pub levels_model: Option<ModelIdentity>,
     /// Offline advertised session controls (permission/mode/provider options).
     pub catalog_options: Vec<SessionOption>,
-    /// Explicit user-selected first-turn options before the runtime starts.
+    /// Explicit options to apply on the next launch.
     pub local_options: Vec<SessionOptionChange>,
     pub operation: Option<SettingsOperation>,
     pub failure: Option<SettingsFailure>,
@@ -105,21 +107,34 @@ impl SessionSettings {
         )
     }
 
+    pub fn composer_settings(&self) -> octarium_store::persistence::SessionComposerSettings {
+        let local = self.local.as_ref().filter(|_| self.local_explicit);
+        octarium_store::persistence::SessionComposerSettings {
+            model: local
+                .and_then(|s| s.model.as_ref())
+                .map(AvailableModel::identity),
+            thinking: local.and_then(|s| s.thinking_level.clone()),
+            options: self.local_options.clone(),
+        }
+    }
+
     pub fn startup_selection(&self) -> RecordedSelection {
         let explicit_options = self.local_options.clone();
         // Session-only observations are not an offline launch selection. Their
         // opaque values must be rediscovered in a new connection, never replayed.
         // Explicit user-selected draft options are intent, not history, and may launch.
-        if self
-            .displayed()
-            .is_some_and(|selection| selection.settings.is_some())
-        {
+        let selection = if self.local_explicit {
+            self.local.as_ref()
+        } else {
+            self.displayed()
+        };
+        if selection.is_some_and(|selection| selection.settings.is_some()) {
             return RecordedSelection {
                 options: explicit_options,
                 ..RecordedSelection::default()
             };
         }
-        if let Some(displayed) = self.displayed() {
+        if let Some(displayed) = selection {
             return RecordedSelection {
                 model: displayed.model.as_ref().map(AvailableModel::identity),
                 thinking: displayed.thinking_level.clone(),
@@ -148,6 +163,11 @@ impl SessionSettings {
         if !advertised {
             return Err("Session option is not advertised by this agent".into());
         }
+        self.remember_option(change);
+        Ok(())
+    }
+
+    fn remember_option(&mut self, change: SessionOptionChange) {
         if let Some(existing) = self
             .local_options
             .iter_mut()
@@ -157,7 +177,6 @@ impl SessionSettings {
         } else {
             self.local_options.push(change);
         }
-        Ok(())
     }
 
     pub fn sync_local_levels(&mut self) {
@@ -184,6 +203,7 @@ impl SessionSettings {
         }
         self.recovery_context = None;
         self.operation = Some(SettingsOperation {
+            setter: None,
             stage,
             deadline: now + std::time::Duration::from_secs(30),
             state_done: false,
@@ -233,7 +253,9 @@ impl SessionSettings {
             self.recovery_context = None;
         }
     }
-    pub fn finish_if_ready(&mut self) {
+    /// Returns true when a successful setter has a matching authoritative
+    /// readback and the owner should persist the new choices.
+    pub fn finish_if_ready(&mut self) -> bool {
         if self
             .operation
             .as_ref()
@@ -241,11 +263,57 @@ impl SessionSettings {
         {
             self.finish_explicit_recovery();
             self.synchronized = self.runtime_confirmed && self.failure.is_none();
-            self.operation = None;
+            let setter = self.operation.take().and_then(|op| op.setter);
             self.bootstrap_read = None;
             self.unsent_reads.clear();
+            if self.synchronized
+                && let Some(setter) = setter
+            {
+                return self.remember_confirmed(setter);
+            }
         }
+        false
     }
+
+    fn remember_confirmed(&mut self, setter: octarium_agent_protocol::SessionIntent) -> bool {
+        use octarium_agent_protocol::SessionIntent;
+        let Some(selection) = self.confirmed.as_ref() else {
+            return false;
+        };
+        match setter {
+            SessionIntent::SetOption(change) => {
+                if !selection.settings.as_ref().is_some_and(|facts| {
+                    facts
+                        .options
+                        .iter()
+                        .any(|o| o.id == change.id && o.current == change.value)
+                }) {
+                    return false;
+                }
+                self.remember_option(change);
+                return true;
+            }
+            SessionIntent::SetModel { model }
+                if selection
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.identity() == model) => {}
+            SessionIntent::SetThinking { level }
+                if selection.thinking_level.as_ref() == Some(&level) => {}
+            _ => return false,
+        }
+        // The level belongs to this model. Never retain the runtime's revision,
+        // activity flags or discovered controls as offline authority.
+        self.local = Some(SelectionSnapshot {
+            session_id: selection.session_id.clone(),
+            model: selection.model.clone(),
+            thinking_level: selection.thinking_level.clone(),
+            ..Default::default()
+        });
+        self.local_explicit = true;
+        true
+    }
+
     /// Revisions are scoped to the currently confirmed runtime. Equal snapshots
     /// are harmless for correlated reads; unsolicited duplicates are ignored.
     pub fn accepts_selection(&self, selection: &SelectionSnapshot, unsolicited: bool) -> bool {
@@ -280,15 +348,13 @@ impl SessionSettings {
         }
         self.confirmed = Some(selection);
         self.runtime_confirmed = true;
-        self.local_explicit = false;
     }
 
     pub fn invalidate_runtime(&mut self) {
         self.bootstrap_read = None;
         self.unsent_reads.clear();
-        if self.runtime_confirmed {
+        if self.runtime_confirmed && !self.local_explicit {
             self.local = self.confirmed.clone();
-            self.local_explicit = false;
         }
         self.runtime_confirmed = false;
         self.synchronized = false;
@@ -423,6 +489,40 @@ mod tests {
             ),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_matching_setter_readback_retains_an_option_after_runtime_exit() {
+        use octarium_agent_protocol::SessionIntent;
+        use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
+
+        let mut settings = SessionSettings::default();
+        let change = SessionOptionChange::new("fast", "true");
+        for (revision, setter, current, expected) in [
+            (1, false, true, false),
+            (2, true, false, false),
+            (3, true, true, true),
+            (4, false, false, false),
+        ] {
+            let mut selection = discovered(revision, "new");
+            selection.settings.as_mut().unwrap().options =
+                vec![SessionOption::boolean("fast", "Fast", current)];
+            settings.begin(SettingsStage::Synchronizing, Instant::now());
+            settings.observe_selection(selection);
+            let operation = settings.operation.as_mut().unwrap();
+            operation.setter = setter.then(|| SessionIntent::SetOption(change.clone()));
+            operation.state_done = true;
+            assert!(!settings.finish_if_ready());
+            settings.operation.as_mut().unwrap().levels_done = true;
+            assert_eq!(settings.finish_if_ready(), expected);
+            assert_eq!(
+                settings.composer_settings().options.is_empty(),
+                revision < 3
+            );
+        }
+        settings.invalidate_runtime();
+        assert_eq!(settings.startup_selection().options, vec![change]);
+        assert!(settings.composer_settings().model.is_none());
     }
 
     #[test]

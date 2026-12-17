@@ -18,6 +18,7 @@ use crate::sessions::SettingsStage;
 use crate::sessions::service::ExecutionFeedback;
 use crate::sessions::service::ExecutionReady;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::SessionId;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn settings(
@@ -358,7 +359,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 },
             ));
         }
-        let settings = &mut resource.settings;
+        let mut next = resource.settings.clone();
+        let settings = &mut next;
         let option_only = matches!(&intent, SettingsIntent::Option(_));
         let result = match intent {
             SettingsIntent::Option(change) => settings.set_local_option(change),
@@ -437,7 +439,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             _ => unreachable!(),
         };
         if let Err(message) = result {
-            settings.fail(SettingsFailureKind::Rejected, message.clone());
+            resource
+                .settings
+                .fail(SettingsFailureKind::Rejected, message.clone());
             self.publish_session(&session.session)?;
             let mut error = BackendError::new(ErrorCode::Rejected, message);
             error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
@@ -450,8 +454,54 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             settings.runtime_confirmed = false;
         }
         settings.failure = None;
+        self.persist_composer(&session.session, &next)?;
+        self.state
+            .sessions
+            .get_mut(&session.session)
+            .expect("retained")
+            .settings = next;
         self.publish_session(&session.session)?;
         Ok(CommandResult::Applied { revision: 0 })
+    }
+
+    fn persist_composer(
+        &self,
+        id: &SessionId,
+        settings: &crate::sessions::SessionSettings,
+    ) -> Result<(), BackendError> {
+        // Direct, unscoped runtime hosts have no durable workspace membership.
+        if let Some(epoch) = self
+            .state
+            .services
+            .reading
+            .residents
+            .get(id)
+            .and_then(|resident| resident.membership_epoch)
+        {
+            self.state.services.registry.set_session_composer(
+                id,
+                epoch,
+                settings.composer_settings(),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_settings_read(&mut self, id: &SessionId) {
+        let Some(resource) = self.state.sessions.get_mut(id) else {
+            return;
+        };
+        if resource.settings.finish_if_ready()
+            && let Err(error) =
+                self.persist_composer(id, &self.state.sessions.sessions[id].settings)
+        {
+            self.state
+                .sessions
+                .get_mut(id)
+                .expect("retained")
+                .settings
+                .fail(SettingsFailureKind::Read, error.detail);
+        }
     }
 
     /// Reads the workspace's offline model/thinking catalog without starting Pi
@@ -566,6 +616,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let context = resource
                 .settings
                 .begin(SettingsStage::Setting, Instant::now());
+            resource.settings.operation.as_mut().expect("begun").setter = Some(command.clone());
             self.state
                 .services
                 .runtime

@@ -25,7 +25,10 @@ fn state(id: &SessionId, model_id: &str, level: &str) -> Value {
 }
 
 fn started(id: &str) -> (Harness, SessionKey) {
-    let mut h = harness();
+    start_with_harness(harness(), id)
+}
+
+fn start_with_harness(mut h: Harness, id: &str) -> (Harness, SessionKey) {
     let key = h.session_key(id);
     h.worker.open_session(key.clone()).unwrap();
     h.worker
@@ -312,8 +315,16 @@ fn replacement_runtime_does_not_inherit_deferred_history_or_recovery() {
 
 #[test]
 fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history() {
-    let (mut h, key) = started("independent-settings");
+    let h = harness();
+    let id = "independent-settings";
+    let registry = h.worker.state.services.registry.clone();
+    registry
+        .bind_session_agent(&h.workspace.workspace, SessionId::new(id), None, "pi")
+        .unwrap();
+    let (mut h, key) = start_with_harness(h, id);
+    let stored = || registry.session_composer(&key.session).unwrap().unwrap().1;
     seed(&mut h, &key);
+    assert!(stored().is_none(), "bootstrap is not an explicit choice");
     let history_reads = h.command_count("get_entries");
     let conversation = octarium_domain::ConversationSnapshot::from(
         h.worker.state.sessions.sessions[&key.session].conversation(),
@@ -335,6 +346,7 @@ fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history()
             "max",
         ),
     ] {
+        let previous = stored();
         intent(&mut h, &key, choice);
         reply(
             &mut h,
@@ -348,6 +360,7 @@ fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history()
             "get_state",
             Some(state(&key.session, selected_model, level)),
         );
+        assert_eq!(stored(), previous, "still waiting for the model's levels");
         reply(
             &mut h,
             &key,
@@ -365,6 +378,10 @@ fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history()
             "settings must complete without a history reply"
         );
         assert!(resource.settings.synchronized);
+        let saved = stored().unwrap();
+        assert_eq!(saved, resource.settings.composer_settings());
+        assert_eq!(saved.model.unwrap().id, selected_model);
+        assert_eq!(saved.thinking.unwrap().as_str(), level);
         assert_eq!(
             octarium_domain::ConversationSnapshot::from(resource.conversation()),
             conversation

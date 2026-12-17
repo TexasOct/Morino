@@ -824,8 +824,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         {
                             op.history_done = true;
                         }
-                        resource.settings.finish_if_ready();
                     }
+                    self.finish_settings_read(id);
                     self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
                 } else {
                     if let Some(resource) = self.state.sessions.get_mut(id) {
@@ -855,8 +855,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         {
                             op.history_done = true;
                         }
-                        resource.settings.finish_if_ready();
                     }
+                    self.finish_settings_read(id);
                     self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
                     self.schedule_runtime_history_cache_save(id);
                 }
@@ -1025,13 +1025,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 if history_required && levels_requested {
                     self.refresh_settings_history(id);
                 }
-                self.state
-                    .sessions
-                    .sessions
-                    .get_mut(id)
-                    .expect("retained")
-                    .settings
-                    .finish_if_ready();
+                self.finish_settings_read(id);
             }
             "get_available_thinking_levels" => match match response.payload {
                 ResponsePayload::ThinkingLevels(result) => result,
@@ -1048,7 +1042,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     if let Some(op) = settings.operation.as_mut() {
                         op.levels_done = true;
                     }
-                    settings.finish_if_ready();
+                    self.finish_settings_read(id);
                 }
                 Err(error) => self.fail_settings_projection(id, error),
             },

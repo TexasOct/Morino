@@ -127,28 +127,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Some(&key.session.0),
             ));
         }
-        resource.settings.local_options = initial.options.clone();
-        if initial.model.is_some() || initial.thinking.is_some() {
-            resource.settings.local = Some(octarium_agent_protocol::SessionSelection {
-                settings: None,
-                session_id: key.session.0.clone(),
-                model: initial
-                    .model
-                    .map(|model| octarium_agent_protocol::AvailableModel {
-                        provider: model.identity.provider,
-                        id: model.identity.id,
-                        name: model.name,
-                        reasoning: model.reasoning,
-                        metadata: Default::default(),
-                    }),
-                thinking_level: initial.thinking.map(|level| level.0.into()),
-                is_streaming: None,
-                is_compacting: None,
-                session_name: None,
-                session_file: None,
-            });
-            resource.settings.local_explicit = true;
-        }
         let discovered = self
             .state
             .sessions
@@ -272,6 +250,66 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .bind_new_with_project_agent(&key.session, agent)?;
             }
         }
+        let (membership_epoch, saved) = match admission {
+            AgentAdmission::Fresh(epoch) => (Some(epoch), None),
+            _ => self
+                .state
+                .services
+                .registry
+                .session_composer(&key.session)?
+                .map_or((None, None), |(epoch, saved)| (Some(epoch), saved)),
+        };
+        // A restored tab may carry stale client initialization. The daemon's
+        // selection belongs to this exact membership and takes precedence.
+        let initialize = saved.is_none();
+        let (model, thinking_level, options) = match saved {
+            Some(saved) => (
+                saved
+                    .model
+                    .map(|model| octarium_agent_protocol::AvailableModel {
+                        provider: model.provider,
+                        name: model.id.clone(),
+                        id: model.id,
+                        reasoning: false,
+                        metadata: Default::default(),
+                    }),
+                saved.thinking,
+                saved.options,
+            ),
+            None => (
+                initial
+                    .model
+                    .map(|model| octarium_agent_protocol::AvailableModel {
+                        provider: model.identity.provider,
+                        id: model.identity.id,
+                        name: model.name,
+                        reasoning: model.reasoning,
+                        metadata: Default::default(),
+                    }),
+                initial.thinking.map(|level| level.0.into()),
+                initial.options,
+            ),
+        };
+        resource.settings.local_options = options;
+        if model.is_some() || thinking_level.is_some() {
+            resource.settings.local = Some(octarium_agent_protocol::SessionSelection {
+                session_id: key.session.0.clone(),
+                model,
+                thinking_level,
+                ..Default::default()
+            });
+            resource.settings.local_explicit = true;
+        }
+        if initialize
+            && let Some(epoch) = membership_epoch
+            && (resource.settings.local_explicit || !resource.settings.local_options.is_empty())
+        {
+            self.state.services.registry.set_session_composer(
+                &key.session,
+                epoch,
+                resource.settings.composer_settings(),
+            )?;
+        }
         if let Some(native) = &native {
             self.state
                 .sessions
@@ -299,16 +337,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // canonical history. A later registry rebind must not upgrade this fence.
         let read_source = super::reading::ResidentReadSource {
             owner: resource.retained_owner(),
-            membership_epoch: if let AgentAdmission::Fresh(epoch) = admission {
-                Some(epoch)
-            } else {
-                self.state
-                    .services
-                    .registry
-                    .session_membership_epoch(&key.session)
-                    .ok()
-                    .flatten()
-            },
+            membership_epoch,
         };
         self.state
             .services

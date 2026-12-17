@@ -174,11 +174,15 @@ agent 请求权限
 | 扩展对话框 | `RespondToExtension { version, answer }` | `Text` / `Confirm` / `Cancel`；version 来自该对话框的一次性编号 |
 | 设置刷新/重试 | `Settings { intent: Refresh \| Retry }` | 重新发现模型与选项 |
 | 模型/思考级别 | `Settings { intent: Model \| Thinking }` | 由 agent 的离线模型目录提供候选 |
-| 会话选项 | `Settings { intent: Option }` | 只在 fenced 状态下合法 |
+| 会话选项 | `Settings { intent: Option }` | 离线时按 agent 目录校验，运行时需通过当前会话的版本校验 |
 | 草稿会话换 agent | `SwitchDraftAgent` | 仅限尚未启动的保留会话，带 `incarnation` 与 `membership_epoch` |
 | 压缩 | `CompactSession { lease, custom_instructions }` | 结果为 `Compaction` timeline item |
 | 停止 | `StopWork { lease }` | 对支持队列的会话先清理未发送条目，再请求中断当前执行 |
 | 斜杠命令 | `DiscoverSessionCommands` → `SessionCommands`/`SessionCommandCatalog` | 目录由 agent 声明，客户端只展示 |
+
+daemon 按会话成员身份保存 Composer 的显式选择，包括模型、思考级别和 agent 提供的会话选项。
+首次打开时可用客户端初值，重开时优先使用 daemon 保存的选择。运行期间仅在 agent 回读确认后
+更新对应的选择，刷新和历史记录不覆盖它们。切换草稿 agent 或移除会话成员时清除旧选择。
 
 ## 归档、关闭与释放
 

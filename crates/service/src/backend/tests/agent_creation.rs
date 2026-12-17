@@ -18,7 +18,10 @@ struct AgentCreationHarness {
 }
 
 fn agent_creation_harness() -> AgentCreationHarness {
-    let fixture = fixture();
+    harness_with_fixture(fixture())
+}
+
+fn harness_with_fixture(fixture: Fixture) -> AgentCreationHarness {
     let agent_trace = Arc::new(Trace::default());
     let directory = AgentDirectory::new(registry(&agent_trace, [&[], &[]]), AgentKey::new("first"))
         .unwrap()
@@ -113,6 +116,119 @@ impl AgentCreationHarness {
 }
 
 #[test]
+fn composer_survives_worker_and_registry_restart_without_leaking_between_tabs() {
+    use octarium_api::commands::{
+        SessionInitialState, SessionOpenSource, SettingsIntent, ThinkingChoice,
+    };
+    use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
+
+    let mut h = agent_creation_harness();
+    let initial = SessionInitialState {
+        options: vec![SessionOptionChange::new("mode", "plan")],
+        ..Default::default()
+    };
+    let octarium_api::CommandResult::SessionCreated(key) = h
+        .worker
+        .create_session_initialized(h.fixture.workspace.clone(), initial)
+        .unwrap()
+    else {
+        panic!("expected session")
+    };
+    h.worker.settle_opening();
+    assert_eq!(
+        h.document().session_composer[&key.session].options[0].value,
+        "plan"
+    );
+    let model = h.snapshot().sessions[0].settings.models[0].identity.clone();
+    h.worker
+        .settings(key.clone(), SettingsIntent::Model(model))
+        .unwrap();
+    h.worker
+        .settings(
+            key.clone(),
+            SettingsIntent::Thinking(ThinkingChoice("off".into())),
+        )
+        .unwrap();
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .catalog_options
+        .push(SessionOption::boolean("fast", "Fast", false));
+    h.worker
+        .settings(
+            key.clone(),
+            SettingsIntent::Option(SessionOptionChange::new("fast", "true")),
+        )
+        .unwrap();
+    let saved = h.document().session_composer[&key.session].clone();
+    assert_eq!(saved.options.len(), 2);
+    assert!(
+        h.worker
+            .settings(
+                key.clone(),
+                SettingsIntent::Option(SessionOptionChange::new("fast", "bad"))
+            )
+            .is_err()
+    );
+    assert_eq!(h.document().session_composer[&key.session], saved);
+    h.assert_no_runtime_work();
+
+    let AgentCreationHarness { mut fixture, .. } = h;
+    fixture.registry = WorkspaceRegistryAdapter::open_published(
+        fixture.paths.clone(),
+        fixture.registry.key().generation.clone(),
+        fixture.workspace.backend.clone(),
+    )
+    .unwrap();
+    let mut h = harness_with_fixture(fixture);
+    h.worker
+        .open_session_initialized(
+            key.clone(),
+            SessionOpenSource::Pathless,
+            h.fixture.root.clone(),
+            SessionInitialState {
+                thinking: Some(ThinkingChoice("low".into())),
+                options: vec![SessionOptionChange::new("mode", "other")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    h.worker.settle_opening();
+    let settings = &h.worker.state.sessions.sessions[&key.session].settings;
+    assert_eq!(settings.composer_settings(), saved);
+    assert_eq!(
+        settings.displayed().unwrap().model.as_ref().unwrap().name,
+        "first"
+    );
+    let selection = h.worker.startup_selection(&key.session);
+    assert_eq!(selection.model.unwrap().id, "first-model");
+    assert_eq!(
+        selection.thinking,
+        Some(octarium_agent_protocol::ThinkingLevel::Off)
+    );
+    assert_eq!(selection.options, saved.options);
+    let octarium_api::CommandResult::SessionCreated(other) = h
+        .worker
+        .create_session_initialized(h.fixture.workspace.clone(), Default::default())
+        .unwrap()
+    else {
+        panic!("expected another session")
+    };
+    h.worker.settle_opening();
+    assert!(!h.document().session_composer.contains_key(&other.session));
+    assert!(
+        h.worker
+            .startup_selection(&other.session)
+            .options
+            .is_empty()
+    );
+    h.assert_no_runtime_work();
+}
+
+#[test]
 fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() {
     use octarium_api::{
         commands::{PromptMode, SettingsIntent},
@@ -169,6 +285,13 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
         };
         intent.clone()
     };
+    h.worker
+        .settings(
+            key.clone(),
+            SettingsIntent::Thinking(octarium_api::commands::ThinkingChoice("off".into())),
+        )
+        .unwrap();
+    let previous = h.document().session_composer[&key.session].clone();
     let stale = advertised(original);
     let handle = h
         .backend
@@ -183,6 +306,13 @@ fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() 
         RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     let committed = h.document();
+    assert!(!committed.session_composer.contains_key(&key.session));
+    assert!(
+        h.fixture
+            .registry
+            .set_session_composer(&key.session, before.session_epochs[&key.session], previous,)
+            .is_err()
+    );
     assert_eq!(committed.project_agents, before.project_agents);
     assert_eq!(
         committed.workspaces[&key.workspace.workspace].session_ids,

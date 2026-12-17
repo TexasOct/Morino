@@ -39,6 +39,17 @@ pub use codec::decode_backend_state;
 
 pub const BACKEND_STATE_VERSION: u32 = 8;
 
+/// Explicit choices for one session membership. Catalogs, runtime leases and
+/// observed defaults never enter the durable launch preferences.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionComposerSettings {
+    pub model: Option<octarium_agent_protocol::ModelIdentity>,
+    pub thinking: Option<octarium_agent_protocol::ThinkingLevel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<octarium_domain::session::settings::SessionOptionChange>,
+}
+
 /// Durable association. Workspace membership remains the source of authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -106,6 +117,8 @@ pub struct BackendStateV7 {
     /// User-owned display titles, independent of the native adapter.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_titles: HashMap<octarium_domain::SessionId, String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_composer: HashMap<octarium_domain::SessionId, SessionComposerSettings>,
     /// Required in v3; absence must not erase unresolved originals.
     pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
     /// Required in v4. Historical dispatch consumption must never default away.
@@ -143,6 +156,7 @@ impl BackendStateV7 {
             session_bindings: HashMap::new(),
             session_read_cursors: HashMap::new(),
             session_titles: HashMap::new(),
+            session_composer: HashMap::new(),
             provisioning: Vec::new(),
             provisioning_dispatch: Vec::new(),
             provisioning_native_acks: Vec::new(),
@@ -287,6 +301,13 @@ impl BackendStateV7 {
             if !self.session_epochs.contains_key(id) || !valid_session_title(title) {
                 return Err(BackendStateError::InvalidSessionTitle);
             }
+        }
+        if self
+            .session_composer
+            .keys()
+            .any(|id| !self.session_epochs.contains_key(id))
+        {
+            return Err(BackendStateError::InvalidSessionBinding);
         }
         self.validate_provisioning()?;
         Ok(())
@@ -460,6 +481,10 @@ impl BackendStateV7 {
         candidate
             .session_titles
             .retain(|id, _| candidate.session_epochs.contains_key(id));
+        candidate.session_composer.retain(|id, _| {
+            candidate.session_epochs.contains_key(id)
+                && candidate.session_epochs.get(id) == self.session_epochs.get(id)
+        });
         // A read cursor belongs to one membership incarnation and native
         // binding; never let an old cursor attach to a re-admitted session.
         candidate.session_read_cursors.retain(|session, cursor| {

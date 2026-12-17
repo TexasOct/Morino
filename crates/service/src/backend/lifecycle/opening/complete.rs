@@ -590,6 +590,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     fallback_unmatched_model,
                                 ));
                             }
+                            // Resolve a restored identity on first load only. Refreshing
+                            // the catalog must preserve the selected model's metadata.
+                            if resource.settings.local_explicit
+                                && !resource.settings.catalog_loaded
+                                && let Some(model) = resource
+                                    .settings
+                                    .local
+                                    .as_mut()
+                                    .and_then(|s| s.model.as_mut())
+                                && let Some(current) = data
+                                    .models
+                                    .iter()
+                                    .find(|m| m.provider == model.provider && m.id == model.id)
+                            {
+                                *model = current.clone();
+                            }
                             resource.settings.models = data.models;
                             resource.settings.local_capabilities = data.capabilities;
                             resource.settings.local_default = Some(data.default);

@@ -125,6 +125,42 @@ fn v6_upgrade_and_session_title_round_trip() {
 }
 
 #[test]
+fn composer_round_trips_in_both_formats_and_is_pruned_with_membership() {
+    let (_dir, mut state, workspace) = fixture();
+    let id = SessionId::new("retained");
+    let legacy = serde_json::to_vec(&state).unwrap();
+    assert!(
+        decode_backend_state(&legacy)
+            .unwrap()
+            .session_composer
+            .is_empty()
+    );
+    let choices = SessionComposerSettings {
+        model: Some(octarium_agent_protocol::ModelIdentity::new(
+            "provider", "model",
+        )),
+        thinking: Some("opaque".to_string().into()),
+        options: vec![octarium_domain::session::settings::SessionOptionChange::new("mode", "plan")],
+    };
+    state
+        .mutate(|candidate| {
+            candidate.session_composer.insert(id.clone(), choices);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        decode_backend_state(&serde_json::to_vec(&state).unwrap()).unwrap(),
+        state
+    );
+    assert_eq!(
+        backend_state_from_shards(shards_from_backend_state(&state)).unwrap(),
+        state
+    );
+    state.remove_workspace(&workspace).unwrap();
+    assert!(state.session_composer.is_empty());
+}
+
+#[test]
 fn invalid_session_titles_do_not_mutate_and_removed_members_are_pruned() {
     let (_, mut state, workspace) = fixture();
     let id = SessionId::new("retained");

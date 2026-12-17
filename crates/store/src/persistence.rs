@@ -62,9 +62,10 @@ pub use state::backend_state::{
     BACKEND_REGISTRY_SHARD_VERSION, BACKEND_STATE_VERSION, BackendRegistryShardV1,
     BackendStateError, BackendStateShards, BackendStateV2, BackendStateV3, BackendStateV4,
     BackendStateV5, BackendStateV6, BackendStateV7, SessionBinding, SessionBindingsShardV1,
-    WorkspaceAutoNameOutcome, WorkspaceNamingShardV1, WorkspaceUserTextCandidate,
-    backend_state_from_shards, decode_backend_state, decode_bindings_shard, decode_naming_shard,
-    decode_registry_shard, shards_from_backend_state, workspace_user_text_candidate,
+    SessionComposerSettings, WorkspaceAutoNameOutcome, WorkspaceNamingShardV1,
+    WorkspaceUserTextCandidate, backend_state_from_shards, decode_backend_state,
+    decode_bindings_shard, decode_naming_shard, decode_registry_shard, shards_from_backend_state,
+    workspace_user_text_candidate,
 };
 
 #[cfg(test)]

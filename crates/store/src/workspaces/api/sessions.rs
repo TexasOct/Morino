@@ -13,7 +13,7 @@ use octarium_domain::{
 };
 
 use super::{RegistryMutation, WorkspaceRegistryAdapter};
-use crate::persistence::{BackendStateError, BackendStateV2};
+use crate::persistence::{BackendStateError, BackendStateV2, SessionComposerSettings};
 
 /// One confirmed resident session's durable read scope and cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -572,6 +572,37 @@ impl WorkspaceRegistryAdapter {
                 })
                 .collect(),
         }
+    }
+
+    /// Capture preferences with the same membership fence used for later writes.
+    pub fn session_composer(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<(u64, Option<SessionComposerSettings>)>, BackendError> {
+        self.with_current_state(|state| {
+            let epoch = *state.session_epochs.get(id).filter(|epoch| **epoch != 0)?;
+            Some((epoch, state.session_composer.get(id).cloned()))
+        })
+    }
+
+    pub fn set_session_composer(
+        &self,
+        id: &SessionId,
+        epoch: u64,
+        settings: SessionComposerSettings,
+    ) -> Result<(), BackendError> {
+        self.mutate(|state| {
+            if epoch == 0 || state.session_epochs.get(id) != Some(&epoch) {
+                return Err(BackendStateError::ConflictingSessionBinding);
+            }
+            if state.session_composer.get(id) == Some(&settings) {
+                return Ok(());
+            }
+            state.mutate(|candidate| {
+                candidate.session_composer.insert(id.clone(), settings);
+                Ok(())
+            })
+        })
     }
 
     pub fn session_title(&self, id: &SessionId) -> Result<Option<String>, BackendError> {

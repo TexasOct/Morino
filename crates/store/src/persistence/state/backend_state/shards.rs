@@ -60,6 +60,8 @@ pub struct SessionBindingsShardV1 {
     pub session_read_cursors: HashMap<SessionId, MessageKey>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_titles: HashMap<SessionId, String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_composer: HashMap<SessionId, super::SessionComposerSettings>,
     #[serde(default)]
     pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
     #[serde(default)]
@@ -116,6 +118,7 @@ pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
             session_bindings: state.session_bindings.clone(),
             session_read_cursors: state.session_read_cursors.clone(),
             session_titles: state.session_titles.clone(),
+            session_composer: state.session_composer.clone(),
             provisioning: state.provisioning.clone(),
             provisioning_dispatch: state.provisioning_dispatch.clone(),
             provisioning_native_acks: state.provisioning_native_acks.clone(),
@@ -187,6 +190,7 @@ pub fn backend_state_from_shards(
         session_bindings: bindings.session_bindings,
         session_read_cursors: bindings.session_read_cursors,
         session_titles: bindings.session_titles,
+        session_composer: bindings.session_composer,
         provisioning: bindings.provisioning,
         provisioning_dispatch: bindings.provisioning_dispatch,
         provisioning_native_acks: bindings.provisioning_native_acks,

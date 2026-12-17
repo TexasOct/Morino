@@ -223,6 +223,7 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
             .collect(),
         levels_model: snapshot.levels_model.map(model_identity),
         operation: snapshot.operation.map(|operation| SettingsOperation {
+            setter: None,
             stage: match operation.stage {
                 octarium_api::snapshots::SettingsStage::Loading => SettingsStage::Loading,
                 octarium_api::snapshots::SettingsStage::Setting => SettingsStage::Setting,

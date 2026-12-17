@@ -142,6 +142,52 @@ pub(super) fn model_choices(
         .collect()
 }
 
+pub(super) fn options_value(
+    discovery: &Discovery,
+    target: Option<&WorkspaceDraftTarget>,
+) -> Option<String> {
+    let Discovery::Ready(settings) = discovery else {
+        return None;
+    };
+    let control = settings.settings.controls.options.as_ref()?;
+    if let Some(target) = target {
+        let primary_option_id = control.choices.iter().find_map(|choice| {
+            let SettingAction::Settings(SettingsIntent::Option(change)) = &choice.action else {
+                return None;
+            };
+            (choice.selected && choice.label == control.value).then(|| change.id.as_str())
+        });
+        let find_override_label = |option_id: &str| {
+            let selected = target
+                .settings
+                .options
+                .iter()
+                .rev()
+                .find(|current| current.id == option_id)?;
+            control.choices.iter().find_map(|choice| {
+                let SettingAction::Settings(SettingsIntent::Option(change)) = &choice.action else {
+                    return None;
+                };
+                (change == selected).then(|| choice.label.clone())
+            })
+        };
+        if let Some(label) = primary_option_id.and_then(find_override_label) {
+            return Some(label);
+        }
+        for selected in target.settings.options.iter().rev() {
+            if let Some(label) = control.choices.iter().find_map(|choice| {
+                let SettingAction::Settings(SettingsIntent::Option(change)) = &choice.action else {
+                    return None;
+                };
+                (change == selected).then(|| choice.label.clone())
+            }) {
+                return Some(label);
+            }
+        }
+    }
+    Some(control.value.clone())
+}
+
 pub(super) fn options_choices(
     discovery: Signal<Discovery>,
     state: &Controls,
@@ -160,14 +206,15 @@ pub(super) fn options_choices(
                 return None;
             };
             let change = change.clone();
-            let selected = state.target.get().is_some_and(|target| {
+            let default_selected = choice.selected;
+            let selected = state.target.get().map_or(default_selected, |target| {
                 target
                     .settings
                     .options
                     .iter()
                     .rev()
                     .find(|current| current.id == change.id)
-                    .is_some_and(|current| *current == change)
+                    .map_or(default_selected, |current| *current == change)
             });
             let select = apply(state, discovery, settings.clone(), move |target| {
                 target
@@ -214,4 +261,64 @@ pub(super) fn thinking_choices(
             ComposerPickerOption::setting(&choice, || true, move || select())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use octarium_api::{
+        BackendId,
+        snapshots::{ProjectAgentSettings, SettingControl, SettingsSnapshot},
+        workspace::drafts::WorkspaceDraftAgent,
+    };
+    use octarium_domain::session::settings::SessionOptionChange;
+
+    use super::*;
+
+    #[test]
+    fn options_value_prefers_selected_draft_override_over_catalog_default() {
+        let mut settings = SettingsSnapshot::default();
+        let default_change = SessionOptionChange::new("permissionMode", "default");
+        let plan_change = SessionOptionChange::new("permissionMode", "plan");
+        let mut default_choice = SettingChoice::new(
+            "opt-default",
+            "Default",
+            SettingAction::Settings(SettingsIntent::Option(default_change)),
+        );
+        default_choice.selected = true;
+        let plan_choice = SettingChoice::new(
+            "opt-plan",
+            "Plan",
+            SettingAction::Settings(SettingsIntent::Option(plan_change.clone())),
+        );
+        settings.controls.options = Some(SettingControl::new(
+            "Default",
+            true,
+            vec![default_choice, plan_choice],
+        ));
+        let discovery = Discovery::Ready(Rc::new(ProjectAgentSettings::new(
+            Vec::new(),
+            "claude",
+            settings,
+        )));
+        let mut target = WorkspaceDraftTarget {
+            backend: BackendId::parse("local").unwrap(),
+            project: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
+            agent: WorkspaceDraftAgent::Session {
+                agent: "claude".into(),
+            },
+            settings: WorkspaceDraftSettings::default(),
+            worktree_base: None,
+        };
+        assert_eq!(
+            options_value(&discovery, Some(&target)).as_deref(),
+            Some("Default")
+        );
+        target.settings.options.push(plan_change);
+        assert_eq!(
+            options_value(&discovery, Some(&target)).as_deref(),
+            Some("Plan")
+        );
+    }
 }

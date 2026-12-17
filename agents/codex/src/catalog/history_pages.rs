@@ -6,10 +6,13 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage,
-    HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
+    HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage, HistoryPageError,
+    HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
 };
-use octarium_domain::{SessionId, session::history::SessionEntry};
+use octarium_domain::{
+    SessionId,
+    session::history::{HistoryPageContinuity, SessionEntry},
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -113,6 +116,7 @@ impl CodexHistoryPages {
         &mut self,
         cursor: Option<&str>,
         scanned: &mut usize,
+        scan_budget: usize,
     ) -> Result<Batch, HistoryPageError> {
         let mut params =
             json!({"threadId":self.thread.0,"sortDirection":"desc","limit":NATIVE_LIMIT});
@@ -125,7 +129,7 @@ impl CodexHistoryPages {
             .map_err(unavailable)?;
         let encoded = serde_json::to_vec(&reply).map_err(corrupt)?;
         *scanned = scanned.saturating_add(encoded.len());
-        if *scanned > MAX_SCAN_BYTES {
+        if *scanned > scan_budget {
             return Err(HistoryPageError::ScanLimit);
         }
         let next = match reply.get("nextCursor") {
@@ -155,17 +159,17 @@ impl CodexHistoryPages {
     fn read_page(
         &mut self,
         mut pos: Position,
-        anchor: Option<&str>,
+        boundary: Option<&str>,
+        target: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        // Native RPC reads have their own hard limits; they cannot yet promise
-        // an arbitrary caller budget before fetching the next batch.
-        if limits.byte_budget().is_some() {
-            return Err(AgentCatalogError::Unsupported.into());
-        }
+        let (returned_budget, scan_budget) = limits
+            .byte_budget()
+            .map(|(returned, scanned)| (returned, scanned.min(MAX_SCAN_BYTES)))
+            .unwrap_or((usize::MAX, MAX_SCAN_BYTES));
         self.check_stamp()?;
         let mut scanned = 0;
-        let head = self.batch(None, &mut scanned)?;
+        let head = self.batch(None, &mut scanned, scan_budget)?;
         if self.head.is_some_and(|digest| digest != head.digest) {
             return Err(HistoryPageError::ResetRequired);
         }
@@ -173,13 +177,14 @@ impl CodexHistoryPages {
         let mut batch = if pos.cursor.is_none() {
             head
         } else {
-            self.batch(pos.cursor.as_deref(), &mut scanned)?
+            self.batch(pos.cursor.as_deref(), &mut scanned, scan_budget)?
         };
         let mut seen = HashSet::from([pos.cursor.clone()]);
         let mut items = HashSet::new();
-        let mut seeking = anchor.is_some();
+        let mut seeking_boundary = boundary.is_some();
+        let mut seeking_target = target.is_some();
         let mut entries = Vec::<SessionEntry>::new();
-        let mut source_bytes = 0;
+        let mut source_bytes = 0usize;
         for batch_index in 0..MAX_BATCHES {
             if pos.digest.is_some_and(|digest| digest != batch.digest) {
                 return Err(HistoryPageError::ResetRequired);
@@ -204,19 +209,35 @@ impl CodexHistoryPages {
                     return Err(HistoryPageError::InvalidContinuation);
                 }
                 let record_bytes = json_size(record)?;
+                let mut record_counted = false;
                 for (part, entry) in projected.into_iter().rev().enumerate().skip(pos.part) {
-                    if seeking {
-                        seeking = entry.meta.id.as_deref() != anchor;
+                    if seeking_boundary {
+                        seeking_boundary = entry.meta.id.as_deref() != boundary;
                         continue;
+                    }
+                    if seeking_target {
+                        if entry.meta.id.as_deref() != target {
+                            continue;
+                        }
+                        seeking_target = false;
                     }
                     if let Some(newer) = entries.last_mut() {
                         newer.meta.parent_id = entry.meta.id.clone();
                     }
+                    let next_bytes = if record_counted {
+                        source_bytes
+                    } else {
+                        source_bytes.saturating_add(record_bytes)
+                    };
+                    if next_bytes > returned_budget && entries.is_empty() {
+                        return Err(HistoryPageError::OversizedEntry);
+                    }
                     // Keep one lookahead entry for the exact parent across the
-                    // boundary. Return a short page before exhausting the scan budget.
+                    // boundary. Return a short page before exhausting budgets.
                     if entries.len() == limits.max_entries()
                         || (!entries.is_empty()
-                            && (batch_index == MAX_BATCHES - 1
+                            && (next_bytes > returned_budget
+                                || batch_index == MAX_BATCHES - 1
                                 || scanned > MAX_SCAN_BYTES - crate::protocol::MAX_FRAME))
                     {
                         let next = Position {
@@ -231,26 +252,35 @@ impl CodexHistoryPages {
                         self.check_stamp()?;
                         self.head = Some(head_digest);
                         entries.reverse();
+                        let continuity = HistoryPageContinuity::from_mask(&vec![true; entries.len()]);
                         return Ok(HistoryPage::new(
                             entries,
                             Some(continuation),
                             source_bytes,
                             scanned,
-                        ));
+                        )
+                        .with_continuity(continuity));
                     }
-                    source_bytes += record_bytes;
+                    if !record_counted {
+                        source_bytes = next_bytes;
+                        record_counted = true;
+                    }
                     entries.push(entry);
                 }
                 pos.part = 0;
             }
             let Some(next) = batch.next else {
-                if seeking {
+                if seeking_boundary || seeking_target {
                     return Err(HistoryPageError::AnchorNotFound);
                 }
                 self.check_stamp()?;
                 self.head = Some(head_digest);
                 entries.reverse();
-                return Ok(HistoryPage::new(entries, None, source_bytes, scanned));
+                let continuity = HistoryPageContinuity::from_mask(&vec![true; entries.len()]);
+                return Ok(
+                    HistoryPage::new(entries, None, source_bytes, scanned)
+                        .with_continuity(continuity),
+                );
             };
             pos = Position {
                 cursor: Some(next),
@@ -259,7 +289,7 @@ impl CodexHistoryPages {
             if !seen.insert(pos.cursor.clone()) {
                 return Err(corrupt("repeated native Codex continuation").into());
             }
-            batch = self.batch(pos.cursor.as_deref(), &mut scanned)?;
+            batch = self.batch(pos.cursor.as_deref(), &mut scanned, scan_budget)?;
         }
         Err(HistoryPageError::ScanLimit)
     }
@@ -285,7 +315,16 @@ impl HistoryPageSource for CodexHistoryPages {
             }
             None => Position::default(),
         };
-        self.read_page(pos, None, limits)
+        self.read_page(pos, None, None, limits)
+    }
+
+    fn read_bookmark(
+        &mut self,
+        entry: &str,
+        boundary: Option<&str>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        self.read_page(Position::default(), boundary, Some(entry), limits)
     }
 
     fn read_tail_before(
@@ -293,7 +332,7 @@ impl HistoryPageSource for CodexHistoryPages {
         anchor: &str,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        self.read_page(Position::default(), Some(anchor), limits)
+        self.read_page(Position::default(), Some(anchor), None, limits)
     }
 }
 

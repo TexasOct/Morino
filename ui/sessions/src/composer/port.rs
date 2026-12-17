@@ -5,14 +5,42 @@
 //! `Ok(())` is never application or delivery proof. Outcomes come back through
 //! the published `SessionRow`, the worker's processing watermarks and, for
 //! edits, `take_applied_edits`.
-use octarium_api::SessionKey;
+use std::sync::{Arc, Mutex};
+
+use octarium_api::{SessionKey, WorkspaceKey, files::WorkspaceFileMatch};
 use octarium_domain::session::DraftMode;
+use octarium_sync::PoisonExt;
 
 use super::edits::EditAck;
 use crate::controller::{
     AgentIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments, QueueIntent,
     RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
 };
+
+/// Pollable result slot for one daemon-side workspace file search query.
+#[derive(Clone, Default)]
+pub struct FileSearchTicket(Arc<Mutex<Option<Result<Vec<WorkspaceFileMatch>, String>>>>);
+
+impl FileSearchTicket {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn resolved(result: Result<Vec<WorkspaceFileMatch>, String>) -> Self {
+        Self(Arc::new(Mutex::new(Some(result))))
+    }
+
+    pub fn resolve(&self, result: Result<Vec<WorkspaceFileMatch>, String>) {
+        let mut slot = self.0.lock_or_recover();
+        if slot.is_none() {
+            *slot = Some(result);
+        }
+    }
+
+    pub fn poll(&self) -> Option<Result<Vec<WorkspaceFileMatch>, String>> {
+        self.0.lock_or_recover().clone()
+    }
+}
 
 /// One editor’s protection for its adopted draft. Dropping it releases only this owner.
 pub struct CompositionPin(pub(crate) Option<Box<dyn FnOnce()>>);
@@ -80,6 +108,18 @@ pub trait SessionPort {
     fn remove_attachment(&self, intent: RemoveAttachment) -> Result<(), String>;
 
     fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String>;
+
+    /// Search files in the current workspace via the daemon without waking any
+    /// agent runtime. Default refusal keeps fixture ports honest.
+    fn search_workspace_files(
+        &self,
+        _request: u64,
+        _workspace: WorkspaceKey,
+        _query: String,
+        _limit: u16,
+    ) -> Result<FileSearchTicket, String> {
+        Err("Workspace file search is unavailable on this session port".into())
+    }
 
     fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String>;
 
@@ -153,6 +193,16 @@ impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
 
     fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String> {
         (**self).discover_commands(request, intent)
+    }
+
+    fn search_workspace_files(
+        &self,
+        request: u64,
+        workspace: WorkspaceKey,
+        query: String,
+        limit: u16,
+    ) -> Result<FileSearchTicket, String> {
+        (**self).search_workspace_files(request, workspace, query, limit)
     }
 
     fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String> {

@@ -178,7 +178,8 @@ agent 请求权限
 | 草稿会话换 agent | `SwitchDraftAgent` | 仅限尚未启动的保留会话，带 `incarnation` 与 `membership_epoch` |
 | 压缩 | `CompactSession { lease, custom_instructions }` | 结果为 `Compaction` timeline item |
 | 停止 | `StopWork { lease }` | 对支持队列的会话先清理未发送条目，再请求中断当前执行 |
-| 斜杠命令 | `DiscoverSessionCommands` → `SessionCommands`/`SessionCommandCatalog` | 目录由 agent 声明，客户端只展示 |
+| 斜杠命令 | `DiscoverSessionCommands` → `SessionCommands`/`SessionCommandCatalog` | 目录按当前 Agent 原生协议适配，客户端展示并区分应用命令 |
+| `@` 文件寻找 | `SearchWorkspaceFiles` → `WorkspaceFiles` | 由 daemon 按工作区统一检索（遵守 `.gitignore`、无需启动 Agent 运行时，本地/远程与草稿/会话一致），各适配器仅承接 prompt 中的文件引用交付；见 [适配指南](../agent-adapters.md#会话-agent-业务功能适配规则) |
 
 daemon 按会话成员身份保存 Composer 的显式选择，包括模型、思考级别和 agent 提供的会话选项。
 首次打开时可用客户端初值，重开时优先使用 daemon 保存的选择。运行期间仅在 agent 回读确认后

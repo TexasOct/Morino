@@ -19,9 +19,10 @@ const transcript = home ? path.join(home, "projects", slug, `${session}.jsonl`) 
 let turn = 0;
 let lastTool = null;
 let pendingPermission = null;
+const pendingPermissions = new Map();
 let pendingHook = null;
 let permissionAt = args.indexOf("--permission-mode");
-let permissionMode = permissionAt >= 0 ? args[permissionAt + 1] : mode === "permission" ? "manual" : "default";
+let permissionMode = permissionAt >= 0 ? args[permissionAt + 1] : mode.startsWith("permission") ? "manual" : "default";
 let selectedModel = args.includes("--model") ? args[args.indexOf("--model") + 1] : "default";
 let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1] : "medium";
 
@@ -208,6 +209,51 @@ function runTurn(text, content) {
       message: toolMessage,
     });
     lastTool = toolId;
+    if (mode === "permission-concurrent") {
+      const secondId = `call_${turn}_b`;
+      const secondInput = { command: "echo bye", description: "Echo second" };
+      const secondMessage = {
+        id: `msg_${turn}_tool_b`,
+        role: "assistant",
+        model: "claude-sonnet-4-5",
+        content: [{ type: "tool_use", id: secondId, name: "Bash", input: secondInput }],
+        stop_reason: "tool_use",
+      };
+      emit({
+        type: "assistant",
+        session_id: session,
+        parent_tool_use_id: null,
+        uuid: uuid("assistant"),
+        message: secondMessage,
+      });
+      pendingPermissions.set(`perm_${turn}_a`, { tool_use_id: toolId, output: "hi" });
+      pendingPermissions.set(`perm_${turn}_b`, { tool_use_id: secondId, output: "bye" });
+      emit({
+        type: "control_request",
+        request_id: `perm_${turn}_a`,
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "Bash",
+          display_name: "Bash",
+          input,
+          description: "echo hi",
+          tool_use_id: toolId,
+        },
+      });
+      emit({
+        type: "control_request",
+        request_id: `perm_${turn}_b`,
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "Bash",
+          display_name: "Bash",
+          input: secondInput,
+          description: "echo bye",
+          tool_use_id: secondId,
+        },
+      });
+      return;
+    }
     if (mode === "permission") {
       pendingPermission = { request_id: `perm_${turn}`, tool_use_id: toolId };
       emit({
@@ -397,6 +443,36 @@ rl.on("line", (line) => {
       const toolId = pendingHook.toolId;
       pendingHook = null;
       finishChild(toolId);
+      return;
+    }
+    if (pendingPermissions.has(frame.response.request_id)) {
+      const entry = pendingPermissions.get(frame.response.request_id);
+      pendingPermissions.delete(frame.response.request_id);
+      const allow = frame.response.response.behavior === "allow";
+      const finishTurn = pendingPermissions.size === 0;
+      record({
+        type: "user",
+        uuid: uuid("toolresult"),
+        parentUuid: null,
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: entry.tool_use_id, is_error: !allow, content: allow ? entry.output : "Denied by the Octarium user" }],
+        },
+      });
+      emit({
+        type: "user",
+        session_id: session,
+        parent_tool_use_id: null,
+        uuid: uuid("toolresult"),
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: entry.tool_use_id, is_error: !allow, content: allow ? entry.output : "Denied by the Octarium user" }],
+        },
+      });
+      if (finishTurn) {
+        emit({ type: "system", subtype: "status", status: "idle", session_id: session, uuid: uuid("status") });
+        resultFrame("success", false, "hello");
+      }
       return;
     }
     if (pendingPermission && frame.response.request_id === pendingPermission.request_id) {

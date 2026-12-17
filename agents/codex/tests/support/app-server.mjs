@@ -137,6 +137,35 @@ for await (const line of read) {
     }
   } else if (request.method === "model/list") {
     reply(request, { data: ["fixture-model","fixture-other"].map(model=>({ id:model,model, displayName:model, isDefault:model==="fixture-model", defaultReasoningEffort:"medium",supportedReasoningEfforts:[{reasoningEffort:"medium",description:"Medium"},{reasoningEffort:"high",description:"High"}] })), nextCursor: null });
+  } else if (request.method === "skills/list") {
+    if (mode === "skills-unsupported") {
+      send({ id: request.id, error: { code: -32601, message: "Method not found" } });
+      continue;
+    }
+    const skills = [
+      {
+        name: "review-diff",
+        description: "Full description for review-diff",
+        shortDescription: "Review staged diff",
+        interface: { shortDescription: "Review workspace diff" },
+        path: `${process.cwd()}/skills/review-diff/SKILL.md`,
+        scope: "repo",
+        enabled: true,
+      },
+      {
+        name: "disabled-skill",
+        description: "Should not appear",
+        path: `${process.cwd()}/skills/disabled/SKILL.md`,
+        scope: "user",
+        enabled: false,
+      },
+    ];
+    if (fs.existsSync("extra-skill.json")) {
+      skills.push(JSON.parse(fs.readFileSync("extra-skill.json", "utf8")));
+    }
+    reply(request, {
+      data: [{ cwd: request.params?.cwds?.[0] ?? process.cwd(), skills, errors: [] }],
+    });
   } else if (request.method === "turn/start") {
     assert.ok(thread); assert.equal(request.params.threadId, "native-thread");
     if (mode === "malformed") { process.stdout.write("not-json\n"); continue; }
@@ -164,6 +193,12 @@ for await (const line of read) {
       }
     }
     reply(request, { turn: { id: turn, status: "inProgress", items: [] } });
+    if (mode === "skills") {
+      fs.writeFileSync("turn-input.json", JSON.stringify(request.params.input));
+      if (fs.existsSync("emit-skills-changed")) {
+        send({ method: "skills/changed", params: {} });
+      }
+    }
     const user = { id: "user", type: "userMessage", content: request.params.input };
     remember(turn,user); notify("item/completed", { turnId: turn, item: user, completedAtMs: 1 });
     if (mode === "out-of-order-tools") {
@@ -264,6 +299,11 @@ for await (const line of read) {
     } });
     notify("item/started", { turnId: turn, item: { id: "answer", type: "agentMessage", text: "" }, startedAtMs: 2 });
     notify("item/agentMessage/delta", { turnId: turn, itemId: "answer", delta: "Codex fixture reply" });
+    if (mode === "concurrent-approval") {
+      send({ id: 101, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "cmd-1", command: "echo first", startedAtMs: 1 } });
+      send({ id: 102, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "cmd-2", command: "echo second", startedAtMs: 2 } });
+      continue;
+    }
     if (mode.endsWith("approval")) {
       const id = mode.includes("string") ? "99" : 99;
       if (mode.startsWith("permissions-")) {
@@ -335,6 +375,14 @@ for await (const line of read) {
     }
     reply(request, {});
     send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "interrupted", items: [] } } });
+  } else if (request.id === 101 || request.id === 102) {
+    const file = "concurrent-replies.json";
+    const replies = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+    replies[String(request.id)] = request.result;
+    fs.writeFileSync(file, JSON.stringify(replies));
+    if (replies["101"] && replies["102"]) {
+      send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "completed", items: [] } } });
+    }
   } else if (request.id === 99 || request.id === "99") {
     assert.ok(!mode.startsWith("resolved-"), "resolved approval must not receive a reply");
     if (mode.startsWith("permissions-")) {

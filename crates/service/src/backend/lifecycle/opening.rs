@@ -76,6 +76,7 @@ enum Pending {
     Open(SessionKey, u64, CommandCompletion),
     Discover(WorkspaceKey, QueryCompletion),
     Project(QueryCompletion),
+    WorkspaceSearch(QueryCompletion),
     Catalog(SessionKey, Option<CommandCompletion>),
 }
 
@@ -88,6 +89,7 @@ enum Outcome {
     ),
     Preview(u64, Result<QueryResult, BackendError>),
     Project(u64, Result<QueryResult, BackendError>),
+    WorkspaceSearch(u64, Result<QueryResult, BackendError>),
     Discovery(
         u64,
         Result<Vec<octarium_agent_protocol::SavedSession>, String>,

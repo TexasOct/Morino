@@ -138,11 +138,13 @@ struct PagedSession {
     /// entries are absent from saved history until the runtime confirms them.
     tail_unanchored: bool,
     stale: bool,
+    confirmed_history_ready: bool,
     /// The source answered `Unsupported` for a history page: it binds no page
     /// port, so no retry can produce older history. Kept for the lane's
     /// lifetime so a session that is already at its first message does not
     /// keep offering a load the source can never serve.
     pages_unsupported: bool,
+    pages_unsupported_before_confirmation: bool,
     error: Option<BackendError>,
     pages: u64,
     rows: Arc<Vec<TranscriptRow>>,
@@ -428,7 +430,9 @@ impl PagedSession {
             tail_anchor: None,
             tail_unanchored: false,
             stale: false,
+            confirmed_history_ready: false,
             pages_unsupported: false,
+            pages_unsupported_before_confirmation: false,
             error: None,
             pages: 0,
             rows: Arc::default(),
@@ -527,6 +531,12 @@ impl PagedSession {
     }
 
     fn update_tail(&mut self, snapshot: &SessionSnapshot) {
+        let confirmed = has_confirmed_history(snapshot);
+        self.confirmed_history_ready = confirmed;
+        if self.pages_unsupported && self.pages_unsupported_before_confirmation && confirmed {
+            self.pages_unsupported = false;
+            self.pages_unsupported_before_confirmation = false;
+        }
         self.tail_available = tail_available(snapshot);
         self.tail_anchor = self
             .tail_available
@@ -676,16 +686,21 @@ impl PagedSession {
         self.stale = false;
         // A served page proves a page port even after an earlier refusal.
         self.pages_unsupported = false;
+        self.pages_unsupported_before_confirmation = false;
         Ok(())
     }
 
     /// Record the terminal outcome of one page attempt. `Unsupported` is a
     /// capability answer rather than a failed read: the source has no page
     /// port, so retiring the demand is the only outcome a retry could reach.
+    /// Runtime-history adapters (such as ACP) temporarily answer `Unsupported`
+    /// before any history entry has been confirmed; remember that distinction so
+    /// confirmed history re-enables paging without retry loops.
     fn record_failure(&mut self, error: BackendError) {
         self.stale |= error.code == ErrorCode::HistoryResetRequired;
         if error.code == ErrorCode::Unsupported {
             self.pages_unsupported = true;
+            self.pages_unsupported_before_confirmation = !self.confirmed_history_ready;
             self.error = None;
             return;
         }
@@ -1971,6 +1986,13 @@ fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
             })
         })
         .collect()
+}
+
+fn has_confirmed_history(snapshot: &SessionSnapshot) -> bool {
+    snapshot.conversation.leaf_id.is_some()
+        && snapshot.conversation.history_entries.iter().any(|entry| {
+            entry.canonical_kind == octarium_domain::session::history::CanonicalEntryKind::Message
+        })
 }
 
 fn tail_available(snapshot: &SessionSnapshot) -> bool {

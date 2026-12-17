@@ -3,7 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 
 use serde::Deserialize;
@@ -20,7 +20,7 @@ impl LaunchSpec {
         command
     }
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ResolvedRuntime {
     pub node: PathBuf,
     pub package: PathBuf,
@@ -161,24 +161,92 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
     runtime.node = node;
     Ok(runtime)
 }
-/// First actual use resolves once; both live and offline retain the same result.
-static RUNTIME: OnceLock<Result<ResolvedRuntime, ResolutionError>> = OnceLock::new();
+struct RuntimeCache {
+    ok: OnceLock<ResolvedRuntime>,
+    last_error: Mutex<Option<ResolutionError>>,
+    probe_lock: Mutex<()>,
+}
+
+impl RuntimeCache {
+    const fn new() -> Self {
+        Self {
+            ok: OnceLock::new(),
+            last_error: Mutex::new(None),
+            probe_lock: Mutex::new(()),
+        }
+    }
+
+    fn resolution_known(&self) -> bool {
+        self.ok.get().is_some()
+            || self
+                .last_error
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .is_some()
+    }
+
+    fn cached(&self) -> Option<Result<&ResolvedRuntime, ResolutionError>> {
+        if let Some(runtime) = self.ok.get() {
+            return Some(Ok(runtime));
+        }
+        self.last_error
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+            .map(Err)
+    }
+
+    fn get_or_resolve(
+        &self,
+        resolver: impl FnOnce() -> Result<ResolvedRuntime, ResolutionError>,
+    ) -> Result<&ResolvedRuntime, String> {
+        if let Some(runtime) = self.ok.get() {
+            return Ok(runtime);
+        }
+        let _guard = self
+            .probe_lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(runtime) = self.ok.get() {
+            return Ok(runtime);
+        }
+        match resolver() {
+            Ok(resolved) => {
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) = None;
+                Ok(self.ok.get_or_init(|| resolved))
+            }
+            Err(error) => {
+                let message = error.to_string();
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) = Some(error);
+                Err(message)
+            }
+        }
+    }
+}
+
+/// First successful resolution stays cached; transient failures remain
+/// observable via `cached()` while retrying on later `shared()` calls so
+/// installing Node/Pi later recovers without restarting the daemon.
+static RUNTIME: RuntimeCache = RuntimeCache::new();
 pub fn resolution_known() -> bool {
-    RUNTIME.get().is_some()
+    RUNTIME.resolution_known()
 }
 /// Read cached facts only. Identity/UI callers must never initialize discovery.
-pub fn cached() -> Option<Result<&'static ResolvedRuntime, &'static ResolutionError>> {
-    RUNTIME.get().map(Result::as_ref)
+pub fn cached() -> Option<Result<&'static ResolvedRuntime, ResolutionError>> {
+    RUNTIME.cached()
 }
 pub fn shared() -> Result<&'static ResolvedRuntime, String> {
-    RUNTIME
-        .get_or_init(|| {
-            RuntimeOptions::capture()
-                .map_err(ResolutionError::Other)
-                .and_then(|options| resolve_checked(&options))
-        })
-        .as_ref()
-        .map_err(ToString::to_string)
+    RUNTIME.get_or_resolve(|| {
+        RuntimeOptions::capture()
+            .map_err(ResolutionError::Other)
+            .and_then(|options| resolve_checked(&options))
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -291,5 +359,42 @@ mod tests {
         options.node = Some(root.join("bin/node").into_os_string());
         options.pi = Some("/missing/explicit-pi".into());
         assert!(resolve(&options).unwrap_err().contains("explicit-pi"));
+    }
+
+    #[test]
+    fn runtime_cache_retries_transient_failure_and_pins_first_success() {
+        let (_temp, options, _root) = fixture(false);
+        let expected = resolve(&options).unwrap();
+        let cache = RuntimeCache::new();
+        assert!(!cache.resolution_known());
+        assert!(cache.cached().is_none());
+
+        let first = cache.get_or_resolve(|| Err(ResolutionError::NotInstalled("missing".into())));
+        assert_eq!(first.unwrap_err(), "missing");
+        assert!(cache.resolution_known());
+        assert_eq!(
+            cache.cached(),
+            Some(Err(ResolutionError::NotInstalled("missing".into())))
+        );
+
+        let mut calls = 0usize;
+        let recovered = cache
+            .get_or_resolve(|| {
+                calls += 1;
+                Ok(expected.clone())
+            })
+            .expect("retry after transient failure must succeed");
+        assert_eq!(recovered, &expected);
+        assert_eq!(calls, 1);
+        assert_eq!(cache.cached(), Some(Ok(recovered)));
+
+        let pinned = cache
+            .get_or_resolve(|| {
+                calls += 1;
+                Err(ResolutionError::Other("must not re-probe after success".into()))
+            })
+            .expect("first success stays cached");
+        assert_eq!(pinned, &expected);
+        assert_eq!(calls, 1);
     }
 }

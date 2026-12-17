@@ -27,6 +27,7 @@ const RULES: &[(&str, ToolCategory)] = &[
     ("WebFetch", ToolCategory::Network),
     ("WebSearch", ToolCategory::Network),
     ("Task", ToolCategory::Delegate),
+    ("Agent", ToolCategory::Delegate),
     ("SendMessage", ToolCategory::Delegate),
     ("ListAgents", ToolCategory::Delegate),
     ("ExitPlanMode", ToolCategory::Plan),
@@ -91,7 +92,13 @@ pub(crate) fn presentation(name: &str, input: &Value) -> ToolPresentation {
         ),
         "Glob" => (
             string(input, "pattern"),
-            joined(input, "pattern").unwrap_or_default(),
+            string(input, "pattern")
+                .or_else(|| joined(input, "pattern"))
+                .map(|pattern| {
+                    string(input, "path")
+                        .map_or(pattern.clone(), |path| format!("{pattern} · {path}"))
+                })
+                .unwrap_or_default(),
         ),
         "Grep" => (
             string(input, "pattern"),
@@ -110,7 +117,7 @@ pub(crate) fn presentation(name: &str, input: &Value) -> ToolPresentation {
             string(input, "query"),
             string(input, "query").unwrap_or_default(),
         ),
-        "Task" => (
+        "Task" | "Agent" => (
             string(input, "subagent_type"),
             string(input, "description")
                 .or_else(|| string(input, "prompt"))
@@ -216,6 +223,7 @@ mod tests {
         assert_eq!(profile.resolve("Bash"), ToolCategory::Execute);
         assert_eq!(profile.resolve("WebFetch"), ToolCategory::Network);
         assert_eq!(profile.resolve("Task"), ToolCategory::Delegate);
+        assert_eq!(profile.resolve("Agent"), ToolCategory::Delegate);
         assert_eq!(profile.resolve("ExitPlanMode"), ToolCategory::Plan);
         assert_eq!(profile.resolve("mcp__server__tool"), ToolCategory::Generic);
         assert_eq!(profile.resolve("Unknown"), ToolCategory::Generic);
@@ -239,6 +247,22 @@ mod tests {
         let mcp = presentation("mcp__server__search", &serde_json::json!({"query": "x"}));
         assert_eq!(mcp.category, ToolCategory::Generic);
         assert_eq!(mcp.preview, "x");
+
+        let glob = presentation(
+            "Glob",
+            &serde_json::json!({"pattern": "**/*.rs", "path": "crates"}),
+        );
+        assert_eq!(glob.category, ToolCategory::Search);
+        assert_eq!(glob.target.as_deref(), Some("**/*.rs"));
+        assert_eq!(glob.preview, "**/*.rs · crates");
+
+        let agent = presentation(
+            "Agent",
+            &serde_json::json!({"subagent_type": "Explore", "description": "Inspect adapters"}),
+        );
+        assert_eq!(agent.category, ToolCategory::Delegate);
+        assert_eq!(agent.target.as_deref(), Some("Explore"));
+        assert_eq!(agent.preview, "Inspect adapters");
     }
 
     #[test]

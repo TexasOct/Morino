@@ -1,9 +1,10 @@
 //! Bounded ownership, enqueue wake, nonblocking drain and physical stop.
 use std::{
+    any::Any,
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -13,8 +14,8 @@ use octarium_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
     AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
     AvailableModel, ExtensionReply, Generation, ModelCapabilities, ModelCatalog, ModelDefaults,
-    NativeSessionIdentity, Receipt, ResponsePayload, SessionIntent, SessionOperation,
-    ThinkingLevel,
+    NativeSessionIdentity, PreparedStart, Receipt, ResponsePayload, SessionIntent,
+    SessionOperation, StartPreparation, ThinkingLevel,
     intent::ExtensionAnswer,
     observation::{ObservationOrigin, ObservationProducer},
 };
@@ -245,22 +246,157 @@ impl Sink {
         true
     }
 }
+enum EmitTarget {
+    Buffered {
+        events: Vec<(AgentEnvelope, bool)>,
+        reserved: usize,
+    },
+    Live {
+        sink: Arc<Sink>,
+        generation: Generation,
+    },
+}
+
 #[derive(Clone)]
 struct Emitter {
-    sink: Arc<Sink>,
+    target: Arc<Mutex<EmitTarget>>,
     session: SessionId,
-    generation: Generation,
+    generation: Arc<AtomicU64>,
     producer: ObservationProducer,
 }
 impl Emitter {
+    fn live(
+        sink: Arc<Sink>,
+        session: SessionId,
+        generation: Generation,
+        producer: ObservationProducer,
+    ) -> Self {
+        Self {
+            target: Arc::new(Mutex::new(EmitTarget::Live { sink, generation })),
+            session,
+            generation: Arc::new(AtomicU64::new(generation)),
+            producer,
+        }
+    }
+
+    #[cfg(unix)]
+    fn buffered(session: SessionId, producer: ObservationProducer) -> Self {
+        Self {
+            target: Arc::new(Mutex::new(EmitTarget::Buffered {
+                events: Vec::new(),
+                reserved: 0,
+            })),
+            session,
+            generation: Arc::new(AtomicU64::new(0)),
+            producer,
+        }
+    }
+
+    fn generation(&self) -> Generation {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn reserve(&self, count: usize) -> bool {
+        let live = {
+            let mut target = self.target.lock_or_recover();
+            match &mut *target {
+                EmitTarget::Live { sink, .. } => Some(Arc::clone(sink)),
+                EmitTarget::Buffered { events, reserved } => {
+                    if events.len() + *reserved + count > EVENT_CAPACITY {
+                        return false;
+                    }
+                    *reserved += count;
+                    return true;
+                }
+            }
+        };
+        live.is_some_and(|sink| sink.reserve(count))
+    }
+
+    fn release(&self, count: usize) {
+        let live = {
+            let mut target = self.target.lock_or_recover();
+            match &mut *target {
+                EmitTarget::Live { sink, .. } => Some(Arc::clone(sink)),
+                EmitTarget::Buffered { reserved, .. } => {
+                    *reserved = reserved.saturating_sub(count);
+                    None
+                }
+            }
+        };
+        if let Some(sink) = live {
+            sink.release(count);
+        }
+    }
+
+    #[cfg(unix)]
+    fn install(&self, sink: Arc<Sink>, generation: Generation) -> Result<(), AgentStartError> {
+        let buffered = {
+            let mut target = self.target.lock_or_recover();
+            let EmitTarget::Buffered { events, reserved } = &mut *target else {
+                return Ok(());
+            };
+            let reserved_events = events.iter().filter(|(_, reserve)| *reserve).count();
+            let total_reserve = reserved.saturating_add(reserved_events);
+            if total_reserve > 0 && !sink.reserve(total_reserve) {
+                return Err(AgentStartError::Capacity {
+                    capacity: EVENT_CAPACITY,
+                });
+            }
+            self.generation.store(generation, Ordering::Release);
+            let previous = std::mem::replace(
+                &mut *target,
+                EmitTarget::Live {
+                    sink: Arc::clone(&sink),
+                    generation,
+                },
+            );
+            match previous {
+                EmitTarget::Buffered { events, .. } => events,
+                EmitTarget::Live { .. } => Vec::new(),
+            }
+        };
+        for (mut envelope, reserve) in buffered {
+            envelope.generation = generation;
+            let _ = sink.push(envelope, reserve);
+        }
+        Ok(())
+    }
+
     fn event(&self, kind: AgentEvent) -> bool {
         self.emit(kind, false)
     }
     fn emit(&self, kind: AgentEvent, reserve: bool) -> bool {
-        self.sink.push(
+        let live = {
+            let mut target = self.target.lock_or_recover();
+            match &mut *target {
+                EmitTarget::Live { sink, generation } => Some((Arc::clone(sink), *generation)),
+                EmitTarget::Buffered { events, reserved } => {
+                    if reserve {
+                        *reserved = reserved.saturating_sub(1);
+                    } else if events.len() + *reserved >= EVENT_CAPACITY {
+                        return false;
+                    }
+                    events.push((
+                        AgentEnvelope {
+                            session_id: self.session.clone(),
+                            generation: 0,
+                            observation: self.producer.observe(ObservationOrigin::Output),
+                            kind,
+                        },
+                        reserve,
+                    ));
+                    return true;
+                }
+            }
+        };
+        let Some((sink, generation)) = live else {
+            return false;
+        };
+        sink.push(
             AgentEnvelope {
                 session_id: self.session.clone(),
-                generation: self.generation,
+                generation,
                 observation: self.producer.observe(ObservationOrigin::Output),
                 kind,
             },
@@ -324,7 +460,7 @@ struct Physical {
     stop: Mutex<Option<Instant>>,
     running: AtomicBool,
     admission: Mutex<bool>,
-    approval: Mutex<Option<String>>,
+    approvals: Mutex<HashSet<String>>,
 }
 impl Physical {
     fn finish(&self, forced: bool, code: Option<i32>) {
@@ -380,6 +516,22 @@ struct Handle {
     thread: Option<AsyncTaskHandle>,
     #[cfg(unix)]
     wake: Arc<tokio::sync::Notify>,
+}
+
+#[cfg(unix)]
+struct PreparedCodex {
+    session: SessionId,
+    handle: Option<Handle>,
+    native: NativeSessionIdentity,
+}
+
+#[cfg(unix)]
+impl Drop for PreparedCodex {
+    fn drop(&mut self) {
+        if let Some(mut handle) = self.handle.take() {
+            let _ = handle.stop(Duration::from_millis(300));
+        }
+    }
 }
 impl Handle {
     fn signal(&mut self) {
@@ -484,12 +636,7 @@ impl CodexHost {
     #[cfg(unix)]
     fn start_catalog(&mut self, request: AgentLaunchRequest) -> Result<std::path::PathBuf, String> {
         let session = request.session.clone();
-        let emitter = Emitter {
-            sink: self.sink.clone(),
-            session: session.clone(),
-            generation: 1,
-            producer: Default::default(),
-        };
+        let emitter = Emitter::live(self.sink.clone(), session.clone(), 1, Default::default());
         let (handle, startup) = worker::spawn(
             &self.config,
             request,
@@ -637,12 +784,7 @@ impl AgentRuntimeHost for CodexHost {
             .remove(&session)
             .map(|context| ObservationProducer::default().with_session_identity(&context))
             .unwrap_or_default();
-        let emitter = Emitter {
-            sink: self.sink.clone(),
-            session: session.clone(),
-            generation,
-            producer,
-        };
+        let emitter = Emitter::live(self.sink.clone(), session.clone(), generation, producer);
         #[cfg(not(unix))]
         {
             let _ = (emitter, request);
@@ -674,7 +816,7 @@ impl AgentRuntimeHost for CodexHost {
                 Err(_) => Err(AgentStartError::Transport {
                     detail: "Codex initialization timed out".into(),
                     phase: "handshake",
-                    reason: "deadline",
+                    reason: "timeout",
                 }),
             };
             match initialized {
@@ -703,6 +845,141 @@ impl AgentRuntimeHost for CodexHost {
                 }
             }
         }
+    }
+    #[cfg(unix)]
+    fn prepare_start(
+        &self,
+        request: &AgentLaunchRequest,
+        preparation: StartPreparation,
+    ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
+        if request
+            .selection
+            .model
+            .as_ref()
+            .is_some_and(|m| m.provider != "codex")
+        {
+            return Some(Err(AgentStartError::Unavailable {
+                reason: "Unsupported Codex startup selection".into(),
+                hint: None,
+            }));
+        }
+        let session = request.session.clone();
+        let producer = preparation
+            .identity
+            .as_ref()
+            .or_else(|| self.identities.get(&session))
+            .map(|context| ObservationProducer::default().with_session_identity(context))
+            .unwrap_or_default();
+        let emitter = Emitter::buffered(session.clone(), producer);
+        let (mut handle, startup) = match worker::spawn(
+            &self.config,
+            request.clone(),
+            emitter,
+            self.task_runtime(),
+            self.permission_consumer.clone(),
+        ) {
+            Ok(pair) => pair,
+            Err(error) => return Some(Err(error)),
+        };
+        let initialized = match startup.recv_timeout(self.config.startup_timeout) {
+            Ok(result) => result,
+            Err(_) => Err(AgentStartError::Transport {
+                detail: "Codex initialization timed out".into(),
+                phase: "handshake",
+                reason: "timeout",
+            }),
+        };
+        match initialized {
+            Ok(ready) => match ready.native {
+                Some(native) => Some(Ok(Box::new(PreparedCodex {
+                    session,
+                    handle: Some(handle),
+                    native,
+                }) as Box<dyn Any + Send>)),
+                None => {
+                    let _ = handle.stop(Duration::from_millis(300));
+                    Some(Err(AgentStartError::InvalidResume {
+                        detail: "Codex omitted native session identity".into(),
+                    }))
+                }
+            },
+            Err(error) => {
+                let _ = handle.stop(Duration::from_millis(300));
+                Some(Err(error))
+            }
+        }
+    }
+    #[cfg(unix)]
+    fn install_start(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        let mut prepared = prepared
+            .into_payload()
+            .downcast::<PreparedCodex>()
+            .map_err(|_| AgentStartError::InvalidResume {
+                detail: "Prepared Codex start belongs to another adapter".into(),
+            })?;
+        if prepared.session != request.session {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Prepared Codex connection belongs to another session".into(),
+            });
+        }
+        for id in self.handles.keys().cloned().collect::<Vec<_>>() {
+            self.reap(&id);
+        }
+        if let Some(handle) = self.handles.get(&request.session) {
+            if handle.physical.running.load(Ordering::Acquire)
+                && handle.physical.stop.lock_or_recover().is_none()
+                && let Some(native) = &handle.native
+            {
+                return Ok(AgentStartResult::new(handle.generation, native.clone()));
+            }
+            return Err(AgentStartError::Stopping {
+                session_id: request.session,
+                generation: handle.generation,
+            });
+        }
+        if self.started_sessions.contains(&request.session) && request.resume.is_none() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Codex context already exists; an explicit native locator is required"
+                    .into(),
+            });
+        }
+        if self.handles.len() >= 16 {
+            return Err(AgentStartError::Capacity { capacity: 16 });
+        }
+        let session = request.session;
+        let generation = self
+            .generations
+            .get(&session)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Codex generation exhausted".into(),
+                hint: None,
+            })?;
+        let mut handle = prepared
+            .handle
+            .take()
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Prepared Codex connection was already consumed".into(),
+                hint: None,
+            })?;
+        if let Err(error) = handle.emitter.install(self.sink.clone(), generation) {
+            let _ = handle.stop(Duration::from_millis(300));
+            return Err(error);
+        }
+        self.generations.insert(session.clone(), generation);
+        self.identities.remove(&session);
+        let native = prepared.native.clone();
+        handle.generation = generation;
+        handle.native = Some(native.clone());
+        self.handles.insert(session.clone(), handle);
+        self.started_sessions.insert(session);
+        Ok(AgentStartResult::new(generation, native))
     }
     fn send(
         &mut self,
@@ -805,8 +1082,8 @@ impl AgentRuntimeHost for CodexHost {
         {
             return Err(AgentCommandError::InvalidCommand);
         }
-        let approval = handle.physical.approval.lock_or_recover();
-        if approval.as_deref() != Some(reply.id.as_str()) {
+        let approvals = handle.physical.approvals.lock_or_recover();
+        if !approvals.contains(reply.id.as_str()) {
             return Err(AgentCommandError::InvalidCommand);
         }
         handle
@@ -821,7 +1098,7 @@ impl AgentRuntimeHost for CodexHost {
                     session_id: session.clone(),
                 },
             })?;
-        drop(approval);
+        drop(approvals);
         drop(admission);
         handle.signal();
         Ok(())

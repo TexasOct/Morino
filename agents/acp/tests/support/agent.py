@@ -145,7 +145,7 @@ for line in sys.stdin:
             result(request_id, {"sessionId": session, "configOptions": configuration()})
         elif mode in ("options", "options-launch"):
             result(request_id, {"sessionId": session, "configOptions": extra_configuration()})
-        elif mode == "catalog-slow-enrich":
+        elif mode in ("catalog-slow-enrich", "catalog-notify-enrich"):
             result(request_id, {"sessionId": session,
                                 "configOptions": configuration(selected_model, selected_effort)})
         elif mode == "auto-approve":
@@ -265,6 +265,13 @@ for line in sys.stdin:
             result(request_id, {"configOptions": effective})
             result(pending, {"stopReason": "end_turn"})
             pending = None
+            continue
+        if mode == "catalog-notify-enrich":
+            if frame["params"]["configId"] == "opaque-model-key" and frame["params"]["value"] == "model-a":
+                update({"sessionUpdate": "config_option_update", "configOptions": configuration("model-a", "balanced")})
+            else:
+                update({"sessionUpdate": "config_option_update", "configOptions": configuration("model-b", "quick")})
+            result(request_id, {"configOptions": []})
             continue
         if mode == "catalog-slow-enrich":
             if frame["params"]["configId"] == "opaque-model-key" and frame["params"]["value"] == "model-a":

@@ -206,10 +206,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Err(session_error(&key, ErrorCode::Rejected, detail)),
                 ),
                 Pending::Catalog(_, None) => {}
-                Pending::Project(completion) => self.complete_opening_query(
-                    completion,
-                    Err(BackendError::new(ErrorCode::Rejected, detail)),
-                ),
+                Pending::Project(completion) | Pending::WorkspaceSearch(completion) => self
+                    .complete_opening_query(
+                        completion,
+                        Err(BackendError::new(ErrorCode::Rejected, detail)),
+                    ),
                 Pending::Discover(key, completion) => {
                     let mut error = BackendError::new(ErrorCode::Rejected, detail);
                     error.resource = Some(Box::new(

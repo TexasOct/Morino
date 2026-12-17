@@ -7,7 +7,7 @@ pub(crate) mod resource;
 pub(crate) mod service;
 pub(crate) mod tree;
 mod watch;
-pub use api::{FileServiceAdapter, map_file_error};
+pub use api::{FileServiceAdapter, map_file_error, map_workspace_error};
 pub use editor::io::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
 pub use resource::FileResource;
 #[cfg(unix)]

@@ -291,6 +291,70 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 true
             }
+            Query::SearchWorkspaceFiles {
+                workspace,
+                query,
+                limit,
+            } => {
+                let result = (|| {
+                    self.validate_workspace(workspace)?;
+                    self.state.services.files.validate_scope(workspace)?;
+                    if query.len() > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
+                        return Err(BackendError::new(
+                            ErrorCode::InvalidInput,
+                            "search query exceeds byte limit",
+                        ));
+                    }
+                    if *limit == 0 || *limit > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                        return Err(BackendError::new(
+                            ErrorCode::InvalidInput,
+                            "search limit out of bounds",
+                        ));
+                    }
+                    if self.state.sessions.opening.pending.len() >= 256 {
+                        return Err(BackendError::new(
+                            ErrorCode::Backpressure,
+                            "Opening readers are full",
+                        ));
+                    }
+                    let service = self.state.services.files.service().clone();
+                    let workspace_key = workspace.clone();
+                    let query = query.clone();
+                    let limit = usize::from(*limit);
+                    let mut producer = self.state.sessions.opening.producer()?;
+                    let token = self.state.sessions.opening.token();
+                    self.state
+                        .sessions
+                        .opening
+                        .pending
+                        .insert(token, Pending::WorkspaceSearch(completion.clone()));
+                    let tx = self.state.sessions.opening.tx.clone();
+                    self.state
+                        .services
+                        .runtime
+                        .opening_workers()
+                        .spawn(Box::new(move || {
+                            let result = service
+                                .search_files(&query, limit)
+                                .map(QueryResult::WorkspaceFiles)
+                                .map_err(|error| {
+                                    crate::files::map_workspace_error(&workspace_key, error)
+                                });
+                            producer.submitted = tx
+                                .send(OpeningResult {
+                                    id: producer.id,
+                                    outcome: Outcome::WorkspaceSearch(token, result),
+                                })
+                                .is_ok();
+                            drop(producer);
+                        }));
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    self.complete_opening_query(completion, Err(error));
+                }
+                true
+            }
             Query::PreviewSessionHistory { session, source } => {
                 if let Err(error) =
                     self.admit_history_preview(session.clone(), source.clone(), completion.clone())

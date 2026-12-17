@@ -294,9 +294,92 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                         self.dispatch_session_rename(request, capture, name, ticket);
                     }
                 }
+                Ok(SessionCommand::SearchWorkspaceFiles(mut queued)) => {
+                    if let Some((captured_request, workspace, query, limit, ticket)) = queued.0.take()
+                    {
+                        self.dispatch_workspace_file_search(
+                            request,
+                            captured_request,
+                            workspace,
+                            query,
+                            limit,
+                            ticket,
+                        );
+                    }
+                }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+    }
+
+    fn dispatch_workspace_file_search(
+        &mut self,
+        active_request: u64,
+        captured_request: u64,
+        workspace: WorkspaceKey,
+        query: String,
+        limit: u16,
+        ticket: crate::composer::port::FileSearchTicket,
+    ) {
+        if self.env.stop.load(Ordering::Acquire)
+            || self.env.request.load(Ordering::Acquire) != captured_request
+            || active_request != captured_request
+        {
+            ticket.resolve(Err("The workspace scope changed".into()));
+            return;
+        }
+        let Some((backend, owner)) = self.active.as_ref().and_then(|active| {
+            (active.owner.key() == &workspace).then(|| {
+                let owner: Arc<dyn Send + Sync> = active.owner.clone();
+                (active.backend.clone(), owner)
+            })
+        }) else {
+            ticket.resolve(Err("The active workspace is unavailable".into()));
+            return;
+        };
+        let query_cmd = octarium_api::Query::SearchWorkspaceFiles {
+            workspace,
+            query,
+            limit,
+        };
+        self.runtime.spawn(async move {
+            let _owner = owner;
+            let handle = match backend.query(query_cmd) {
+                Ok(handle) => handle,
+                Err(error) => {
+                    ticket.resolve(Err(error.to_string()));
+                    return;
+                }
+            };
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match handle.try_poll() {
+                    Ok(octarium_api::RequestPoll::Pending) => {
+                        if tokio::time::Instant::now() >= deadline {
+                            ticket.resolve(Err("Workspace file search timed out".into()));
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                    Ok(octarium_api::RequestPoll::Ready(Ok(
+                        octarium_api::QueryResult::WorkspaceFiles(matches),
+                    ))) => {
+                        ticket.resolve(Ok(matches));
+                        break;
+                    }
+                    Ok(octarium_api::RequestPoll::Ready(Ok(_))) => {
+                        ticket.resolve(Err(
+                            "Unexpected query result for workspace file search".into(),
+                        ));
+                        break;
+                    }
+                    Ok(octarium_api::RequestPoll::Ready(Err(error))) | Err(error) => {
+                        ticket.resolve(Err(error.to_string()));
+                        break;
+                    }
+                }
+            }
+        });
     }
 
     fn refuse_commands(&mut self) {

@@ -6,7 +6,7 @@ use crate::{
         local_draft::LocalDraftEditor,
         view::{
             ComposerFocus, ComposerFont, ComposerOptions, DraftComposerPanel, composer_column,
-            draft_panel_with_ref,
+            draft_completion_panel, draft_panel_with_ref,
         },
     },
     controller::{
@@ -698,6 +698,27 @@ fn editor(
             after();
         }
     });
+    if let Some(handle) = state.handle.clone() {
+        let search_key = key.clone();
+        let search_scope = computed(move || {
+            let current = scope.get();
+            let workspace = current.workspace?;
+            if search_key.as_ref().is_some_and(|expected| expected != &workspace) {
+                return None;
+            }
+            current
+                .service
+                .as_ref()
+                .is_some_and(|s| s.backend == workspace.backend)
+                .then_some((current.request, workspace))
+        });
+        editor.connect_workspace_file_search(
+            search_scope,
+            Rc::new(move |request, workspace, query, limit| {
+                handle.search_workspace_files(request, workspace, query, limit)
+            }),
+        );
+    }
     let source = editor.source(
         move |text| {
             if let Some(key) = &key {
@@ -725,6 +746,13 @@ fn editor(
     let draft_focus = ComposerFocus {
         ready: computed(move || !busy.get() && !adding.is_some_and(|active| active.get())),
     };
+    let draft_completions = draft_completion_panel(
+        Rc::new(move || editor.completion_rows()),
+        Rc::new(move || editor.completion_selected_intent()),
+        Rc::new(move |intent| editor.completion_selected(intent)),
+        Rc::new(move |intent| editor.accept_completion(intent)),
+        Rc::new(move || editor.completion_disabled()),
+    );
     composer_column()
         .child(controls)
         .child(settings.hint(images))
@@ -736,6 +764,7 @@ fn editor(
                 })
             },
         ))
+        .child(draft_completions)
         .child(draft_panel_with_ref(
             DraftComposerPanel {
                 source,
@@ -753,7 +782,10 @@ fn editor(
             },
             settings.picker(ComposerPickerKind::Model),
             settings.picker(ComposerPickerKind::Thinking),
-            settings.picker(ComposerPickerKind::Options),
+            when(
+                move || settings.has_options(),
+                move || settings.picker(ComposerPickerKind::Options),
+            ),
             dynamic(move || {
                 let press = press.clone();
                 if inspect.get() {

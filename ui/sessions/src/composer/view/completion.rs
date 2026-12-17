@@ -1,5 +1,8 @@
-//! Slash-completion panel. The query scope, menu rows and insertion state are
+//! Completion panel for `/` slash commands and `@` workspace file mentions.
+//! The query scope, menu rows and insertion state live in
 //! [`crate::composer::completion`]; this module only renders them.
+
+use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
@@ -78,11 +81,90 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
                                         .disabled(move || gate.completion_accept_disabled())
                                         .label(move || {
                                             let intent = intent.get();
-                                            format!("/{} {}", intent.command, intent.description)
+                                            format!(
+                                                "{} {}",
+                                                intent.preview_label(),
+                                                intent.description
+                                            )
                                         })
                                         .on_press(move || accept.accept_completion(&intent.get()))
                                         .bg(move || {
                                             if selected.completion_selected(&intent.get()) {
+                                                style::tile_surface()
+                                            } else {
+                                                AdaptiveColor::TRANSPARENT
+                                            }
+                                        })
+                                },
+                            )),
+                    ),
+            ),
+        )
+}
+
+/// Shared `@` file-mention completion panel for the pre-session Draft Composer.
+pub(crate) fn draft_panel(
+    rows: Rc<dyn Fn() -> Vec<Intent>>,
+    selected_intent: Rc<dyn Fn() -> Option<Intent>>,
+    is_selected: Rc<dyn Fn(&Intent) -> bool>,
+    accept: Rc<dyn Fn(&Intent)>,
+    disabled: Rc<dyn Fn() -> bool>,
+) -> impl IntoElement {
+    let visible = rows.clone();
+    let selection = computed(move || selected_intent());
+    view()
+        .flex_col()
+        .gap(px(space::XS))
+        .flex_none()
+        .min_w_0()
+        .w_full()
+        .style_when(move || visible().is_empty(), |s| s.hidden())
+        .mb(px(dimension::COMPLETION_BOTTOM))
+        .child(preview(selection))
+        .child(
+            octarium_ui_kit::menu::overlay_card().w_full().child(
+                octarium_ui_kit::style::quiet_scroll()
+                    .w_full()
+                    .max_h(px(dimension::COMPLETION_MAX_HEIGHT))
+                    .child(
+                        view()
+                            .flex_col()
+                            .items_start()
+                            .w_full()
+                            .min_w_0()
+                            .p(px(space::XS))
+                            .child(each(
+                                move || {
+                                    rows()
+                                        .into_iter()
+                                        .enumerate()
+                                        .collect::<Vec<_>>()
+                                },
+                                |(index, intent)| (*index, intent.command.clone()),
+                                move |item, _| {
+                                    let intent = computed(move || item.get().1);
+                                    let accept = accept.clone();
+                                    let selected = is_selected.clone();
+                                    let accessibility = is_selected.clone();
+                                    let gate = disabled.clone();
+                                    option(intent)
+                                        .role(nsh_core::AccessibilityRole::Button)
+                                        .accessibility_state(move || nsh_core::AccessibilityState {
+                                            selected: accessibility(&intent.get()),
+                                            ..nsh_core::AccessibilityState::default()
+                                        })
+                                        .disabled(move || gate())
+                                        .label(move || {
+                                            let intent = intent.get();
+                                            format!(
+                                                "{} {}",
+                                                intent.preview_label(),
+                                                intent.description
+                                            )
+                                        })
+                                        .on_press(move || accept(&intent.get()))
+                                        .bg(move || {
+                                            if selected(&intent.get()) {
                                                 style::tile_surface()
                                             } else {
                                                 AdaptiveColor::TRANSPARENT
@@ -108,7 +190,7 @@ fn preview(selection: Memo<Option<Intent>>) -> View {
             text(move || {
                 selection
                     .get()
-                    .map(|row| format!("/{}", row.command))
+                    .map(|row| row.preview_label())
                     .unwrap_or_default()
             })
             .modern_type(typography::COMPLETION)
@@ -129,6 +211,14 @@ fn preview(selection: Memo<Option<Intent>>) -> View {
             .text_left()
             .w_full()
             .truncate()
+            .style_when(
+                move || {
+                    selection
+                        .get()
+                        .is_none_or(|row| row.description.is_empty())
+                },
+                |s| s.hidden(),
+            )
             .text_color(style::color(ColorRole::Muted)),
         )
 }
@@ -148,7 +238,7 @@ fn option(intent: Memo<Intent>) -> View {
         .gap(px(dimension::COMPLETION_OPTION_GAP))
         .rounded(px(style::shape::COMPLETION_OPTION))
         .child(
-            text(move || format!("/{}", intent.get().command))
+            text(move || intent.get().primary_label())
                 .modern_type(typography::COMPLETION)
                 .font_weight(style::weight::MEDIUM)
                 .text_color(style::color(ColorRole::Text))
@@ -158,14 +248,27 @@ fn option(intent: Memo<Intent>) -> View {
                 .truncate(),
         )
         .child(
-            text(move || intent.get().description)
-                .modern_type(typography::SECONDARY)
-                .flex_1()
-                .min_w_0()
-                .text_left()
-                .truncate()
-                .style_when(move || intent.get().description.is_empty(), |s| s.hidden())
-                .text_color(style::color(ColorRole::Muted)),
+            text(move || {
+                let row = intent.get();
+                match (row.input_hint.as_deref(), row.description.is_empty()) {
+                    (Some(hint), true) => hint.to_owned(),
+                    (Some(hint), false) => format!("{hint} · {}", row.description),
+                    (None, _) => row.description,
+                }
+            })
+            .modern_type(typography::SECONDARY)
+            .flex_1()
+            .min_w_0()
+            .text_left()
+            .truncate()
+            .style_when(
+                move || {
+                    let row = intent.get();
+                    row.description.is_empty() && row.input_hint.is_none()
+                },
+                |s| s.hidden(),
+            )
+            .text_color(style::color(ColorRole::Muted)),
         )
 }
 
@@ -255,6 +358,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::composer::completion::Trigger;
 
     thread_local! {
         static ITEMS: RefCell<Option<Signal<Vec<Intent>>>> = const { RefCell::new(None) };
@@ -266,8 +370,11 @@ mod tests {
         let items = signal(
             (0..30)
                 .map(|index| Intent {
+                    trigger: Trigger::Slash,
                     command: format!("command-{index}"),
                     description: format!("Description for command {index}"),
+                    input_hint: None,
+                    is_directory: false,
                     menu: 1,
                 })
                 .collect::<Vec<_>>(),

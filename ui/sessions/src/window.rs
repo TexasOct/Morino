@@ -87,7 +87,7 @@ impl SessionsWindowState {
     /// mailbox into the composer's port is this crate's adapter.
     pub fn new(handle: Option<&SessionsHandle>) -> Self {
         Self::with_port(
-            handle.map(|sessions| Rc::new(sessions.mailbox().clone()) as Rc<dyn SessionPort>),
+            handle.map(|sessions| Rc::new(sessions.clone()) as Rc<dyn SessionPort>),
         )
     }
 

@@ -1450,3 +1450,40 @@ fn archive_and_restore_move_the_identity_between_orders() {
     };
     assert_eq!(error.code, ErrorCode::NotFound);
 }
+
+#[test]
+fn search_workspace_files_runs_off_worker_respects_gitignore_and_starts_no_agent() {
+    let mut h = harness();
+    std::fs::write(h.project_root.join(".gitignore"), "ignored.tmp\n").unwrap();
+    std::fs::write(h.project_root.join("ignored.tmp"), "skip").unwrap();
+    std::fs::create_dir_all(h.project_root.join("src/nested")).unwrap();
+    std::fs::write(h.project_root.join("src/nested/adapter.rs"), "pub fn ok() {}").unwrap();
+
+    let query = h
+        .backend
+        .query(Query::SearchWorkspaceFiles {
+            workspace: h.workspace.clone(),
+            query: "adap".into(),
+            limit: 10,
+        })
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let matches = loop {
+        h.worker.run_once();
+        match query.try_poll().unwrap() {
+            RequestPoll::Ready(Ok(octarium_api::QueryResult::WorkspaceFiles(matches))) => {
+                break matches;
+            }
+            RequestPoll::Pending => {
+                assert!(std::time::Instant::now() < deadline, "search timed out");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            other => panic!("unexpected search result: {other:?}"),
+        }
+    };
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].relative_path, "src/nested/adapter.rs");
+    assert_eq!(matches[0].name, "adapter.rs");
+    assert!(!matches[0].is_directory);
+}

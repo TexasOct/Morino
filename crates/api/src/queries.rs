@@ -72,6 +72,12 @@ pub enum Query {
         workspace: WorkspaceKey,
         path: Option<WorkspaceFileId>,
     },
+    /// Bounded, `.gitignore`-aware workspace file search for composer `@` lookup.
+    SearchWorkspaceFiles {
+        workspace: WorkspaceKey,
+        query: String,
+        limit: u16,
+    },
     PreviewFile {
         file: FileKey,
     },
@@ -113,6 +119,7 @@ pub enum QueryResult {
     Settings(Box<SettingsSnapshot>),
     FileResolved(FileKey),
     Directory(Vec<DirectoryEntry>),
+    WorkspaceFiles(Vec<crate::files::WorkspaceFileMatch>),
     Preview(Preview),
     FileLoaded {
         generation: u64,

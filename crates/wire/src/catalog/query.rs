@@ -9,7 +9,9 @@ use octarium_domain::workspace::{ProjectId, WorkspaceFileId};
 use super::{WireAgentOption, WireRegistrySnapshot, WireSessionCommand, WireSessionRecord};
 use crate::{
     error::WireBackendError,
-    files::{WireDirectoryEntry, WireFileLoaded, WireFileStat, WirePreview},
+    files::{
+        WireDirectoryEntry, WireFileLoaded, WireFileStat, WirePreview, WireWorkspaceFileMatch,
+    },
     ids::{
         WireFileKey, WirePath, WirePreparationToken, WireRequestId, WireSessionKey,
         WireTerminalAgentSnapshot, WireWorkspaceFileId, WireWorkspaceKey,
@@ -40,6 +42,11 @@ pub enum WireQuery {
         workspace: WireWorkspaceKey,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<WireWorkspaceFileId>,
+    },
+    SearchWorkspaceFiles {
+        workspace: WireWorkspaceKey,
+        query: String,
+        limit: u16,
     },
     PreviewFile {
         file: WireFileKey,
@@ -125,6 +132,23 @@ impl TryFrom<WireQuery> for Query {
                     .transpose()
                     .map_err(|error| WireBackendError::invalid(format!("path: {error}")))?,
             },
+            WireQuery::SearchWorkspaceFiles {
+                workspace,
+                query,
+                limit,
+            } => {
+                if query.len() > api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
+                    return Err(WireBackendError::invalid("search query exceeds byte limit"));
+                }
+                if limit == 0 || limit > api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                    return Err(WireBackendError::invalid("search limit out of bounds"));
+                }
+                Query::SearchWorkspaceFiles {
+                    workspace: workspace.to_api()?,
+                    query,
+                    limit,
+                }
+            }
             WireQuery::PreviewFile { file } => Query::PreviewFile {
                 file: file.to_api()?,
             },
@@ -211,6 +235,23 @@ impl TryFrom<&Query> for WireQuery {
                     .map(WireWorkspaceFileId::from_api)
                     .transpose()?,
             },
+            Query::SearchWorkspaceFiles {
+                workspace,
+                query,
+                limit,
+            } => {
+                if query.len() > api::files::MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES {
+                    return Err(WireBackendError::invalid("search query exceeds byte limit"));
+                }
+                if *limit == 0 || *limit > api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                    return Err(WireBackendError::invalid("search limit out of bounds"));
+                }
+                Self::SearchWorkspaceFiles {
+                    workspace: WireWorkspaceKey::from(workspace),
+                    query: query.clone(),
+                    limit: *limit,
+                }
+            }
             Query::PreviewFile { file } => Self::PreviewFile {
                 file: WireFileKey::from(file),
             },
@@ -296,6 +337,7 @@ pub enum WireQueryResult {
     SessionCommandCatalog(Vec<WireSessionCommand>),
     FileResolved(WireFileKey),
     Directory(Vec<WireDirectoryEntry>),
+    WorkspaceFiles(Vec<WireWorkspaceFileMatch>),
     Preview(WirePreview),
     FileLoaded(WireFileLoaded),
     FileStat(WireFileStat),
@@ -352,6 +394,9 @@ impl TryFrom<&QueryResult> for WireQueryResult {
             QueryResult::FileResolved(file) => Self::FileResolved(WireFileKey::from(file)),
             QueryResult::Directory(entries) => {
                 Self::Directory(entries.iter().map(WireDirectoryEntry::from).collect())
+            }
+            QueryResult::WorkspaceFiles(entries) => {
+                Self::WorkspaceFiles(entries.iter().map(WireWorkspaceFileMatch::from).collect())
             }
             QueryResult::Preview(preview) => Self::Preview(WirePreview::from(preview)),
             QueryResult::FileLoaded { generation, text } => {
@@ -419,6 +464,12 @@ impl TryFrom<WireQueryResult> for QueryResult {
             ),
             WireQueryResult::FileResolved(file) => QueryResult::FileResolved(file.to_api()?),
             WireQueryResult::Directory(entries) => QueryResult::Directory(
+                entries
+                    .into_iter()
+                    .map(|entry| entry.to_api())
+                    .collect::<Result<_, _>>()?,
+            ),
+            WireQueryResult::WorkspaceFiles(entries) => QueryResult::WorkspaceFiles(
                 entries
                     .into_iter()
                     .map(|entry| entry.to_api())

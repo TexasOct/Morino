@@ -13,7 +13,7 @@ use std::{
 #[cfg(feature = "test-support")]
 use std::{sync::Mutex, time::Instant};
 
-use octarium_api::{ServiceId, SessionKey};
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
 #[cfg(feature = "test-support")]
@@ -25,7 +25,13 @@ use super::publication::{SessionsPublication, SessionsSlot};
 #[cfg(feature = "test-support")]
 use crate::{controller::closing::CloseAuthority, reading::row::SessionRow};
 use crate::{
+    composer::{
+        edits::EditAck,
+        port::{CompositionPin, FileSearchTicket, SessionPort},
+    },
     controller::{
+        AgentIntent, DecisionIntent, DiscoveryIntent, ExtensionIntent, ImportAttachments,
+        QueueIntent, RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
         closing::CloseIntent,
         details::MountedDemand,
         mailbox::SessionMailbox,
@@ -44,9 +50,24 @@ impl Drop for SessionRenameQueued {
     }
 }
 
+pub(super) struct WorkspaceFileSearchQueued(
+    pub(super) Option<(u64, WorkspaceKey, String, u16, FileSearchTicket)>,
+);
+
+impl Drop for WorkspaceFileSearchQueued {
+    fn drop(&mut self) {
+        if let Some((_, _, _, _, ticket)) = self.0.take() {
+            ticket.resolve(Err(
+                "The connection closed before workspace file search completed".into(),
+            ));
+        }
+    }
+}
+
 pub(super) enum SessionCommand {
     Close(CloseIntent),
     Rename(SessionRenameQueued),
+    SearchWorkspaceFiles(WorkspaceFileSearchQueued),
 }
 
 #[cfg(feature = "test-support")]
@@ -106,6 +127,26 @@ impl SessionsHandle {
                 ticket.clone(),
             )))))
             .map_err(|_| "The rename command mailbox is busy or unavailable".to_owned())?;
+        self.worker_notify.notify_one();
+        Ok(ticket)
+    }
+
+    pub fn search_workspace_files(
+        &self,
+        request: u64,
+        workspace: WorkspaceKey,
+        query: String,
+        limit: u16,
+    ) -> Result<FileSearchTicket, String> {
+        if self.stop.load(Ordering::Acquire) || self.request.load(Ordering::Acquire) != request {
+            return Err("The workspace scope changed".into());
+        }
+        let ticket = FileSearchTicket::new();
+        self.commands
+            .try_send(SessionCommand::SearchWorkspaceFiles(
+                WorkspaceFileSearchQueued(Some((request, workspace, query, limit, ticket.clone()))),
+            ))
+            .map_err(|_| "Workspace file search mailbox is busy or unavailable".to_owned())?;
         self.worker_notify.notify_one();
         Ok(ticket)
     }
@@ -205,5 +246,96 @@ impl SessionsHandle {
     #[cfg(feature = "test-support")]
     pub fn seed_sessions_for_test(&self, scope: ScopeStamp, sessions: Vec<SessionRow>) {
         *self.test_sessions_seed.lock_or_recover() = Some((scope, sessions));
+    }
+}
+
+impl SessionPort for SessionsHandle {
+    fn edit(
+        &self,
+        key: SessionKey,
+        slot: octarium_domain::session::DraftMode,
+        binding: u64,
+        restoration: u64,
+        text: String,
+    ) -> Result<u64, String> {
+        self.mailbox.edit(key, slot, binding, restoration, text)
+    }
+
+    fn take_applied_edits(&self) -> Vec<EditAck> {
+        self.mailbox.take_applied_edits()
+    }
+
+    fn acknowledge_binding(
+        &self,
+        request: u64,
+        key: SessionKey,
+        binding: u64,
+        restoration: u64,
+    ) -> Result<(), String> {
+        self.mailbox
+            .acknowledge_binding(request, key, binding, restoration)
+    }
+
+    fn pin_composition(&self, key: &SessionKey) -> Option<CompositionPin> {
+        self.mailbox.pin_composition(key)
+    }
+
+    fn send(&self, request: u64, intent: SendIntent) -> Result<(), String> {
+        self.mailbox.send(request, intent)
+    }
+
+    fn select_queue_mode(
+        &self,
+        request: u64,
+        key: SessionKey,
+        mode: octarium_domain::session::DraftMode,
+    ) -> Result<(), String> {
+        self.mailbox.select_queue_mode(request, key, mode)
+    }
+
+    fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
+        self.mailbox.change_queue_item(request, intent)
+    }
+
+    fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {
+        self.mailbox.stop_work(request, intent)
+    }
+
+    fn import_attachments(&self, intent: ImportAttachments) -> Result<(), String> {
+        self.mailbox.import_attachments(intent)
+    }
+
+    fn remove_attachment(&self, intent: RemoveAttachment) -> Result<(), String> {
+        self.mailbox.remove_attachment(intent)
+    }
+
+    fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String> {
+        self.mailbox.discover_commands(request, intent)
+    }
+
+    fn search_workspace_files(
+        &self,
+        request: u64,
+        workspace: WorkspaceKey,
+        query: String,
+        limit: u16,
+    ) -> Result<FileSearchTicket, String> {
+        SessionsHandle::search_workspace_files(self, request, workspace, query, limit)
+    }
+
+    fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String> {
+        self.mailbox.decide(request, intent)
+    }
+
+    fn respond_extension(&self, request: u64, intent: ExtensionIntent) -> Result<(), String> {
+        self.mailbox.respond_extension(request, intent)
+    }
+
+    fn new_agent_session(&self, request: u64, intent: AgentIntent) -> Result<(), String> {
+        self.mailbox.new_agent_session(request, intent)
+    }
+
+    fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String> {
+        self.mailbox.session_settings(intent)
     }
 }

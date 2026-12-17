@@ -28,6 +28,19 @@ pub(crate) fn token(value: &Value) -> Option<&str> {
 }
 pub(crate) fn model(value: &Value) -> Result<AvailableModel, String> {
     let id = token(&value["model"]).ok_or("missing Codex model")?;
+    let mut metadata = value.as_object().cloned().unwrap_or_default();
+    if !metadata.contains_key("input")
+        && let Some(modalities) = value["inputModalities"].as_array()
+    {
+        let input: Vec<Value> = modalities
+            .iter()
+            .filter_map(|modality| modality.as_str())
+            .map(|modality| Value::String(modality.to_ascii_lowercase()))
+            .collect();
+        if !input.is_empty() {
+            metadata.insert("input".into(), Value::Array(input));
+        }
+    }
     Ok(AvailableModel {
         provider: "codex".into(),
         id: id.into(),
@@ -35,7 +48,7 @@ pub(crate) fn model(value: &Value) -> Result<AvailableModel, String> {
         reasoning: value["supportedReasoningEfforts"]
             .as_array()
             .is_some_and(|v| !v.is_empty()),
-        metadata: value.as_object().cloned().unwrap_or_default(),
+        metadata,
     })
 }
 

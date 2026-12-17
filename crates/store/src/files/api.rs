@@ -10,7 +10,9 @@ use std::{collections::HashMap, sync::Mutex};
 
 use octarium_api::{
     error::{BackendError, ErrorCode},
-    files::{DirectoryEntry, EditableText as ApiEditableText, Preview, SaveTarget},
+    files::{
+        DirectoryEntry, EditableText as ApiEditableText, Preview, SaveTarget, WorkspaceFileMatch,
+    },
     identity::{FileKey, WorkspaceKey},
 };
 use octarium_domain::files::{FileFingerprint as ApiFingerprint, FileOperationError};
@@ -49,6 +51,10 @@ impl FileServiceAdapter {
             workspace: self.workspace.clone(),
             file: file.clone(),
         }
+    }
+
+    pub fn validate_scope(&self, key: &WorkspaceKey) -> Result<(), BackendError> {
+        self.validate(key)
     }
 
     fn validate(&self, key: &WorkspaceKey) -> Result<(), BackendError> {
@@ -123,6 +129,18 @@ impl FileServiceAdapter {
                 modified: node.modified,
             })
             .collect())
+    }
+
+    pub fn search_files(
+        &self,
+        key: &WorkspaceKey,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<WorkspaceFileMatch>, BackendError> {
+        self.validate(key)?;
+        self.service
+            .search_files(query, limit)
+            .map_err(|error| map_workspace_error(&self.workspace, error))
     }
 
     pub fn preview(&self, key: &FileKey) -> Result<Preview, BackendError> {
@@ -228,7 +246,7 @@ impl FileServiceAdapter {
     }
 }
 
-fn map_workspace_error(workspace: &WorkspaceKey, error: WorkspaceError) -> BackendError {
+pub fn map_workspace_error(workspace: &WorkspaceKey, error: WorkspaceError) -> BackendError {
     let (code, detail) = match error {
         WorkspaceError::Denied => (ErrorCode::Denied, "workspace path was denied".to_owned()),
         WorkspaceError::Missing => (ErrorCode::NotFound, "workspace path is missing".to_owned()),

@@ -6,8 +6,9 @@
 
 use std::sync::Arc;
 
-use octarium_api::SessionKey;
+use octarium_api::{SessionKey, files::WorkspaceFileMatch};
 
+pub use self::query::Trigger;
 use self::query::Query;
 use super::{
     binding::{Binding, Source},
@@ -22,11 +23,14 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-/// One Agent or application command row.
+/// One completion row (Agent/application slash command or workspace file mention).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
+    pub trigger: Trigger,
     pub command: String,
     pub description: String,
+    pub input_hint: Option<String>,
+    pub is_directory: bool,
     pub(super) menu: u64,
 }
 
@@ -35,11 +39,69 @@ impl Intent {
         &self.command
     }
 
+    pub fn sigil(&self) -> char {
+        match self.trigger {
+            Trigger::Slash => '/',
+            Trigger::FileMention => '@',
+        }
+    }
+
+    /// Primary display label in the completion row (file basename for `@`, command name for `/`).
+    pub fn primary_label(&self) -> String {
+        match self.trigger {
+            Trigger::Slash => format!("/{}", self.command),
+            Trigger::FileMention => {
+                let name = self
+                    .command
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&self.command);
+                if self.is_directory {
+                    format!("@{name}/")
+                } else {
+                    format!("@{name}")
+                }
+            }
+        }
+    }
+
+    /// Full preview label shown at the top of the completion card.
+    pub fn preview_label(&self) -> String {
+        match self.trigger {
+            Trigger::Slash => match self.input_hint.as_deref() {
+                Some(hint) => format!("/{} {hint}", self.command),
+                None => format!("/{}", self.command),
+            },
+            Trigger::FileMention => {
+                if self.is_directory {
+                    format!("@{}/", self.command)
+                } else {
+                    format!("@{}", self.command)
+                }
+            }
+        }
+    }
+
     /// The menu generation this row was offered under. A row from an older
     /// menu never matches a current policy, so late callbacks are refused.
     pub fn menu(&self) -> u64 {
         self.menu
     }
+}
+
+/// Latest daemon-side workspace file search snapshot for `@` completion.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileSearchView {
+    pub query: Option<String>,
+    pub matches: Arc<Vec<WorkspaceFileMatch>>,
+    pub error: Option<String>,
+}
+
+/// Work requested from the caller after folding editor and catalog state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncOutcome {
+    pub discover_commands: bool,
+    pub search_files: Option<String>,
 }
 
 /// The exact draft context a completion was discovered for.
@@ -77,6 +139,7 @@ pub struct Completion {
     inventory: Option<Arc<CommandInventory>>,
     inventory_usable: bool,
     offer_compact: bool,
+    file_matches: Option<Arc<Vec<WorkspaceFileMatch>>>,
     query: Option<Query>,
     menu: u64,
     sequence: u64,
@@ -110,7 +173,7 @@ impl Completion {
         intent: &Intent,
     ) -> Option<CompletionPolicy> {
         if self.scope.as_ref() != Some(scope)
-            || &self.inventory != inventory
+            || (intent.trigger == Trigger::Slash && &self.inventory != inventory)
             || !self.selected(intent)
         {
             return None;
@@ -186,9 +249,95 @@ impl Completion {
     /// Fold the current row's projection into the menu. Returns whether the menu
     /// owes a discovery request; the caller submits it exactly once.
     pub fn sync(&mut self, scope: Option<Scope>, view: &CompletionView) -> bool {
+        self.sync_with_files(scope, view, None).discover_commands
+    }
+
+    /// Fold editor scope, slash command catalog, and daemon workspace file search
+    /// results into the completion menu.
+    pub fn sync_with_files(
+        &mut self,
+        scope: Option<Scope>,
+        view: &CompletionView,
+        files: Option<&FileSearchView>,
+    ) -> SyncOutcome {
         let query = scope
             .as_ref()
             .and_then(|scope| Query::capture(&scope.snapshot));
+        if let Some(file_query) = query
+            .as_ref()
+            .filter(|q| q.trigger == Trigger::FileMention)
+            .cloned()
+        {
+            let incoming_matches = files.map(|f| Arc::clone(&f.matches));
+            let changed = self.scope != scope
+                || self.query.as_ref() != Some(&file_query)
+                || self.file_matches != incoming_matches;
+            if changed {
+                self.menu = self.menu.saturating_add(1);
+                self.selected = 0;
+            }
+            if self.scope != scope {
+                self.dismissed = None;
+            }
+            self.scope = scope;
+            self.query = Some(file_query.clone());
+            self.file_matches = incoming_matches;
+            let previous_rows = std::mem::take(&mut self.rows);
+            self.warning.clear();
+            if self.scope.is_some() && self.dismissed == self.scope {
+                return SyncOutcome::default();
+            }
+            let Some(scope) = self.scope.as_ref().filter(|scope| scope.adopted) else {
+                return SyncOutcome::default();
+            };
+            let _ = scope;
+            let exact_query = files
+                .and_then(|f| f.query.as_deref())
+                .is_some_and(|q| q == file_query.prefix);
+            if !changed && !previous_rows.is_empty() {
+                self.rows = previous_rows;
+            } else if let Some(files) = files {
+                let query_lower = file_query
+                    .prefix
+                    .trim()
+                    .replace('\\', "/")
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .to_ascii_lowercase();
+                self.rows.extend(files.matches.iter().filter_map(|item| {
+                    if !exact_query
+                        && !query_lower.is_empty()
+                        && !fuzzy_path_matches(&query_lower, &item.relative_path)
+                    {
+                        return None;
+                    }
+                    let parent = item
+                        .relative_path
+                        .rsplit_once('/')
+                        .map(|(dir, _)| dir.to_owned())
+                        .unwrap_or_default();
+                    Some(Intent {
+                        trigger: Trigger::FileMention,
+                        command: item.relative_path.clone(),
+                        description: parent,
+                        input_hint: None,
+                        is_directory: item.is_directory,
+                        menu: self.menu,
+                    })
+                }));
+            }
+            if self.rows.is_empty()
+                && let Some(error) = files.and_then(|f| f.error.as_ref())
+            {
+                self.warning.clone_from(error);
+            }
+            let needs_search = !exact_query;
+            return SyncOutcome {
+                discover_commands: false,
+                search_files: needs_search.then_some(file_query.prefix),
+            };
+        }
+
         let original_unsettled = matches!(
             view.state,
             DiscoveryState::Pending | DiscoveryState::Refused | DiscoveryState::Uncertain
@@ -198,7 +347,8 @@ impl Completion {
                 .as_ref()
                 .zip(query.as_ref())
                 .is_some_and(|(scope, query)| {
-                    scope.snapshot.text[..query.start].trim().is_empty()
+                    query.trigger == Trigger::Slash
+                        && scope.snapshot.text[..query.start].trim().is_empty()
                         && crate::COMPACT_COMMAND.starts_with(&query.prefix)
                 });
         let inventory_usable = view.inventory.as_ref().is_some_and(|inventory| {
@@ -216,9 +366,11 @@ impl Completion {
         let changed = self.scope != scope
             || self.inventory != view.inventory
             || self.offer_compact != offer_compact
-            || self.inventory_usable != inventory_usable;
+            || self.inventory_usable != inventory_usable
+            || self.file_matches.is_some();
         self.offer_compact = offer_compact;
         self.inventory_usable = inventory_usable;
+        self.file_matches = None;
         if changed {
             self.menu = self.menu.saturating_add(1);
             self.selected = 0;
@@ -241,17 +393,17 @@ impl Completion {
         let previous_rows = std::mem::take(&mut self.rows);
         self.warning.clear();
         if self.scope.is_some() && self.dismissed == self.scope {
-            return false;
+            return SyncOutcome::default();
         }
         let Some(scope) = self
             .scope
             .as_ref()
             .filter(|scope| scope.adopted && scope.target == view.target)
         else {
-            return false;
+            return SyncOutcome::default();
         };
         let Some(query) = self.query.as_ref() else {
-            return false;
+            return SyncOutcome::default();
         };
         if let Some(warning) = self.refusal.as_ref().or_else(|| {
             matches!(
@@ -267,7 +419,7 @@ impl Completion {
             .as_ref()
             .filter(|target| scope.source.key.as_ref() == Some(&target.session))
         else {
-            return false;
+            return SyncOutcome::default();
         };
         // Frame publications often change unrelated facts. Reuse filtered rows
         // while the exact scope, catalog and capability are unchanged.
@@ -276,8 +428,11 @@ impl Completion {
         } else {
             if offer_compact {
                 self.rows.push(Intent {
+                    trigger: Trigger::Slash,
                     command: crate::COMPACT_COMMAND.into(),
                     description: "Application · Compact conversation context".into(),
+                    input_hint: None,
+                    is_directory: false,
                     menu: self.menu,
                 });
             }
@@ -291,18 +446,26 @@ impl Completion {
                             && name != crate::COMPACT_COMMAND
                             && name.starts_with(&query.prefix))
                         .then(|| Intent {
+                            trigger: Trigger::Slash,
                             command: name.clone(),
                             description: command.description.clone().unwrap_or_default(),
+                            input_hint: command
+                                .input_hint
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|hint| !hint.is_empty())
+                                .map(str::to_owned),
+                            is_directory: false,
                             menu: self.menu,
                         })
                     }));
             }
         }
         if view.inventory.is_some() {
-            return false;
+            return SyncOutcome::default();
         }
         if original_unsettled {
-            return false;
+            return SyncOutcome::default();
         }
         if view.state == DiscoveryState::Idle
             && view.enabled
@@ -312,15 +475,18 @@ impl Completion {
             let target = target.clone();
             if !self.attempted.contains(&(scope.request, target.clone())) {
                 let Some(submission) = self.sequence.checked_add(1) else {
-                    return false;
+                    return SyncOutcome::default();
                 };
                 self.sequence = submission;
                 self.attempted.push((scope.request, target.clone()));
                 self.discovery = Some((scope.request, target, submission));
-                return true;
+                return SyncOutcome {
+                    discover_commands: true,
+                    search_files: None,
+                };
             }
         }
-        false
+        SyncOutcome::default()
     }
 
     /// Apply one menu key. Only Accept proposes an insertion; the rest move rows.
@@ -401,4 +567,16 @@ impl Completion {
             insertion.scope.snapshot = current;
         }
     }
+}
+
+fn fuzzy_path_matches(query_lower: &str, relative_path: &str) -> bool {
+    let q = query_lower.as_bytes();
+    let p = relative_path.to_ascii_lowercase();
+    let mut qi = 0usize;
+    for byte in p.bytes() {
+        if qi < q.len() && byte == q[qi] {
+            qi += 1;
+        }
+    }
+    qi == q.len()
 }

@@ -198,6 +198,22 @@ pub(crate) fn record_entries(
         _ => (MessageRole::System, &Value::Null),
     };
     let entry_kind = match kind_name {
+        "system" if raw["subtype"].as_str() == Some("compact_boundary") => {
+            let content_blocks = blocks(content);
+            if content_blocks.is_empty() {
+                SessionEntryKind::CompactionMarker
+            } else {
+                let mut message = NormalizedMessage::new(
+                    MessageRole::CompactionSummary,
+                    content_blocks,
+                    raw.clone(),
+                );
+                message.source_entry_id = id.clone();
+                message.annotation = true;
+                message.title_eligible = false;
+                SessionEntryKind::Compaction(message)
+            }
+        }
         "user" | "assistant" | "system" => {
             let content_blocks = blocks(content);
             let mut presentations = crate::tools::presentations_for_blocks(&content_blocks);
@@ -511,11 +527,22 @@ mod tests {
     const ASSISTANT: &str = r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","cwd":"/tmp/ws","sessionId":"s-1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"call_1","name":"Bash","input":{"command":"ls"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"cache_read_input_tokens":4,"output_tokens":2}}}"#;
     const RESULT: &str = r#"{"type":"user","uuid":"u2","parentUuid":"a1","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","is_error":true,"content":"failed"}]}}"#;
     const SUMMARY: &str = r#"{"type":"summary","summary":"earlier work","leafUuid":"a1"}"#;
+    const COMPACT_BOUNDARY: &str = r#"{"type":"system","subtype":"compact_boundary","uuid":"cb1","parentUuid":"u2","cwd":"/tmp/ws","sessionId":"s-1","timestamp":"2026-01-01T00:00:02Z"}"#;
     const SIDECHAIN: &str = r#"{"type":"assistant","uuid":"side1","parentUuid":"a1","isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"assistant","content":[{"type":"text","text":"subagent"}]}}"#;
     const NOISE: &str = r#"{"type":"queue-operation","operation":"enqueue","sessionId":"s-1","timestamp":"2026-01-01T00:00:02Z"}"#;
 
     fn transcript() -> String {
         [USER, ASSISTANT, RESULT, SUMMARY, SIDECHAIN, NOISE].join("\n") + "\n"
+    }
+
+    #[test]
+    fn compact_boundary_record_decodes_as_compaction_marker() {
+        let content = [USER, ASSISTANT, RESULT, COMPACT_BOUNDARY].join("\n") + "\n";
+        let batch = decode(content.as_bytes(), None).expect("decoded history");
+        assert!(matches!(
+            batch.entries.last().map(|entry| &entry.kind),
+            Some(SessionEntryKind::CompactionMarker)
+        ));
     }
 
     #[test]

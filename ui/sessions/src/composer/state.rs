@@ -17,7 +17,7 @@ use octarium_domain::session::DraftMode;
 
 use super::{
     binding::{Binding, Proposal, Source},
-    completion::{Completion, Insertion, Intent, Scope},
+    completion::{Completion, FileSearchView, Insertion, Intent, Scope, Trigger},
     edits::{
         EditAck, LocalEdit, admit_binding_acks, confirm_local_edits, coordinate_native_event,
         coordination_pending, handoff_pending, pending_text, propose_insertion, propose_ordinary,
@@ -143,6 +143,41 @@ impl PickerSearch {
     }
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct FileSearchState {
+    request: u64,
+    workspace: Option<WorkspaceKey>,
+    view: FileSearchView,
+}
+
+fn file_search_state_from_result(
+    request: u64,
+    workspace: WorkspaceKey,
+    query: String,
+    result: Result<Vec<octarium_api::files::WorkspaceFileMatch>, String>,
+) -> FileSearchState {
+    match result {
+        Ok(matches) => FileSearchState {
+            request,
+            workspace: Some(workspace),
+            view: FileSearchView {
+                query: Some(query),
+                matches: std::sync::Arc::new(matches),
+                error: None,
+            },
+        },
+        Err(error) => FileSearchState {
+            request,
+            workspace: Some(workspace),
+            view: FileSearchView {
+                query: Some(query),
+                matches: Default::default(),
+                error: Some(error),
+            },
+        },
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct PendingSend {
     request: u64,
@@ -178,6 +213,9 @@ pub struct Composer {
     adopted_row: Signal<Option<SessionRow>>,
     editor_rows: Signal<Vec<(u64, SessionRow)>>,
     completion: Signal<Completion>,
+    file_search: Signal<FileSearchState>,
+    file_search_dispatched: Rc<RefCell<Option<(u64, WorkspaceKey, String, u64)>>>,
+    file_search_seq: Rc<Cell<u64>>,
     settings_sequence: Signal<u64>,
     settings_awaiting: Signal<Option<(u64, bool)>>,
     sequencer: ComposerSequencer,
@@ -304,6 +342,9 @@ impl Composer {
             adopted_row: signal(None),
             editor_rows: signal(Vec::new()),
             completion: signal(Completion::default()),
+            file_search: signal(FileSearchState::default()),
+            file_search_dispatched: Rc::default(),
+            file_search_seq: Rc::new(Cell::new(0)),
             settings_sequence: signal(0),
             settings_awaiting: signal(None),
             sequencer,
@@ -923,6 +964,19 @@ impl Composer {
             .get()
             .map(|row| row.completion.clone())
             .unwrap_or_default();
+        let file_state = self.file_search.get();
+        let workspace = scope
+            .as_ref()
+            .and_then(|s| s.source.key.as_ref())
+            .map(|key| key.workspace.clone());
+        let active_files = scope
+            .as_ref()
+            .filter(|s| {
+                file_state.request == s.request
+                    && file_state.workspace.is_some()
+                    && file_state.workspace == workspace
+            })
+            .map(|_| &file_state.view);
         let mut completion = self.completion.get_untracked();
         completion.set_blocked(
             self.edits.with(|edits| !edits.is_empty())
@@ -937,13 +991,92 @@ impl Composer {
                 );
             }
         });
-        let discover = completion.sync(scope, &view);
-        if discover
+        let outcome = completion.sync_with_files(scope.clone(), &view, active_files);
+        if outcome.discover_commands
             && let Some((request, intent)) = completion.discovery()
             && let Some(port) = &self.port
             && let Err(error) = port.discover_commands(request, intent)
         {
             completion.refuse_admission(error);
+        }
+        if let Some(query) = outcome.search_files {
+            if let (Some(scope), Some(workspace), Some(port)) = (scope, workspace, &self.port) {
+                let already_dispatched = self.file_search_dispatched.borrow().as_ref().is_some_and(
+                    |(req, ws, q, _)| *req == scope.request && ws == &workspace && q == &query,
+                );
+                if !already_dispatched {
+                    let seq = self.file_search_seq.get().wrapping_add(1);
+                    self.file_search_seq.set(seq);
+                    *self.file_search_dispatched.borrow_mut() =
+                        Some((scope.request, workspace.clone(), query.clone(), seq));
+                    match port.search_workspace_files(
+                        scope.request,
+                        workspace.clone(),
+                        query.clone(),
+                        24,
+                    ) {
+                        Ok(ticket) => {
+                            if let Some(result) = ticket.poll() {
+                                let next_state = file_search_state_from_result(
+                                    scope.request,
+                                    workspace,
+                                    query,
+                                    result,
+                                );
+                                self.file_search.set(next_state.clone());
+                                let _ = completion.sync_with_files(
+                                    Some(scope),
+                                    &view,
+                                    Some(&next_state.view),
+                                );
+                            } else {
+                                let file_search = self.file_search;
+                                let dispatched = self.file_search_dispatched.clone();
+                                let req = scope.request;
+                                spawn(async move {
+                                    loop {
+                                        let still_current = dispatched
+                                            .borrow()
+                                            .as_ref()
+                                            .is_some_and(|(_, _, _, current)| *current == seq);
+                                        if !still_current {
+                                            return;
+                                        }
+                                        if let Some(result) = ticket.poll() {
+                                            let next_state = file_search_state_from_result(
+                                                req, workspace, query, result,
+                                            );
+                                            let _ = file_search.try_set(next_state);
+                                            return;
+                                        }
+                                        nsh_core::element::timer(std::time::Duration::from_millis(
+                                            15,
+                                        ))
+                                        .await;
+                                    }
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            self.file_search.set(FileSearchState {
+                                request: scope.request,
+                                workspace: Some(workspace),
+                                view: FileSearchView {
+                                    query: Some(query),
+                                    matches: Default::default(),
+                                    error: Some(error),
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+        } else if completion
+            .rows()
+            .iter()
+            .all(|row| row.trigger != Trigger::FileMention)
+        {
+            self.file_search_dispatched.borrow_mut().take();
         }
         if completion != self.completion.get_untracked() {
             self.completion.set(completion);

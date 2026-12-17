@@ -1,14 +1,15 @@
 //! Host-managed follow-ups for native runtimes that accept only one turn at a time.
 //! Keep the unsent payload until native admission. Backend owns queue item IDs,
 //! recovery and dispatch authority, just as it does for ACP.
-use std::{collections::HashMap, time::Duration};
+use std::{any::Any, collections::HashMap, time::Duration};
 
 use octarium_agent_protocol::{
     AgentCapabilities, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
     AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
     AgentStopOutcome, AgentWake, Capability, ClearedQueue, ExtensionReply, ObservationOrigin,
-    PromptDelivery, QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy,
-    Receipt, ResponsePayload, SessionIntent, SubagentObserver,
+    PreparedStart, PromptDelivery, QueueCustody, QueueDispatchGate, QueueDispatchHold,
+    QueueDispatchPolicy, Receipt, ResponsePayload, SessionIntent, StartPreparation,
+    SubagentObserver,
     custody::inputs::{Inputs, Pending},
     observation::ObservationProducer,
 };
@@ -244,6 +245,41 @@ impl Host {
     fn run(&mut self, id: &SessionId, generation: u64) -> Option<&mut Run> {
         self.runs.get_mut(id).filter(|r| r.generation == generation)
     }
+
+    fn ensure_startable(&self, id: &SessionId) -> Result<(), AgentStartError> {
+        if let Some(run) = self
+            .runs
+            .get(id)
+            .filter(|r| r.reservations != 0 || !r.events.is_empty())
+        {
+            return Err(AgentStartError::Stopping {
+                session_id: id.clone(),
+                generation: run.generation,
+            });
+        }
+        Ok(())
+    }
+
+    fn finish_start(
+        &mut self,
+        id: SessionId,
+        started: AgentStartResult,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        if self.run(&id, started.generation).is_some() {
+            return Ok(started);
+        }
+        let mut run = Run {
+            generation: started.generation,
+            ..Default::default()
+        };
+        run.inputs.set_wake(self.wake.clone());
+        run.pause(None);
+        self.runs.insert(id, run);
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+        Ok(started)
+    }
 }
 
 impl AgentRuntimeHost for Host {
@@ -274,31 +310,26 @@ impl AgentRuntimeHost for Host {
     }
     fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         let id = request.session.clone();
-        if let Some(run) = self
-            .runs
-            .get(&id)
-            .filter(|r| r.reservations != 0 || !r.events.is_empty())
-        {
-            return Err(AgentStartError::Stopping {
-                session_id: id,
-                generation: run.generation,
-            });
-        }
+        self.ensure_startable(&id)?;
         let started = self.native.start(request)?;
-        if self.run(&id, started.generation).is_some() {
-            return Ok(started);
-        }
-        let mut run = Run {
-            generation: started.generation,
-            ..Default::default()
-        };
-        run.inputs.set_wake(self.wake.clone());
-        run.pause(None);
-        self.runs.insert(id, run);
-        if let Some(wake) = &self.wake {
-            wake();
-        }
-        Ok(started)
+        self.finish_start(id, started)
+    }
+    fn prepare_start(
+        &self,
+        request: &AgentLaunchRequest,
+        preparation: StartPreparation,
+    ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
+        self.native.prepare_start(request, preparation)
+    }
+    fn install_start(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        let id = request.session.clone();
+        self.ensure_startable(&id)?;
+        let started = self.native.install_start(request, prepared)?;
+        self.finish_start(id, started)
     }
     fn send(
         &mut self,
@@ -526,6 +557,61 @@ mod tests {
     fn both_native_agents_publish_composer_permissions_and_mode_controls() {
         exercise_queue("codex", "permissions-approval");
         exercise_queue("claude", "permission");
+    }
+
+    #[test]
+    fn follow_up_wrapper_forwards_prepare_start_and_install_start() {
+        use octarium_agent_protocol::{
+            AgentKey, AgentLaunchRequest, PreparedStart, StartPreparation,
+        };
+        use octarium_domain::{SessionId, session::permission::PermissionConsumer};
+
+        let root = tempfile::tempdir().unwrap();
+        let launcher = root.path().join("codex-fixture");
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../agents/codex/tests/support/app-server.mjs");
+        std::fs::write(
+            &launcher,
+            format!("#!/bin/sh\nexec node '{}' 'normal'\n", script.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let make_host = || {
+            super::wrap(
+                octarium_codex::CodexHost::new(
+                    CodexConfig::new(&launcher).with_startup_timeout(Duration::from_secs(8)),
+                ),
+                octarium_codex::CodexHost::validate_prompt,
+                |_| false,
+            )
+        };
+
+        let session = SessionId::new("follow-up-prepared");
+        let request = AgentLaunchRequest::new(session.clone(), root.path());
+        let temp = make_host();
+        let payload = temp
+            .prepare_start(
+                &request,
+                StartPreparation {
+                    permission_consumer: PermissionConsumer::default(),
+                    event_ready_wake: None,
+                    logger: None,
+                    identity: None,
+                },
+            )
+            .expect("follow_up wrapper must forward prepare_start")
+            .expect("prepared wrapped Codex session");
+        drop(temp);
+
+        let mut wrapped = make_host();
+        let prepared = PreparedStart::new(AgentKey::new("codex"), session.clone(), payload);
+        let started = wrapped
+            .install_start(request, prepared)
+            .expect("follow_up wrapper must forward install_start");
+        assert_eq!(started.generation, 1);
+        assert!(wrapped.status(&session).is_running());
+        assert!(wrapped.stop(&session, Duration::from_secs(1)).is_terminal());
     }
 
     fn exercise_queue(product: &str, mode: &str) {

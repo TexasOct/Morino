@@ -103,7 +103,8 @@ impl PageSource {
     fn read_window(
         &mut self,
         before: Option<&HistoryContinuation>,
-        anchor: Option<&str>,
+        boundary: Option<&str>,
+        target: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
         self.validate_view()?;
@@ -118,8 +119,19 @@ impl PageSource {
             limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
         let mut scan = Reverse::new(&mut self.file, end, scan_limit);
 
-        if let Some(target) = anchor {
-            let Some((found_end, found_skip)) = seek_before(target, &mut scan, &mut self.tools)?
+        if let Some(anchor) = boundary {
+            let Some((found_end, found_skip)) =
+                seek_entry(anchor, false, &mut scan, &mut self.tools)?
+            else {
+                return Err(HistoryPageError::AnchorNotFound);
+            };
+            end = found_end;
+            skip_from_end = found_skip;
+            scan.position = end;
+        }
+        if let Some(entry) = target {
+            let Some((found_end, found_skip)) =
+                seek_entry(entry, true, &mut scan, &mut self.tools)?
             else {
                 return Err(HistoryPageError::AnchorNotFound);
             };
@@ -296,8 +308,9 @@ fn claude_entry_certified(raw: &Value, entry: &SessionEntry) -> bool {
     parent == entry.meta.parent_id.as_deref()
 }
 
-fn seek_before(
+fn seek_entry(
     anchor: &str,
+    inclusive: bool,
     scan: &mut Reverse<'_>,
     tools: &mut HashMap<String, (String, ToolPresentation)>,
 ) -> Result<Option<(u64, usize)>, HistoryPageError> {
@@ -325,6 +338,9 @@ fn seek_before(
             .enumerate()
             .find(|(_, entry)| entry.meta.id.as_deref() == Some(anchor))
         {
+            if inclusive {
+                return Ok(Some((line_end, rev_idx)));
+            }
             let skip = rev_idx + 1;
             return Ok(Some(if skip < total {
                 (line_end, skip)
@@ -443,7 +459,16 @@ impl HistoryPageSource for PageSource {
         before: Option<&HistoryContinuation>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        self.read_window(before, None, limits)
+        self.read_window(before, None, None, limits)
+    }
+
+    fn read_bookmark(
+        &mut self,
+        entry: &str,
+        boundary: Option<&str>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        self.read_window(None, boundary, Some(entry), limits)
     }
 
     fn read_tail_before(
@@ -451,7 +476,7 @@ impl HistoryPageSource for PageSource {
         anchor: &str,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        self.read_window(None, Some(anchor), limits)
+        self.read_window(None, Some(anchor), None, limits)
     }
 
     fn read_exact_history(

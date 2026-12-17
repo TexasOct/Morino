@@ -47,6 +47,19 @@ pub struct EditableText {
     pub line_ending: LineEnding,
     pub logical_lines: usize,
 }
+/// Maximum byte length accepted for a workspace file search query.
+pub const MAX_WORKSPACE_FILE_SEARCH_QUERY_BYTES: usize = 256;
+/// Maximum number of matches returned by one workspace file search query.
+pub const MAX_WORKSPACE_FILE_SEARCH_LIMIT: u16 = 50;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFileMatch {
+    /// Normalized workspace-relative forward-slash path (e.g. `crates/store/src/lib.rs`).
+    pub relative_path: String,
+    pub name: String,
+    pub is_directory: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DirectoryEntry {
     pub name: String,

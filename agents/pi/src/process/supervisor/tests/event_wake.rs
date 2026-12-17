@@ -28,6 +28,7 @@ fn callback_runs_only_after_the_event_is_receivable() {
     let sender = EventSender {
         producer: Default::default(),
         logger: None,
+        rebind: None,
         emission_receipts: None,
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),
@@ -123,6 +124,7 @@ fn disconnected_sender_and_removed_or_replaced_wakes_are_safe() {
     let disconnected = EventSender {
         producer: Default::default(),
         logger: None,
+        rebind: None,
         emission_receipts: None,
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),

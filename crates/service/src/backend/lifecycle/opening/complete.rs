@@ -169,6 +169,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         self.complete_opening_query(completion, result);
                     }
                 }
+                Outcome::WorkspaceSearch(token, result) => {
+                    if let Some(Pending::WorkspaceSearch(completion)) =
+                        self.state.sessions.opening.pending.remove(&token)
+                    {
+                        self.complete_opening_query(completion, result);
+                    }
+                }
                 Outcome::Preview(token, result) => {
                     if let Some(pending) = self.state.sessions.opening.previews.get_mut(&token)
                         && pending.result.is_none()
@@ -245,7 +252,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 });
                             self.complete_opening_query(completion, result);
                         }
-                        Pending::Catalog(_, _) | Pending::Project(_) => {
+                        Pending::Catalog(_, _)
+                        | Pending::Project(_)
+                        | Pending::WorkspaceSearch(_) => {
                             unreachable!("discovery token belongs to discovery")
                         }
                     }

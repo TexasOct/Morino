@@ -111,6 +111,7 @@ pub const QUERY_CATALOG: &[&str] = &[
     "settings",
     "resolve_file",
     "list_directory",
+    "search_workspace_files",
     "preview_file",
     "load_file",
     "stat_file",

@@ -174,6 +174,7 @@ pub(crate) const MODES: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn offline_permission_mode_option(current: Option<&str>) -> SessionOption {
+    let manual_mode = current == Some("manual");
     let current = current
         .filter(|value| MODES.iter().any(|(id, _)| id == value))
         .unwrap_or("default");
@@ -183,6 +184,11 @@ pub(crate) fn offline_permission_mode_option(current: Option<&str>) -> SessionOp
         current,
         MODES
             .iter()
+            .filter(|(id, _)| match *id {
+                "manual" => manual_mode,
+                "default" => !manual_mode,
+                _ => true,
+            })
             .map(|(id, label)| SessionOptionChoice::new(*id, *label))
             .collect(),
     )
@@ -426,7 +432,8 @@ pub(crate) fn catalog_from_models(models: Vec<AvailableModel>, settings: &Value)
         }
     }
     let permission_mode = token(&settings["applied"]["permissionMode"])
-        .or_else(|| token(&settings["permissionMode"]));
+        .or_else(|| token(&settings["permissionMode"]))
+        .or_else(|| token(&settings["current_permission_mode"]));
     ModelCatalog {
         default: ModelDefaults {
             model: default.map(AvailableModel::identity),
@@ -453,12 +460,28 @@ mod catalog_option_tests {
             .find(|option| option.id == MODE_OPTION)
             .expect("offline permission modes");
         assert_eq!(option.current, "default");
+        assert_eq!(option.choices.len(), 4);
+        assert!(option.choices.iter().any(|choice| choice.value == "default"));
+        assert!(!option.choices.iter().any(|choice| choice.value == "manual"));
         assert!(
             option
                 .choices
                 .iter()
                 .any(|choice| choice.value == "plan" && choice.label == "Plan")
         );
+        let manual = catalog_from_models(
+            Vec::new(),
+            &json!({"current_permission_mode": "manual"}),
+        );
+        let manual_option = manual
+            .session_options
+            .iter()
+            .find(|option| option.id == MODE_OPTION)
+            .expect("manual offline permission modes");
+        assert_eq!(manual_option.current, "manual");
+        assert_eq!(manual_option.choices.len(), 4);
+        assert!(manual_option.choices.iter().any(|choice| choice.value == "manual"));
+        assert!(!manual_option.choices.iter().any(|choice| choice.value == "default"));
         assert!(known_mode("acceptEdits"));
         assert!(!known_mode("invented"));
     }
@@ -1094,6 +1117,28 @@ impl Projection {
             self.settings_revision = self.settings_revision.saturating_add(1);
         }
         changed || !was_observed
+    }
+
+    /// Observe a model confirmation without discarding the session's current
+    /// effort when a control response does not carry an `applied` settings block.
+    pub(crate) fn observe_model(&mut self, model: &str) -> bool {
+        if self.model.as_deref() == Some(model) {
+            return false;
+        }
+        self.model = Some(model.to_owned());
+        self.settings_revision = self.settings_revision.saturating_add(1);
+        true
+    }
+
+    /// Whether the observed model satisfies the requested model identifier.
+    pub(crate) fn model_matches(&self, requested: &str) -> bool {
+        if self.model.as_deref() == Some(requested) {
+            return true;
+        }
+        self.selected_model().is_some_and(|selected| {
+            selected.id == requested
+                || selected.metadata.get("resolvedModel").and_then(token) == Some(requested)
+        })
     }
 
     pub(crate) fn initialize(&mut self, response: &Value, steer: bool) -> Vec<AgentEvent> {

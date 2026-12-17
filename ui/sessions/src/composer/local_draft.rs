@@ -1,16 +1,39 @@
 //! The retained keyless editor for Local Draft. The client owns the document,
 //! restore/reset admission, attachment intake and first-send receipts.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use nsh_core::prelude::*;
+use octarium_api::WorkspaceKey;
 use octarium_domain::session::DraftMode;
 
 use super::{
     binding::{Binding, Proposal, Source},
-    protocol::{AttachmentPaste, EditorMeasure, EditorRequest, Selection},
+    completion::{Completion, FileSearchView, Insertion, Intent, Scope, Trigger},
+    edits::propose_insertion,
+    port::FileSearchTicket,
+    protocol::{
+        AttachmentPaste, CompletionEvent, CompletionPolicy, EditorMeasure, EditorRequest,
+        EventKind, Selection,
+    },
     view::{SourceEditor, SourceEditorEvent},
 };
+use crate::controller::CompletionView;
+
+type FileSearchFn = Rc<dyn Fn(u64, WorkspaceKey, String, u16) -> Result<FileSearchTicket, String>>;
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct DraftFileSearchState {
+    request: u64,
+    workspace: Option<WorkspaceKey>,
+    view: FileSearchView,
+}
+
+#[derive(Clone)]
+struct DraftSearchContext {
+    scope: Memo<Option<(u64, WorkspaceKey)>>,
+    search: FileSearchFn,
+}
 
 /// One editor owner per retained Local Draft page. Copying this handle shares
 /// its binding; it does not create another native input.
@@ -18,11 +41,17 @@ use super::{
 pub struct LocalDraftEditor {
     owner: Signal<Rc<RefCell<Owner>>>,
     measurement: Signal<Option<EditorMeasure>>,
+    completion: Signal<Completion>,
+    file_search: Signal<DraftFileSearchState>,
+    search_context: Signal<Option<DraftSearchContext>>,
+    composing: Signal<bool>,
 }
 
 struct Owner {
     source: Source,
     binding: Binding,
+    file_search_dispatched: Option<(u64, WorkspaceKey, String, u64)>,
+    file_search_seq: u64,
 }
 
 impl Owner {
@@ -78,11 +107,237 @@ impl LocalDraftEditor {
                 restoration: 0,
             },
             binding: Binding::new(),
+            file_search_dispatched: None,
+            file_search_seq: 0,
         };
         owner.restore_text(text, accessibility_label);
-        Self {
+        let editor = Self {
             owner: signal_with(Rc::new(RefCell::new(owner)), SignalEquals::Never),
             measurement: signal(None),
+            completion: signal(Completion::default()),
+            file_search: signal(DraftFileSearchState::default()),
+            search_context: signal_with(None, SignalEquals::Never),
+            composing: signal(false),
+        };
+        effect(move || editor.sync_file_completion());
+        editor
+    }
+
+    /// Attach daemon-backed `@` workspace file search to this draft editor.
+    pub fn connect_workspace_file_search(
+        self,
+        scope: Memo<Option<(u64, WorkspaceKey)>>,
+        search: FileSearchFn,
+    ) {
+        self.search_context
+            .set(Some(DraftSearchContext { scope, search }));
+    }
+
+    pub fn completion_rows(self) -> Vec<Intent> {
+        self.completion.with(Completion::rows)
+    }
+
+    pub fn completion_selected_intent(self) -> Option<Intent> {
+        self.completion.with(Completion::selected_intent)
+    }
+
+    pub fn completion_selected(self, intent: &Intent) -> bool {
+        self.completion.with(|c| c.selected(intent))
+    }
+
+    pub fn completion_disabled(self) -> bool {
+        self.completion.with(Completion::is_blocked)
+    }
+
+    fn completion_scope(self) -> Option<(Scope, WorkspaceKey)> {
+        let ctx = self.search_context.get()?;
+        let (request, workspace) = ctx.scope.get()?;
+        if self.composing.get() {
+            return None;
+        }
+        let (source, snapshot, adopted) = self.owner.with(|owner| {
+            let owner = owner.borrow();
+            if !owner.binding.ready(&owner.source) {
+                return None;
+            }
+            let (source, snapshot, editable) = owner.binding.latest_adopted_snapshot()?;
+            if source != owner.source || !editable {
+                return None;
+            }
+            Some((source, snapshot, true))
+        })?;
+        Some((
+            Scope {
+                request,
+                source,
+                snapshot,
+                adopted,
+                target: None,
+            },
+            workspace,
+        ))
+    }
+
+    fn sync_file_completion(self) {
+        let scoped = self.completion_scope();
+        let file_state = self.file_search.get();
+        let (scope, workspace) = match scoped {
+            Some((scope, workspace)) => (Some(scope), Some(workspace)),
+            None => (None, None),
+        };
+        let active_files = scope
+            .as_ref()
+            .filter(|s| {
+                file_state.request == s.request
+                    && file_state.workspace.is_some()
+                    && file_state.workspace == workspace
+            })
+            .map(|_| &file_state.view);
+        let mut completion = self.completion.get_untracked();
+        completion.set_blocked(false);
+        let empty_view = CompletionView::default();
+        let outcome = completion.sync_with_files(scope.clone(), &empty_view, active_files);
+        if let Some(query) = outcome.search_files {
+            if let (Some(scope), Some(workspace), Some(ctx)) =
+                (scope, workspace, self.search_context.get_untracked())
+            {
+                let mut dispatch_seq: Option<u64> = None;
+                self.owner.with_untracked(|owner| {
+                    let mut owner = owner.borrow_mut();
+                    let already = owner.file_search_dispatched.as_ref().is_some_and(
+                        |(req, ws, q, _)| *req == scope.request && ws == &workspace && q == &query,
+                    );
+                    if !already {
+                        owner.file_search_seq = owner.file_search_seq.wrapping_add(1);
+                        let seq = owner.file_search_seq;
+                        owner.file_search_dispatched =
+                            Some((scope.request, workspace.clone(), query.clone(), seq));
+                        dispatch_seq = Some(seq);
+                    }
+                });
+                if let Some(seq) = dispatch_seq {
+                    match (ctx.search)(scope.request, workspace.clone(), query.clone(), 24) {
+                        Ok(ticket) => {
+                            if let Some(result) = ticket.poll() {
+                                let next_state =
+                                    draft_file_search_state(scope.request, workspace, query, result);
+                                self.file_search.set(next_state.clone());
+                                let _ = completion.sync_with_files(
+                                    Some(scope),
+                                    &empty_view,
+                                    Some(&next_state.view),
+                                );
+                            } else {
+                                let file_search = self.file_search;
+                                let owner_rc = self.owner.get_untracked();
+                                let req = scope.request;
+                                spawn(async move {
+                                    loop {
+                                        let still_current = owner_rc
+                                            .borrow()
+                                            .file_search_dispatched
+                                            .as_ref()
+                                            .is_some_and(|(_, _, _, current)| *current == seq);
+                                        if !still_current {
+                                            return;
+                                        }
+                                        if let Some(result) = ticket.poll() {
+                                            let next_state = draft_file_search_state(
+                                                req, workspace, query, result,
+                                            );
+                                            let _ = file_search.try_set(next_state);
+                                            return;
+                                        }
+                                        nsh_core::element::timer(std::time::Duration::from_millis(
+                                            15,
+                                        ))
+                                        .await;
+                                    }
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            self.file_search.set(DraftFileSearchState {
+                                request: scope.request,
+                                workspace: Some(workspace),
+                                view: FileSearchView {
+                                    query: Some(query),
+                                    matches: Default::default(),
+                                    error: Some(error),
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+        } else if completion
+            .rows()
+            .iter()
+            .all(|row| row.trigger != Trigger::FileMention)
+        {
+            self.owner.with_untracked(|owner| {
+                owner.borrow_mut().file_search_dispatched = None;
+            });
+        }
+        if completion != self.completion.get_untracked() {
+            self.completion.set(completion);
+        }
+    }
+
+    fn completion_policy(self) -> Option<CompletionPolicy> {
+        self.owner.with(|owner| {
+            let owner = owner.borrow();
+            self.completion
+                .with(|completion| completion.policy(&owner.binding))
+        })
+    }
+
+    pub fn accept_completion(self, intent: &Intent) {
+        batch(|| {
+            self.sync_file_completion();
+            let mut completion = self.completion.get_untracked();
+            let insertion = completion.accept(intent);
+            self.completion.set(completion);
+            if let Some(insertion) = insertion {
+                self.insert_completion(insertion);
+            }
+        });
+    }
+
+    fn completion_key(self, event: &CompletionEvent) {
+        batch(|| {
+            self.sync_file_completion();
+            let mut completion = self.completion.get_untracked();
+            let insertion = if self.completion_policy().as_ref() == Some(&event.policy) {
+                completion.key(event)
+            } else {
+                None
+            };
+            self.completion.set(completion);
+            if let Some(insertion) = insertion {
+                self.insert_completion(insertion);
+            }
+        });
+    }
+
+    fn insert_completion(self, insertion: Insertion) {
+        let mut proposed: Result<Option<u64>, String> = Ok(None);
+        self.owner.update(|owner| {
+            let mut owner = owner.borrow_mut();
+            proposed = propose_insertion(&mut owner.binding, &insertion, &[], &[]);
+        });
+        match proposed {
+            Ok(Some(request_id)) => {
+                self.completion.update(|completion| {
+                    if let Some(insert) = &mut completion.insertion {
+                        insert.proposal = Some(request_id);
+                    }
+                });
+            }
+            Ok(None) | Err(_) => {
+                self.completion
+                    .update(|completion| completion.insertion = None);
+            }
         }
     }
 
@@ -164,21 +419,44 @@ impl LocalDraftEditor {
     ) -> SourceEditor {
         SourceEditor {
             proposal: Rc::new(move || self.owner.with(|owner| owner.borrow().binding.proposal())),
-            completion: Rc::new(|| None),
+            completion: Rc::new(move || self.completion_policy()),
             event: Rc::new(move |event| match event {
                 SourceEditorEvent::Editor(event) => {
                     let mut effects = Default::default();
+                    let mut adopted_insertion_text: Option<String> = None;
+                    let pending_proposal = self
+                        .completion
+                        .with_untracked(|c| c.insertion.as_ref().and_then(|i| i.proposal));
+                    let request_id = event.request_id;
+                    let kind = event.kind;
+                    let current_text = event.current.text.clone();
                     self.owner
                         .update(|owner| effects = owner.borrow_mut().binding.receive(&event));
+                    if pending_proposal.is_some() && pending_proposal == request_id {
+                        match kind {
+                            EventKind::Adopted => {
+                                self.completion.update(|c| c.insertion = None);
+                                adopted_insertion_text = Some(current_text);
+                            }
+                            EventKind::Rejected | EventKind::Quarantined => {
+                                self.completion.update(|c| c.insertion = None);
+                            }
+                            _ => {}
+                        }
+                    }
                     if let Some(error) = effects.error {
                         on_error(error);
                     }
                     if let Some((_, text)) = effects.edit {
                         on_edit(text);
+                    } else if let Some(text) = adopted_insertion_text {
+                        on_edit(text);
                     }
                     if let Some((_, _, composing)) = effects.composition {
+                        self.composing.set(composing);
                         on_composition(composing);
                     }
+                    self.sync_file_completion();
                 }
                 SourceEditorEvent::AttachmentPaste(paste) => {
                     if self
@@ -193,7 +471,9 @@ impl LocalDraftEditor {
                         self.measurement.set(Some(measure));
                     }
                 }
-                SourceEditorEvent::Completion(_) => {}
+                SourceEditorEvent::Completion(event) => {
+                    self.completion_key(&event);
+                }
                 SourceEditorEvent::Send(gesture) => {
                     if self
                         .owner
@@ -204,6 +484,34 @@ impl LocalDraftEditor {
                 }
             }),
         }
+    }
+}
+
+fn draft_file_search_state(
+    request: u64,
+    workspace: WorkspaceKey,
+    query: String,
+    result: Result<Vec<octarium_api::files::WorkspaceFileMatch>, String>,
+) -> DraftFileSearchState {
+    match result {
+        Ok(matches) => DraftFileSearchState {
+            request,
+            workspace: Some(workspace),
+            view: FileSearchView {
+                query: Some(query),
+                matches: Arc::new(matches),
+                error: None,
+            },
+        },
+        Err(error) => DraftFileSearchState {
+            request,
+            workspace: Some(workspace),
+            view: FileSearchView {
+                query: Some(query),
+                matches: Default::default(),
+                error: Some(error),
+            },
+        },
     }
 }
 

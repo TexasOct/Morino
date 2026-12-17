@@ -36,18 +36,25 @@ fn history_pages_join_native_batches_and_reset_after_source_change() {
         .open_history_pages(&workspace, &native, HistoryOpenLimits::default())
         .unwrap();
     let limit = HistoryPageLimits::new(32).unwrap();
-    let requests_path = workspace.join("catalog-requests.jsonl");
-    let before_refusal = std::fs::read(&requests_path).unwrap();
     let strict = limit.with_byte_budget(512 * 1024, 2 * 1024 * 1024).unwrap();
+    let bounded = source.read(None, strict).unwrap();
+    assert_eq!(bounded.entries.len(), 32);
+    assert!(bounded.continuity.is_some());
+    let tiny = limit.with_byte_budget(1, 2 * 1024 * 1024).unwrap();
     assert!(matches!(
-        source.read(None, strict),
-        Err(HistoryPageError::Catalog(
-            octarium_agent_protocol::AgentCatalogError::Unsupported
-        ))
+        source.read(None, tiny),
+        Err(HistoryPageError::OversizedEntry)
     ));
-    assert_eq!(std::fs::read(&requests_path).unwrap(), before_refusal);
+    let deep_target = item_id("answer-5", 0);
+    let bookmark = source.read_bookmark(&deep_target, None, strict).unwrap();
+    assert_eq!(
+        bookmark.entries.last().unwrap().meta.id.as_deref(),
+        Some(deep_target.as_str())
+    );
+    assert!(bookmark.continuity.is_some());
     let tail = source.read(None, limit).unwrap();
     assert_eq!(tail.entries.len(), 32);
+    assert!(tail.continuity.is_some());
     assert_eq!(
         tail.entries.first().unwrap().meta.id,
         Some(item_id("command", 1))

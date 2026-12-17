@@ -1,7 +1,7 @@
 //! One event-driven async I/O owner per app-server process. Async readiness
 //! waits for pipe/command/exit events; no transport polling timer drives notifications.
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     os::{
         fd::{AsRawFd, OwnedFd, RawFd},
@@ -15,7 +15,9 @@ use std::{
 use octarium_agent_protocol::{
     AgentDiagnostic, AgentEvent, AgentLaunchRequest, AgentStartError, ExtensionReply,
     HistoryAnchor, NativeSessionIdentity, ResponsePayload, SessionIntent, SessionOperation,
-    ThinkingLevel, intent::ExtensionAnswer,
+    ThinkingLevel,
+    intent::ExtensionAnswer,
+    response::{AgentCommand, CommandInventory},
 };
 use octarium_domain::session::{event::SessionEvent, permission::PermissionConsumer};
 use octarium_sync::PoisonExt;
@@ -44,6 +46,20 @@ mod tests;
 
 const WRITE_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_PENDING_APPROVALS: usize = 16;
+const MAX_STALE_SKILLS_REFRESHES: usize = 16;
+const MAX_SKILL_DESCRIPTION_BYTES: usize = 65536;
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
 
 fn failure(detail: impl Into<String>, phase: &'static str) -> AgentStartError {
     AgentStartError::Transport {
@@ -82,7 +98,7 @@ impl TerminalReservation {
 }
 impl Drop for TerminalReservation {
     fn drop(&mut self) {
-        self.emitter.sink.release(self.remaining);
+        self.emitter.release(self.remaining);
     }
 }
 
@@ -126,6 +142,8 @@ fn prepare_shutdown(
         .lock_or_recover()
         .get_or_insert(Instant::now());
     worker.pending.clear();
+    worker.approvals.clear();
+    worker.physical.approvals.lock_or_recover().clear();
     while worker.commands.try_recv().is_ok() {}
     // Any protocol failure abandons producers and physically reaps before
     // reporting completion.
@@ -295,7 +313,7 @@ pub(super) fn spawn(
             .transpose()
             .map_err(|detail| failure(detail, "ownership"))?
     };
-    if !emitter.sink.reserve(2) {
+    if !emitter.reserve(2) {
         return Err(AgentStartError::Capacity { capacity: 256 });
     }
     let terminal = TerminalReservation {
@@ -370,7 +388,7 @@ pub(super) fn spawn(
         replies: receive_replies,
         workspace_write,
         permission_consumer,
-        approval: None,
+        approvals: Vec::new(),
         emitter,
         physical: worker_physical.clone(),
         startup: Some(started),
@@ -398,6 +416,10 @@ pub(super) fn spawn(
         deferred_bytes: 0,
         initialized: false,
         pending: HashMap::new(),
+        skills: HashMap::new(),
+        commands_revision: 0,
+        skills_refresh: None,
+        stale_skills_refreshes: VecDeque::new(),
         next: 2,
         forced: false,
         closing_at: None,
@@ -485,7 +507,7 @@ struct Worker {
     commands: mpsc::Receiver<Command>,
     replies: mpsc::Receiver<ExtensionReply>,
     workspace_write: bool,
-    approval: Option<Approval>,
+    approvals: Vec<Approval>,
     permission_consumer: Option<PermissionConsumer>,
     emitter: Emitter,
     physical: Arc<Physical>,
@@ -516,6 +538,10 @@ struct Worker {
     deferred_bytes: usize,
     initialized: bool,
     pending: HashMap<String, Pending>,
+    skills: HashMap<String, String>,
+    commands_revision: u64,
+    skills_refresh: Option<(String, Instant)>,
+    stale_skills_refreshes: VecDeque<String>,
     next: u64,
     forced: bool,
     closing_at: Option<Instant>,
@@ -619,14 +645,8 @@ impl Worker {
                         Err(_) => break,
                     }
                 }
-                if self
-                    .approval
-                    .as_ref()
-                    .is_some_and(|approval| Instant::now() >= approval.deadline)
-                {
-                    // Expiry denies this operation. "cancel" aborts the entire turn.
-                    self.close_approval(true)?;
-                }
+                // Expiry denies each timed-out operation. "cancel" aborts the entire turn.
+                self.close_expired_approvals(Instant::now())?;
             }
             let _ = self.poll_exit()?;
             let mut commands_processed = 0;
@@ -675,6 +695,17 @@ impl Worker {
             if self.pending.values().any(|pending| now >= pending.deadline) {
                 return Err("Codex request deadline exceeded; delivery is uncertain".into());
             }
+            if self
+                .skills_refresh
+                .as_ref()
+                .is_some_and(|(_, deadline)| now >= *deadline)
+                && let Some((stale_id, _)) = self.skills_refresh.take()
+            {
+                if self.stale_skills_refreshes.len() >= MAX_STALE_SKILLS_REFRESHES {
+                    self.stale_skills_refreshes.pop_front();
+                }
+                self.stale_skills_refreshes.push_back(stale_id);
+            }
             // Drain already-readable startup logs before stdout can open the stream.
             let stderr_drained = if self.error_eof {
                 true
@@ -717,13 +748,18 @@ impl Worker {
                 .values()
                 .map(|p| p.deadline)
                 .chain(self.catalog_pending.values().map(|(deadline, _)| *deadline))
+                .chain(self.skills_refresh.as_ref().map(|(_, deadline)| *deadline))
                 .chain(self.startup.is_some().then_some(self.startup_deadline))
                 .chain(self.closing_at)
                 .chain(self.transport_closed)
-                .chain(self.approval.as_ref().map(|approval| approval.deadline))
+                .chain(self.approvals.iter().map(|approval| approval.deadline))
                 .min();
             let consumer = self.permission_consumer.clone();
-            let epoch = self.approval.as_ref().and_then(|approval| approval.epoch);
+            let epoch = self
+                .approvals
+                .iter()
+                .filter_map(|approval| approval.epoch)
+                .min();
             tokio::select! {
                 () = async {
                     if let (Some(consumer), Some(epoch)) = (consumer, epoch) {
@@ -731,7 +767,7 @@ impl Worker {
                     } else {
                         std::future::pending::<()>().await;
                     }
-                } => self.close_approval(false)?,
+                } => self.close_revoked_approvals()?,
                 () = self.wake.notified() => {}
                 res = wait_readable(&self.stdout), if !self.output_eof => {
                     if let Ok(mut guard) = res {
@@ -890,7 +926,7 @@ impl Worker {
                             | "item/fileChange/requestApproval"
                             | "item/permissions/requestApproval"
                     )
-                    && self.approval.is_none()
+                    && self.approvals.len() < MAX_PENDING_APPROVALS
                 {
                     let projection = self
                         .projection
@@ -906,7 +942,11 @@ impl Worker {
                             "Codex approval ownership does not match the active turn".into()
                         );
                     }
-                    let token = format!("codex-approval-{}-{}", self.emitter.generation, self.next);
+                    let token = format!(
+                        "codex-approval-{}-{}",
+                        self.emitter.generation(),
+                        self.next
+                    );
                     self.next += 1;
                     let (action, kind) = match method {
                         "item/commandExecution/requestApproval" => (
@@ -958,22 +998,27 @@ impl Worker {
                         .permission_consumer
                         .as_ref()
                         .and_then(PermissionConsumer::current);
-                    self.approval = Some(Approval {
+                    let approval = Approval {
                         epoch,
                         token: token.clone(),
                         server_id: frame["id"].clone(),
                         turn: turn.into(),
                         deadline: Instant::now() + Duration::from_secs(120),
                         kind,
-                    });
+                    };
                     if self.permission_consumer.is_some() {
                         if epoch.is_none() {
-                            return self.close_approval(false);
+                            return self.close_approval_entry(approval, false);
                         }
+                        self.approvals.push(approval);
                         return self.publish_permission(token, method, summary);
                     }
                     // Standalone hosts without a registered permission channel use the legacy dialog.
-                    *self.physical.approval.lock_or_recover() = Some(token.clone());
+                    self.approvals.push(approval);
+                    self.physical
+                        .approvals
+                        .lock_or_recover()
+                        .insert(token.clone());
                     self.session_events(vec![SessionEvent::ExtensionRequest(
                         octarium_domain::session::message::ExtensionRequest {
                             id: token,
@@ -1038,30 +1083,50 @@ impl Worker {
                             &mut self.write_bytes,
                             &params["requestId"],
                         );
-                        if self
-                            .approval
-                            .as_ref()
-                            .is_some_and(|approval| approval.server_id == params["requestId"])
+                        if let Some(index) = self
+                            .approvals
+                            .iter()
+                            .position(|approval| approval.server_id == params["requestId"])
                         {
-                            let approval = self.approval.take().unwrap();
-                            *self.physical.approval.lock_or_recover() = None;
+                            let approval = self.approvals.remove(index);
+                            self.physical
+                                .approvals
+                                .lock_or_recover()
+                                .remove(&approval.token);
                             self.resolve_approval(approval.token, false)?;
                         }
                     }
                     return Ok(());
                 }
             }
+            if method == "skills/changed" {
+                if !self.catalog_only
+                    && self.projection.is_some()
+                    && self.skills_refresh.is_none()
+                {
+                    let id = format!("skills-{}", self.next);
+                    self.next += 1;
+                    self.queue(json!({
+                        "id": id,
+                        "method": "skills/list",
+                        "params": {
+                            "cwds": [self.request.workspace.to_string_lossy()],
+                            "forceReload": true,
+                        }
+                    }))?;
+                    self.skills_refresh = Some((id, Instant::now() + REQUEST_TIMEOUT));
+                }
+                return Ok(());
+            }
             if let Some(projection) = &mut self.projection {
                 let events = projection.notification(method, &frame["params"])?;
                 // Projection validates the frame first. A duplicate completion
                 // for an earlier turn cannot revoke the current turn's dialog.
-                let completed_approval = method == "turn/completed"
+                if method == "turn/completed"
                     && frame["params"]["threadId"].as_str() == Some(&projection.thread)
-                    && self.approval.as_ref().is_some_and(|approval| {
-                        frame["params"]["turn"]["id"].as_str() == Some(&approval.turn)
-                    });
-                if completed_approval {
-                    self.close_approval(false)?;
+                    && let Some(turn_id) = frame["params"]["turn"]["id"].as_str()
+                {
+                    self.close_turn_approvals(turn_id)?;
                 }
                 self.session_events(events)?;
                 if method == "thread/settings/updated" && valid_thread_settings(&frame["params"]) {
@@ -1312,6 +1377,28 @@ impl Worker {
             let _ = reply.send(result);
             return Ok(());
         }
+        if self
+            .skills_refresh
+            .as_ref()
+            .is_some_and(|(pending_id, _)| pending_id == id)
+        {
+            self.skills_refresh = None;
+            if frame.get("error").is_none()
+                && let Ok(inventory) = self.parse_skills_inventory(&frame["result"])
+                && !self.emitter.event(AgentEvent::CommandsChanged(inventory))
+            {
+                return Err("Codex event capacity exceeded".into());
+            }
+            return Ok(());
+        }
+        if let Some(index) = self
+            .stale_skills_refreshes
+            .iter()
+            .position(|stale_id| stale_id == id)
+        {
+            self.stale_skills_refreshes.remove(index);
+            return Ok(());
+        }
         let Some(pending) = self.pending.remove(id) else {
             return Err("Codex response ID is not pending".into());
         };
@@ -1324,16 +1411,22 @@ impl Worker {
             return self.settings_response(id, pending, &frame);
         }
         let result = if let Some(error) = frame.get("error") {
-            if pending.completion.operation == SessionOperation::Prompt
-                && !self.first_prompt_accepted
+            if pending.completion.operation == SessionOperation::DiscoverCommands
+                && error["code"].as_i64() == Some(-32601)
             {
-                self.deferred_frames.clear();
-                self.deferred_bytes = 0;
+                Ok(ResponsePayload::Commands(Ok(CommandInventory::default())))
+            } else {
+                if pending.completion.operation == SessionOperation::Prompt
+                    && !self.first_prompt_accepted
+                {
+                    self.deferred_frames.clear();
+                    self.deferred_bytes = 0;
+                }
+                Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Codex request refused")
+                    .to_owned())
             }
-            Err(error["message"]
-                .as_str()
-                .unwrap_or("Codex request refused")
-                .to_owned())
         } else {
             match pending.completion.operation {
                 SessionOperation::Prompt => {
@@ -1423,6 +1516,16 @@ impl Worker {
                         ))
                     }
                 }
+                SessionOperation::DiscoverCommands => {
+                    let inventory = self.parse_skills_inventory(&frame["result"])?;
+                    if !self
+                        .emitter
+                        .event(AgentEvent::CommandsChanged(inventory.clone()))
+                    {
+                        return Err("Codex event capacity exceeded".into());
+                    }
+                    Ok(ResponsePayload::Commands(Ok(inventory)))
+                }
                 _ => Err("unexpected Codex operation response".into()),
             }
         };
@@ -1471,39 +1574,165 @@ impl Worker {
         }
         result.map(|_| ())
     }
-    fn close_approval(&mut self, timed_out: bool) -> Result<(), String> {
-        if let Some(approval) = self.approval.take() {
-            *self.physical.approval.lock_or_recover() = None;
-            let decision = if timed_out || self.permission_consumer.is_some() {
-                "decline"
-            } else {
-                "cancel"
+    fn parse_skills_inventory(&mut self, result: &Value) -> Result<CommandInventory, String> {
+        let data = result["data"]
+            .as_array()
+            .ok_or("invalid Codex skills list")?;
+        let mut commands = Vec::new();
+        let mut seen = HashSet::new();
+        let mut paths = HashMap::new();
+        'outer: for entry in data {
+            let Some(skills) = entry["skills"].as_array() else {
+                continue;
             };
-            let result = match approval.kind {
-                ApprovalKind::Decision => json!({"decision": decision}),
-                ApprovalKind::Permissions { .. } => json!({"permissions": {}, "scope": "turn"}),
-            };
-            self.queue(json!({"id": approval.server_id, "result": result}))?;
-            if approval.epoch.is_some() || self.permission_consumer.is_none() {
-                self.resolve_approval(approval.token, timed_out)?;
+            for skill in skills {
+                if skill["enabled"].as_bool() == Some(false) {
+                    continue;
+                }
+                let Some(name) = protocol::token(&skill["name"]) else {
+                    continue;
+                };
+                if name.chars().any(char::is_whitespace) || !seen.insert(name.to_owned()) {
+                    continue;
+                }
+                let description = skill["interface"]["shortDescription"]
+                    .as_str()
+                    .or_else(|| skill["shortDescription"].as_str())
+                    .or_else(|| skill["description"].as_str())
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(|text| truncate_utf8(text, MAX_SKILL_DESCRIPTION_BYTES));
+                let source = match skill["scope"].as_str() {
+                    Some(scope) if !scope.is_empty() && scope.len() <= 256 => {
+                        format!("codex:{scope}")
+                    }
+                    _ => "codex".into(),
+                };
+                if let Some(path) = skill["path"].as_str().filter(|path| !path.is_empty()) {
+                    paths.insert(name.to_owned(), path.to_owned());
+                }
+                commands.push(AgentCommand {
+                    name: name.to_owned(),
+                    description,
+                    input_hint: None,
+                    source,
+                });
+                if commands.len() >= 4096 {
+                    break 'outer;
+                }
             }
+        }
+        self.commands_revision = self.commands_revision.saturating_add(1);
+        let inventory = CommandInventory {
+            revision: Some(self.commands_revision),
+            commands,
+            subagents: Default::default(),
+        }
+        .normalized()?;
+        self.skills = paths;
+        Ok(inventory)
+    }
+    fn matched_skill<'a>(&'a self, text: &str) -> Option<(&'a str, &'a str)> {
+        let rest = text.trim_start().strip_prefix('/')?;
+        let name = rest.split_whitespace().next()?;
+        self.skills
+            .get_key_value(name)
+            .map(|(skill, path)| (skill.as_str(), path.as_str()))
+    }
+    pub(super) fn close_approval_entry(
+        &mut self,
+        approval: Approval,
+        timed_out: bool,
+    ) -> Result<(), String> {
+        self.physical
+            .approvals
+            .lock_or_recover()
+            .remove(&approval.token);
+        let decision = if timed_out || self.permission_consumer.is_some() {
+            "decline"
+        } else {
+            "cancel"
+        };
+        let result = match approval.kind {
+            ApprovalKind::Decision => json!({"decision": decision}),
+            ApprovalKind::Permissions { .. } => json!({"permissions": {}, "scope": "turn"}),
+        };
+        self.queue(json!({"id": approval.server_id, "result": result}))?;
+        if approval.epoch.is_some() || self.permission_consumer.is_none() {
+            self.resolve_approval(approval.token, timed_out)?;
+        }
+        Ok(())
+    }
+    fn close_expired_approvals(&mut self, now: Instant) -> Result<(), String> {
+        let mut expired = Vec::new();
+        let mut index = 0;
+        while index < self.approvals.len() {
+            if now >= self.approvals[index].deadline {
+                expired.push(self.approvals.remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        for approval in expired {
+            self.close_approval_entry(approval, true)?;
+        }
+        Ok(())
+    }
+    fn close_revoked_approvals(&mut self) -> Result<(), String> {
+        let current = self
+            .permission_consumer
+            .as_ref()
+            .and_then(PermissionConsumer::current);
+        let mut revoked = Vec::new();
+        let mut index = 0;
+        while index < self.approvals.len() {
+            if self.approvals[index]
+                .epoch
+                .is_some_and(|epoch| current != Some(epoch))
+            {
+                revoked.push(self.approvals.remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        for approval in revoked {
+            self.close_approval_entry(approval, false)?;
+        }
+        Ok(())
+    }
+    fn close_turn_approvals(&mut self, turn_id: &str) -> Result<(), String> {
+        let mut closing = Vec::new();
+        let mut index = 0;
+        while index < self.approvals.len() {
+            if self.approvals[index].turn == turn_id {
+                closing.push(self.approvals.remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        for approval in closing {
+            self.close_approval_entry(approval, false)?;
         }
         Ok(())
     }
     fn approval_reply(&mut self, reply: ExtensionReply) -> Result<(), String> {
-        let Some(approval) = self.approval.as_ref() else {
+        let Some(index) = self
+            .approvals
+            .iter()
+            .position(|approval| approval.token == reply.id)
+        else {
             return Ok(());
         };
-        if approval.token != reply.id {
-            return Ok(());
-        }
+        let approval = self.approvals.remove(index);
+        self.physical
+            .approvals
+            .lock_or_recover()
+            .remove(&approval.token);
         let valid = self
             .projection
             .as_ref()
             .is_some_and(|projection| projection.turn.as_deref() == Some(&approval.turn))
             && Instant::now() < approval.deadline;
-        let approval = self.approval.take().unwrap();
-        *self.physical.approval.lock_or_recover() = None;
         let result = match approval.kind {
             ApprovalKind::Decision => {
                 let decision = if valid {
@@ -1661,9 +1890,6 @@ impl Worker {
                     })
                     .map(|batch| ResponsePayload::History(Some(batch))),
             ),
-            SessionIntent::DiscoverCommands => {
-                Some(Ok(ResponsePayload::Commands(Ok(Default::default()))))
-            }
             SessionIntent::Abort
                 if projection.turn.is_none()
                     && self
@@ -1703,12 +1929,19 @@ impl Worker {
         let (method, params) = match command.intent {
             SessionIntent::Prompt { text, images, .. } => {
                 let mut input = vec![json!({"type":"text","text":text})];
+                if let Some((name, path)) = self.matched_skill(&text) {
+                    input.push(json!({"type":"skill","name":name,"path":path}));
+                }
                 input.extend(images.iter().map(|image|json!({"type":"image","url":format!("data:{};base64,{}",image.mime_type,image.data)})));
                 (
                     "turn/start",
                     json!({"threadId":projection.thread,"input":input}),
                 )
             }
+            SessionIntent::DiscoverCommands => (
+                "skills/list",
+                json!({"cwds":[self.request.workspace.to_string_lossy()]}),
+            ),
             SessionIntent::Abort => (
                 "turn/interrupt",
                 json!({"threadId":projection.thread,"turnId":projection.turn}),

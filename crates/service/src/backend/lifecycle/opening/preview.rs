@@ -24,7 +24,8 @@ pub(in crate::backend) fn retain_query_outcome(
         Ok(
             QueryResult::SessionHistoryPage(_)
             | QueryResult::SessionHistoryPreview(_)
-            | QueryResult::History(_),
+            | QueryResult::History(_)
+            | QueryResult::WorkspaceFiles(_),
         ) => RetainedOutcome::TransientCompleted,
         Ok(other) => RetainedOutcome::Query(Ok(Box::new(other.clone()))),
         Err(error) => RetainedOutcome::Query(Err(error.clone())),

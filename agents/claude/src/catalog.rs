@@ -77,6 +77,7 @@ impl ClaudeCatalog {
             })?;
         let deadline = Instant::now() + self.0.startup_timeout;
         let mut models = None;
+        let mut init_permission_mode: Option<String> = None;
         let settings_id = "octarium-catalog-settings";
         let mut settings = serde_json::Value::Null;
         while Instant::now() < deadline {
@@ -97,6 +98,9 @@ impl ClaudeCatalog {
                     break;
                 }
                 let value = &raw["response"]["response"];
+                init_permission_mode = value["current_permission_mode"]
+                    .as_str()
+                    .map(str::to_owned);
                 models = Some(
                     value["models"]
                         .as_array()
@@ -131,6 +135,17 @@ impl ClaudeCatalog {
             reason: "Claude Code did not publish a model catalog".into(),
             hint: None,
         })?;
+        if let Some(mode) = init_permission_mode {
+            match &mut settings {
+                serde_json::Value::Object(map) => {
+                    map.entry("current_permission_mode")
+                        .or_insert_with(|| serde_json::Value::String(mode));
+                }
+                _ => {
+                    settings = serde_json::json!({ "current_permission_mode": mode });
+                }
+            }
+        }
         Ok(protocol::catalog_from_models(models, &settings))
     }
 }

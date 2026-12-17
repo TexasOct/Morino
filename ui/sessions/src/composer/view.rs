@@ -24,6 +24,7 @@ mod source_editor;
 pub use attachments::{
     attachment_paste_sources, composer_attachment_tile, composer_attachment_tray,
 };
+pub(crate) use completion::draft_panel as draft_completion_panel;
 pub use draft_panel::{DraftAttachment, DraftComposerPanel, draft_panel, draft_panel_with_ref};
 pub(crate) use layout::ComposerDensityHost;
 pub use layout::{

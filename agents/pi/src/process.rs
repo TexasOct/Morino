@@ -10,3 +10,4 @@ pub use supervisor::{
     EventReadyWake, FORCED_STOP_TIMEOUT, GRACEFUL_STOP_TIMEOUT, RuntimeCommandError, RuntimeEvent,
     RuntimeEventKind, RuntimeSupervisor,
 };
+pub(crate) use supervisor::PreparedPi;

@@ -383,3 +383,87 @@ fn utf16_query_bounds_reject_surrogates_selection_and_unselected_token_suffix() 
     readonly.editable = false;
     assert!(query::Query::capture(&readonly).is_none());
 }
+
+#[test]
+fn file_mention_trigger_supports_nested_paths_ignores_emails_and_needs_no_agent_runtime() {
+    let email = EditorSnapshot {
+        text: "mail user@example.com".into(),
+        selection: Selection { anchor: 21, head: 21 },
+        editable: true,
+    };
+    assert!(query::Query::capture(&email).is_none());
+
+    let snapshot = EditorSnapshot {
+        text: "Inspect @crates/store/src".into(),
+        selection: Selection { anchor: 25, head: 25 },
+        editable: true,
+    };
+    let captured = query::Query::capture(&snapshot).expect("file mention captured");
+    assert_eq!(captured.trigger, Trigger::FileMention);
+    assert_eq!(captured.prefix, "crates/store/src");
+
+    // Works even with `target: None` (dormant session or pre-session Draft) and
+    // never asks to wake an agent via `discover_commands`.
+    let scope = Scope {
+        request: 7,
+        source: Source {
+            key: None,
+            slot: octarium_domain::session::DraftMode::Prompt,
+            binding: 1,
+            restoration: 1,
+        },
+        snapshot: snapshot.clone(),
+        adopted: true,
+        target: None,
+    };
+    let mut completion = Completion::default();
+    let initial = completion.sync_with_files(Some(scope.clone()), &CompletionView::default(), None);
+    assert!(!initial.discover_commands);
+    assert_eq!(initial.search_files.as_deref(), Some("crates/store/src"));
+
+    let files = FileSearchView {
+        query: Some("crates/store/src".into()),
+        matches: Arc::new(vec![
+            octarium_api::files::WorkspaceFileMatch {
+                relative_path: "crates/store/src/lib.rs".into(),
+                name: "lib.rs".into(),
+                is_directory: false,
+            },
+            octarium_api::files::WorkspaceFileMatch {
+                relative_path: "crates/store/src/files".into(),
+                name: "files".into(),
+                is_directory: true,
+            },
+        ]),
+        error: None,
+    };
+    let ready =
+        completion.sync_with_files(Some(scope), &CompletionView::default(), Some(&files));
+    assert!(!ready.discover_commands);
+    assert!(ready.search_files.is_none());
+    assert_eq!(completion.rows().len(), 2);
+    assert_eq!(completion.rows()[0].primary_label(), "@lib.rs");
+    assert_eq!(completion.rows()[0].description, "crates/store/src");
+    assert_eq!(completion.rows()[1].primary_label(), "@files/");
+
+    let first = completion.rows()[0].clone();
+    let insertion = completion.accept(&first).expect("accepted file mention");
+    assert_eq!(insertion.text, "Inspect @crates/store/src/lib.rs ");
+}
+
+#[test]
+fn slash_command_surfaces_advertised_input_hint() {
+    let (_, mut completion, mut scope, mut view) = menu();
+    scope.snapshot.text = "/rev".into();
+    scope.snapshot.selection = Selection { anchor: 4, head: 4 };
+    Arc::make_mut(view.inventory.as_mut().unwrap()).commands = vec![SessionCommand {
+        name: "review".into(),
+        description: Some("Review changes".into()),
+        input_hint: Some("[branch]".into()),
+        source: "acp".into(),
+    }];
+    completion.sync(Some(scope), &view);
+    let row = completion.rows().into_iter().next().expect("review row");
+    assert_eq!(row.input_hint.as_deref(), Some("[branch]"));
+    assert_eq!(row.preview_label(), "/review [branch]");
+}

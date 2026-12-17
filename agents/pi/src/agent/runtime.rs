@@ -1,11 +1,12 @@
 //! Live-session host and response/event adaptation. Command translation lives
 //! in `commands`; physical stop/drain custody stays in the process owner.
-use std::time::Duration;
+use std::{any::Any, time::Duration};
 
 use octarium_agent_protocol::{
     AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse,
-    AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome, BoundedPollBatch,
-    ExtensionReply, ResponsePayload, SessionIntent, intent::ExtensionAnswer,
+    AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome,
+    BoundedPollBatch, ExtensionReply, PreparedStart, ResponsePayload, SessionIntent,
+    StartPreparation, intent::ExtensionAnswer,
 };
 use octarium_domain::SessionId;
 
@@ -413,6 +414,50 @@ impl AgentRuntimeHost for RuntimeSupervisor {
                 })
             }
         }
+    }
+    fn prepare_start(
+        &self,
+        request: &octarium_agent_protocol::AgentLaunchRequest,
+        preparation: StartPreparation,
+    ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
+        let identity = preparation
+            .identity
+            .map(|context| (request.session.clone(), context));
+        let (mut temp, rebind) = self.clone_for_prepare(preparation.logger, identity);
+        match AgentRuntimeHost::start(&mut temp, request.clone()) {
+            Ok(started) => Some(Ok(Box::new(crate::process::PreparedPi {
+                session: request.session.clone(),
+                supervisor: Some(temp),
+                native: started.native,
+                rebind,
+            }) as Box<dyn Any + Send>)),
+            Err(error) => Some(Err(error)),
+        }
+    }
+    fn install_start(
+        &mut self,
+        request: octarium_agent_protocol::AgentLaunchRequest,
+        prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        let mut prepared = prepared
+            .into_payload()
+            .downcast::<crate::process::PreparedPi>()
+            .map_err(|_| AgentStartError::InvalidResume {
+                detail: "Prepared Pi start belongs to another adapter".into(),
+            })?;
+        if prepared.session != request.session {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Prepared Pi connection belongs to another session".into(),
+            });
+        }
+        let temp = prepared
+            .supervisor
+            .take()
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Prepared Pi connection was already consumed".into(),
+                hint: None,
+            })?;
+        self.install_prepared(request.session, temp, prepared.native.clone(), &prepared.rebind)
     }
     fn send(
         &mut self,
@@ -973,5 +1018,91 @@ for line in sys.stdin:
                 )
             )) if receipt.target.identity.owner_session_uuid == "foreign"
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_start_and_install_start_rebind_events_and_generation_from_temporary_host() {
+        use std::{
+            os::unix::fs::PermissionsExt,
+            sync::{Arc, mpsc},
+            time::Instant,
+        };
+        use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
+        use octarium_domain::session::permission::PermissionConsumer;
+
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("runtime");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/usr/bin/env python3\nimport sys,json\nfor line in sys.stdin:\n command=json.loads(line)\n print(json.dumps({{'type':'response','id':command['id'],'success':True,'data':{{'sessionId':'native-prepared','sessionFile':{},'model':{{'provider':'p','id':'m','name':'M','reasoning':False}},'thinkingLevel':'off','isStreaming':False}}}}),flush=True)\n",
+                json!(directory.path().join("native.jsonl").to_str().unwrap())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let session = SessionId::new("prepared-owner");
+        let mut request = AgentLaunchRequest::new(session.clone(), directory.path());
+        request.storage_root = Some(directory.path().join("sessions"));
+
+        // Prepare on a temporary RuntimeSupervisor, matching AgentDirectory::prepare_start.
+        let temp = RuntimeSupervisor::new(&script);
+        let payload = AgentRuntimeHost::prepare_start(
+            &temp,
+            &request,
+            StartPreparation {
+                permission_consumer: PermissionConsumer::default(),
+                event_ready_wake: None,
+                logger: None,
+                identity: None,
+            },
+        )
+        .expect("Pi participates in lock-free prepare_start")
+        .expect("prepared Pi session");
+        drop(temp);
+
+        // Install into the real RuntimeSupervisor and verify live command roundtrip.
+        let mut host = RuntimeSupervisor::new(&script);
+        let (wake, ready) = mpsc::channel();
+        AgentRuntimeHost::set_event_ready_wake(
+            &mut host,
+            Some(Arc::new(move || {
+                let _ = wake.send(());
+            })),
+        );
+        let prepared = PreparedStart::new(AgentKey::new("pi"), session.clone(), payload);
+        let started = AgentRuntimeHost::install_start(&mut host, request, prepared).unwrap();
+        assert_eq!(started.generation, 1);
+        assert_eq!(started.native.session_id.0, "native-prepared");
+
+        let receipt = AgentRuntimeHost::send(&mut host, &session, SessionIntent::ReadSelection)
+            .expect("send on installed Pi host");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let response = loop {
+            ready
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            let batch = AgentRuntimeHost::poll(&mut host);
+            if let Some(found) = batch.into_iter().find_map(|envelope| match envelope.kind {
+                AgentEvent::Response(response)
+                    if response.id.as_deref() == Some(receipt.as_str()) =>
+                {
+                    Some((envelope.generation, response))
+                }
+                _ => None,
+            }) {
+                break found;
+            }
+        };
+        assert_eq!(response.0, started.generation);
+        assert!(matches!(
+            response.1.payload,
+            ResponsePayload::Selection(Ok(_))
+        ));
+        assert!(
+            AgentRuntimeHost::stop(&mut host, &session, Duration::from_millis(200)).is_terminal()
+        );
     }
 }

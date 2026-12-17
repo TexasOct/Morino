@@ -474,6 +474,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .list_directory(&workspace, path.as_ref())?;
                 Ok(QueryResult::Directory(entries))
             }
+            Query::SearchWorkspaceFiles { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "workspace file search requires retained completion",
+            )),
             Query::PreviewFile { file } => {
                 self.validate_workspace(&file.workspace)?;
                 let preview = self.state.services.files.preview(&file)?;

@@ -277,7 +277,7 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
         .send(
             &SessionId::new(SESSION),
             SessionIntent::SetModel {
-                model: octarium_agent_protocol::ModelIdentity::new("claude", "sonnet"),
+                model: octarium_agent_protocol::ModelIdentity::new("claude", "default"),
             },
         )
         .expect("model accepted");
@@ -289,7 +289,13 @@ fn selection_models_commands_and_renaming_answer_with_correlated_payloads() {
     assert!(events.iter().any(|event| matches!(
         event,
         AgentEvent::Response(response)
-            if matches!(&response.payload, ResponsePayload::Model(Ok(model)) if model.id == "sonnet")
+            if matches!(&response.payload, ResponsePayload::Model(Ok(model)) if model.id == "default")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::SelectionChanged(selection)
+            if selection.model.as_ref().is_some_and(|model| model.id == "default")
+                && selection.thinking_level == Some(octarium_domain::session::model::ThinkingLevel::Medium)
     )));
 
     assert_eq!(
@@ -449,6 +455,168 @@ fn permission_requests_fail_closed_without_a_responding_client() {
         event,
         AgentEvent::Session(SessionEvent::ToolEnd { is_error: true, .. })
     )));
+}
+
+#[test]
+fn concurrent_permission_requests_are_queued_and_answered_out_of_order() {
+    let fixture = Fixture::new("permission-concurrent");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let consumer = PermissionConsumer::default();
+    host.set_permission_consumer(consumer.clone());
+    let guard = consumer.acquire();
+    host.start(fixture.request()).expect("started");
+    prompt(&mut host, "use a tool");
+
+    let mut requests = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while requests.len() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "expected two concurrent Claude permission requests, got {requests:?}"
+        );
+        for envelope in host.poll() {
+            if let AgentEvent::PermissionRequested(request) = envelope.kind {
+                requests.push(request);
+            }
+        }
+        if requests.len() < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let first = requests
+        .iter()
+        .find(|request| request.title.contains("echo hi"))
+        .expect("first permission")
+        .clone();
+    let second = requests
+        .iter()
+        .find(|request| request.title.contains("echo bye"))
+        .expect("second permission")
+        .clone();
+    assert_ne!(first.id, second.id);
+
+    // Answer second first (deny), then first (allow).
+    host.send(
+        &SessionId::new(SESSION),
+        SessionIntent::DecidePermission {
+            request: second.id.clone(),
+            decision: PermissionDecision::Select("deny".into()),
+        },
+    )
+    .expect("second decision accepted");
+    host.send(
+        &SessionId::new(SESSION),
+        SessionIntent::DecidePermission {
+            request: first.id.clone(),
+            decision: PermissionDecision::Select("allow".into()),
+        },
+    )
+    .expect("first decision accepted");
+
+    let events = drain(
+        &mut host,
+        |event| matches!(event, AgentEvent::Session(SessionEvent::TurnEnd { .. })),
+        "concurrent tool turn end",
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionSettled { request, timed_out: false } if request == &first.id
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionSettled { request, timed_out: false } if request == &second.id
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Session(SessionEvent::ToolEnd { is_error: true, .. })
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Session(SessionEvent::ToolEnd { is_error: false, .. })
+    )));
+    drop(guard);
+}
+
+#[test]
+fn prepare_start_and_install_start_transfer_events_and_permission_channel() {
+    use octarium_agent_protocol::{AgentKey, PreparedStart, StartPreparation};
+    let fixture = Fixture::new("permission");
+    let consumer = PermissionConsumer::default();
+    let guard = consumer.acquire();
+
+    // Prepare on a temporary host instance, matching AgentDirectory::prepare_start.
+    let temp = ClaudeHost::new(fixture.config.clone());
+    let request = fixture.request();
+    let payload = temp
+        .prepare_start(
+            &request,
+            StartPreparation {
+                permission_consumer: consumer.clone(),
+                event_ready_wake: None,
+                logger: None,
+                identity: None,
+            },
+        )
+        .expect("Claude participates in lock-free prepare_start")
+        .expect("prepared Claude session");
+    drop(temp);
+
+    // Install into a separate real host with its own sink and permission consumer.
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    host.set_permission_consumer(consumer.clone());
+    let prepared = PreparedStart::new(AgentKey::new("claude"), request.session.clone(), payload);
+    let started = host.install_start(request, prepared).expect("installed");
+    assert_eq!(started.generation, 1);
+
+    // Pre-install startup events (commands/selection) are flushed with the installed generation.
+    let initial = host.poll();
+    assert!(
+        initial
+            .iter()
+            .all(|envelope| envelope.generation == started.generation)
+    );
+    assert!(
+        initial
+            .iter()
+            .any(|envelope| matches!(envelope.kind, AgentEvent::CommandsChanged(_)))
+    );
+
+    // Live prompts and permission decisions work on the installed host.
+    prompt(&mut host, "use a tool");
+    let events = drain(
+        &mut host,
+        |event| matches!(event, AgentEvent::PermissionRequested(_)),
+        "permission after install_start",
+    );
+    let perm = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::PermissionRequested(request) => Some(request.clone()),
+            _ => None,
+        })
+        .expect("permission request");
+    host.send(
+        &SessionId::new(SESSION),
+        SessionIntent::DecidePermission {
+            request: perm.id,
+            decision: PermissionDecision::Select("allow".into()),
+        },
+    )
+    .expect("permission decision accepted on installed host");
+    let settled = drain(
+        &mut host,
+        |event| matches!(event, AgentEvent::Session(SessionEvent::ToolEnd { .. })),
+        "tool end after install_start",
+    );
+    assert!(settled.iter().any(|event| matches!(
+        event,
+        AgentEvent::Session(SessionEvent::ToolEnd { is_error: false, .. })
+    )));
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
+    drop(guard);
 }
 
 #[test]

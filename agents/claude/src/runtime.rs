@@ -4,6 +4,7 @@
 //! command queue and read through a bounded envelope queue; neither side ever
 //! waits on the agent while holding the other's lock.
 use std::{
+    any::Any,
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
@@ -17,8 +18,9 @@ use std::{
 use octarium_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
     AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
-    Capability, Generation, HistoryAnchor, NativeSessionIdentity, Receipt, ResponsePayload,
-    SessionIntent, SessionOperation, SubagentAction, SubagentObserver, ThinkingLevel,
+    Capability, Generation, HistoryAnchor, NativeSessionIdentity, PreparedStart, Receipt,
+    ResponsePayload, SessionIntent, SessionOperation, StartPreparation, SubagentAction,
+    SubagentObserver, ThinkingLevel,
     intent::ExtensionReply,
     observation::{ObservationOrigin, ObservationProducer},
 };
@@ -103,20 +105,106 @@ impl Sink {
     }
 }
 
+enum EmitTarget {
+    Buffered {
+        events: Vec<(AgentEnvelope, bool)>,
+    },
+    Live {
+        sink: Arc<Sink>,
+        generation: Generation,
+    },
+}
+
 #[derive(Clone)]
 struct Emitter {
-    sink: Arc<Sink>,
+    target: Arc<Mutex<EmitTarget>>,
     session: SessionId,
-    generation: Generation,
+    generation: Arc<AtomicU64>,
     producer: ObservationProducer,
 }
 
 impl Emitter {
+    fn live(
+        sink: Arc<Sink>,
+        session: SessionId,
+        generation: Generation,
+        producer: ObservationProducer,
+    ) -> Self {
+        Self {
+            target: Arc::new(Mutex::new(EmitTarget::Live { sink, generation })),
+            session,
+            generation: Arc::new(AtomicU64::new(generation)),
+            producer,
+        }
+    }
+
+    fn buffered(session: SessionId, producer: ObservationProducer) -> Self {
+        Self {
+            target: Arc::new(Mutex::new(EmitTarget::Buffered { events: Vec::new() })),
+            session,
+            generation: Arc::new(AtomicU64::new(0)),
+            producer,
+        }
+    }
+
+    fn install(&self, sink: Arc<Sink>, generation: Generation, native_session: &str) {
+        let buffered = {
+            let mut target = self.target.lock_or_recover();
+            self.generation.store(generation, Ordering::Release);
+            let previous = std::mem::replace(
+                &mut *target,
+                EmitTarget::Live {
+                    sink: Arc::clone(&sink),
+                    generation,
+                },
+            );
+            match previous {
+                EmitTarget::Buffered { events } => events,
+                EmitTarget::Live { .. } => Vec::new(),
+            }
+        };
+        let installed_epoch = subagents::epoch(native_session, generation);
+        for (mut envelope, force) in buffered {
+            envelope.generation = generation;
+            if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(snapshot)),
+            ))) = &mut envelope.kind
+            {
+                snapshot.epoch = installed_epoch.clone();
+            }
+            let _ = sink.push(envelope, force);
+        }
+    }
+
     fn push(&self, kind: AgentEvent, force: bool) -> bool {
-        self.sink.push(
+        let live = {
+            let mut target = self.target.lock_or_recover();
+            match &mut *target {
+                EmitTarget::Live { sink, generation } => Some((Arc::clone(sink), *generation)),
+                EmitTarget::Buffered { events } => {
+                    if !force && events.len() >= EVENT_CAPACITY {
+                        return false;
+                    }
+                    events.push((
+                        AgentEnvelope {
+                            session_id: self.session.clone(),
+                            generation: 0,
+                            observation: self.producer.observe(ObservationOrigin::Output),
+                            kind,
+                        },
+                        force,
+                    ));
+                    return true;
+                }
+            }
+        };
+        let Some((sink, generation)) = live else {
+            return false;
+        };
+        sink.push(
             AgentEnvelope {
                 session_id: self.session.clone(),
-                generation: self.generation,
+                generation,
                 observation: self.producer.observe(ObservationOrigin::Output),
                 kind,
             },
@@ -128,7 +216,11 @@ impl Emitter {
 enum ControlCheck {
     None,
     Selection,
-    ModelSelection,
+    SetModel(String),
+    VerifyModel {
+        requested: String,
+        fallback: Option<String>,
+    },
     SetEffort(ThinkingLevel),
     VerifyEffort(ThinkingLevel),
     Mode(String),
@@ -205,23 +297,44 @@ impl Drop for Completion {
 #[derive(Default)]
 struct PermissionGate {
     consumer: Mutex<PermissionConsumer>,
-    pending: Mutex<Option<PermissionRequest>>,
+    pending: Mutex<HashMap<(SessionId, String), PermissionRequest>>,
 }
 
 impl PermissionGate {
-    fn offer(&self, request: PermissionRequest) {
-        *self.pending.lock_or_recover() = Some(request);
+    fn with_consumer(consumer: PermissionConsumer) -> Self {
+        Self {
+            consumer: Mutex::new(consumer),
+            pending: Mutex::new(HashMap::new()),
+        }
     }
 
-    fn clear(&self) {
-        *self.pending.lock_or_recover() = None;
+    fn set_consumer(&self, consumer: PermissionConsumer) {
+        *self.consumer.lock_or_recover() = consumer;
     }
 
-    fn accepts(&self, id: &str, decision: &PermissionDecision) -> bool {
+    fn offer(&self, session: SessionId, request: PermissionRequest) {
         self.pending
             .lock_or_recover()
-            .as_ref()
-            .is_some_and(|request| request.id == id && request.accepts(decision))
+            .insert((session, request.id.clone()), request);
+    }
+
+    fn remove(&self, session: &SessionId, id: &str) {
+        self.pending
+            .lock_or_recover()
+            .remove(&(session.clone(), id.to_owned()));
+    }
+
+    fn clear_session(&self, session: &SessionId) {
+        self.pending
+            .lock_or_recover()
+            .retain(|(owner, _), _| owner != session);
+    }
+
+    fn accepts(&self, session: &SessionId, id: &str, decision: &PermissionDecision) -> bool {
+        self.pending
+            .lock_or_recover()
+            .get(&(session.clone(), id.to_owned()))
+            .is_some_and(|request| request.accepts(decision))
     }
 
     fn epoch(&self) -> Option<u64> {
@@ -255,14 +368,14 @@ enum Command {
 }
 
 struct Worker {
-    generation: Generation,
+    generation: Arc<AtomicU64>,
     home: PathBuf,
     workspace: PathBuf,
     emitter: Emitter,
     projection: protocol::Projection,
     owned: process::Owned<Command>,
     completions: HashMap<String, (Completion, ControlCheck)>,
-    permission: Option<PendingPermission>,
+    permissions: HashMap<String, PendingPermission>,
     gate: Arc<PermissionGate>,
     startup: Option<SyncSender<Result<NativeSessionIdentity, AgentStartError>>>,
     pending_initialize: Option<Result<serde_json::Value, String>>,
@@ -288,6 +401,7 @@ struct PendingSteer {
     receipt_only: bool,
 }
 
+const MAX_PENDING_PERMISSIONS: usize = 16;
 const MAX_PENDING_STEERS: usize = 8;
 const HOOKS_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -333,23 +447,22 @@ impl Worker {
         let decoded = self.projection.frame(raw);
         for event in decoded.events {
             if let AgentEvent::PermissionSettled { request, .. } = &event
-                && self
-                    .permission
-                    .as_ref()
-                    .is_some_and(|p| p.request_id == *request)
+                && self.permissions.remove(request).is_some()
             {
-                self.permission = None;
-                self.gate.clear();
+                self.gate.remove(&self.emitter.session, request);
             }
             if matches!(event, AgentEvent::Session(SessionEvent::AgentSettled))
-                && let Some(pending) = self.permission.take()
+                && !self.permissions.is_empty()
             {
-                self.gate.clear();
-                self.projection.forget_permission(&pending.request_id);
-                self.emit(AgentEvent::PermissionSettled {
-                    request: pending.request_id,
-                    timed_out: false,
-                });
+                let remaining: Vec<_> = self.permissions.drain().collect();
+                self.gate.clear_session(&self.emitter.session);
+                for (_, pending) in remaining {
+                    self.projection.forget_permission(&pending.request_id);
+                    self.emit(AgentEvent::PermissionSettled {
+                        request: pending.request_id,
+                        timed_out: false,
+                    });
+                }
             }
             self.emit(event);
         }
@@ -419,6 +532,32 @@ impl Worker {
                 self.finish_selection(completion);
                 return;
             }
+            Err(_) if matches!(check, ControlCheck::VerifyModel { .. }) => {
+                let ControlCheck::VerifyModel {
+                    requested,
+                    fallback,
+                } = check
+                else {
+                    unreachable!();
+                };
+                let Some(confirmed) = fallback else {
+                    completion.fail("Claude Code did not confirm the requested model".into());
+                    return;
+                };
+                let changed = self.projection.observe_model(&confirmed);
+                if !self.projection.model_matches(&requested) {
+                    completion.fail("Claude Code did not confirm the requested model".into());
+                    return;
+                }
+                let selected = self.projection.selection();
+                if changed {
+                    self.emit(AgentEvent::SelectionChanged(Box::new(selected.clone())));
+                }
+                completion.finish(ResponsePayload::Model(Ok(selected
+                    .model
+                    .expect("confirmed selected model"))));
+                return;
+            }
             Err(error) => {
                 completion.fail(error);
                 return;
@@ -433,9 +572,54 @@ impl Worker {
                 }
                 self.finish_selection(completion);
             }
-            ControlCheck::ModelSelection => {
-                let changed = self.projection.observe_settings(&value);
-                if self.projection.selected_model().is_none() {
+            ControlCheck::SetModel(requested) => {
+                if value.get("applied").is_some() {
+                    let changed = self.projection.observe_settings(&value);
+                    if !self.projection.model_matches(&requested) {
+                        completion.fail("Claude Code did not confirm the requested model".into());
+                        return;
+                    }
+                    let selected = self.projection.selection();
+                    if changed {
+                        self.emit(AgentEvent::SelectionChanged(Box::new(selected.clone())));
+                    }
+                    completion.finish(ResponsePayload::Model(Ok(selected
+                        .model
+                        .expect("confirmed selected model"))));
+                } else {
+                    let fallback = value
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|text| {
+                            !text.is_empty()
+                                && text.len() <= 512
+                                && !text.chars().any(char::is_control)
+                        })
+                        .map(str::to_owned);
+                    let id = self.next_request_id();
+                    let frame = protocol::settings_frame(&id);
+                    self.checked_control(
+                        id,
+                        frame,
+                        completion,
+                        ControlCheck::VerifyModel {
+                            requested,
+                            fallback,
+                        },
+                    );
+                }
+            }
+            ControlCheck::VerifyModel {
+                requested,
+                fallback,
+            } => {
+                let mut changed = self.projection.observe_settings(&value);
+                if value["applied"]["model"].is_null()
+                    && let Some(confirmed) = fallback.as_deref()
+                {
+                    changed |= self.projection.observe_model(confirmed);
+                }
+                if !self.projection.model_matches(&requested) {
                     completion.fail("Claude Code did not confirm the requested model".into());
                     return;
                 }
@@ -660,7 +844,10 @@ impl Worker {
             request_id: request_id.to_owned(),
             target: ObservationTarget {
                 identity: identity.clone(),
-                epoch: subagents::epoch(&identity.owner_session_uuid, self.generation),
+                epoch: subagents::epoch(
+                    &identity.owner_session_uuid,
+                    self.generation.load(Ordering::Acquire),
+                ),
             },
             state,
             reason,
@@ -742,6 +929,23 @@ impl Worker {
                 return;
             }
         };
+        if self.permissions.len() >= MAX_PENDING_PERMISSIONS
+            || self.permissions.contains_key(&wire.request_id)
+        {
+            let reply = protocol::permission_response(
+                &wire.request_id,
+                false,
+                "Too many pending permission requests",
+                wire.input.clone(),
+            );
+            let _ = self.write(&reply);
+            self.projection.forget_permission(&wire.request_id);
+            self.emit(AgentEvent::PermissionSettled {
+                request: wire.request_id,
+                timed_out: false,
+            });
+            return;
+        }
         let title = wire
             .description
             .clone()
@@ -764,13 +968,17 @@ impl Worker {
                 ),
             ],
         );
-        self.permission = Some(PendingPermission {
-            request: request.clone(),
-            request_id: wire.request_id,
-            input: wire.input,
-            epoch,
-        });
-        self.gate.offer(request.clone());
+        self.permissions.insert(
+            wire.request_id.clone(),
+            PendingPermission {
+                request: request.clone(),
+                request_id: wire.request_id,
+                input: wire.input,
+                epoch,
+            },
+        );
+        self.gate
+            .offer(self.emitter.session.clone(), request.clone());
         self.emit(AgentEvent::PermissionRequested(request));
     }
 
@@ -799,7 +1007,7 @@ impl Worker {
             SessionIntent::SetModel { model } => {
                 let id = self.next_request_id();
                 let frame = protocol::set_model_frame(&id, &model.id);
-                self.checked_control(id, frame, completion, ControlCheck::ModelSelection);
+                self.checked_control(id, frame, completion, ControlCheck::SetModel(model.id));
             }
             SessionIntent::RenameSession { name } => match name {
                 Some(title) if !title.trim().is_empty() => {
@@ -926,18 +1134,18 @@ impl Worker {
         decision: PermissionDecision,
         completion: Completion,
     ) {
-        let Some(pending) = self.permission.take() else {
+        let Some(pending) = self.permissions.remove(request) else {
             completion.fail("No Claude Code permission request is pending".into());
             return;
         };
-        if pending.request_id != request || !pending.request.accepts(&decision) {
-            self.permission = Some(pending);
+        if !pending.request.accepts(&decision) {
+            self.permissions.insert(pending.request_id.clone(), pending);
             completion
                 .fail("Claude Code permission decision does not match the pending request".into());
             return;
         }
         if !self.gate.current(pending.epoch) {
-            self.permission = Some(pending);
+            self.permissions.insert(pending.request_id.clone(), pending);
             completion.fail("The permission responder epoch has been revoked".into());
             return;
         }
@@ -950,7 +1158,7 @@ impl Worker {
         );
         match self.write(&reply) {
             Ok(()) => {
-                self.gate.clear();
+                self.gate.remove(&self.emitter.session, &pending.request_id);
                 self.projection.forget_permission(&pending.request_id);
                 completion.finish(ResponsePayload::Ack);
                 self.emit(AgentEvent::PermissionSettled {
@@ -959,7 +1167,7 @@ impl Worker {
                 });
             }
             Err(error) => {
-                self.permission = Some(pending);
+                self.permissions.insert(pending.request_id.clone(), pending);
                 completion.fail(error);
             }
         }
@@ -1011,7 +1219,7 @@ impl Worker {
                 .ok();
         }
         self.completions.clear();
-        self.gate.clear();
+        self.gate.clear_session(&self.emitter.session);
         let owner = self.subagents_owner();
         for steer in std::mem::take(&mut self.steers) {
             let identity = subagents::identity(&owner, &steer.run_id);
@@ -1022,7 +1230,8 @@ impl Worker {
                 Some("Claude Code exited before the message reached a tool boundary".into()),
             );
         }
-        if let Some(pending) = self.permission.take() {
+        let remaining: Vec<_> = self.permissions.drain().collect();
+        for (_, pending) in remaining {
             self.emit(AgentEvent::PermissionSettled {
                 request: pending.request_id,
                 timed_out: false,
@@ -1053,24 +1262,27 @@ impl Worker {
                 self.command(command);
                 progressed = true;
             }
-            if self
-                .permission
-                .as_ref()
-                .is_some_and(|p| !self.gate.current(p.epoch))
-                && let Some(pending) = self.permission.take()
-            {
-                self.gate.clear();
-                self.projection.forget_permission(&pending.request_id);
-                let _ = self.write(&protocol::permission_response(
-                    &pending.request_id,
-                    false,
-                    "Permission responder disconnected",
-                    pending.input,
-                ));
-                self.emit(AgentEvent::PermissionSettled {
-                    request: pending.request_id,
-                    timed_out: false,
-                });
+            let revoked_ids: Vec<String> = self
+                .permissions
+                .iter()
+                .filter(|(_, pending)| !self.gate.current(pending.epoch))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in revoked_ids {
+                if let Some(pending) = self.permissions.remove(&id) {
+                    self.gate.remove(&self.emitter.session, &pending.request_id);
+                    self.projection.forget_permission(&pending.request_id);
+                    let _ = self.write(&protocol::permission_response(
+                        &pending.request_id,
+                        false,
+                        "Permission responder disconnected",
+                        pending.input,
+                    ));
+                    self.emit(AgentEvent::PermissionSettled {
+                        request: pending.request_id,
+                        timed_out: false,
+                    });
+                }
             }
             self.steer_deadline();
             if stopping.is_none() && self.owned.channel.stopping() {
@@ -1243,26 +1455,27 @@ fn spawn(
     })?;
     let channel = Arc::clone(&pipes.channel);
     let (startup, ready) = mpsc::sync_channel(1);
-    let generation = emitter.generation;
+    let generation_atomic = Arc::clone(&emitter.generation);
+    let generation = generation_atomic.load(Ordering::Acquire);
     let subagent_revision = Arc::new(AtomicU64::new(0));
     let steer_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker = Worker {
-        generation,
+        generation: Arc::clone(&generation_atomic),
         home,
         workspace: request.workspace.clone(),
         emitter: emitter.clone(),
         projection: protocol::Projection::new(session.clone()),
         owned: process::Owned::new(child, stdin, pipes),
         completions: HashMap::new(),
-        permission: None,
-        gate,
+        permissions: HashMap::new(),
+        gate: Arc::clone(&gate),
         startup: Some(startup),
         pending_initialize: None,
         receipt: 0,
         _claim: claim,
         expected_resume,
         awaiting_first_transcript: !resuming,
-        subagents: subagents::Tracker::new(session.clone(), generation),
+        subagents: subagents::Tracker::with_generation(session.clone(), generation_atomic),
         subagent_dir: None,
         subagent_revision: Arc::clone(&subagent_revision),
         hooks_pending: None,
@@ -1286,6 +1499,7 @@ fn spawn(
             commands,
             channel,
             emitter,
+            gate,
             home: home_for_handle,
             workspace: request.workspace.clone(),
             subagent_revision,
@@ -1527,10 +1741,25 @@ struct SessionHandle {
     commands: SyncSender<Command>,
     channel: Arc<process::Channel>,
     emitter: Emitter,
+    gate: Arc<PermissionGate>,
     home: PathBuf,
     workspace: PathBuf,
     subagent_revision: Arc<AtomicU64>,
     steer_flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct PreparedClaude {
+    session: SessionId,
+    handle: Option<SessionHandle>,
+    native: NativeSessionIdentity,
+}
+
+impl Drop for PreparedClaude {
+    fn drop(&mut self) {
+        if let Some(mut handle) = self.handle.take() {
+            let _ = handle.stop(Duration::from_millis(300));
+        }
+    }
 }
 
 impl SessionHandle {
@@ -1555,7 +1784,7 @@ pub struct ClaudeHost {
     started: HashSet<SessionId>,
     sink: Arc<Sink>,
     identities: HashMap<SessionId, octarium_logging::LogContext>,
-    gate: Arc<PermissionGate>,
+    permission_consumer: PermissionConsumer,
     receipt: u64,
     control: Option<SubagentControl>,
     subagent_receipts: Arc<AtomicU64>,
@@ -1593,7 +1822,7 @@ impl ClaudeHost {
             started: HashSet::new(),
             sink: Arc::new(Sink::new()),
             identities: HashMap::new(),
-            gate: Arc::new(PermissionGate::default()),
+            permission_consumer: PermissionConsumer::default(),
             receipt: 0,
             control: None,
             subagent_receipts: Arc::new(AtomicU64::new(0)),
@@ -1625,7 +1854,10 @@ impl AgentRuntimeHost for ClaudeHost {
     }
 
     fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
-        *self.gate.consumer.lock_or_recover() = consumer;
+        self.permission_consumer = consumer.clone();
+        for handle in self.handles.values() {
+            handle.gate.set_consumer(consumer.clone());
+        }
     }
 
     fn status(&self, session: &SessionId) -> AgentStatus {
@@ -1715,13 +1947,11 @@ impl AgentRuntimeHost for ClaudeHost {
             .remove(&session)
             .map(|context| ObservationProducer::default().with_session_identity(&context))
             .unwrap_or_default();
-        let emitter = Emitter {
-            sink: Arc::clone(&self.sink),
-            session: session.clone(),
-            generation,
-            producer,
-        };
-        let (mut handle, ready) = spawn(&self.config, &request, emitter, Arc::clone(&self.gate))?;
+        let emitter = Emitter::live(Arc::clone(&self.sink), session.clone(), generation, producer);
+        let gate = Arc::new(PermissionGate::with_consumer(
+            self.permission_consumer.clone(),
+        ));
+        let (mut handle, ready) = spawn(&self.config, &request, emitter, gate)?;
         handle.generation = generation;
         self.handles.insert(session.clone(), handle);
         let initialized = match ready.recv_timeout(self.config.startup_timeout) {
@@ -1729,7 +1959,7 @@ impl AgentRuntimeHost for ClaudeHost {
             Err(_) => Err(AgentStartError::Transport {
                 detail: "Claude Code initialization timed out".into(),
                 phase: "handshake",
-                reason: "deadline",
+                reason: "timeout",
             }),
         };
         match initialized {
@@ -1752,6 +1982,124 @@ impl AgentRuntimeHost for ClaudeHost {
                 Err(error)
             }
         }
+    }
+
+    fn prepare_start(
+        &self,
+        request: &AgentLaunchRequest,
+        preparation: StartPreparation,
+    ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
+        let session = request.session.clone();
+        let producer = preparation
+            .identity
+            .as_ref()
+            .or_else(|| self.identities.get(&session))
+            .map(|context| ObservationProducer::default().with_session_identity(context))
+            .unwrap_or_default();
+        let emitter = Emitter::buffered(session.clone(), producer);
+        let gate = Arc::new(PermissionGate::with_consumer(
+            preparation.permission_consumer,
+        ));
+        let (mut handle, ready) = match spawn(&self.config, request, emitter, gate) {
+            Ok(pair) => pair,
+            Err(error) => return Some(Err(error)),
+        };
+        let initialized = match ready.recv_timeout(self.config.startup_timeout) {
+            Ok(result) => result,
+            Err(_) => Err(AgentStartError::Transport {
+                detail: "Claude Code initialization timed out".into(),
+                phase: "handshake",
+                reason: "timeout",
+            }),
+        };
+        match initialized {
+            Ok(native) => Some(Ok(Box::new(PreparedClaude {
+                session,
+                handle: Some(handle),
+                native,
+            }) as Box<dyn Any + Send>)),
+            Err(error) => {
+                let _ = handle.stop(Duration::from_millis(300));
+                Some(Err(error))
+            }
+        }
+    }
+
+    fn install_start(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedStart,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        let mut prepared = prepared
+            .into_payload()
+            .downcast::<PreparedClaude>()
+            .map_err(|_| AgentStartError::InvalidResume {
+                detail: "Prepared Claude Code start belongs to another adapter".into(),
+            })?;
+        if prepared.session != request.session {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Prepared Claude Code connection belongs to another session".into(),
+            });
+        }
+        for session in self.handles.keys().cloned().collect::<Vec<_>>() {
+            self.reap(&session);
+        }
+        if let Some(handle) = self.handles.get(&request.session) {
+            if handle.accepting(&request.session)
+                && let Some(native) = &handle.native
+            {
+                return Ok(AgentStartResult::new(handle.generation, native.clone()));
+            }
+            return Err(AgentStartError::Stopping {
+                session_id: request.session,
+                generation: handle.generation,
+            });
+        }
+        if self.started.contains(&request.session)
+            && request.resume.is_none()
+            && request.fresh_membership_epoch.is_none()
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail:
+                    "Claude Code context already exists; an explicit native locator is required"
+                        .into(),
+            });
+        }
+        if self.handles.len() >= SESSION_CAPACITY {
+            return Err(AgentStartError::Capacity {
+                capacity: SESSION_CAPACITY,
+            });
+        }
+        let session = request.session;
+        let generation = self
+            .generations
+            .get(&session)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Claude Code generation exhausted".into(),
+                hint: None,
+            })?;
+        self.generations.insert(session.clone(), generation);
+        self.identities.remove(&session);
+        let mut handle = prepared
+            .handle
+            .take()
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Prepared Claude Code connection was already consumed".into(),
+                hint: None,
+            })?;
+        let native = prepared.native.clone();
+        handle.generation = generation;
+        handle.native = Some(native.clone());
+        handle.gate.set_consumer(self.permission_consumer.clone());
+        handle
+            .emitter
+            .install(Arc::clone(&self.sink), generation, &native.session_id.0);
+        self.handles.insert(session.clone(), handle);
+        self.started.insert(session);
+        Ok(AgentStartResult::new(generation, native))
     }
 
     fn send(
@@ -1785,7 +2133,10 @@ impl AgentRuntimeHost for ClaudeHost {
             });
         }
         if let SessionIntent::DecidePermission { request, decision } = &intent
-            && !self.gate.accepts(request, decision)
+            && !self
+                .handles
+                .get(session)
+                .is_some_and(|handle| handle.gate.accepts(session, request, decision))
         {
             return Err(AgentCommandError::InvalidCommand);
         }

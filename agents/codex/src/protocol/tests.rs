@@ -112,7 +112,27 @@ fn exact_thread_turn_item_scope_and_history_cursors_are_preserved() {
     );
     // Native item IDs are scoped by turn, not assumed globally unique.
     projection.notification("item/completed", &json!({"threadId":"thread","turnId":"turn-two","item":{"id":"same","type":"userMessage","content":[]}})).unwrap();
-    assert_eq!(projection.history(None).unwrap().entries.len(), 3);
+    assert!(projection.history(None).unwrap().entries.len() == 3);
+}
+
+#[test]
+fn model_maps_input_modalities_to_image_input_metadata() {
+    let multimodal = model(&json!({
+        "model": "gpt-5.4",
+        "displayName": "GPT-5.4",
+        "inputModalities": ["text", "image"],
+        "supportedReasoningEfforts": [{"reasoningEffort": "medium"}]
+    }))
+    .unwrap();
+    assert!(multimodal.supports_image_input());
+
+    let text_only = model(&json!({
+        "model": "gpt-text",
+        "displayName": "GPT Text",
+        "inputModalities": ["text"]
+    }))
+    .unwrap();
+    assert!(!text_only.supports_image_input());
 }
 
 #[test]

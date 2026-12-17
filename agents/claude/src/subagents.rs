@@ -6,7 +6,10 @@
 //! text and never steers a run.
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -272,7 +275,7 @@ pub(crate) struct RunView {
 /// Live tracker for one session generation.
 pub(crate) struct Tracker {
     owner: String,
-    epoch: String,
+    generation: Arc<AtomicU64>,
     revision: u64,
     runs: Vec<LiveRun>,
     spawned: u64,
@@ -282,11 +285,15 @@ pub(crate) struct Tracker {
 }
 
 impl Tracker {
+    #[cfg(test)]
     pub(crate) fn new(owner: String, generation: u64) -> Self {
-        let epoch = epoch(&owner, generation);
+        Self::with_generation(owner, Arc::new(AtomicU64::new(generation)))
+    }
+
+    pub(crate) fn with_generation(owner: String, generation: Arc<AtomicU64>) -> Self {
         Self {
             owner,
-            epoch,
+            generation,
             revision: 0,
             runs: Vec::new(),
             spawned: 0,
@@ -713,7 +720,7 @@ impl Tracker {
             inventory_mode: Some("native-task-frames".into()),
             version: 1,
             owner_session_uuid: self.owner.clone(),
-            epoch: self.epoch.clone(),
+            epoch: epoch(&self.owner, self.generation.load(Ordering::Acquire)),
             revision: self.revision,
             coverage: ObservationCoverage {
                 complete: self.disk_complete && omitted == 0,
@@ -1159,7 +1166,7 @@ pub(crate) fn disk_snapshot(
     }
     let mut tracker = Tracker {
         owner: owner.to_owned(),
-        epoch: epoch.to_owned(),
+        generation: Arc::new(AtomicU64::new(0)),
         revision,
         runs: Vec::new(),
         spawned: 0,
@@ -1172,7 +1179,10 @@ pub(crate) fn disk_snapshot(
     tracker.adopt_disk(dir);
     // A file-only inventory cannot prove that no live child is missing.
     tracker.disk_complete = false;
-    tracker.publish()
+    tracker.publish().map(|mut snapshot| {
+        snapshot.epoch = epoch.to_owned();
+        snapshot
+    })
 }
 
 #[cfg(test)]

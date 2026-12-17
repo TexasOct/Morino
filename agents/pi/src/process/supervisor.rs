@@ -110,6 +110,15 @@ impl RuntimeEvent {
 pub type EventReadyWake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
+pub(crate) struct ReboundTarget {
+    queue: Arc<EventQueue<RuntimeEvent>>,
+    wake: Arc<Mutex<Option<EventReadyWake>>>,
+    queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
+    producer_owner_alive: Arc<AtomicBool>,
+    generation: u64,
+}
+
+#[derive(Clone)]
 pub(super) struct EventSender {
     queue: Arc<EventQueue<RuntimeEvent>>,
     wake: Arc<Mutex<Option<EventReadyWake>>>,
@@ -117,6 +126,7 @@ pub(super) struct EventSender {
     producer_owner_alive: Arc<AtomicBool>,
     producer: octarium_agent_protocol::observation::ObservationProducer,
     logger: Option<octarium_logging::Logger>,
+    rebind: Option<Arc<Mutex<Option<ReboundTarget>>>>,
     #[cfg(test)]
     emission_receipts: Option<Arc<EmissionReceipts>>,
 }
@@ -156,6 +166,11 @@ impl EventSender {
     pub(super) fn logger(&self) -> Option<&octarium_logging::Logger> {
         self.logger.as_ref()
     }
+    fn rebound(&self) -> Option<ReboundTarget> {
+        self.rebind
+            .as_ref()
+            .and_then(|slot| slot.lock().unwrap_or_else(|p| p.into_inner()).clone())
+    }
     fn protects_generation(&self, id: &SessionId, generation: u64) -> bool {
         self.producer_owner_alive.load(Ordering::Acquire)
             && self
@@ -165,22 +180,35 @@ impl EventSender {
                 .contains_key(&(id.clone(), generation))
     }
     pub(super) fn protects_response(&self, event: &RuntimeEvent) -> bool {
-        matches!(
+        if !matches!(
             &event.kind,
             RuntimeEventKind::Record(DecodedRecord::Response(_))
-        ) && self.protects_generation(&event.session_id, event.generation)
+        ) {
+            return false;
+        }
+        if let Some(target) = self.rebound() {
+            return target.producer_owner_alive.load(Ordering::Acquire)
+                && target
+                    .queue_response_pins
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .contains_key(&(event.session_id.clone(), target.generation));
+        }
+        self.protects_generation(&event.session_id, event.generation)
     }
-    fn notify(&self) {
+    fn notify_target(wake: &Mutex<Option<EventReadyWake>>) {
         // Never invoke client code under the callback lock. Replacing or
         // removing a callback is safe even while a producer is notifying.
-        let wake = self
-            .wake
+        let wake = wake
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
         if let Some(wake) = wake {
             wake();
         }
+    }
+    fn notify(&self) {
+        Self::notify_target(&self.wake);
     }
 
     #[cfg(test)]
@@ -198,12 +226,33 @@ impl EventSender {
 
     pub(super) fn try_send(
         &self,
-        event: RuntimeEvent,
+        mut event: RuntimeEvent,
     ) -> std::result::Result<(), Box<TrySendError<RuntimeEvent>>> {
+        if let Some(target) = self.rebound() {
+            event.generation = target.generation;
+            let bytes = event.diagnostic_bytes();
+            target.queue.try_send(event, bytes).map_err(Box::new)?;
+            Self::notify_target(&target.wake);
+            return Ok(());
+        }
         let bytes = event.diagnostic_bytes();
-        self.queue.try_send(event, bytes).map_err(Box::new)?;
-        self.notify();
-        Ok(())
+        match self.queue.try_send(event, bytes) {
+            Ok(()) => {
+                self.notify();
+                Ok(())
+            }
+            Err(TrySendError::Disconnected(mut event)) => {
+                if let Some(target) = self.rebound() {
+                    event.generation = target.generation;
+                    let bytes = event.diagnostic_bytes();
+                    target.queue.try_send(event, bytes).map_err(Box::new)?;
+                    Self::notify_target(&target.wake);
+                    return Ok(());
+                }
+                Err(Box::new(TrySendError::Disconnected(event)))
+            }
+            Err(error) => Err(Box::new(error)),
+        }
     }
 
     /// Enqueue once the consumer makes space, waiting on the queue instead of a
@@ -214,54 +263,115 @@ impl EventSender {
     #[cfg(any(not(unix), test))]
     pub(super) fn send_blocking(
         &self,
-        event: RuntimeEvent,
+        mut event: RuntimeEvent,
         bytes: usize,
-        abort: impl FnMut(&RuntimeEvent) -> bool,
+        mut abort: impl FnMut(&RuntimeEvent) -> bool,
     ) -> bool {
         let is_history_reply = matches!(
             &event.kind,
             RuntimeEventKind::Record(DecodedRecord::Response(reply))
                 if reply.id.is_some() && reply.command.as_deref() == Some("get_entries")
         );
-        if self
-            .queue
-            .send_blocking_with_history_reserve(event, bytes, is_history_reply, abort)
-            .is_err()
-        {
-            return false;
+        if let Some(target) = self.rebound() {
+            event.generation = target.generation;
+            if target
+                .queue
+                .send_blocking_with_history_reserve(event, bytes, is_history_reply, abort)
+                .is_err()
+            {
+                return false;
+            }
+            Self::notify_target(&target.wake);
+            return true;
         }
-        self.notify();
-        true
+        match self.queue.send_blocking_with_history_reserve(
+            event,
+            bytes,
+            is_history_reply,
+            &mut abort,
+        ) {
+            Ok(()) => {
+                self.notify();
+                true
+            }
+            Err(std::sync::mpsc::SendError(mut event)) => {
+                if let Some(target) = self.rebound() {
+                    event.generation = target.generation;
+                    if target
+                        .queue
+                        .send_blocking_with_history_reserve(event, bytes, is_history_reply, abort)
+                        .is_err()
+                    {
+                        return false;
+                    }
+                    Self::notify_target(&target.wake);
+                    return true;
+                }
+                false
+            }
+        }
     }
 
     #[cfg(unix)]
     pub(super) async fn send_async(
         &self,
-        event: RuntimeEvent,
+        mut event: RuntimeEvent,
         bytes: usize,
-        abort: impl FnMut(&RuntimeEvent) -> bool,
+        mut abort: impl FnMut(&RuntimeEvent) -> bool,
     ) -> bool {
         let is_history_reply = matches!(
             &event.kind,
             RuntimeEventKind::Record(DecodedRecord::Response(reply))
                 if reply.id.is_some() && reply.command.as_deref() == Some("get_entries")
         );
-        if self
-            .queue
-            .send_async_with_history_reserve(event, bytes, is_history_reply, abort)
-            .await
-            .is_err()
-        {
-            return false;
+        if let Some(target) = self.rebound() {
+            event.generation = target.generation;
+            if target
+                .queue
+                .send_async_with_history_reserve(event, bytes, is_history_reply, abort)
+                .await
+                .is_err()
+            {
+                return false;
+            }
+            Self::notify_target(&target.wake);
+            return true;
         }
-        self.notify();
-        true
+        match self
+            .queue
+            .send_async_with_history_reserve(event, bytes, is_history_reply, &mut abort)
+            .await
+        {
+            Ok(()) => {
+                self.notify();
+                true
+            }
+            Err(std::sync::mpsc::SendError(mut event)) => {
+                if let Some(target) = self.rebound() {
+                    event.generation = target.generation;
+                    if target
+                        .queue
+                        .send_async_with_history_reserve(event, bytes, is_history_reply, abort)
+                        .await
+                        .is_err()
+                    {
+                        return false;
+                    }
+                    Self::notify_target(&target.wake);
+                    return true;
+                }
+                false
+            }
+        }
     }
 
     /// Release producers waiting on a full queue so they can re-evaluate their
     /// abort predicate. Called when this generation's process is reaped.
     pub(super) fn wake_producers(&self) {
         self.queue.wake_producers();
+        if let Some(target) = self.rebound() {
+            target.queue.wake_producers();
+        }
     }
 }
 
@@ -591,6 +701,7 @@ impl RuntimeSupervisor {
                 producer_owner_alive: Arc::new(AtomicBool::new(true)),
                 producer: Default::default(),
                 logger: None,
+                rebind: None,
                 #[cfg(test)]
                 emission_receipts: None,
                 queue_response_pins: Default::default(),
@@ -724,6 +835,141 @@ impl RuntimeSupervisor {
                     && event.generation == generation
                     && matches!(event.kind, RuntimeEventKind::Exited { .. })
             })
+    }
+
+    pub(crate) fn clone_for_prepare(
+        &self,
+        logger: Option<octarium_logging::Logger>,
+        identity: Option<(SessionId, octarium_logging::LogContext)>,
+    ) -> (Self, Arc<Mutex<Option<ReboundTarget>>>) {
+        let mut temp = Self::new(self.pi_path.clone());
+        temp.shared_runtime = self.shared_runtime;
+        temp.task_runtime = self.task_runtime.clone();
+        #[cfg(test)]
+        {
+            temp.resolved_runtime = self.resolved_runtime.clone();
+        }
+        temp.liveness_bridge = self.liveness_bridge.clone();
+        temp.event_tx.logger = logger.or_else(|| self.event_tx.logger.clone());
+        let rebind = Arc::new(Mutex::new(None));
+        temp.event_tx.rebind = Some(Arc::clone(&rebind));
+        if let Some((session, context)) = identity.or_else(|| self.next_session_identity.clone()) {
+            temp.bind_session_identity(&session, context);
+        }
+        (temp, rebind)
+    }
+
+    pub(crate) fn install_prepared(
+        &mut self,
+        session_id: SessionId,
+        mut temp: Self,
+        native: octarium_agent_protocol::NativeSessionIdentity,
+        rebind: &Mutex<Option<ReboundTarget>>,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
+    {
+        self.abandon_start_identity();
+        self.retire_exited(&session_id);
+        self.reap_stopping();
+        if let Some(handle) = self.stopping.get(&session_id) {
+            let _ = temp.stop(&session_id, Duration::from_millis(300));
+            return Err(octarium_agent_protocol::AgentStartError::Stopping {
+                session_id,
+                generation: handle.generation,
+            });
+        }
+        if let Some(handle) = self.runtimes.get(&session_id) {
+            let _ = temp.stop(&session_id, Duration::from_millis(300));
+            if handle.worker.finished_without_consuming() {
+                return Err(octarium_agent_protocol::AgentStartError::Stopping {
+                    session_id,
+                    generation: handle.generation,
+                });
+            }
+            if let Some(existing) = self
+                .native_sessions
+                .get(&(session_id.clone(), handle.generation))
+            {
+                return Ok(octarium_agent_protocol::AgentStartResult::new(
+                    handle.generation,
+                    existing.clone(),
+                ));
+            }
+            return Err(octarium_agent_protocol::AgentStartError::Stopping {
+                session_id,
+                generation: handle.generation,
+            });
+        }
+        let occupied = self.runtimes.len() + self.stopping.len() + self.completions.len()
+            - usize::from(self.completions.contains_key(&session_id));
+        if occupied >= MAX_RUNTIME_SLOTS {
+            let _ = temp.stop(&session_id, Duration::from_millis(300));
+            return Err(octarium_agent_protocol::AgentStartError::Capacity {
+                capacity: MAX_RUNTIME_SLOTS,
+            });
+        }
+        let Some(mut handle) = temp.runtimes.remove(&session_id) else {
+            let _ = temp.stop(&session_id, Duration::from_millis(300));
+            return Err(octarium_agent_protocol::AgentStartError::Transport {
+                detail: "Prepared Pi runtime exited before installation".into(),
+                phase: "handshake",
+                reason: "exited",
+            });
+        };
+        let generation = self.generations.get(&session_id).copied().unwrap_or(0) + 1;
+        self.generations.insert(session_id.clone(), generation);
+        *rebind.lock().unwrap_or_else(|p| p.into_inner()) = Some(ReboundTarget {
+            queue: Arc::clone(&self.event_tx.queue),
+            wake: Arc::clone(&self.event_tx.wake),
+            queue_response_pins: Arc::clone(&self.event_tx.queue_response_pins),
+            producer_owner_alive: Arc::clone(&self.event_tx.producer_owner_alive),
+            generation,
+        });
+        temp.event_rx.close();
+        if self.liveness_bridge.is_none() {
+            self.liveness_bridge = temp.liveness_bridge.take();
+        }
+        let mut transferred = false;
+        while let Some((mut event, bytes)) = temp.pop_deferred_runtime_event() {
+            event.generation = generation;
+            self.defer_runtime_event(event, bytes);
+            transferred = true;
+        }
+        while let Ok(Some((mut event, bytes))) = temp.event_rx.try_recv_if(|_, _| true) {
+            event.generation = generation;
+            self.defer_runtime_event(event, bytes);
+            transferred = true;
+        }
+        handle.generation = generation;
+        handle.events = self.event_tx.clone();
+        self.completions.remove(&session_id);
+        self.runtimes.insert(session_id.clone(), handle);
+        self.agent_pending
+            .retain(|(session, live, _), _| session != &session_id || *live == generation);
+        self.native_sessions
+            .retain(|(session, _), _| session != &session_id);
+        self.native_sessions
+            .insert((session_id, generation), native.clone());
+        if transferred {
+            self.event_tx.notify();
+        }
+        Ok(octarium_agent_protocol::AgentStartResult::new(
+            generation, native,
+        ))
+    }
+}
+
+pub(crate) struct PreparedPi {
+    pub(crate) session: SessionId,
+    pub(crate) supervisor: Option<RuntimeSupervisor>,
+    pub(crate) native: octarium_agent_protocol::NativeSessionIdentity,
+    pub(crate) rebind: Arc<Mutex<Option<ReboundTarget>>>,
+}
+
+impl Drop for PreparedPi {
+    fn drop(&mut self) {
+        if let Some(mut supervisor) = self.supervisor.take() {
+            let _ = supervisor.stop(&self.session, Duration::from_millis(300));
+        }
     }
 }
 

@@ -34,7 +34,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | [architecture/window-and-events.md](architecture/window-and-events.md) | NSH 窗口和事件如何工作，功能页面如何接入 Shell |
 | [business/](business/README.md) | 领域对象是什么、有哪些状态机与不变量 |
 | [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
-| [agent-adapters.md](agent-adapters.md) | 会话 Agent 与 Terminal Agent 的能力定义、接入验证与逐维报表要求 |
+| [agent-adapters.md](agent-adapters.md) | 会话 Agent（ACP / Custom 七大业务维度）与 Terminal Agent 的适配规则、验证与报表要求 |
 | [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 
 每个 package 的 `README.md` 只写它自己的入口、边界与测试目标，不重复本文档集的

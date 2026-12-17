@@ -745,6 +745,35 @@ fn catalog_publishes_base_controls_before_slow_thinking_enrichment() {
 }
 
 #[test]
+fn catalog_thinking_probe_reads_config_option_update_notifications() {
+    let project = tempfile::tempdir().unwrap();
+    let catalog = agent::registration(config("catalog-notify-enrich"))
+        .catalog
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let mut full = catalog.model_catalog(project.path()).unwrap();
+    while full
+        .capabilities
+        .iter()
+        .find(|capability| capability.model.id == "model-a")
+        .is_none_or(|capability| capability.levels.len() < 2)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+        full = catalog.model_catalog(project.path()).unwrap();
+    }
+    let model_a = full
+        .capabilities
+        .iter()
+        .find(|capability| capability.model.id == "model-a")
+        .expect("enriched model-a via ConfigOptionUpdate");
+    assert_eq!(
+        model_a.levels,
+        [ThinkingLevel::from("balanced"), ThinkingLevel::from("deep")]
+    );
+}
+
+#[test]
 fn catalog_exposes_permission_options_before_session_start() {
     let project = tempfile::tempdir().unwrap();
     let catalog = agent::registration(config("options-launch"))

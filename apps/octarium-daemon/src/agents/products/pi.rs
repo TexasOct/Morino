@@ -113,7 +113,7 @@ impl AgentFactory for PiFactory {
 }
 fn availability_from(
     cached: Option<
-        Result<&octarium_pi::runtime::ResolvedRuntime, &octarium_pi::runtime::ResolutionError>,
+        Result<&octarium_pi::runtime::ResolvedRuntime, octarium_pi::runtime::ResolutionError>,
     >,
 ) -> AgentAvailability {
     use octarium_pi::runtime::ResolutionError as E;
@@ -123,12 +123,8 @@ fn availability_from(
         Some(Err(error)) => AgentAvailability::Unavailable(AgentUnavailable {
             reason: match error {
                 E::NotInstalled(_) => UnavailableReason::NotInstalled,
-                E::Incompatible(detail) => UnavailableReason::Incompatible {
-                    detail: detail.clone(),
-                },
-                E::Other(detail) => UnavailableReason::Other {
-                    detail: detail.clone(),
-                },
+                E::Incompatible(detail) => UnavailableReason::Incompatible { detail },
+                E::Other(detail) => UnavailableReason::Other { detail },
             },
             hint: Some(RESOLUTION_HINT.into()),
         }),
@@ -239,7 +235,7 @@ mod tests {
                 },
             ),
         ] {
-            let A::Unavailable(unavailable) = super::availability_from(Some(Err(&error))) else {
+            let A::Unavailable(unavailable) = super::availability_from(Some(Err(error))) else {
                 panic!("failure cannot be ready or unknown")
             };
             assert_eq!(unavailable.reason, expected);

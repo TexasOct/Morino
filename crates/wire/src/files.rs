@@ -1,7 +1,9 @@
 //! File vocabulary: read, preview and the conflict-checked save contract.
 
 use octarium_api as api;
-use octarium_api::files::{DirectoryEntry, EditableText, Preview, SaveTarget};
+use octarium_api::files::{
+    DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch,
+};
 use octarium_domain::files::FileFingerprint as DomainFingerprint;
 use octarium_domain::files::{FileFingerprint, LineEnding};
 
@@ -226,6 +228,41 @@ impl WireSaveTarget {
             },
             Self::RecreateConfirmed => SaveTarget::RecreateConfirmed,
         }
+    }
+}
+
+/// Workspace file search match. `relative_path` is a validated workspace-relative path.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireWorkspaceFileMatch {
+    pub relative_path: String,
+    pub name: String,
+    pub is_directory: bool,
+}
+
+impl From<&WorkspaceFileMatch> for WireWorkspaceFileMatch {
+    fn from(value: &WorkspaceFileMatch) -> Self {
+        Self {
+            relative_path: value.relative_path.clone(),
+            name: value.name.clone(),
+            is_directory: value.is_directory,
+        }
+    }
+}
+
+impl WireWorkspaceFileMatch {
+    pub fn to_api(&self) -> Result<WorkspaceFileMatch, WireBackendError> {
+        let normalized = octarium_domain::workspace::WorkspaceFileId::new(&self.relative_path)
+            .map_err(|error| WireBackendError::invalid(format!("relative_path: {error}")))?;
+        let relative_path = normalized
+            .as_path()
+            .to_str()
+            .ok_or_else(|| WireBackendError::invalid("relative_path is not UTF-8"))?
+            .to_owned();
+        Ok(WorkspaceFileMatch {
+            relative_path,
+            name: self.name.clone(),
+            is_directory: self.is_directory,
+        })
     }
 }
 

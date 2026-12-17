@@ -693,6 +693,43 @@ fn jump_latest_preserves_committed_entries_when_pages_are_unsupported_and_unpage
 }
 
 #[test]
+fn unsupported_before_confirmed_history_clears_once_confirmed_history_arrives() {
+    let (service, key) = identity();
+    let mut lane = lane(&key, &service);
+    let mut unconfirmed = paging_snapshot(&key);
+    unconfirmed.conversation.leaf_id = None;
+    unconfirmed.conversation.history_entries.clear();
+
+    lane.update_tail(&unconfirmed);
+    lane.record_failure(BackendError::new(ErrorCode::Unsupported, "no confirmed entries yet"));
+    assert!(lane.pages_unsupported);
+    assert!(lane.pages_unsupported_before_confirmation);
+    assert!(!lane.has_older());
+
+    // Still unconfirmed -> stays retired without looping.
+    lane.update_tail(&unconfirmed);
+    assert!(lane.pages_unsupported);
+
+    // Confirmed history arrives -> clears provisional unsupported latch.
+    let mut confirmed = paging_snapshot(&key);
+    confirmed.conversation.leaf_id = Some("e-2".into());
+    let mut meta = EntryMeta::new(Some("e-2".into()), Some("e-1".into()), None, json!({}));
+    meta.canonical_kind = octarium_domain::session::history::CanonicalEntryKind::Message;
+    confirmed.conversation.history_entries = vec![meta];
+    lane.update_tail(&confirmed);
+    assert!(!lane.pages_unsupported);
+    assert!(!lane.pages_unsupported_before_confirmation);
+    assert!(lane.has_older());
+
+    // Unsupported AFTER confirmed history stays permanently retired.
+    lane.record_failure(BackendError::new(ErrorCode::Unsupported, "adapter has no page port"));
+    assert!(lane.pages_unsupported);
+    assert!(!lane.pages_unsupported_before_confirmation);
+    lane.update_tail(&confirmed);
+    assert!(lane.pages_unsupported);
+}
+
+#[test]
 fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
     use std::time::{Duration, Instant};
 

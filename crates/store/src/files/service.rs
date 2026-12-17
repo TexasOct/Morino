@@ -21,6 +21,7 @@ mod edit;
 mod image;
 mod mutate;
 mod read;
+mod search;
 mod snapshot;
 
 pub use image::FileImageSnapshotExt;

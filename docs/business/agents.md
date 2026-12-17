@@ -56,7 +56,8 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
   得到的 draft controls，因此首次消息前就能选择 permission mode；该选择作为显式初始选项
   通过 `SessionInitialState`/启动选择传入，并在首条 prompt 前应用（更严格的权限应用失败会
   失败启动，不会退回更宽松的默认值）。历史观察到的 session-only 值仍不会自动重放。
-  布尔类选项没有并入这个选择器——它们的标签需要客户端本地化，留给专门的开关控件。
+  底层产品无 permission / mode 选项时显式跳过（`session_options` 为空，草稿与活动会话工具栏均隐藏该选择器）；有则必须完成冷拉取与运行期适配。
+  布尔类选项没有并入这个选择器——它们的标签需要客户端本地化，留给专门的开关控件。完整七大业务维度规则见 [会话 Agent 业务功能适配规则](../agent-adapters.md#会话-agent-业务功能适配规则)。
 - `AgentCatalog::open_history_pages` 打开一个有界、非激活的历史源：固定一个视图，接受
   不透明的"更早"续页游标，区分 reset / budget / oversized / unavailable 与真正的耗尽。
   页内条目不是全文替代，也不是活跃 leaf 证据。
@@ -68,8 +69,8 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 | crate | 进程与协议 | 备注 |
 | --- | --- | --- |
 | `octarium-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
-| `octarium-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期） | 不依赖 Pi 或 GPUI |
-| `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件会话历史，`control_request` 承载中断、改名与 `can_use_tool` 授权；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `OCTARIUM_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
+| `octarium-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期、并发权限队列、`skills/list` 与 `skills/changed` 斜杠技能发现） | 不依赖 Pi 或 GPUI |
+| `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `OCTARIUM_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
 | `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`OCTARIUM_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
 
 四者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
@@ -118,9 +119,7 @@ agent 对 setter 的回执里若没有选项集（有的实现只回空），保
   上面的会话外目录提供，Claude/Codex 等由各自静态 permission option 提供；不再是“先连上
   才有选项”。ACP 产品因此按 `Offline` 发现，composer 不再出现“连接”行；
   手动连接只保留为失败重试和主动恢复入口。
-- 慢握手在 runtime writer lock 之外完成：适配器先 `prepare_start` 建立原生连接，随后
-  `install_start` 才进入 host 并发布 generation。A 会话连接期间，B 会话仍可发送、改设置
-  和停止；`Busy` 不再横跨整个握手。
+- 慢握手在 runtime writer lock 之外完成：Pi、Native Codex、Claude Code 与 ACP 均先通过 `prepare_start` 在锁外完成子进程拉起与初始化握手（含 `follow_up` 包装层透传），随后 `install_start` 才进入 host 并发布 generation。A 会话连接期间，B 会话仍可发送、改设置和停止；`Busy` 不再横跨整个握手。
 - `saved_sessions` 以注册表顺序合并，但各 agent 的列表请求并发执行；一个慢 ACP server
   不会把其他 agent 的发现串行化。
 
@@ -176,12 +175,13 @@ bundle 文件名：
 ## 新增一个 agent
 
 1. 在 `octarium-agent-protocol` 之上实现 `AgentProfile` + `AgentFactory`，需要历史/模型
-   再实现 `AgentCatalog`。
+   再实现 `AgentCatalog`；无论 ACP 还是 Custom，均对照
+   [会话 Agent 业务功能适配规则](../agent-adapters.md#会话-agent-业务功能适配规则) 逐项落实七大业务维度（含按当前 Agent 适配 slash command；`@` 文件寻找复用 daemon 通用工作区搜索）。
 2. 把产品语义映射为 `SessionEvent`、`SessionIntent`、`ModelCatalog`；不要向上暴露原生
    类型。
 3. 在 daemon 的组合根注册；不要修改 `octarium-service` / `octarium-sessions` 去识别产品。
 4. 明确声明能力：用户可见的功能必须以能力位和拒绝原因为准，不能靠宿主"试试看"。
-5. 提供 fixture 级测试；真实 provider 对照需要单独记录，不写进 crate 契约。
+5. 提供 fixture 级测试与 [适配结果维度报表](../agent-adapters.md#适配结果维度报表)；真实 provider 对照需要单独记录，不写进 crate 契约。
 
 ## 验证入口
 

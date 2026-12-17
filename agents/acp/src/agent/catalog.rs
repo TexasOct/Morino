@@ -532,9 +532,25 @@ fn probe(
             .map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
-        let driver = acp::Client.v1().name("octarium").connect_with(
-            acp::ByteStreams::new(stdin, stdout),
-            async move |cx| {
+        let notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>> =
+            Arc::new(Mutex::new(None));
+        let capture_options = Arc::clone(&notified_options);
+        let driver = acp::Client
+            .v1()
+            .name("octarium")
+            .on_receive_notification(
+                async move |notification: SessionNotification, _cx| {
+                    if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
+                        *capture_options.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(update.config_options);
+                    }
+                    Ok(())
+                },
+                acp::on_receive_notification!(),
+            )
+            .connect_with(
+                acp::ByteStreams::new(stdin, stdout),
+                async move |cx| {
                 let initialized = cx
                     .send_request(
                         InitializeRequest::new(ProtocolVersion::V1)
@@ -584,10 +600,15 @@ fn probe(
                 // in a throwaway cwd; its own default model is restored after.
                 if let Some((config_id, models)) = &model_select_parts {
                     let current = models.current.clone();
+                    let enrichment_deadline = Instant::now() + PROBE_ENRICHMENT_BUDGET;
                     for value in models.values.iter().take(MAX_PROBED_MODELS) {
                         if *value == current {
                             continue;
                         }
+                        if Instant::now() >= enrichment_deadline {
+                            break;
+                        }
+                        *notified_options.lock().unwrap_or_else(|e| e.into_inner()) = None;
                         let options = match cx
                             .send_request(SetSessionConfigOptionRequest::new(
                                 response.session_id.clone(),
@@ -597,7 +618,14 @@ fn probe(
                             .block_task()
                             .await
                         {
-                            Ok(settled) => settled.config_options,
+                            Ok(settled) if !settled.config_options.is_empty() => {
+                                settled.config_options
+                            }
+                            Ok(_) => notified_options
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take()
+                                .unwrap_or_default(),
                             // A model the agent will not switch to has no known
                             // thinking list; it never informs another model's.
                             Err(_) => continue,
@@ -681,9 +709,10 @@ struct ModelSelect {
 }
 
 /// Each extra model costs one configuration round trip in the probe. Beyond
-/// this a model's thinking list stays unknown rather than risking the whole
-/// catalog on a slow agent.
-const MAX_PROBED_MODELS: usize = 8;
+/// this cap or time budget, remaining models stay unknown rather than risking
+/// the whole catalog on a slow agent.
+const MAX_PROBED_MODELS: usize = 24;
+const PROBE_ENRICHMENT_BUDGET: Duration = Duration::from_secs(12);
 
 fn model_select(response: &NewSessionResponse) -> Option<(SessionConfigId, ModelSelect)> {
     response.config_options.as_ref()?.iter().find_map(|option| {
@@ -847,9 +876,25 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
             .map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
-        let driver = acp::Client.v1().name("octarium").connect_with(
-            acp::ByteStreams::new(stdin, stdout),
-            async move |cx| {
+        let notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>> =
+            Arc::new(Mutex::new(None));
+        let capture_options = Arc::clone(&notified_options);
+        let driver = acp::Client
+            .v1()
+            .name("octarium")
+            .on_receive_notification(
+                async move |notification: SessionNotification, _cx| {
+                    if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
+                        *capture_options.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(update.config_options);
+                    }
+                    Ok(())
+                },
+                acp::on_receive_notification!(),
+            )
+            .connect_with(
+                acp::ByteStreams::new(stdin, stdout),
+                async move |cx| {
                 let initialized = cx
                     .send_request(
                         InitializeRequest::new(ProtocolVersion::V1).client_capabilities(

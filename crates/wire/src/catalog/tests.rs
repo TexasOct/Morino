@@ -239,6 +239,11 @@ fn every_query_variant_converts_and_is_advertised() {
             workspace: workspace.clone(),
             path: None,
         },
+        Query::SearchWorkspaceFiles {
+            workspace: workspace.clone(),
+            query: "main.rs".into(),
+            limit: 20,
+        },
         Query::PreviewFile { file: file.clone() },
         Query::LoadFile {
             file: file.clone(),
@@ -752,6 +757,11 @@ fn every_query_has_a_nonempty_fixture_and_roundtrips() {
         Query::ListDirectory {
             workspace: workspace.clone(),
             path: None,
+        },
+        Query::SearchWorkspaceFiles {
+            workspace: workspace.clone(),
+            query: "main.rs".into(),
+            limit: 20,
         },
         Query::PreviewFile { file: file.clone() },
         Query::LoadFile {

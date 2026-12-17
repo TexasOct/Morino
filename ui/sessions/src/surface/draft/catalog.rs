@@ -16,7 +16,8 @@ use crate::composer::view::{
 };
 use crate::window::draft::{self, agent_label, thinking_levels};
 use choices::{
-    SettingsRequest, agent_choices, model_choices, model_value, options_choices, thinking_choices,
+    SettingsRequest, agent_choices, model_choices, model_value, options_choices, options_value,
+    thinking_choices,
 };
 
 mod checkout;
@@ -273,6 +274,17 @@ impl Controls {
             },
         )
     }
+    pub fn has_options(self) -> bool {
+        self.discovery.with(|d| match d {
+            Discovery::Ready(s) => s
+                .settings
+                .controls
+                .options
+                .as_ref()
+                .is_some_and(|control| !control.choices.is_empty()),
+            _ => false,
+        })
+    }
     pub fn picker(self, kind: ComposerPickerKind) -> impl IntoElement {
         let Self {
             copy,
@@ -350,15 +362,7 @@ impl Controls {
                     .with(|d| model_value(d, target.get().as_ref()))
                     .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftModel)),
                 ComposerPickerKind::Options => discovery
-                    .with(|d| match d {
-                        Discovery::Ready(settings) => settings
-                            .settings
-                            .controls
-                            .options
-                            .as_ref()
-                            .map(|control| control.value.clone()),
-                        _ => None,
-                    })
+                    .with(|d| options_value(d, target.get().as_ref()))
                     .unwrap_or_default(),
                 _ => target
                     .get()

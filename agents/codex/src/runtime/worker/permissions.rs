@@ -63,25 +63,33 @@ impl Worker {
         decision: PermissionDecision,
         completion: Completion,
     ) -> Result<(), String> {
-        let Some((consumer, epoch)) = self
-            .permission_consumer
-            .clone()
-            .zip(self.approval.as_ref().and_then(|a| a.epoch))
+        let Some(index) = self
+            .approvals
+            .iter()
+            .position(|approval| approval.token == request)
         else {
             completion.finish(Err("No Codex permission request is pending".into()));
             return Ok(());
         };
-        let approval = self.approval.as_ref().unwrap();
-        if request != approval.token
-            || self.projection.as_ref().and_then(|p| p.turn.as_ref()) != Some(&approval.turn)
+        let Some((consumer, epoch)) = self
+            .permission_consumer
+            .clone()
+            .zip(self.approvals[index].epoch)
+        else {
+            completion.finish(Err("No Codex permission request is pending".into()));
+            return Ok(());
+        };
+        let approval = &self.approvals[index];
+        if self.projection.as_ref().and_then(|p| p.turn.as_ref()) != Some(&approval.turn)
             || matches!(&decision, PermissionDecision::Select(id) if id != "allow" && id != "deny")
         {
             completion.finish(Err("Invalid Codex permission decision".into()));
             return Ok(());
         }
         if Instant::now() >= approval.deadline {
+            let approval = self.approvals.remove(index);
             completion.finish(Err("Codex permission request expired".into()));
-            return self.close_approval(true);
+            return self.close_approval_entry(approval, true);
         }
         let allow = matches!(decision, PermissionDecision::Select(id) if id == "allow");
         let result = match &approval.kind {
@@ -93,11 +101,12 @@ impl Worker {
         };
         let frame = json!({"id": approval.server_id, "result": result});
         let Some(queued) = consumer.with_current(epoch, || self.queue(frame)) else {
+            let approval = self.approvals.remove(index);
             completion.finish(Err("Codex permission responder was revoked".into()));
-            return self.close_approval(false);
+            return self.close_approval_entry(approval, false);
         };
         queued?;
-        self.approval = None;
+        self.approvals.remove(index);
         completion.finish(Ok(ResponsePayload::Ack));
         self.resolve_approval(request, false)
     }

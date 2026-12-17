@@ -11,7 +11,7 @@ use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_kit::{
     menu::{menu_separator, reactive_menu_item},
     occlusion::{context_menu, modal as occlusion_modal},
-    style::{self, ColorRole, ModernStyled, dimension},
+    style::{self, ModernStyled, dimension},
 };
 use std::cell::RefCell;
 
@@ -253,10 +253,8 @@ fn build_splitter(
         )
     };
     style::resize_target()
-        // Keyboard focus is the one state that marks the reach; pointer hover
-        // and drag keep the boundary free of pill highlight chrome.
-        .focus_visible(|s| s.bg(style::tint(ColorRole::Focus, 0.15)))
-        // Layout inhibition protects the input, not the divider's appearance.
+        // The focused pane's own frame marks focus; the divider reach stays
+        // bar-free for pointer, drag and keyboard focus alike.
         .disabled_style(|s| s.opacity(1.0))
         .element_ref(&focus)
         .absolute()

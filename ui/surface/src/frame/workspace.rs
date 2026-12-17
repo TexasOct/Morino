@@ -2499,6 +2499,17 @@ impl WorkspaceFrame {
                     })
                     .on_press(move || {
                         if !blocked.get_untracked() {
+                            if !reduce_motion() && active_index.get_untracked() != index {
+                                animate_layout(nsh_core::LayoutAnimation {
+                                    update: Some(LayoutTransition::new(
+                                        LayoutCurve::FittedSpring {
+                                            damping_ratio: motion::TAB_INDICATOR_DAMPING,
+                                        },
+                                        motion::TAB_INDICATOR_MS,
+                                    )),
+                                    ..nsh_core::LayoutAnimation::default()
+                                });
+                            }
                             sink(HostCommand::ShowDrawer(id));
                         }
                     })

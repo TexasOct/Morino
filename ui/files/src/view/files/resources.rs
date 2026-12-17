@@ -376,15 +376,18 @@ fn inventory(
                     }
                 })
             };
-            octarium_ui_kit::menu::reactive_menu_item(Some(action.icon()), label)
-                .disabled(move || {
-                    blocked()
-                        || model.with(|model| {
-                            target.with(|target| {
-                                reason(target.as_ref(), action, model, has_mutators).is_some()
-                            })
-                        })
+            let unavailable = move || {
+                model.with(|model| {
+                    target.with(|target| {
+                        reason(target.as_ref(), action, model, has_mutators).is_some()
+                    })
                 })
+            };
+            octarium_ui_kit::menu::reactive_menu_item(Some(action.icon()), label)
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(unavailable(), 1.0))
+                })
+                .disabled(move || blocked() || unavailable())
                 .on_select(move || {
                     if blocked() {
                         return;

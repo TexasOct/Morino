@@ -56,14 +56,14 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
     let has_handle = state.handle.is_some();
     let drafts_busy = state.drafts.busy;
     let awaiting_create = state.awaiting_create;
-    let create_disabled = computed(move || {
+    let create_unavailable = computed(move || {
         !has_handle
             || !has_service.get()
-            || blocked.get()
             || drafts_busy.get()
             || awaiting_create.get().is_some()
             || store.with(|s| s.creating.is_some())
     });
+    let create_disabled = computed(move || create_unavailable.get() || blocked.get());
 
     let placements = host.snapshot.placements;
     let stage_placements = host.snapshot.stage_placements;
@@ -238,7 +238,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                         .test_id("sidebar-create-session")
                         .disabled_style(move |s| {
                             s.opacity(move || {
-                                style::availability_opacity(create_disabled.get(), 1.0)
+                                style::availability_opacity(create_unavailable.get(), 1.0)
                             })
                         })
                         .disabled(move || create_disabled.get())
@@ -333,23 +333,13 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .p(px(2.0))
-                        .rounded(px(shape::WORKSPACE_ROW))
+                        .rounded(px(shape::WORKSPACE_ROW + 2.0))
                         .bg(style::tile_surface())
                         .border(px(dimension::BORDER))
                         .border_color(style::line_border())
                         .children(items.into_iter().map(render_item))
                         .into_element(),
-                    OpenSidebarEntry::Single(item) => view()
-                        .flex_col()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .p(px(2.0))
-                        .rounded(px(shape::WORKSPACE_ROW))
-                        .bg(style::tile_surface())
-                        .border(px(dimension::BORDER))
-                        .border_color(style::line_border())
-                        .child(render_item(item))
-                        .into_element(),
+                    OpenSidebarEntry::Single(item) => render_item(item),
                 }
             },
         ));
@@ -748,9 +738,7 @@ fn sidebar_open_row_button(
             s.outline(px(dimension::FOCUS_RING))
                 .outline_color(style::color(ColorRole::Focus))
         })
-        .disabled_style(move |s| {
-            s.opacity(move || style::availability_opacity(blocked.get(), 1.0))
-        })
+        .disabled_style(|s| s.opacity(1.0))
         .disabled(move || blocked.get())
         .selected(move || placement.get() == SessionPlacement::Active)
         .selected_style(|s| {

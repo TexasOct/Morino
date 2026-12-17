@@ -1602,16 +1602,17 @@ pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
         .justify_center()
 }
 
-/// Content-sized segment whose selection surface is painted by a shared moving indicator.
+/// Equal-width segment whose selection surface is painted by a shared moving indicator.
 pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
     segmented_option(icon)
-        .flex_grow(0.0)
-        .flex_shrink(1.0)
+        .flex_1()
         .min_w(px(0.0))
+        .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
+        .py(px(0.0))
         .justify_center()
-        .px(px(dimension::DRAWER_TAB_INSET_X))
+        .px(px(dimension::SEGMENTED_INSET_X))
         .hover(|s| {
-            s.bg(hover_surface())
+            s.bg(wash_surface())
                 .text_color(color(ColorRole::Text))
                 .selected(|s| s.bg(AdaptiveColor::TRANSPARENT))
         })
@@ -1627,7 +1628,7 @@ pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
         })
         .style_when(
             || !reduce_motion(),
-            |s| s.transition().duration(motion::INSTANT_MS).ease_out(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
         )
 }
 

@@ -9,14 +9,11 @@ use nsh_core::{
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
     design::motion,
-    menu::{fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator},
+    menu::{fit_menu_body, fit_menu_popup_style},
     occlusion::Popup,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
-use octarium_ui_surface::{
-    frame::FrameState,
-    plugin::{AddMenuIcon, HostCommand, PlacementHint, SurfaceSlot},
-};
+use octarium_ui_surface::frame::add_menu_rows;
 
 use super::ShellState;
 use crate::nsh::app::{Locale, tr};
@@ -241,14 +238,19 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
         !s.add_menu_entries().is_empty() || !s.tiling_launch_items().is_empty()
     });
     let gate_state = state.clone();
-    let trigger_state = state.clone();
+    let blocked = computed(move || gate_state.blocked());
     let body_state = state.clone();
+    effect(move || {
+        if (blocked.get() || !has_entries) && add_open.get() {
+            add_open.set(false);
+        }
+    });
     add_popup
         .menu()
         .open(move || Some(add_open.get()))
         .on_open_change(move |event: &nsh_base::MenuEvent| {
             if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                let next = *next && !gate_state.blocked() && has_entries;
+                let next = *next && !blocked.get_untracked() && has_entries;
                 if next && !add_open.get_untracked() {
                     add_opening.update(|n| *n = n.wrapping_add(1));
                 }
@@ -290,7 +292,7 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                 .disabled_style(move |s| {
                     s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
                 })
-                .disabled(move || trigger_state.blocked() || !has_entries)
+                .disabled(move || blocked.get() || !has_entries)
                 .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
                 .style_when(
                     || !reduce_motion(),
@@ -313,79 +315,7 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
             move || vec![add_opening.get()],
             |opening| *opening,
             move |_, _| {
-                let entries = body_state.read(FrameState::add_menu_entries);
-                let leaf = body_state.read(FrameState::active_leaf);
-                let sink = body_state.read(FrameState::command_sink);
-                let mut rows: Vec<AnyElement> = Vec::new();
-                if !entries.is_empty() {
-                    let mut seen_sections = Vec::new();
-                    for (kind, entry) in entries {
-                        if entry.section.starts_group()
-                            && !seen_sections.contains(&entry.section)
-                            && !rows.is_empty()
-                        {
-                            rows.push(menu_separator().into_element());
-                        }
-                        if !seen_sections.contains(&entry.section) {
-                            seen_sections.push(entry.section);
-                        }
-                        let label = copy.with(|i| i.borrow_mut().render(&entry.label));
-                        let leading = match entry.icon {
-                            AddMenuIcon::Named(icon) => style::icon(icon)
-                                .w(px(dimension::MENU_ICON))
-                                .h(px(dimension::MENU_ICON))
-                                .text_color(style::color(ColorRole::Quiet))
-                                .into_element(),
-                            AddMenuIcon::Element(el) => *el,
-                        };
-                        let id = entry.id;
-                        let entry_disabled = entry.disabled;
-                        let item_state = body_state.clone();
-                        let item_sink = sink.clone();
-                        rows.push(
-                            menu_item_with_leading(leading, label)
-                                .disabled_style(move |s| {
-                                    s.opacity(style::availability_opacity(entry_disabled, 1.0))
-                                })
-                                .disabled(entry_disabled || body_state.blocked())
-                                .on_select(move || {
-                                    if !item_state.blocked() {
-                                        item_sink(HostCommand::InvokeAddMenu { kind, id, leaf });
-                                    }
-                                })
-                                .into_element(),
-                        );
-                    }
-                } else {
-                    for (descriptor, resource) in body_state.read(FrameState::tiling_launch_items) {
-                        let label_text = copy.with(|i| match descriptor.label {
-                            Some(id) => i.borrow_mut().tr(id, &[]),
-                            None => descriptor.kind.to_owned(),
-                        });
-                        let icon = descriptor.icon.unwrap_or("plus");
-                        let item_state = body_state.clone();
-                        let item_sink = sink.clone();
-                        rows.push(
-                            menu_item_with_leading(
-                                style::icon(icon)
-                                    .w(px(dimension::MENU_ICON))
-                                    .h(px(dimension::MENU_ICON))
-                                    .text_color(style::color(ColorRole::Quiet)),
-                                label_text,
-                            )
-                            .disabled_style(|s| s.opacity(1.0))
-                            .disabled(move || item_state.blocked())
-                            .on_select(move || {
-                                item_sink(HostCommand::OpenPanel {
-                                    slot: SurfaceSlot::Tiling,
-                                    resource: resource.clone(),
-                                    placement: PlacementHint::NewStage,
-                                });
-                            })
-                            .into_element(),
-                        );
-                    }
-                }
+                let rows = body_state.read(|s| add_menu_rows(s, copy, blocked, s.command_sink()));
                 fit_menu_body(add_height).children(rows).into_element()
             },
         ))

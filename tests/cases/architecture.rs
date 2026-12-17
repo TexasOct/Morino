@@ -195,3 +195,145 @@ fn ui_terminal_stays_decoupled_from_ui_text() {
         "ui/terminal must consume file_links from octarium-ui-kit without depending on octarium-ui-text"
     );
 }
+
+#[test]
+fn transient_ime_guards_never_dim_controls() {
+    let mut roots = vec![client_root().join("src/nsh")];
+    for crate_name in [
+        "kit", "surface", "sessions", "files", "git", "settings", "terminal", "browser",
+    ] {
+        roots.push(workspace_root().join("ui").join(crate_name).join("src"));
+    }
+
+    let mut violations = Vec::new();
+    for root in roots {
+        if !root.exists() {
+            continue;
+        }
+        for file in scanner::rust_files(&root) {
+            if scanner::is_test_module_file(&file) {
+                continue;
+            }
+            let masked = code_only(&rust_layout::mask_test_items(&source(&file)));
+            let lines: Vec<&str> = masked.lines().collect();
+
+            // 1) Any `.disabled(...)` referencing a transient IME/navigation gate
+            //    must pair with an explicit `disabled_style` or `with_availability`
+            //    / `with_guarded_availability` override so default DISABLED_OPACITY
+            //    never dims buttons during IME composition.
+            for (i, line) in lines.iter().enumerate() {
+                if !line.contains(".disabled(") {
+                    continue;
+                }
+                let call = collect_paren_call(&lines, i, ".disabled(");
+                let is_transient_gate = call.contains(".blocked(")
+                    || call.contains("blocked.get(")
+                    || call.contains("blocked()")
+                    || call.contains("composing.get(")
+                    || call.contains("composing()")
+                    || call.contains("navigation_blocked")
+                    || call.contains("files_composing(");
+                if !is_transient_gate {
+                    continue;
+                }
+                // `ui/browser` uses `blocked` for webview unavailability/modal cover, not IME.
+                if file.ends_with("ui/browser/src/view/browser.rs")
+                    && !call.contains("composing")
+                    && !call.contains("navigation_blocked")
+                {
+                    continue;
+                }
+                let lo = i.saturating_sub(24);
+                let hi = (i + 12).min(lines.len());
+                let ctx = lines[lo..hi].join("\n");
+                // Non-button native inputs / resize handles / selects do not inherit
+                // ui/kit's DISABLED_OPACITY button preset.
+                let is_non_dimming_primitive = ctx.contains("resize_handle(")
+                    || ctx.contains("settings_select(")
+                    || ctx.contains("menu_select(")
+                    || ctx.contains("SelectEvent")
+                    || ctx.contains("text_field(")
+                    || ctx.contains("dialog::field(");
+                if is_non_dimming_primitive {
+                    continue;
+                }
+                let has_explicit_style = ctx.contains(".disabled_style(")
+                    || ctx.contains("with_availability(")
+                    || ctx.contains("with_guarded_availability(");
+                if !has_explicit_style {
+                    violations.push(format!(
+                        "{}:{}: `.disabled(...)` gates on transient IME/navigation state without `.disabled_style(...)` or `with_availability(...)`: {}",
+                        file.display(),
+                        i + 1,
+                        call.trim()
+                    ));
+                }
+            }
+
+            // 2) `availability_opacity(...)` must never receive a transient gate
+            //    directly (only `!composing.get()` exclusions are permitted).
+            for (i, line) in lines.iter().enumerate() {
+                if !line.contains("availability_opacity(") {
+                    continue;
+                }
+                let call = collect_paren_call(&lines, i, "availability_opacity(");
+                let sanitized = call
+                    .replace("!composing.get()", "")
+                    .replace("!composing()", "");
+                if sanitized.contains("blocked")
+                    || sanitized.contains("composing")
+                    || sanitized.contains("navigation_blocked")
+                    || sanitized.contains("create_disabled")
+                    || sanitized.contains("archive_disabled")
+                    || sanitized.contains("submit_blocked")
+                {
+                    violations.push(format!(
+                        "{}:{}: `availability_opacity(...)` leaks transient IME/navigation gate into opacity: {}",
+                        file.display(),
+                        i + 1,
+                        call.trim()
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "IME/navigation guards must not dim UI controls:\n{}",
+        violations.join("\n")
+    );
+}
+
+fn collect_paren_call(lines: &[&str], start_line: usize, marker: &str) -> String {
+    let mut out = String::new();
+    let mut depth: i32 = 0;
+    let mut started = false;
+    for (offset, line) in lines[start_line..(start_line + 12).min(lines.len())]
+        .iter()
+        .enumerate()
+    {
+        let slice = if offset == 0 {
+            match line.find(marker) {
+                Some(idx) => &line[idx..],
+                None => *line,
+            }
+        } else {
+            *line
+        };
+        for ch in slice.chars() {
+            out.push(ch);
+            if ch == '(' {
+                depth += 1;
+                started = true;
+            } else if ch == ')' {
+                depth -= 1;
+                if started && depth <= 0 {
+                    return out;
+                }
+            }
+        }
+        out.push(' ');
+    }
+    out
+}

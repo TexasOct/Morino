@@ -550,6 +550,9 @@ mod tests {
         let split_state = state.clone();
         let solo_state = state.clone();
         let session_state = state.clone();
+        let ime_state = state.clone();
+        let ime_lease: Rc<RefCell<Option<octarium_ui_surface::plugin::GuardLease>>> =
+            Rc::new(RefCell::new(None));
         let git_key = meta.as_ref().map(|(_, _, _, k)| k.clone());
         let session_ws = git_key.clone();
         let rename_meta = meta.clone();
@@ -680,6 +683,20 @@ mod tests {
                                         ),
                                         placement: octarium_ui_surface::plugin::PlacementHint::ActivePane,
                                     });
+                                }
+                            }),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test toggle IME".into()))
+                            .on_press(move || {
+                                let mut slot = ime_lease.borrow_mut();
+                                if slot.is_some() {
+                                    slot.take();
+                                } else {
+                                    *slot = Some(ime_state.guards().acquire(
+                                        octarium_ui_surface::plugin::GuardKind::ImeComposition,
+                                    ));
                                 }
                             }),
                     )
@@ -1324,5 +1341,111 @@ mod tests {
         app.press("Test open drawer");
         assert!(!app.shortcut("mod+w"));
         assert!(app.has_test_id("pane-tuck-button"));
+    }
+
+    #[test]
+    fn ime_composition_never_dims_shell_sidebar_or_top_bar_controls() {
+        let (mut snap, service, project_a, key) = connected_fixture();
+        let version = snap.registry_version.clone().unwrap();
+        snap.daemons = vec![octarium_ui_workspace::snapshot::DaemonRow {
+            id: None,
+            key: octarium_ui_workspace::snapshot::LOCAL_DAEMON_ROW.into(),
+            label: "Local".into(),
+            primary: true,
+            endpoint: octarium_ui_workspace::snapshot::DaemonEndpointSummary::Unix {
+                socket: std::path::PathBuf::from("/tmp/octarium.sock"),
+            },
+            service: Some(service.clone()),
+            hostname: Some("local".into()),
+            verified_backend: Some(service.backend.clone()),
+            connecting: false,
+            connected: true,
+            connect_supported: true,
+            member_feed: octarium_ui_workspace::snapshot::MemberFeedState::Live,
+            link_health: None,
+            reconnect: Default::default(),
+            error: None,
+            registry_version: Some(version.clone()),
+            projects: snap.projects.clone(),
+            workspaces: snap.workspaces.clone(),
+        }];
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        TEST_META.with(|slot| *slot.borrow_mut() = Some((service, project_a, version, key)));
+        let mut app = Harness::new(&Root::new::<SeededShell>(|| ()), 1180., 780.);
+        app.press("Test open solo stage");
+        app.press("Test split companion");
+        app.press(&en(T::WorkspaceTuckPane));
+        app.press("Test open drawer");
+        assert!(app.texts.values().any(|t| t == "state:unblocked"));
+        assert!(app.has_test_id("titlebar-tucked-item"));
+
+        let new_ws_id = app.labels[&en(T::NavigatorNewWorkspace)];
+        assert_eq!(app.disabled.get(&new_ws_id).copied(), Some(false));
+        assert_eq!(app.styles[&new_ws_id].opacity, 1.0);
+
+        let opacity_before: std::collections::HashMap<nsh_core::NodeId, f32> = app
+            .styles
+            .iter()
+            .map(|(&id, style)| (id, style.opacity))
+            .collect();
+
+        app.press("Test toggle IME");
+        assert!(app.texts.values().any(|t| t == "state:blocked"));
+
+        let dimmed: Vec<(nsh_core::NodeId, f32, f32)> = app
+            .styles
+            .iter()
+            .filter_map(|(&id, style)| {
+                let before = opacity_before.get(&id).copied()?;
+                (before >= 0.99 && style.opacity < 0.99).then_some((id, before, style.opacity))
+            })
+            .collect();
+        assert!(
+            dimmed.is_empty(),
+            "IME composition must never dim shell/sidebar/top-bar controls: {dimmed:?}"
+        );
+
+        // Specifically verify the project `+` workspace creation button gated clicks without dimming.
+        assert_eq!(app.disabled.get(&new_ws_id).copied(), Some(true));
+        assert_eq!(app.styles[&new_ws_id].opacity, 1.0);
+
+        app.press("Test toggle IME");
+        assert!(app.texts.values().any(|t| t == "state:unblocked"));
+        assert_eq!(app.disabled.get(&new_ws_id).copied(), Some(false));
+    }
+
+    #[test]
+    fn top_tab_plus_and_titlebar_add_menu_expose_the_same_menu_entries() {
+        let mut app = mount_seeded();
+        let before_texts: std::collections::HashSet<String> =
+            app.texts.values().cloned().collect();
+
+        // Open the right `+ Add` menu and capture newly mounted menu item labels.
+        app.press(&en(T::ShellAddTab));
+        let right_menu_items: std::collections::BTreeSet<String> = app
+            .texts
+            .values()
+            .filter(|text| !before_texts.contains(*text))
+            .cloned()
+            .collect();
+        assert!(
+            !right_menu_items.is_empty(),
+            "titlebar add menu should list launchable entries"
+        );
+        app.escape();
+
+        // Open the left top-strip `+` button and confirm it exposes the exact same menu entries.
+        app.press(&en(T::WorkspaceNewTab));
+        let left_menu_items: std::collections::BTreeSet<String> = app
+            .texts
+            .values()
+            .filter(|text| !before_texts.contains(*text))
+            .cloned()
+            .collect();
+        assert_eq!(
+            left_menu_items, right_menu_items,
+            "top-tab `+` button must open the same add menu as the titlebar `+ Add` button"
+        );
+        app.escape();
     }
 }

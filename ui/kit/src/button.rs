@@ -86,10 +86,28 @@ pub(crate) fn focus_ring(element: ButtonElement) -> ButtonElement {
 }
 
 /// Apply the standard disabled-opacity variant and availability tracking.
+///
+/// Pass only real unavailability (`unavailable`), never transient IME or
+/// navigation guards (`blocked` / `composing`), so controls never dim during
+/// IME composition.
 pub fn with_availability(btn: ButtonElement, unavailable: Memo<bool>) -> ButtonElement {
     let opacity = computed(move || style::availability_opacity(unavailable.get(), 1.0));
     btn.opacity(move || opacity.get())
         .disabled_style(|s| s.opacity(move || opacity.get()))
+}
+
+/// Gate a button with both real unavailability (which dims it) and a transient
+/// guard such as IME composition or navigation lock (which disables input
+/// without dimming).
+pub fn with_guarded_availability(
+    btn: ButtonElement,
+    unavailable: Memo<bool>,
+    guarded: Memo<bool>,
+) -> ButtonElement {
+    with_availability(
+        btn.disabled(move || unavailable.get() || guarded.get()),
+        unavailable,
+    )
 }
 
 /// A compact decorative product icon hidden from accessibility tree duplication.

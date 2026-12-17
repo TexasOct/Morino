@@ -2547,8 +2547,15 @@ fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
     let tab_b = capture.frames[&capture.tab_b_id.expect("drawer tab B mounted")];
 
     assert!(
-        tab_a.size.width.0 < tabs_frame.size.width.0 / 2.0,
-        "drawer tabs must remain content-sized rather than stretching to equal halves"
+        (tab_a.size.width.0 - tab_b.size.width.0).abs() <= 1.0,
+        "drawer tabs must share equal width across the segmented track: a={tab_a:?}, b={tab_b:?}"
+    );
+    let inner_track = tabs_frame.size.width.0
+        - 2.0 * octarium_ui_kit::design::dimension::SEGMENTED_TRACK_INSET
+        - octarium_ui_kit::design::dimension::SEGMENTED_GROUP_GAP;
+    assert!(
+        ((tab_a.size.width.0 + tab_b.size.width.0) - inner_track).abs() <= 1.5,
+        "drawer tabs must fill the segmented track without trailing dead space: a={tab_a:?}, b={tab_b:?}, track={tabs_frame:?}"
     );
     assert!(
         (indicator.origin.x.0 - tab_a.origin.x.0).abs() < 0.01
@@ -5362,6 +5369,19 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
     assert_eq!(ids.get("top-tab-split-group").map_or(0, Vec::len), 1);
     assert_eq!(ids.get("top-tab-split-segment").map_or(0, Vec::len), 2);
     assert_eq!(ids.get("top-tab-standalone").map_or(0, Vec::len), 1);
+    assert_eq!(ids.get("top-tab-close-overlay").map_or(0, Vec::len), 1);
+    let solo_tab_frame = core.measure(ids["top-tab-standalone"][0]).unwrap().frame;
+    let close_overlay_frame = core
+        .measure(ids["top-tab-close-overlay"][0])
+        .unwrap()
+        .frame;
+    assert!(
+        ((close_overlay_frame.origin.x.0 + close_overlay_frame.size.width.0)
+            - (solo_tab_frame.size.width.0 - octarium_ui_kit::design::dimension::BORDER))
+            .abs()
+            <= 1.5,
+        "close overlay must align flush to the right edge of the standalone tab: tab={solo_tab_frame:?}, overlay={close_overlay_frame:?}"
+    );
     assert_eq!(ids.get("top-tab-split-menu").map_or(0, Vec::len), 1);
     assert_eq!(ids.get("top-tab-new-button").map_or(0, Vec::len), 1);
     assert_eq!(ids.get("pane-split-menu").map_or(0, Vec::len), 1);

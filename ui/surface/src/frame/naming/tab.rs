@@ -181,6 +181,14 @@ pub fn tab_inline_naming(
                         })
                     })
                     .accessibility_label(move || Some(confirm_label().into()))
+                    .disabled_style(|s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                !confirmable.get() && !composing.get(),
+                                1.0,
+                            )
+                        })
+                    })
                     .disabled(move || !confirmable.get())
                     .on_press(move || {
                         if confirm_current() && confirmable.get_untracked() {

@@ -201,6 +201,14 @@ pub fn inline_naming(
                                         })
                                     })
                                     .accessibility_label(move || Some(confirm_text().into()))
+                                    .disabled_style(|s| {
+                                        s.opacity(move || {
+                                            style::availability_opacity(
+                                                !confirmable.get() && !composing.get(),
+                                                1.0,
+                                            )
+                                        })
+                                    })
                                     .disabled(move || !confirmable.get())
                                     .on_press(move || {
                                         if confirm_current() && confirmable.get_untracked() {

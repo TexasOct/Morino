@@ -54,6 +54,7 @@ pub use state::{
     StageGeometry, TilingNode, TuckedTab,
 };
 pub use tab::{PollResult, Preparation, SettlePhase};
+pub use tab_strip::add_menu_rows;
 pub use task::{
     BoxedTask, FramePhase, Receipt, Task, TaskCx, TaskPoll, TaskQueue, downcast, erase,
 };

@@ -93,6 +93,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 - 状态：rest / hover / pressed / focus-visible / selected / disabled / loading / error。
   焦点必须可见，键盘可达。
+- **输入法合成期不灰显（IME Non-Dimming）**：`GuardKind::ImeComposition`、`navigation_blocked`、`ShellState::blocked()` 等临时输入守卫只阻断误触与导航副作用，严禁把周边按钮、标签或侧栏条目渲染为 `DISABLED_OPACITY` 变灰态。所有同时受临时守卫与真实不可用条件影响的控件，必须将真实不可用（`unavailable`）与临时守卫拆开，通过 `button::with_guarded_availability` / `button::with_availability` 或显式 `.disabled_style(...)` 保持常态不透明度（见 `tests/cases/architecture.rs` 静态门禁）。
 - 活动指示灯只有一套流转，会话、终端标签和工作区共用：就绪 → 运行中 → 完成／失败。
   完成与失败只保留到被读取；聚焦该标签或工作区即回到就绪，新的工作重新点亮运行中。
   灯色对应常态、强调色、成功色与危险色，文案必须与灯同时出现。

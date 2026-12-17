@@ -506,7 +506,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                                                     ),
                                                             ),
                                                     )
-                                                    .child(
+                                                    .child(with_availability(
                                                         action("undo-2", Action::Neutral)
                                                             .disabled(move || {
                                                                 !host_online
@@ -531,7 +531,8 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                                                     tr(MessageId::NavigatorHostOffline)
                                                                 }
                                                             })),
-                                                    ),
+                                                        computed(move || !host_online),
+                                                    )),
                                             );
                                         }
                                         content.into_element()

@@ -319,6 +319,14 @@ pub fn naming_dialog(
                                                     let label = confirm_label.clone();
                                                     move || Some(label().into())
                                                 })
+                                                .disabled_style(|s| {
+                                                    s.opacity(move || {
+                                                        style::availability_opacity(
+                                                            !confirmable.get() && !composing.get(),
+                                                            1.0,
+                                                        )
+                                                    })
+                                                })
                                                 .disabled(move || !confirmable.get())
                                                 .on_press(move || {
                                                     if current() && confirmable.get_untracked() {

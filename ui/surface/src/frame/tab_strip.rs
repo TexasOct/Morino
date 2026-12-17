@@ -28,14 +28,14 @@ use octarium_ui_kit::{
 
 use crate::{
     frame::{
-        LeafId, SplitAxis, StageId, TuckedTab, navigation_blocked,
+        FrameState, LeafId, SplitAxis, StageId, TuckedTab, navigation_blocked,
         drag::{DragTarget, TopStripGeometry, TopStripStageRect},
         workspace::{
             DragMotion, DragResponderSpec, WorkspaceFrame, attach_drag_responder,
             tab_leading_badges,
         },
     },
-    plugin::{DragPolicy, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
+    plugin::{AddMenuIcon, DragPolicy, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
 };
 
 #[derive(Clone, PartialEq)]
@@ -289,6 +289,7 @@ fn render_strip(
                 revision,
                 drag_motion,
                 spec,
+                compact,
                 blocked,
                 drag_target,
                 window_foreground,
@@ -365,6 +366,7 @@ fn standalone_stage(
     revision: ReadSignal<u64>,
     drag_motion: DragMotion,
     spec: StageChipSpec,
+    compact: Memo<bool>,
     blocked: Memo<bool>,
     drag_target: Memo<Option<DragTarget>>,
     window_foreground: Memo<bool>,
@@ -413,9 +415,16 @@ fn standalone_stage(
         .element_ref(&trigger_ref)
         .flex_1()
         .min_w(px(0.0))
-        .h(px(dimension::TOP_TAB_HEIGHT))
+        .max_w(px(dimension::TOP_TAB_MAX))
+        .h_full()
+        .px(px(dimension::TAB_INSET_X))
         .gap(px(space::XS))
         .selected(move || is_active.get())
+        .hover(|s| {
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .text_color(style::color(ColorRole::TabActive))
+                .selected(|s| s.bg(AdaptiveColor::TRANSPARENT))
+        })
         .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
         .text_color(move || {
             style::color(if is_active.get() {
@@ -462,16 +471,52 @@ fn standalone_stage(
     let close_sink = sink.clone();
     let close_res = leaf.resource.clone();
     let close_fallback = leaf.title.clone();
-    let close_btn = view()
+    let close_visible = move || hovered.get() || (compact.get() && is_active.get());
+    let close_fade_role = move || {
+        if active_foreground() {
+            ColorRole::SelectedRow
+        } else {
+            ColorRole::Shell
+        }
+    };
+    let close_overlay = view()
+        .test_id("top-tab-close-overlay")
         .window_drag(false)
-        .flex_none()
-        .opacity(move || {
-            if hovered.get() || is_active.get() {
-                1.0_f32
+        .absolute()
+        .right(px(0.0))
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .w(px(dimension::TAB_CLOSE_TARGET
+            + space::LG
+            + dimension::TAB_CLOSE_INSET))
+        .max_w(relative(1.0))
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .pl(px(space::LG))
+        .pr(px(dimension::TAB_CLOSE_INSET))
+        .rounded_r(px((shape::TAB - dimension::BORDER).max(0.0)))
+        .bg_linear_to_r()
+        .gradient_from(move || style::color(close_fade_role()).opacity(0.0))
+        .gradient_to_position(percentage(0.30))
+        .gradient_to(move || style::color(close_fade_role()))
+        .opacity(move || if close_visible() { 1.0_f32 } else { 0.0_f32 })
+        .group_focus_within(|s| s.opacity(1.0_f32))
+        .pointer_events(move || {
+            if close_visible() {
+                PointerEvents::Auto
             } else {
-                0.0_f32
+                PointerEvents::None
             }
         })
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition_opacity()
+                    .duration(motion::FEEDBACK_MS)
+                    .ease_out()
+            },
+        )
         .child(
             style::tab_close()
                 .rounded(px(shape::TAB_CLOSE))
@@ -500,13 +545,13 @@ fn standalone_stage(
         .test_id("top-tab-standalone")
         .window_drag(false)
         .element_ref(&tab_ref)
+        .relative()
+        .group()
         .flex_row()
         .flex_shrink(0.0)
         .items_center()
         .h(px(dimension::TOP_TAB_HEIGHT))
         .max_w(px(dimension::TOP_TAB_MAX))
-        .px(px(space::SM))
-        .gap(px(space::XS))
         .rounded(px(shape::TAB))
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)
@@ -567,7 +612,7 @@ fn standalone_stage(
             |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
         )
         .child(select)
-        .child(close_btn);
+        .child(close_overlay);
 
     let interactive = if drag_policy != DragPolicy::Fixed {
         attach_drag_responder(
@@ -1250,6 +1295,7 @@ fn tucked_chip(
     let icon = tab.icon.unwrap_or("panel-right-open");
     tucked_chip_button()
         .test_id("titlebar-tucked-item")
+        .disabled_style(|s| s.opacity(1.0))
         .accessibility_label(move || {
             let prefix = locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceRestoreCollapsed, &[]));
             Some(format!("{prefix}: {a11y_title}").into())
@@ -1285,6 +1331,89 @@ fn tucked_chip(
         .into_element()
 }
 
+/// Build the shared menu rows for both the top-strip `+` button and the
+/// titlebar `+ Add` button so both launch surfaces stay identical.
+pub fn add_menu_rows(
+    state: &FrameState,
+    locale: ReadSignal<Rc<RefCell<I18n>>>,
+    blocked: Memo<bool>,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> Vec<AnyElement> {
+    let entries = state.add_menu_entries();
+    let leaf = state.active_leaf();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if !entries.is_empty() {
+        let mut seen_sections = Vec::new();
+        for (kind, entry) in entries {
+            if entry.section.starts_group()
+                && !seen_sections.contains(&entry.section)
+                && !rows.is_empty()
+            {
+                rows.push(menu_separator().into_element());
+            }
+            if !seen_sections.contains(&entry.section) {
+                seen_sections.push(entry.section);
+            }
+            let label = locale.with(|i| i.borrow_mut().render(&entry.label));
+            let leading = match entry.icon {
+                AddMenuIcon::Named(icon) => style::icon(icon)
+                    .w(px(dimension::MENU_ICON))
+                    .h(px(dimension::MENU_ICON))
+                    .text_color(style::color(ColorRole::Quiet))
+                    .into_element(),
+                AddMenuIcon::Element(el) => *el,
+            };
+            let id = entry.id;
+            let entry_disabled = entry.disabled;
+            let item_sink = sink.clone();
+            rows.push(
+                menu_item_with_leading(leading, label)
+                    .disabled_style(move |s| {
+                        s.opacity(style::availability_opacity(entry_disabled, 1.0))
+                    })
+                    .disabled(move || entry_disabled || blocked.get())
+                    .on_select(move || {
+                        if !blocked.get_untracked() {
+                            item_sink(HostCommand::InvokeAddMenu { kind, id, leaf });
+                        }
+                    })
+                    .into_element(),
+            );
+        }
+    } else {
+        for (descriptor, resource) in state.tiling_launch_items() {
+            let label_text = locale.with(|i| match descriptor.label {
+                Some(id) => i.borrow_mut().tr(id, &[]),
+                None => descriptor.kind.to_owned(),
+            });
+            let icon = descriptor.icon.unwrap_or("plus");
+            let item_sink = sink.clone();
+            rows.push(
+                menu_item_with_leading(
+                    style::icon(icon)
+                        .w(px(dimension::MENU_ICON))
+                        .h(px(dimension::MENU_ICON))
+                        .text_color(style::color(ColorRole::Quiet)),
+                    label_text,
+                )
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get())
+                .on_select(move || {
+                    if !blocked.get_untracked() {
+                        item_sink(HostCommand::OpenPanel {
+                            slot: SurfaceSlot::Tiling,
+                            resource: resource.clone(),
+                            placement: PlacementHint::NewStage,
+                        });
+                    }
+                })
+                .into_element(),
+            );
+        }
+    }
+    rows
+}
+
 fn new_tab_button(
     frame_ref: Rc<RefCell<WorkspaceFrame>>,
     revision: ReadSignal<u64>,
@@ -1292,60 +1421,79 @@ fn new_tab_button(
     locale: LocaleSignal,
     sink: Rc<dyn Fn(HostCommand)>,
 ) -> AnyElement {
-    let can_launch = computed({
+    let has_entries = computed({
         let check_frame = frame_ref.clone();
         move || {
             revision.get();
             let f = check_frame.borrow();
-            f.state
-                .add_menu_entries()
-                .into_iter()
-                .any(|(_, entry)| !entry.disabled)
-                || !f.state.tiling_launch_items().is_empty()
+            !f.state.add_menu_entries().is_empty() || !f.state.tiling_launch_items().is_empty()
         }
     });
-    style::disclosure_action("plus")
-        .test_id("top-tab-new-button")
-        .flex_none()
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(px(shape::TAB_CLOSE))
-        .label(move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewTab, &[])))
-        .disabled_style(move |s| {
-            s.opacity(move || style::availability_opacity(!can_launch.get(), 1.0))
-        })
-        .disabled(move || blocked.get() || !can_launch.get())
-        .on_press(move || {
-            let cmd = {
-                let f = frame_ref.borrow();
-                let leaf = f.state.active_leaf();
-                if let Some((kind, entry)) = f
-                    .state
-                    .add_menu_entries()
-                    .into_iter()
-                    .find(|(_, entry)| !entry.disabled)
-                {
-                    Some(HostCommand::InvokeAddMenu {
-                        kind,
-                        id: entry.id,
-                        leaf,
-                    })
-                } else {
-                    f.state
-                        .tiling_launch_items()
-                        .into_iter()
-                        .next()
-                        .map(|(_, resource)| HostCommand::OpenPanel {
-                            slot: SurfaceSlot::Tiling,
-                            resource,
-                            placement: PlacementHint::NewStage,
-                        })
+    let popup = Popup::new();
+    let open = signal(false);
+    let opening = signal(0_u64);
+    let height = signal(None::<f32>);
+    effect(move || {
+        if (blocked.get() || !has_entries.get()) && open.get() {
+            open.set(false);
+        }
+    });
+    popup
+        .menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
+                if next && !open.get_untracked() {
+                    opening.update(|n| *n = n.wrapping_add(1));
                 }
-            };
-            if let Some(cmd) = cmd {
-                sink(cmd);
+                popup.open_change(next);
+                open.set(next);
             }
         })
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(Points(space::XS))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_style(move |s| {
+            fit_menu_popup_style(
+                s,
+                height,
+                dimension::COMPOSER_POPUP_MAX,
+                dimension::COMPOSER_POPUP_MAX,
+            )
+        })
+        .trigger(
+            style::disclosure_action("plus")
+                .test_id("top-tab-new-button")
+                .flex_none()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(shape::TAB_CLOSE))
+                .label(move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewTab, &[])))
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(!has_entries.get(), 1.0))
+                })
+                .disabled(move || blocked.get() || !has_entries.get())
+                .style_when(
+                    move || open.get(),
+                    |s| {
+                        s.bg(style::color(ColorRole::Inset))
+                            .text_color(style::color(ColorRole::Text))
+                    },
+                ),
+        )
+        .child(each(
+            move || vec![opening.get()],
+            |opening| *opening,
+            move |_, _| {
+                let rows = {
+                    let f = frame_ref.borrow();
+                    add_menu_rows(&f.state, locale, blocked, sink.clone())
+                };
+                fit_menu_body(height).children(rows)
+            },
+        ))
         .into_element()
 }
 

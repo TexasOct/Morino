@@ -3024,6 +3024,9 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         SHARED_FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
         let section = frame.borrow().state().sidebar_sections().into_iter().next().unwrap();
         let drain_frame = frame.clone();
+        let ime_frame = frame.clone();
+        let ime_lease: Rc<RefCell<Option<octarium_ui_surface::plugin::GuardLease>>> =
+            Rc::new(RefCell::new(None));
         nsh_core::prelude::view()
             .w(nsh_core::prelude::px(280.0))
             .flex_col()
@@ -3035,6 +3038,20 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
                         drain_frame.borrow_mut().drain_commands();
                     }),
             )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle mixed sidebar IME")
+                    .on_press(move || {
+                        let mut slot = ime_lease.borrow_mut();
+                        if slot.is_some() {
+                            slot.take();
+                        } else {
+                            *slot = Some(ime_frame.borrow().state().guards().acquire(
+                                octarium_ui_surface::plugin::GuardKind::ImeComposition,
+                            ));
+                        }
+                    }),
+            )
     }
 
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(300.0), Points(700.0)));
@@ -3044,11 +3061,15 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
     let mut labels: HashMap<String, NodeId> = HashMap::new();
     let mut texts: HashMap<NodeId, String> = HashMap::new();
+    let mut opacities: HashMap<NodeId, f32> = HashMap::new();
+    let mut disabled_flags: HashMap<NodeId, bool> = HashMap::new();
     let drain = |core: &mut Core<ApproxTextEngine>,
                  ids: &mut HashMap<String, Vec<NodeId>>,
                  parents: &mut HashMap<NodeId, NodeId>,
                  labels: &mut HashMap<String, NodeId>,
-                 texts: &mut HashMap<NodeId, String>| {
+                 texts: &mut HashMap<NodeId, String>,
+                 opacities: &mut HashMap<NodeId, f32>,
+                 disabled_flags: &mut HashMap<NodeId, bool>| {
         for _ in 0..8 {
             core.run_component_tasks();
             if let Some(batch) = core.commit() {
@@ -3064,6 +3085,10 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
                             if let Some(lbl) = props.accessibility.label {
                                 labels.insert(lbl.to_string(), id);
                             }
+                            disabled_flags.insert(id, props.accessibility.state.disabled);
+                        }
+                        MountItem::ViewStyle { id, style } => {
+                            opacities.insert(id, style.opacity);
                         }
                         MountItem::Insert { parent, child, .. } => {
                             parents.insert(child, parent);
@@ -3082,9 +3107,18 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
             }
         }
     };
-    drain(&mut core, &mut ids, &mut parents, &mut labels, &mut texts);
+    drain(
+        &mut core,
+        &mut ids,
+        &mut parents,
+        &mut labels,
+        &mut texts,
+        &mut opacities,
+        &mut disabled_flags,
+    );
 
     let frame = SHARED_FRAME.with(|slot| slot.borrow_mut().take()).unwrap();
+    let open_sessions_id = ids["sidebar-open-sessions"][0];
     let split_group = ids["sidebar-split-group"][0];
     let session_row_id = ids["sidebar-session-row"][0];
     let panel_rows = ids["sidebar-panel-row"].clone();
@@ -3100,6 +3134,15 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     };
     assert!(in_split_group(session_row_id));
     assert_eq!(panel_rows.iter().filter(|&&id| in_split_group(id)).count(), 1);
+    let solo_panel_row = *panel_rows
+        .iter()
+        .find(|&&id| !in_split_group(id))
+        .expect("solo panel row outside split group");
+    assert_eq!(
+        parents.get(&solo_panel_row).copied(),
+        Some(open_sessions_id),
+        "standalone sidebar rows must mount directly in sidebar-open-sessions without a group frame wrapper"
+    );
     assert!(texts.values().any(|t| t == "Build Terminal (split-term)"));
     assert!(texts.values().any(|t| t == "Build Terminal (solo-term)"));
 
@@ -3119,7 +3162,15 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         EventKind::Press,
         &EventPayload::None,
     ));
-    drain(&mut core, &mut ids, &mut parents, &mut labels, &mut texts);
+    drain(
+        &mut core,
+        &mut ids,
+        &mut parents,
+        &mut labels,
+        &mut texts,
+        &mut opacities,
+        &mut disabled_flags,
+    );
     assert_eq!(
         frame
             .borrow()
@@ -3128,4 +3179,38 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
             .and_then(|p| p.selected.as_ref()),
         Some(&ResourceKey::new(MOCK_TERMINAL_KIND, "split-term"))
     );
+
+    // Acquiring GuardKind::ImeComposition must gate clicks without dimming any
+    // sidebar session/terminal rows.
+    assert!(core.component_event(
+        labels["Toggle mixed sidebar IME"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain(
+        &mut core,
+        &mut ids,
+        &mut parents,
+        &mut labels,
+        &mut texts,
+        &mut opacities,
+        &mut disabled_flags,
+    );
+    for &row_id in std::iter::once(&session_row_id).chain(panel_rows.iter()) {
+        assert_eq!(
+            disabled_flags.get(&row_id).copied(),
+            Some(true),
+            "sidebar row should gate clicks during IME composition"
+        );
+        assert_eq!(
+            opacities.get(&row_id).copied(),
+            Some(1.0),
+            "sidebar row must never dim during IME composition"
+        );
+    }
+    assert!(core.component_event(
+        labels["Toggle mixed sidebar IME"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
 }

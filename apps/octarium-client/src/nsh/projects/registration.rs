@@ -49,22 +49,24 @@ pub(in crate::nsh) fn create(
         model.with(|m| m.project_create_scope(available_backend.as_ref(), &target))
     });
     let disabled_state = state.clone();
+    let unavailable = computed(move || pending.get() || available.get().is_none());
     view()
         .tooltip(tooltip(move || tr(copy, T::NavigatorNewWorkspace)))
         .child(
-            toolbar_icon_button("plus", dimension::TITLEBAR_ACTION)
-                .accessibility_label(move || Some(tr(copy, T::NavigatorNewWorkspace).into()))
-                .disabled(move || {
-                    pending.get() || available.get().is_none() || disabled_state.blocked()
-                })
-                .on_press(move || {
-                    state.create_default_workspace(
-                        backend.clone(),
-                        project.clone(),
-                        tr(copy, T::WorkspaceCreateTitle),
-                        Some(pending),
-                    );
-                }),
+            with_availability(
+                toolbar_icon_button("plus", dimension::TITLEBAR_ACTION)
+                    .accessibility_label(move || Some(tr(copy, T::NavigatorNewWorkspace).into()))
+                    .disabled(move || unavailable.get() || disabled_state.blocked())
+                    .on_press(move || {
+                        state.create_default_workspace(
+                            backend.clone(),
+                            project.clone(),
+                            tr(copy, T::WorkspaceCreateTitle),
+                            Some(pending),
+                        );
+                    }),
+                unavailable,
+            ),
         )
 }
 
@@ -162,7 +164,8 @@ pub(in crate::nsh) fn add_remote_modal(state: Workspace, copy: Locale) -> impl I
             let field = element_ref();
             let focused = stored(std::cell::Cell::new(false));
             let invalid = move || !path.with(|v| std::path::Path::new(v.trim()).is_absolute());
-            let submit_blocked = move || pending.get() || composing.get() || invalid();
+            let submit_unavailable = computed(move || pending.get() || invalid());
+            let submit_blocked = move || submit_unavailable.get() || composing.get();
             let owner = Owner::current();
             let submit_state = state.clone();
             let submit = Rc::new(move || {
@@ -256,14 +259,15 @@ pub(in crate::nsh) fn add_remote_modal(state: Workspace, copy: Locale) -> impl I
                                     })
                                     .flex_1(),
                                 )
-                                .child(
+                                .child(with_availability(
                                     dialog::close_button()
                                         .disabled(move || pending.get() || composing.get())
                                         .accessibility_label(move || {
                                             Some(tr(copy, T::NavigatorCancel).into())
                                         })
                                         .on_press(dismiss),
-                                ),
+                                    computed(move || pending.get()),
+                                )),
                         )
                         .child(
                             text(move || tr(copy, T::WorkspaceDraftProjectPathHint))
@@ -294,18 +298,19 @@ pub(in crate::nsh) fn add_remote_modal(state: Workspace, copy: Locale) -> impl I
                         ))
                         .child(
                             dialog::actions()
-                                .child(
+                                .child(with_availability(
                                     dialog::text_action(|| dialog::Action::Neutral)
                                         .disabled(move || pending.get() || composing.get())
                                         .on_press(dismiss)
                                         .child(text(move || tr(copy, T::NavigatorCancel))),
-                                )
+                                    computed(move || pending.get()),
+                                ))
                                 .child(with_availability(
                                     dialog::text_action(|| dialog::Action::Primary)
                                         .disabled(submit_blocked)
                                         .on_press(move || click())
                                         .child(text(move || tr(copy, T::NavigatorAddProject))),
-                                    computed(submit_blocked),
+                                    submit_unavailable,
                                 )),
                         ),
                 )

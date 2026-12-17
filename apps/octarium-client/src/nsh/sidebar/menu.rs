@@ -29,6 +29,7 @@ pub(super) fn row_menu(
     let naming_state = use_context::<naming::NamingState>().expect("naming state");
     let content_height = signal(None::<f32>);
     context_menu(|_| {})
+        .disabled_style(|s| s.opacity(1.0))
         .disabled(move || !row_has_actions(&guarded, naming_state, &row.get()))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {

@@ -1,4 +1,4 @@
-//! Retained settings destination. Visual authority: modern.html settings page.
+//! Retained settings destination aligned with the Dia visual system.
 //! Native controls use the original neutral selection and preference writer.
 use std::rc::Rc;
 

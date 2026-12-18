@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#c3d9e9">
 <title>Octarium · Dia 风格工作区与分屏交互设计</title>
+<link rel="stylesheet" href="git-workspace.css">
 <style>
 :root {
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Noto Sans SC', 'Segoe UI', sans-serif;
@@ -1237,6 +1238,11 @@ html[data-theme="dark"] .sp-term-wrap {
   .sp-top { padding: 0 6px; }
 }
 @media (min-width: 981px) { aside#sp-side .sp-host { display: none; } }
+
+
+body:has(.is-drag-preview, .sp-drag-card, .sp-pane-floating) iframe.git-embed { pointer-events:none }
+
+@container (width < 360px) { .sp-head .sp-pane-ws { display:none } }
 </style>
 </head>
 <body>
@@ -1292,6 +1298,7 @@ html[data-theme="dark"] .sp-term-wrap {
 <div id="dnd-hint-root"></div>
 <div id="pane-drag-layer" aria-hidden="true"></div>
 
+<script src="git-workspace.mjs"></script>
 <script>
 (() => {
   'use strict';
@@ -2237,7 +2244,8 @@ html[data-theme="dark"] .sp-term-wrap {
     const wasCross = sp.crossWs;
     const prevActive = sp.active;
     const remainingBeforeNorm = sp.panes.filter(x => x !== sid);
-    const survivorId = remainingBeforeNorm[0] || sp.rest.find(x => x !== sid) || null;
+    const returnId = s.tool === 'git' && remainingBeforeNorm.includes(s.partner) ? s.partner : remainingBeforeNorm[0];
+    const survivorId = returnId || sp.rest.find(x => x !== sid) || null;
     queueStageMotion(opts.dismissFromStage ? { kind: 'dismiss', exitingId: sid } : { kind: 'reflow' });
 
     sp.tree = removeLeafFromTree(sp.tree, sid);
@@ -2469,10 +2477,13 @@ html[data-theme="dark"] .sp-term-wrap {
   function createNewChat(wsId, opts = {}) {
     const ws = state.workspaces[wsId];
     const proj = state.projects.find(p => p.id === ws.projectId);
-    const id = 'chat' + (++serial);
+    // Seeded sessions also occupy chat1…chat9. Never replace one when opening a tool.
+    let id;
+    do { id = (opts.tool === 'git' ? 'git' : 'chat') + (++serial); } while (state.sessions.has(id));
     const mode = opts.checkoutMode || state.createCheckout.mode || 'folder';
     let checkout;
-    if (mode === 'worktree') {
+    if (opts.checkout) checkout = { ...opts.checkout };
+    else if (mode === 'worktree') {
       const wtName = 'wt-' + serial;
       const br = (opts.wtBranch || state.createCheckout.wtBranch || `feat/task-${serial}`).trim() || `feat/task-${serial}`;
       checkout = { kind: 'worktree', branch: br, worktree: wtName };
@@ -2516,8 +2527,74 @@ html[data-theme="dark"] .sp-term-wrap {
     } else {
       showSession(id);
     }
-    notice(`已创建会话（${checkoutLabel(checkout)}）`, true);
+    if (opts.tool !== 'git') notice(`已创建会话（${checkoutLabel(checkout)}）`, true);
+    return s;
   }
+
+  function openGit(alongside = false) {
+    const source = state.sessions.get(getActiveStageView().activeId);
+    if (!source) return;
+    const key = checkoutKey(source.projectId, source.checkout);
+    let git = [...state.sessions.values()].find(s => s.ws === source.ws && s.tool === 'git');
+    state.drawer.open = false;
+    if (!git) {
+      git = createNewChat(source.ws, { tool: 'git', name: 'Git', checkout: source.checkout });
+    } else {
+      if (checkoutKey(git.projectId, git.checkout) !== key) {
+        git.checkout = { ...source.checkout };
+        git.node = null;
+      }
+      showSession(git.id);
+    }
+    if (source !== git) git.partner = source.id;
+    syncGit(git);
+    if (alongside) toggleGitLayout(git);
+  }
+  function toggleGitLayout(git) {
+    const split = findSplitOf(git.id);
+    if (split) {
+      split.maximized = split.maximized ? null : git.id;
+      render(true);
+      return;
+    }
+    const partner = state.sessions.get(git.partner);
+    if (!partner || partner.ws !== git.ws) return;
+    const target = findSplitOf(partner.id);
+    if (target?.panes.length >= MAX_VISIBLE_PANES) {
+      notice('已打开四栏，请先收起一栏再并排查看');
+      return;
+    }
+    combineIntoSplit(git.id, partner.id, { side: 'right', scope: 'stage', ratio: target ? 51 : 36 });
+  }
+  // Changing focus must not detach the Git frame between pointerdown and click.
+  function activateGit(item) {
+    const view = getActiveStageView();
+    if (!view.split || view.activeId === item.id || !view.split.panes.includes(item.id)) return;
+    const previous = state.sessions.get(view.activeId);
+    if (previous && checkoutKey(previous.projectId, previous.checkout) !== checkoutKey(item.projectId, item.checkout)) {
+      state.drawer.flash = true;
+    }
+    view.split.active = item.id;
+    if (view.cross) state.workspace = item.ws;
+    else state.wsActiveSession[item.ws] = item.id;
+    for (const sid of view.split.panes) state.sessions.get(sid)?.node?.classList.toggle('current', sid === item.id);
+    renderTopStrip(getActiveStageView());
+    renderNavigation();
+    renderDrawer();
+  }
+  function syncGit(item) {
+    const frame = item.node?.querySelector('iframe.git-embed');
+    if (!frame) return;
+    const key = checkoutKey(item.projectId, item.checkout);
+    GitPreview.update(frame, {
+      theme:state.theme, branch:item.checkout.branch, worktree:item.checkout.worktree, files:state.gitFiles[key] || []
+    }, () => activateGit(item));
+    const split = findSplitOf(item.id);
+    const size = item.node.querySelector('[data-sp="gitSize"]');
+    GitPreview.setSizeButton(size, split ? (split.maximized ? '还原分栏' : '展开 Git')
+      : state.sessions.get(item.partner)?.ws === item.ws ? '与会话并排' : null);
+  }
+  const sessionIcon = item => item.tool === 'git' ? ico('branch') : item.tool ? mark('terminal', '#262b35') : brand(item.agent);
 
   // ---------- Retained <article> DOM Nodes ----------
   const options = {
@@ -2530,7 +2607,7 @@ html[data-theme="dark"] .sp-term-wrap {
   function ensurePaneNode(item) {
     if (item.node) { syncPaneNode(item); return item.node; }
     const node = document.createElement('article');
-    node.className = item.tool ? 'sp-pane is-terminal' : 'sp-pane';
+    node.className = item.tool === 'git' ? 'sp-pane is-git' : item.tool ? 'sp-pane is-terminal' : 'sp-pane';
     node.dataset.id = item.id;
     node.innerHTML = `<header class="sp-head">
       <div class="sp-drag-grip" data-drag-kind="pane" data-session-id="${item.id}" title="按住拖起悬浮卡片：交换分栏、拖到边缘分栏或拖入侧栏/顶部">
@@ -2538,12 +2615,14 @@ html[data-theme="dark"] .sp-term-wrap {
         <span class="sp-head-dot" role="status" hidden></span>
         <span class="sp-head-icon"></span><span class="sp-trunc sp-head-title"></span>
       </div>
-      <span class="sp-pane-ws sp-trunc"></span>
+      ${item.tool==='git'?`${GitPreview.header}
+        <span class="git-head-space" data-drag-kind="pane" data-session-id="${item.id}" aria-hidden="true"></span>${GitPreview.badge}`:
+        '<span class="sp-pane-ws sp-trunc"></span>'}
       ${action('paneSplitMenu', 'split-v', '切分或翻转此栏')}
       ${action('min', 'minus', '收起分栏（保留草稿）')}
       ${action('close', 'close', '拆出或关闭分栏')}
     </header>
-    ${item.tool
+    ${item.tool === 'git' ? GitPreview.frame : item.tool
       ? `<div class="sp-term-wrap">
           <div class="sp-term-out" tabindex="0"></div>
           <div class="sp-term-perm sp-request" hidden></div>
@@ -2566,6 +2645,7 @@ html[data-theme="dark"] .sp-term-wrap {
   }
 
   function renderPaneFeed(item) {
+    if (item.tool === 'git') return;
     const ws = state.workspaces[item.ws];
     const proj = state.projects.find(p => p.id === item.projectId);
     if (item.tool) {
@@ -2607,14 +2687,16 @@ html[data-theme="dark"] .sp-term-wrap {
     const st = sessionStatus(item);
     const headIcon = item.node.querySelector('.sp-head-icon');
     if (headIcon) {
-      headIcon.title = item.tool ? '终端' : AGENTS[item.agent];
-      headIcon.innerHTML = item.tool ? mark('terminal', '#262b35') : brand(item.agent);
+      headIcon.title = item.tool === 'git' ? 'Git' : item.tool ? '终端' : AGENTS[item.agent];
+      headIcon.innerHTML = sessionIcon(item);
     }
     item.node.querySelector('.sp-head-title').textContent = item.name;
     const wsPill = item.node.querySelector('.sp-pane-ws');
-    const chkText = item.checkout.kind === 'worktree' ? `⎇ ${item.checkout.branch}` : `当前目录 · ${item.checkout.branch}`;
-    wsPill.textContent = view.cross ? `${proj.name} · ${chkText}` : chkText;
-    wsPill.classList.toggle('is-cross', view.cross || item.checkout.kind === 'folder');
+    if (wsPill) {
+      const chkText = item.checkout.kind === 'worktree' ? `⎇ ${item.checkout.branch}` : `当前目录 · ${item.checkout.branch}`;
+      wsPill.textContent = view.cross ? `${proj.name} · ${chkText}` : chkText;
+      wsPill.classList.toggle('is-cross', view.cross || item.checkout.kind === 'folder');
+    }
     const grip = item.node.querySelector('.sp-drag-grip');
     grip.dataset.splitId = view.split ? view.split.id : '';
     grip.title = st.code !== 'idle'
@@ -2622,7 +2704,8 @@ html[data-theme="dark"] .sp-term-wrap {
       : '按住拖起悬浮卡片：交换分栏、拖到边缘分栏或拖入侧栏/顶部';
     item.node.classList.toggle('current', view.activeId === item.id);
     item.node.querySelector('[data-sp="min"]').disabled = !view.split || view.split.panes.length <= 1;
-    item.node.querySelector('[data-sp="close"]').disabled = !view.split;
+    item.node.querySelector('[data-sp="close"]').disabled = !view.split && item.tool !== 'git';
+    if (item.tool === 'git') syncGit(item);
 
     const headDot = item.node.querySelector('.sp-head-dot');
     if (headDot) {
@@ -2812,6 +2895,7 @@ html[data-theme="dark"] .sp-term-wrap {
     <div class="sp-top">
       <div class="sp-top-strip" data-drop-top-strip="1" role="tablist" aria-label="顶部会话与分屏条"></div>
       <div class="sp-rest"></div>
+      <button class="sp-git-open" data-sp="gitWindow" title="打开当前工作区的 Git 窗口">${ico('branch')}Git</button>
       <button class="sp-add" data-sp="add" aria-haspopup="dialog">${ico('plus')}添加</button>
       ${action('drawer', 'panel', '工作区工具', 'aria-controls="inspector"')}
     </div>
@@ -2873,7 +2957,7 @@ html[data-theme="dark"] .sp-term-wrap {
     const isCurrent = view.activeId === sid;
     const inStage = view.split ? view.split.panes.includes(sid) : false;
     const st = sessionStatus(s);
-    const icon = s.tool ? mark('terminal', '#262b35') : brand(s.agent);
+    const icon = sessionIcon(s);
     const isWt = s.checkout?.kind === 'worktree';
     const statusHtml = st.code !== 'idle'
       ? `<span class="sp-row-status is-${st.code}"><span class="dot ${st.pulse ? 'is-pulse' : ''}" style="color:${activityDotColor(st.code)}"></span><span>${esc(st.text)}</span></span>`
@@ -3040,6 +3124,7 @@ html[data-theme="dark"] .sp-term-wrap {
   }
 
   function renderTopStrip(view) {
+    $('.sp-top [data-sp="gitWindow"]').hidden = state.sessions.get(view.activeId)?.tool === 'git';
     const strip = $('.sp-top-strip');
     if (!strip) return;
     const crossIds = new Set();
@@ -3053,7 +3138,7 @@ html[data-theme="dark"] .sp-term-wrap {
         if (!s) return '';
         const focused = isActive && view.activeId === sid;
         const st = sessionStatus(s);
-        const icon = s.tool ? mark('terminal', '#262b35') : brand(s.agent);
+        const icon = sessionIcon(s);
         const stDot = st.code !== 'idle' ? `<span class="sp-tab-dot is-${st.code} ${st.pulse ? 'is-pulse' : ''}"></span>` : '';
         const tip = st.code !== 'idle' ? `${s.name} · ${st.text}` : s.name;
         const wsBadge = isCross ? `<span class="seg-ws sp-trunc">${esc(state.workspaces[s.ws]?.name || '')}</span>` : '';
@@ -3114,7 +3199,7 @@ html[data-theme="dark"] .sp-term-wrap {
         if (state.hiddenTopTabs.has(sid) && view.activeId !== sid) continue;
         const active = !view.split && view.activeId === sid;
         const st = sessionStatus(s);
-        const icon = s.tool ? mark('terminal', '#262b35') : brand(s.agent);
+        const icon = sessionIcon(s);
         const stDot = st.code !== 'idle' ? `<span class="sp-tab-dot is-${st.code} ${st.pulse ? 'is-pulse' : ''}"></span>` : '';
         const tip = st.code !== 'idle' ? `${s.name} · ${st.text}` : s.name;
         parts.push(`<div class="sp-tab ${active ? 'is-active' : ''}"
@@ -3511,7 +3596,7 @@ html[data-theme="dark"] .sp-term-wrap {
 
     if (state.drawer.tab === 'git') {
       const pathHtml = `<div class="sp-path${flashCls}">${ico(isWt ? 'worktree' : 'branch')}<span class="sp-path-label sp-trunc">${esc(proj.name)} · ${esc(chk.branch)}</span>${chkBadge}</div>`;
-      body.innerHTML = pathHtml +
+      body.innerHTML = pathHtml + `<button class="sp-git-open from-drawer" data-sp="gitWindow">${ico('panel')}打开 Git 窗口</button>` +
         (files.length ? [false, true].map(staged => {
           const grp = files.filter(f => f.staged === staged);
           return `<h4>${staged ? '已暂存' : '未暂存'} · ${grp.length}</h4>` + grp.map(f => {
@@ -3532,7 +3617,7 @@ html[data-theme="dark"] .sp-term-wrap {
       body.innerHTML = pathHtml + `<h4>${esc(proj.name)} · 文件预览</h4>` + buildFileTreeHtml(files, proj.name, checkoutLabel(chk));
     } else {
       const subs = s?.subagents || [];
-      const pathHtml = `<div class="sp-path${flashCls}">${ico(s?.tool ? 'terminal' : 'chat')}<span class="sp-path-label sp-trunc">${esc(s?.name || '当前会话')}</span>${chkBadge}</div>`;
+      const pathHtml = `<div class="sp-path${flashCls}">${ico(s?.tool === 'git' ? 'branch' : s?.tool ? 'terminal' : 'chat')}<span class="sp-path-label sp-trunc">${esc(s?.name || '当前会话')}</span>${chkBadge}</div>`;
       body.innerHTML = pathHtml +
         (subs.length ? subs.map((a, i) => {
           const stCode = a.live ? 'run' : 'done';
@@ -4401,7 +4486,7 @@ html[data-theme="dark"] .sp-term-wrap {
       const s = state.sessions.get(drag.sessionId);
       if (s) {
         const st = sessionStatus(s);
-        const icon = s.tool ? mark('terminal', '#262b35') : brand(s.agent);
+        const icon = sessionIcon(s);
         const stDot = st.code !== 'idle' ? `<span class="sp-tab-dot is-${st.code} ${st.pulse ? 'is-pulse' : ''}"></span>` : '';
         const chk = checkoutLabel(s.checkout, true);
         const wsName = state.workspaces[s.ws]?.name || '';
@@ -4924,6 +5009,10 @@ html[data-theme="dark"] .sp-term-wrap {
     if (!pane) return;
     const sid = pane.dataset.id;
     const view = getActiveStageView();
+    if (pane.classList.contains('is-git')) {
+      activateGit(state.sessions.get(sid));
+      return;
+    }
     const decayed = markSessionRead(sid);
     if (sid !== view.activeId) {
       const prev = state.sessions.get(view.activeId);
@@ -4987,6 +5076,8 @@ html[data-theme="dark"] .sp-term-wrap {
         break;
       case 'reset': undoStack.length = 0; seedData(); notice('已重置示例状态', false); render(true); break;
       case 'undo': undo(); break;
+      case 'gitWindow': openGit(); break;
+      case 'gitSize': toggleGitLayout(state.sessions.get(btn.closest('article').dataset.id)); break;
       case 'drawer': case 'dismissDrawer': state.drawer.open = !state.drawer.open; renderDrawer(); break;
       case 'tool': state.drawer.open = true; state.drawer.tab = a; renderDrawer(); break;
       case 'stage': {
@@ -5000,6 +5091,7 @@ html[data-theme="dark"] .sp-term-wrap {
             if (target) target.expanded = el.open;
           }
           f.staged = !f.staged;
+          for (const s of state.sessions.values()) if(s.tool === 'git' && s.node?.isConnected) syncGit(s);
           renderDrawer();
           body.scrollTop = offset;
           $(`[data-sp="stage:${a}:${b}"]`)?.focus({ preventScroll: true });
@@ -5063,7 +5155,9 @@ html[data-theme="dark"] .sp-term-wrap {
         pushUndo();
         state.hiddenTopTabs.add(a);
         if (getActiveStageView().activeId === a) {
-          const fallback = [...state.sessions.values()].find(x => x.ws === state.workspace && !state.hiddenTopTabs.has(x.id));
+          const partner = s.tool === 'git' && state.sessions.get(s.partner);
+          const fallback = partner && partner.ws === state.workspace && !state.hiddenTopTabs.has(partner.id)
+            ? partner : [...state.sessions.values()].find(x => x.ws === state.workspace && !state.hiddenTopTabs.has(x.id));
           if (fallback) showSession(fallback.id);
           else if (state.crossSplits[0]) showSession(state.splits[state.crossSplits[0]].active);
           else render(true);
@@ -5077,7 +5171,13 @@ html[data-theme="dark"] .sp-term-wrap {
       case 'exitCross': state.crossSplitId = null; render(true); break;
       case 'restore': restoreTucked(a, b); break;
       case 'min': { const v = getActiveStageView(); if (v.split) minimizePane(v.split.id, btn.closest('article').dataset.id); break; }
-      case 'close': detachSession(btn.closest('article').dataset.id, { dismissFromStage: true }); break;
+      case 'close': {
+        const id=btn.closest('article').dataset.id;
+        if (state.sessions.get(id)?.tool==='git' && !findSplitOf(id)) {
+          $('.sp-top-strip').querySelector(`[data-sp="closeTab:${id}"]`)?.click();
+        } else detachSession(id, { dismissFromStage: true });
+        break;
+      }
       case 'create':
         showPop(btn, `<div class="sp-label">${esc(state.projects.find(p => p.id === a)?.name || '')} · 新建工作区</div>
           <form data-form="ws" data-project="${a}">
@@ -5596,7 +5696,7 @@ html[data-theme="dark"] .sp-term-wrap {
     res.innerHTML = (wss.length ? `<div class="sp-label">工作区</div>` + wss.map(w => `<button class="sp-row" data-sp="ws:${w.id}">${ico('worktree')}<span class="sp-trunc">${esc(w.name)} · ${esc(w.branch)}</span></button>`).join('') : '') +
       (chats.length ? `<div class="sp-label">会话</div>` + chats.map(c => {
         const st = sessionStatus(c);
-        const icon = c.tool ? mark('terminal', '#262b35') : brand(c.agent);
+        const icon = sessionIcon(c);
         return `<button class="sp-row" data-sp="open:${c.id}">${st.code !== 'idle' ? `<span class="dot ${st.pulse ? 'is-pulse' : ''}" style="color:${activityDotColor(st.code)}"></span>` : ''}${icon}<span class="sp-trunc">${esc(c.name)}</span><span class="sp-position">${esc(state.workspaces[c.ws].name)}</span></button>`;
       }).join('') : '');
   }
@@ -5692,7 +5792,9 @@ html[data-theme="dark"] .sp-term-wrap {
   window.addEventListener('resize', () => renderDrawer());
 
   seedData();
-  render(false);
+  if (params.get('git') === 'split') state.wsActiveSession[state.workspace] = 'chat4';
+  if (params.has('git')) openGit(params.get('git') === 'split');
+  else render(false);
 })();
 </script>
 </body>

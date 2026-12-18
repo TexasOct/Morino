@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#c3d9e9">
 <title>Octarium · Dia 风格分屏交互原型</title>
+<link rel="stylesheet" href="git-workspace.css">
 <style>
 
 :root{
@@ -421,6 +422,16 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
   --question:#365b78;--link:#91d3fa;--primary:#1979b0;--shade:0 2px 6px #0003,0 0 0 .6px #fff1;
 }
 
+
+
+#splits .sp-pane .sp-scroll.git-body { display:flex;overflow:hidden;min-height:0;mask-image:none }
+@media(max-width:760px) {
+  #splits .is-git .sp-head { height:44px;padding-inline:8px }
+  #splits .is-git .sp-head :is([data-sp="manage"],.git-title,.git-head-space,[data-sp="gitSize"],[data-sp="min"]) { display:none }
+  #splits .is-git .git-nav { padding:0;margin:0;flex:1 }
+  #splits .is-git .git-nav::before { display:none }
+  #splits .is-git .git-nav button { flex:1;height:42px }
+}
 </style>
 </head>
 <body>
@@ -478,6 +489,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
 </svg>
 
 <section id="splits" aria-label="Octarium 工作区"></section>
+<script src="git-workspace.mjs"></script>
 <script>
 (() => {
   const AGENTS = ['Pi', 'Claude Code', 'Codex', 'Antigravity (ACP)'];
@@ -626,7 +638,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       <div class="sp-title"><div class="traffic" aria-hidden="true"><span class="r"></span><span class="y"></span><span class="g"></span></div>
         ${action('sidebar','sidebar','切换侧栏','aria-controls="sp-side"')}${hostButton}</div>
       <div class="sp-top"><button class="sp-chip" data-sp="workspace" aria-haspopup="dialog"><span class="sp-trunc"></span>${stack}</button>
-        <div class="sp-rest"></div><button class="sp-add" data-sp="add" aria-haspopup="dialog">${ico('plus')}添加</button>
+        <div class="sp-rest"></div><button class="sp-git-open" data-sp="gitWindow" title="打开当前工作区的 Git 窗口">${ico('branch')}Git</button><button class="sp-add" data-sp="add" aria-haspopup="dialog">${ico('plus')}添加</button>
         ${action('drawer','panel','工作区工具','aria-controls="inspector"')}</div>
       <aside id="sp-side" aria-label="工作区导航">
         ${hostButton}
@@ -678,18 +690,21 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
     }
     function article(item){
       const node=document.createElement('article');
-      node.className='sp-pane';
+      node.className=item.tool==='git'?'sp-pane is-git':'sp-pane';
       node.dataset.id=item.id;
-      const title=item.tool?'工作区':AGENTS[item.agent];
+      const git=item.tool==='git';
+      const title=git?'Git':item.tool?'工作区':AGENTS[item.agent];
       node.setAttribute('aria-label',title+' · '+item.name);
-      const content=item.tool?toolView(item):item.question?
+      const content=git?'':item.tool?toolView(item):item.question?
         turn(item)+(item.followUp?turn(item.followUp):''):
         `<div class="sp-empty">${brand(item.agent)}<h3>${title}</h3>${esc(task().name)} · ${esc(task().branch)}</div>`;
       node.innerHTML=`<header class="sp-head">
         ${action('manage','grip','分栏选项，可拖动交换位置','draggable="true"')}
-        <strong>${title}</strong><span class="sp-trunc">/　${esc(item.name)}</span>
+        ${git?`<strong class="git-title">${ico('branch')}Git</strong>${GitPreview.header}
+          <span class="git-head-space" draggable="true" aria-hidden="true"></span>${GitPreview.badge}`:
+          `<strong>${title}</strong><span class="sp-trunc">/　${esc(item.name)}</span>`}
         ${action('min','minus','收起分栏')}${action('close','close','关闭分栏')}</header>
-        <div class="sp-scroll" tabindex="0" aria-label="${esc(item.name)}记录"><div class="sp-feed">${content}</div></div>
+        ${git?`<div class="sp-scroll git-body">${GitPreview.frame}</div>`:`<div class="sp-scroll" tabindex="0" aria-label="${esc(item.name)}记录"><div class="sp-feed">${content}</div></div>`}
         ${item.tool?'':composer(item)}`;
       if(!item.tool){
         const scroll=node.querySelector('.sp-scroll');
@@ -757,6 +772,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       for(const pane of stage.querySelectorAll('article'))pane.classList.toggle('current',pane.dataset.id===id);
       for(const b of $('.sp-history').children)b.setAttribute('aria-current',b.dataset.sp==='open:'+id?'true':'false');
       if(inspector().open&&inspector().tab==='agents')renderInspector();
+      $('[data-sp="gitWindow"]').setAttribute('aria-pressed',String(session().tool==='git'));
       $('.sp-chip').title=task().name+' · '+session().name+' · 切换分栏';
     }
     const drawer=$('#inspector'),body=$('.sp-body'),edge=$('.sp-edge'),shade=$('.sp-shade');
@@ -769,7 +785,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
     const changes=()=>workspace==='ws-recovery'?state.gitFiles:[];
     function gitView(){
       const files=changes();
-      const header=pathLine('branch',task().branch);
+      const header=pathLine('branch',task().branch)+`<button class="sp-git-open from-drawer" data-sp="gitWindow">${ico('panel')}打开 Git 窗口</button>`;
       if(!files.length)return header+'<p>工作区没有待提交的变更。</p>';
       return header+[false,true].map(staged=>{
         const group=files.filter(f=>f.staged===staged);
@@ -929,6 +945,13 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       const panes=visible.map(id=>{
         const item=sessions.get(id);
         item.node??=article(item);
+        if(item.tool==='git'){
+          const alongside=open.length===2;
+          GitPreview.setSizeButton(item.node.querySelector('[data-sp="gitSize"]'),alongside?'展开 Git':'与会话并排');
+          GitPreview.update(item.node.querySelector('iframe'),{theme:state.theme,branch:task().branch,worktree:task().worktree,files:changes()},()=>{
+            if(space().open.includes(id)&&space().active!==id)activate(id);
+          });
+        }
         item.node.querySelector('[data-sp="min"]').disabled=open.length===1;
         item.node.querySelector('[data-sp="close"]').disabled=open.length===1&&!rest.length;
         return item.node;
@@ -952,7 +975,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       $('[data-sp="sidebar"]').setAttribute('aria-expanded',!root.classList.contains('folded'));
       $('[data-sp="theme"]').innerHTML=ico(state.theme==='dark'?'sun':'moon');
       if(narrow.matches)renderPhone();
-      if(focus&&!narrow.matches)(session().node.querySelector('textarea')||session().node.querySelector('.sp-scroll')).focus({preventScroll:true});
+      if(focus&&!narrow.matches)(session().node.querySelector('textarea,iframe')||session().node.querySelector('.sp-scroll')).focus({preventScroll:true});
     }
     let timer, anchor;
     function notice(text){
@@ -998,7 +1021,30 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       if(narrow.matches)root.dataset.page='chats';
       layout(true);
     }
+    function openGit(alongside=false){
+      const s=space(), id=workspace+'-git';
+      if(!sessions.has(id))sessions.set(id,{id,ws:workspace,tool:'git',name:'Git'});
+      if(!s.open.includes(id))s.beforeGit={open:[...s.open],active:s.active,ratio:s.ratio,rest:s.rest.filter(k=>k!==id)};
+      const partner=s.open.find(k=>k!==id&&k===s.active)||s.open.find(k=>k!==id)||s.beforeGit?.active||s.rest.find(k=>k!==id);
+      const panes=alongside&&partner?[partner,id]:[id];
+      s.rest=[...new Set([...s.open,...s.rest])].filter(k=>!panes.includes(k));
+      s.open=panes;s.active=id;s.ratio=36;
+      inspector().open=false;
+      if(narrow.matches)root.dataset.page='chats';
+      if(overlay.matches)root.classList.add('folded');
+      layout(true);
+    }
     function hidePane(id,minimize){
+      if(sessions.get(id).tool==='git'&&space().beforeGit){
+        const s=space(),before=s.beforeGit;
+        const other=s.open.find(k=>k!==id);
+        if(!other||before.open.includes(other)){
+          const extra=s.rest.filter(k=>!before.open.includes(k)&&!before.rest.includes(k)&&k!==id);
+          Object.assign(s,before,{rest:[...(minimize?[id]:[]),...extra,...before.rest]});
+          delete s.beforeGit;
+          layout(true);return;
+        }
+      }
       const s=space();
       if(s.open.length===1&&!s.rest.length)return;
       s.left=s.open[0];
@@ -1208,6 +1254,8 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       const s=space(), item=session();
       switch(cmd){
         case 'dismiss':anchor?.focus({preventScroll:true});break;
+        case 'gitWindow':openGit();break;
+        case 'gitSize':openGit(s.open.length===1);break;
         case 'sidebar':toggleSide();break;
         case 'hosts':
           menu(button,label('选择主机')+hosts.map((host,i)=>row('host:'+i,ico(task().host===host?'check':'server'),host)).join(''));break;
@@ -1233,6 +1281,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
           const file=changes()[Number(key)];
           for(const el of body.querySelectorAll('[data-index]'))changes()[el.dataset.index].expanded=el.open;
           file.staged=!file.staged;
+          if(stage.querySelector('.git-embed'))layout();
           const offset=body.scrollTop;
           previews.delete(currentPreview);
           renderInspector();
@@ -1588,7 +1637,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus
       if(!narrow.matches&&pop.matches(':popover-open'))pop.hidePopover();
       layout();
     });
-    return layout;
+    return ()=>params.has('git')?openGit(params.get('git')==='split'):layout();
   }
 
   applyRootTheme();

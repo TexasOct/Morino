@@ -1,0 +1,96 @@
+/* Git contributes the view switcher, repository context and divider. The
+   workbench keeps its tab, drag handles and pane-management buttons. */
+.git-embed { width:100%;height:100%;min-height:0;min-width:0;flex:1 1 0;display:block;border:0 }
+.sp-git-open { flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:29px;background:transparent;color:var(--secondary);padding:0 9px;border:0;border-radius:7px;cursor:default;white-space:nowrap;font:inherit;transition:background var(--feedback,130ms) ease-out }
+.sp-git-open[hidden],#splits .git-context span[hidden],#splits .is-git .sp-icon[hidden] { display:none }
+.sp-git-open:hover { background:var(--wash);color:var(--ink) }
+.sp-git-open:active,.sp-git-open[aria-pressed=true] { background:var(--line);color:var(--link) }
+.sp-git-open .ico { width:16px;height:16px }
+.sp-git-open:focus-visible { outline:2px solid var(--link);outline-offset:-2px }
+.sp-git-open.from-drawer { width:100%;margin:10px 0 0;color:var(--link);background:var(--wash);min-height:32px }
+.sp-git-open.from-drawer:hover { background:var(--line) }
+#splits .is-git .sp-head {
+  display:flex;position:relative;align-items:center;gap:2px;min-width:0;
+  height:42px;padding-inline:6px;color:var(--secondary);flex:none;
+}
+#splits .is-git .sp-head::after {
+  content:'';pointer-events:none;position:absolute;inset:auto 0 0;height:1px;
+  background:linear-gradient(to right,transparent,var(--line) 14px,var(--line) calc(100% - 14px),transparent);
+}
+#splits .is-git .sp-head .sp-drag-grip { flex:none }
+#splits .git-title { display:inline-flex;align-items:center;gap:6px;margin:0;color:var(--ink);font-weight:550;font-size:13px }
+#splits .git-head-space { flex:1;min-width:0;align-self:stretch;cursor:grab }
+#splits .git-head-space:active { cursor:grabbing }
+#splits .git-nav {
+  display:flex;align-items:center;position:relative;flex:none;height:100%;gap:2px;
+  margin-inline:10px 6px;padding-inline-start:10px;
+}
+#splits .git-nav::before { content:'';position:absolute;inset-inline-start:0;height:15px;width:1px;background:var(--line) }
+#splits .git-nav button {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;
+  padding-inline:10px;gap:5px;border-radius:6px;white-space:nowrap;font-size:13px;
+  color:var(--secondary);font-weight:500;cursor:default;
+}
+#splits .git-nav button[aria-pressed=true] { color:var(--link);font-weight:600 }
+#splits .git-nav button:hover { background:var(--wash);color:var(--ink) }
+#splits .git-nav button:active { background:var(--line) }
+#splits .git-count {
+  display:inline-grid;place-items:center;min-width:17px;line-height:17px;padding-inline:4px;
+  font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;border-radius:5px;
+  background:var(--wash);color:var(--secondary);
+}
+#splits .git-nav button[aria-pressed=true] .git-count { background:var(--line);color:inherit }
+#splits .git-underline {
+  position:absolute;bottom:0;left:0;pointer-events:none;z-index:1;
+  height:2px;border-radius:2px;background:var(--primary);
+  transform:translateX(var(--git-start));width:var(--git-width);
+}
+#splits .git-nav.switching .git-underline { transition:transform 240ms cubic-bezier(.22,1,.36,1),width 240ms cubic-bezier(.22,1,.36,1) }
+#splits .git-context { display:flex;align-items:center;justify-content:flex-end;gap:5px;min-width:0;margin-inline-end:6px }
+#splits .git-context span {
+  display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:178px;height:22px;
+  border:1px solid var(--line);border-radius:6px;padding-inline:6px;
+  background:var(--wash);font-size:12px;color:var(--secondary);white-space:nowrap;
+}
+#splits .git-context b { font-weight:400;overflow:hidden;text-overflow:ellipsis }
+#splits .git-context .git-worktree { color:var(--link);max-width:140px }
+#splits .git-context .ico { width:13px;height:13px;flex:none }
+#splits .is-git .sp-head .sp-icon { width:30px;height:30px;flex:none;padding:0 }
+#splits .is-git .sp-head .sp-icon .ico { width:16px;height:16px }
+#splits .git-compact { display:none }
+@container (width < 865px) {
+  #splits .git-context .git-worktree { display:none }
+  #splits .git-context span { max-width:156px }
+}
+@container (width < 665px) {
+  #splits .git-context span { max-width:115px }
+}
+@container (width < 585px) {
+  #splits .git-context { display:none }
+  #splits .git-nav { margin-inline:6px 2px;padding-inline-start:6px }
+  #splits .git-nav button { padding-inline:7px }
+}
+@container (width < 478px) {
+  #splits .git-long { display:none }
+  #splits .git-compact { display:inline }
+  #splits .is-git .sp-head { padding-inline:3px;gap:0 }
+  #splits .is-git .sp-head .sp-icon { width:26px;height:26px }
+  #splits .git-nav button { font-size:12px;padding-inline:5px }
+  #splits .git-count { display:none }
+}
+@container (width < 355px) {
+  #splits .is-git .sp-head-icon,#splits .git-title .ico { display:none }
+  #splits .git-nav { margin:0;padding-inline-start:4px }
+  #splits .git-nav::before { display:none }
+  #splits .git-nav button { padding-inline:3px }
+}
+/* A four-way split can leave a pane narrower than the combined controls. */
+@container (width < 280px) {
+  #splits .is-git .sp-head { flex-wrap:wrap;height:66px }
+  #splits .is-git .git-nav { order:1;flex:0 0 100%;height:32px;padding-inline:0 }
+  #splits .is-git .git-nav button { flex:1 }
+  #splits .is-git .git-head-space { height:32px }
+}
+@media(prefers-reduced-motion:reduce) {
+  #splits .git-nav.switching .git-underline,.sp-git-open { transition:none }
+}

@@ -105,16 +105,26 @@ class WarmupDepsTests(unittest.TestCase):
             self.assertEqual(lib_rs.stat().st_mtime_ns, fixed_ns)
             self.assertEqual(main_rs.stat().st_mtime_ns, fixed_ns)
 
-    def test_macos_profile_covers_full_client_only_and_daemon(self):
-        commands = warmup.PROFILES["dist-macos-arm64-appkit"]
-        self.assertEqual(len(commands), 3)
-        self.assertIn("octarium-client/appkit", commands[0])
-        self.assertIn("octarium-daemon", commands[0])
-        self.assertIn("octarium-client/appkit", commands[1])
-        self.assertNotIn("octarium-daemon", commands[1])
+    def test_macos_profile_covers_daemon_and_supervisor(self):
+        commands = warmup.PROFILES["dist-macos-arm64-nsh"]
+        self.assertEqual(len(commands), 1)
         self.assertEqual(
-            commands[2],
-            ("cargo", "build", "--profile", "dist", "--locked", "-p", "octarium-daemon", "--bin", "morino-daemon"),
+            commands[0],
+            (
+                "cargo",
+                "build",
+                "--profile",
+                "dist",
+                "--locked",
+                "-p",
+                "octarium-daemon",
+                "-p",
+                "octarium-supervisor",
+                "--bin",
+                "morino-daemon",
+                "--bin",
+                "morino-supervisor",
+            ),
         )
 
 

@@ -8,6 +8,7 @@ on:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '**/Cargo.toml'
+      - 'apps/octarium-client/nsh.json'
       - 'rust-toolchain.toml'
       - '.cargo/config.toml'
       - '.github/actions/rust-dist-cache/**'
@@ -57,14 +58,28 @@ jobs:
         id: cache
         uses: ./.github/actions/rust-dist-cache
         with:
-          scope: dist-macos-arm64-appkit
+          scope: dist-macos-arm64-nsh
           save: 'true'
       - name: Warmup helper tests
         if: steps.cache.outputs.cache-hit != 'true'
         run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
       - name: Compile third-party dist dependencies
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 -B .github/workflows/warmup_deps.py --scope dist-macos-arm64-appkit
+        run: python3 -B .github/workflows/warmup_deps.py --scope dist-macos-arm64-nsh
+      - name: Install nsh CLI
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-nsh
+      - name: Warm nsh macOS runner dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CARGO_PROFILE_RUNNER_LTO: thin
+          CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
+        run: |
+          out="${{ runner.temp }}/morino-nsh-warmup"
+          rm -rf "$out"
+          nsh package --target macos apps/octarium-client --out "$out" --id app.morino.ui
+          rm -rf "$out"
 
   linux-x64:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-x64'

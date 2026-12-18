@@ -347,6 +347,13 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     nsh_stage = stage / "nsh-stage"
     nsh_stage.mkdir()
     nsh_env = os.environ.copy()
+    # Share the root Cargo target directory with `rust-dist-cache` so third-party
+    # runner/describe dependencies are reused across CI runs.
+    nsh_env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
+    # Match root `[profile.dist]`: thin LTO with 4 codegen units avoids the
+    # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
+    nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
+    nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
     if cef_payload is not None:
         nsh_env["CEF_PATH"] = str(cef_payload)
     run(

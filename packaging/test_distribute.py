@@ -782,6 +782,27 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertEqual(distribute.build_binaries("appkit", client_only=True), ())
             run.assert_not_called()
 
+    def test_nsh_package_shares_root_target_dir_and_uses_thin_lto(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stage, daemon, supervisor = self.fixture(Path(temp))
+            captured = {}
+
+            def invoke(*args, **kwargs):
+                if args[:2] == ("nsh", "package"):
+                    captured["env"] = kwargs.get("env", {})
+                return self.fake_tools([])(*args, **kwargs)
+
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(distribute, "find_nsh", return_value="nsh"),
+                patch.object(distribute, "run", side_effect=invoke),
+            ):
+                distribute.macos(stage, daemon, supervisor, self.config)
+            env = captured["env"]
+            self.assertEqual(env["CARGO_TARGET_DIR"], str(distribute.ROOT / "target"))
+            self.assertEqual(env["CARGO_PROFILE_RUNNER_LTO"], "thin")
+            self.assertEqual(env["CARGO_PROFILE_RUNNER_CODEGEN_UNITS"], "4")
+
     def test_staple_retries_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:
             stage, daemon, supervisor = self.fixture(Path(temp))

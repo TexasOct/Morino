@@ -150,7 +150,7 @@ jobs:
       - name: Restore dist dependency cache
         uses: ./.github/actions/rust-dist-cache
         with:
-          scope: dist-macos-arm64-appkit
+          scope: dist-macos-arm64-nsh
           save: 'false'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

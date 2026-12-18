@@ -156,7 +156,7 @@ jobs:
       - name: Restore dist dependency cache
         uses: ./.github/actions/rust-dist-cache
         with:
-          scope: dist-macos-arm64-appkit
+          scope: dist-macos-arm64-nsh
           save: 'false'
       - name: Build native host archive
         run: python3 -B packaging/package_daemon.py --target "$TARGET" --output-dir "$OUT"

@@ -5813,3 +5813,328 @@ fn top_tab_strip_updates_rendered_titles_reactively_without_frame_sync() {
         "both split segment and tucked chip must update reactively (no stale SplitRight): {texts:?}"
     );
 }
+
+#[test]
+fn header_divider_policy_controls_per_pane_header_boundary_and_tab_switches() {
+    use std::collections::HashSet;
+
+    use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
+
+    use crate::plugin::PaneHeaderDivider;
+
+    #[derive(Clone, Copy)]
+    enum DividerMode {
+        Hairline,
+        None,
+        Custom,
+    }
+
+    struct HeaderDividerInstance {
+        mode: DividerMode,
+    }
+
+    impl PanelInstance for HeaderDividerInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+
+        fn header_divider(&self) -> PaneHeaderDivider {
+            match self.mode {
+                DividerMode::Hairline => PaneHeaderDivider::Hairline,
+                DividerMode::None => PaneHeaderDivider::None,
+                DividerMode::Custom => {
+                    PaneHeaderDivider::custom(view().test_id("plugin-custom-edge").h(px(2.0)))
+                }
+            }
+        }
+    }
+
+    struct HeaderDividerProvider {
+        kind: &'static str,
+        mode: DividerMode,
+    }
+
+    impl PanelProvider for HeaderDividerProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.kind, SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(HeaderDividerInstance { mode: self.mode })
+        }
+    }
+
+    #[component]
+    fn SplitDividerHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        for (kind, mode) in [
+            ("mock.hairline", DividerMode::Hairline),
+            ("mock.borderless", DividerMode::None),
+            ("mock.custom", DividerMode::Custom),
+        ] {
+            registry
+                .register_provider(Rc::new(HeaderDividerProvider { kind, mode }))
+                .unwrap();
+        }
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1440.0, 720.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.hairline", "pane-hairline"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.borderless", "pane-borderless"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.custom", "pane-custom"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        crate::frame::WorkspaceFrame::new(state).render()
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1440.0), Points(720.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SplitDividerHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut headers = HashSet::new();
+    let mut dividers = HashSet::new();
+    let mut custom_wrappers = HashSet::new();
+    let mut custom_edges = HashSet::new();
+    let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::Insert { parent, child, .. } => {
+                parents.insert(child, parent);
+            }
+            MountItem::ViewProps { id, props } => match props.test_id.as_deref() {
+                Some("pane-header") => {
+                    headers.insert(id);
+                }
+                Some("pane-header-divider") => {
+                    dividers.insert(id);
+                }
+                Some("pane-header-custom-divider") => {
+                    custom_wrappers.insert(id);
+                }
+                Some("plugin-custom-edge") => {
+                    custom_edges.insert(id);
+                }
+                _ => {}
+            },
+            MountItem::Frame { id, frame } => {
+                frames.insert(id, frame);
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(headers.len(), 3, "all three split panes mount a header");
+    assert_eq!(
+        dividers.len(),
+        1,
+        "only the default Hairline pane should mount pane-header-divider"
+    );
+    let divider_id = *dividers.iter().next().unwrap();
+    assert_eq!(
+        frames[&divider_id].size.height.0,
+        octarium_ui_kit::design::dimension::BORDER
+    );
+    assert_eq!(custom_wrappers.len(), 1);
+    assert_eq!(custom_edges.len(), 1);
+    let custom_wrapper_id = *custom_wrappers.iter().next().unwrap();
+    let custom_edge_id = *custom_edges.iter().next().unwrap();
+    assert_eq!(
+        parents.get(&custom_edge_id).copied(),
+        Some(custom_wrapper_id)
+    );
+    assert!(headers.contains(&parents[&divider_id]));
+    assert!(headers.contains(&parents[&custom_wrapper_id]));
+    assert_ne!(parents[&divider_id], parents[&custom_wrapper_id]);
+
+    // Switching tabs in a single leaf between None and Hairline updates the header boundary.
+    #[component]
+    fn TabSwitchDividerHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        for (kind, mode) in [
+            ("mock.hairline", DividerMode::Hairline),
+            ("mock.borderless", DividerMode::None),
+        ] {
+            registry
+                .register_provider(Rc::new(HeaderDividerProvider { kind, mode }))
+                .unwrap();
+        }
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.borderless", "tab-borderless"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.hairline", "tab-hairline"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        // Select the borderless tab first.
+        let sink = state.command_sink();
+        sink(HostCommand::FocusPanel(ResourceKey::new(
+            "mock.borderless",
+            "tab-borderless",
+        )));
+        state.drain_commands();
+
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let revision = signal(0_u64);
+        let focus_hairline = frame.clone();
+        let focus_borderless = frame.clone();
+        view()
+            .flex_col()
+            .size_full()
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Focus hairline tab")
+                    .on_press(move || {
+                        let sink = focus_hairline.borrow().state().command_sink();
+                        sink(HostCommand::FocusPanel(ResourceKey::new(
+                            "mock.hairline",
+                            "tab-hairline",
+                        )));
+                        focus_hairline.borrow_mut().drain_commands();
+                        revision.update(|n| *n = n.wrapping_add(1));
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Focus borderless tab")
+                    .on_press(move || {
+                        let sink = focus_borderless.borrow().state().command_sink();
+                        sink(HostCommand::FocusPanel(ResourceKey::new(
+                            "mock.borderless",
+                            "tab-borderless",
+                        )));
+                        focus_borderless.borrow_mut().drain_commands();
+                        revision.update(|n| *n = n.wrapping_add(1));
+                    }),
+            )
+    }
+
+    let mut switch_core = Core::new(ApproxTextEngine, Size::new(Points(1000.0), Points(600.0)));
+    switch_core.set_components(nsh_base::registry());
+    switch_core.mount_root(&Root::new::<TabSwitchDividerHarness>(|| ()));
+    let mut live_dividers: HashSet<NodeId> = HashSet::new();
+    let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    let mut labels: HashMap<String, NodeId> = HashMap::new();
+    let remove_subtree = |root: NodeId,
+                          children: &mut HashMap<NodeId, Vec<NodeId>>,
+                          live_dividers: &mut HashSet<NodeId>,
+                          labels: &mut HashMap<String, NodeId>| {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            live_dividers.remove(&node);
+            labels.retain(|_, id| *id != node);
+            if let Some(kids) = children.remove(&node) {
+                stack.extend(kids);
+            }
+        }
+    };
+    let drain_switch = |core: &mut Core<ApproxTextEngine>,
+                        children: &mut HashMap<NodeId, Vec<NodeId>>,
+                        live_dividers: &mut HashSet<NodeId>,
+                        labels: &mut HashMap<String, NodeId>| {
+        for _ in 0..8 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::Insert { parent, child, .. } => {
+                            children.entry(parent).or_default().push(child);
+                        }
+                        MountItem::ViewProps { id, props } => {
+                            if props.test_id.as_deref() == Some("pane-header-divider") {
+                                live_dividers.insert(id);
+                            }
+                            if let Some(lbl) = props.accessibility.label {
+                                labels.insert(lbl.to_string(), id);
+                            }
+                        }
+                        MountItem::Remove { id } | MountItem::Delete { id } => {
+                            remove_subtree(id, children, live_dividers, labels);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    };
+    drain_switch(
+        &mut switch_core,
+        &mut children,
+        &mut live_dividers,
+        &mut labels,
+    );
+    assert!(
+        live_dividers.is_empty(),
+        "borderless tab initially omits pane-header-divider"
+    );
+
+    assert!(switch_core.component_event(
+        labels["Focus hairline tab"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain_switch(
+        &mut switch_core,
+        &mut children,
+        &mut live_dividers,
+        &mut labels,
+    );
+    assert_eq!(
+        live_dividers.len(),
+        1,
+        "switching to hairline tab mounts pane-header-divider"
+    );
+
+    assert!(switch_core.component_event(
+        labels["Focus borderless tab"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain_switch(
+        &mut switch_core,
+        &mut children,
+        &mut live_dividers,
+        &mut labels,
+    );
+    assert!(
+        live_dividers.is_empty(),
+        "switching back to borderless tab removes pane-header-divider"
+    );
+}

@@ -28,9 +28,9 @@ use octarium_ui_surface::{
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
-        HostBridge, HostCommand, MountMode, OctariumPlugin, PanelDescriptor, PanelInstance,
-        PanelProvider, PluginRegistry, ResourceKey, SearchEntry, SurfaceSlot, TabInlineEditor,
-        TabMenuEntry, TabPresentation,
+        HostBridge, HostCommand, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
+        PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SearchEntry, SurfaceSlot,
+        TabInlineEditor, TabMenuEntry, TabPresentation,
     },
 };
 use std::{
@@ -487,6 +487,10 @@ impl PanelInstance for SessionInstance {
                 move || tab().decoration()
             }),
         })
+    }
+
+    fn header_divider(&self) -> PaneHeaderDivider {
+        PaneHeaderDivider::None
     }
 
     fn header_badge(&self) -> Option<AnyElement> {

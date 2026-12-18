@@ -138,6 +138,30 @@ pub trait WindowFocusHook {
     fn content_focused(&self, _target: &ContentFocus) {}
 }
 
+/// How the frame draws the bottom boundary of a tiling pane's header.
+///
+/// Most plugins keep [`Self::Hairline`] (the frame's standard tapered 1px
+/// divider). A plugin that handles its own header-to-body transition inside
+/// `mount()` (for example, a scrolling edge fade) returns [`Self::None`], or
+/// supplies a custom boundary element via [`Self::Custom`].
+#[derive(Default)]
+pub enum PaneHeaderDivider {
+    /// Default: the frame renders its standard tapered 1px hairline divider.
+    #[default]
+    Hairline,
+    /// Delegated to the panel body: the frame renders no divider.
+    None,
+    /// Custom boundary element rendered by the frame at the bottom edge of the header.
+    Custom(Box<AnyElement>),
+}
+
+impl PaneHeaderDivider {
+    /// Wrap any element into [`Self::Custom`].
+    pub fn custom(element: impl nsh_core::prelude::IntoElement) -> Self {
+        Self::Custom(Box::new(element.into_element()))
+    }
+}
+
 /// One mounted panel body.
 ///
 /// Object safe on purpose: the frame stores `Box<dyn PanelInstance>` and
@@ -176,6 +200,14 @@ pub trait PanelInstance: 'static {
     /// pane's single-tab card header (for example, VCS branch or path context).
     fn header_badge(&self) -> Option<AnyElement> {
         None
+    }
+
+    /// Controls how the bottom boundary of this panel's tiling header is drawn.
+    ///
+    /// Defaults to [`PaneHeaderDivider::Hairline`] so plugins that do not
+    /// customize the boundary keep the frame's standard tapered divider.
+    fn header_divider(&self) -> PaneHeaderDivider {
+        PaneHeaderDivider::Hairline
     }
 
     /// Optional live activity status light for this panel's tab.

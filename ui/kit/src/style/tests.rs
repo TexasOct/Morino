@@ -916,3 +916,11 @@ fn region_divider_tapers_both_ends_to_transparent_and_keeps_a_solid_middle() {
     assert_eq!(styles[&left].background_color.0 & 0xff, 0);
     assert_eq!(styles[&right].background_color.0 & 0xff, 0);
 }
+
+#[test]
+fn reading_fading_edge_uses_design_fade_tokens() {
+    let fade = reading_fading_edge();
+    assert!(!fade.is_none());
+    assert_eq!(fade.start, Points(dimension::READING_FADE_TOP));
+    assert_eq!(fade.end, Points(dimension::READING_FADE_BOTTOM));
+}

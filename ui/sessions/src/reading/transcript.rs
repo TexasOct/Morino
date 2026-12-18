@@ -12,7 +12,7 @@ use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 use nsh_core::prelude::*;
 use octarium_api::{ErrorCode, SessionKey};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{dimension, space};
+use octarium_ui_kit::style::{self, dimension, space};
 use octarium_ui_message::{
     navigation::{
         MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
@@ -1623,6 +1623,7 @@ fn transcript_inner<Feedback: IntoElement>(
     .element_ref(&list_ref)
     .key_at(move |index| rows.with(|rows| rows.get(index).map(|row| row.id)))
     .content_padding_top(px(space::LG))
+    .fading_edge_length(style::reading_fading_edge)
     .row_gap(px(dimension::REPLY_GAP))
     .estimated_item_size(px(180.0))
     // The floating reading controls hang over the end of the stream. A list

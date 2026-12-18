@@ -7,7 +7,7 @@ use crate::frame::{
     PersistError, ResizeLimits, RetainedLayerHost, RetainedProjection, SinglePaneReason, SplitAxis,
     SplitHandle, SplitterLayout, StageId, TopStripGeometry, TuckedTab, pane_cards, pane_splitter,
 };
-use crate::plugin::{DragPolicy, HostCommand, InstanceKey, ResourceKey};
+use crate::plugin::{DragPolicy, HostCommand, InstanceKey, PaneHeaderDivider, ResourceKey};
 use nsh_base::{HandleEdge, resize_handle};
 use nsh_core::{
     AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition, geometry::Axis,
@@ -1626,10 +1626,13 @@ impl WorkspaceFrame {
             .pane(leaf)
             .and_then(|pane| pane.selected.clone())
             .or_else(|| selected_tab.map(|tab| tab.resource.clone()));
-        let header_badge = selected_resource
+        let selected_instance = selected_resource
             .as_ref()
-            .and_then(|res| self.state.instance_for_resource(res))
-            .and_then(|instance| instance.instance.header_badge());
+            .and_then(|res| self.state.instance_for_resource(res));
+        let header_badge = selected_instance.and_then(|instance| instance.instance.header_badge());
+        let header_divider = selected_instance.map_or(PaneHeaderDivider::Hairline, |instance| {
+            instance.instance.header_divider()
+        });
 
         let pane_identity = selected_tab.map(|tab| {
             let focus = {
@@ -2308,7 +2311,33 @@ impl WorkspaceFrame {
                 ))
         });
 
+        let header_boundary = match header_divider {
+            PaneHeaderDivider::Hairline => Some(
+                view()
+                    .test_id("pane-header-divider")
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .pointer_events(PointerEvents::None)
+                    .child(style::divider()),
+            ),
+            PaneHeaderDivider::None => None,
+            PaneHeaderDivider::Custom(element) => Some(
+                view()
+                    .test_id("pane-header-custom-divider")
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .pointer_events(PointerEvents::BoxNone)
+                    .child(*element),
+            ),
+        };
+
         let header = view()
+            .test_id("pane-header")
+            .relative()
             .flex_col()
             .flex_none()
             .h(px(dimension::PANE_HEADER))
@@ -2350,7 +2379,7 @@ impl WorkspaceFrame {
                             .child(close_button),
                     ),
             )
-            .child(style::divider());
+            .children(header_boundary);
 
         let mut body = view()
             .flex_col()

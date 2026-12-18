@@ -28,6 +28,7 @@ pub fn captured_reading(
     let user_moved = signal(false);
     scroll()
         .scrollbar(false)
+        .fading_edge_length(style::reading_fading_edge)
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))

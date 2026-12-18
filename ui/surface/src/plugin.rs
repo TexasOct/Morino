@@ -42,8 +42,8 @@ pub use resource::ResourceKey;
 pub use service::ServiceContainer;
 pub use r#trait::{
     AddMenuEntry, AddMenuIcon, AddMenuSection, ContentFocus, DragPolicy, LifecycleEvent,
-    OctariumPlugin, PanelInstance, PanelProvider, SearchEntry, TabInlineEditor, TabMenuEntry,
-    TabPresentation, WindowFocusHook,
+    OctariumPlugin, PaneHeaderDivider, PanelInstance, PanelProvider, SearchEntry, TabInlineEditor,
+    TabMenuEntry, TabPresentation, WindowFocusHook,
 };
 pub use worker::{
     HandedOffWorker, StartedWorkers, Worker, WorkerCx, WorkerHandle, WorkerRegistry, start_workers,

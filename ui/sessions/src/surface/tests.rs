@@ -3207,3 +3207,231 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         &EventPayload::None,
     ));
 }
+
+#[test]
+fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_transcript() {
+    use std::{collections::HashSet, sync::Arc};
+
+    use nsh_core::{MountItem, NodeId, Size, prelude::*};
+    use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use octarium_domain::{
+        SessionId,
+        workspace::WorkspaceId,
+    };
+    use octarium_ui_message::{
+        rows::TranscriptRow,
+        transcripts::{CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker},
+    };
+    use octarium_ui_surface::{
+        frame::{FrameServices, FrameState, WorkspaceFrame},
+        plugin::{OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint},
+    };
+
+    struct DefaultDividerInstance;
+
+    impl PanelInstance for DefaultDividerInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+    }
+
+    struct DefaultDividerProvider;
+
+    impl PanelProvider for DefaultDividerProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.default_pane", SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(DefaultDividerInstance)
+        }
+    }
+
+    struct DefaultDividerPlugin;
+
+    impl OctariumPlugin for DefaultDividerPlugin {
+        fn id(&self) -> &'static str {
+            "mock.default_pane"
+        }
+
+        fn register(&self, registry: &mut PluginRegistry) {
+            registry
+                .register_provider(Rc::new(DefaultDividerProvider))
+                .unwrap();
+        }
+    }
+
+    #[component]
+    fn SplitSessionAndTerminalHarness() -> impl IntoElement {
+        let plugin = SessionsPlugin::new();
+        let state = super::shared_state(&plugin.state);
+        let ws = WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::parse("ws-fade").unwrap(),
+        };
+        let service = ServiceId {
+            backend: ws.backend.clone(),
+            epoch: 1,
+        };
+        let s1 = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new("s-fade"),
+        };
+        let mut row = crate::reading::row::SessionRow::from_snapshot(
+            &crate::controller::test_snapshot(&s1),
+            Default::default(),
+            0,
+        );
+        row.title = "Fade Session".into();
+        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(ws),
+        });
+        state.window.store.update(|store| store.rows = vec![row]);
+
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        registry.install(&DefaultDividerPlugin).unwrap();
+        let mut frame_state = FrameState::new(
+            registry,
+            snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        frame_state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                crate::window::identity::resource(&s1),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        frame_state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.default_pane", "pane-right"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        WorkspaceFrame::new(frame_state).render()
+    }
+
+    let mut frame_core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
+    frame_core.set_components(nsh_base::registry());
+    frame_core.mount_root(&Root::new::<SplitSessionAndTerminalHarness>(|| ()));
+
+    let mut headers = HashSet::<NodeId>::new();
+    let mut dividers = HashSet::<NodeId>::new();
+    let mut parents = std::collections::HashMap::<NodeId, NodeId>::new();
+    for _ in 0..8 {
+        frame_core.run_component_tasks();
+        if let Some(batch) = frame_core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::Insert { parent, child, .. } => {
+                        parents.insert(child, parent);
+                    }
+                    MountItem::ViewProps { id, props } => match props.test_id.as_deref() {
+                        Some("pane-header") => {
+                            headers.insert(id);
+                        }
+                        Some("pane-header-divider") => {
+                            dividers.insert(id);
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(headers.len(), 2, "both session and terminal panes mount headers");
+    assert_eq!(
+        dividers.len(),
+        1,
+        "only the non-session (terminal) pane should keep pane-header-divider"
+    );
+    let divider_id = *dividers.iter().next().unwrap();
+    assert!(headers.contains(&parents[&divider_id]));
+
+    #[component]
+    fn ReadingFadingEdgeHarness() -> impl IntoElement {
+        let session_key = key();
+        let captured = (session_key.clone(), None, Some(1));
+        let source = computed({
+            let captured = captured.clone();
+            move || Some(captured.clone())
+        });
+        let rows = computed(|| Arc::new(Vec::<TranscriptRow>::new()));
+        let reading = crate::reading::transcript::ReadingState::new(element_ref());
+        let inset = computed(|| 16.0_f32);
+        let copy = snapshot().locale;
+        let excerpt = Arc::new(CapturedViewport {
+            following: Some(true),
+            bookmark: None,
+            rows: vec![CapturedRow {
+                speaker: ProseSpeaker::User,
+                blocks: vec![CapturedProse {
+                    location: ProseLocation {
+                        entry_id: Arc::from("e1"),
+                        block_index: 0,
+                    },
+                    text: Arc::from("Preview prompt"),
+                }],
+            }],
+            anchor: ProseLocation {
+                entry_id: Arc::from("e1"),
+                block_index: 0,
+            },
+            intra: 0.0,
+        });
+
+        view()
+            .flex_col()
+            .w(px(600.0))
+            .h(px(600.0))
+            .child(crate::reading::transcript::transcript_with_handoff_autofill(
+                captured,
+                crate::reading::transcript::TranscriptContext {
+                    source,
+                    rows,
+                    reading,
+                    active: Some(computed(|| true)),
+                    paging: None,
+                    message_navigation: None,
+                    inset,
+                    copy,
+                },
+                None,
+                |_| view(),
+            ))
+            .child(crate::reading::transcript::captured_reading(
+                excerpt,
+                inset,
+                || {},
+                || {},
+            ))
+    }
+
+    let mut reading_core = Core::new(ApproxTextEngine, Size::new(Points(600.0), Points(600.0)));
+    reading_core.set_components(nsh_base::registry());
+    reading_core.mount_root(&Root::new::<ReadingFadingEdgeHarness>(|| ()));
+    let expected = octarium_ui_kit::style::reading_fading_edge();
+    let mut matching_fading_edges = 0_usize;
+    for _ in 0..8 {
+        reading_core.run_component_tasks();
+        if let Some(batch) = reading_core.commit() {
+            for item in batch.items {
+                if let MountItem::ScrollBehavior { behavior, .. } = item
+                    && behavior.fading_edge == expected
+                {
+                    matching_fading_edges += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        matching_fading_edges, 2,
+        "both transcript list and captured preview scroll should apply reading_fading_edge()"
+    );
+}

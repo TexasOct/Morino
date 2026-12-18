@@ -945,6 +945,10 @@ pub mod dimension {
     /// on a pixel edge reads as the edge of a card; the taper lets the same
     /// hairline dissolve into the region it separates.
     pub const DIVIDER_TAPER: f32 = 18.0;
+    /// Top scrolling fade distance for borderless reading streams under a pane header.
+    pub const READING_FADE_TOP: f32 = 12.0;
+    /// Bottom scrolling fade distance for reading streams above a floating composer.
+    pub const READING_FADE_BOTTOM: f32 = 18.0;
     pub const FOCUS_RING: f32 = 2.0;
     /// Height of a standard control (button, field, row action).
     pub const CONTROL_HEIGHT: f32 = 32.0;
@@ -1578,6 +1582,8 @@ mod tests {
             (dimension::WINDOW_HEADER - dimension::WINDOW_CONTROL) / 2.0,
         );
         assert_eq!(dimension::PANE_HEADER, 42.0);
+        assert_eq!(dimension::READING_FADE_TOP, 12.0);
+        assert_eq!(dimension::READING_FADE_BOTTOM, 18.0);
         assert_eq!(dimension::CARD_GAP, 6.0);
         assert_eq!(dimension::READING, 620.0);
         assert_eq!(dimension::READING_MAX, dimension::READING);

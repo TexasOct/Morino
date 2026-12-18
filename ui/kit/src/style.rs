@@ -264,6 +264,15 @@ pub fn divider() -> View {
         )
 }
 
+/// Soft scrolling edge fade for reading surfaces that omit the pane header
+/// hairline divider and dissolve scrolled content into the header and footer.
+pub const fn reading_fading_edge() -> nsh_core::FadingEdge {
+    nsh_core::FadingEdge {
+        start: nsh_core::geometry::Points(dimension::READING_FADE_TOP),
+        end: nsh_core::geometry::Points(dimension::READING_FADE_BOTTOM),
+    }
+}
+
 /// Subtle translucent fill for pill controls and chips, blended over any surface.
 pub fn neutral([light, dark]: [f32; 2]) -> AdaptiveColor {
     translucent(light, dark)

@@ -337,3 +337,25 @@ pub fn vibrancy_active() -> impl Fn() -> bool + Clone + 'static {
             .is_some_and(|m| m.mode.get() == SurfaceMode::Vibrancy)
     }
 }
+
+fn canvas_fade_color(alpha: f32) -> impl Fn() -> AdaptiveColor + 'static {
+    let material = use_context::<ShellMaterial>();
+    move || {
+        let mode = material
+            .as_ref()
+            .map_or(SurfaceMode::Solid, |m| m.mode.get());
+        let [mut light, mut dark] =
+            crate::design::surfaces::canvas_fade_fill(super::preset::current_preset(), mode);
+        light.alpha *= alpha;
+        dark.alpha *= alpha;
+        AdaptiveColor::new(hsla(light), hsla(dark))
+    }
+}
+
+pub(crate) fn canvas_fade_from() -> impl Fn() -> AdaptiveColor + 'static {
+    canvas_fade_color(1.0)
+}
+
+pub(crate) fn canvas_fade_to() -> impl Fn() -> AdaptiveColor + 'static {
+    canvas_fade_color(0.0)
+}

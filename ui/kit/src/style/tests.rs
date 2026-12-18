@@ -918,9 +918,228 @@ fn region_divider_tapers_both_ends_to_transparent_and_keeps_a_solid_middle() {
 }
 
 #[test]
-fn reading_fading_edge_uses_design_fade_tokens() {
-    let fade = reading_fading_edge();
-    assert!(!fade.is_none());
-    assert_eq!(fade.start, Points(dimension::READING_FADE_TOP));
-    assert_eq!(fade.end, Points(dimension::READING_FADE_BOTTOM));
+fn canvas_fade_fill_matches_solid_canvas_and_blends_vibrancy_over_shell() {
+    use octarium_domain::settings::appearance::ThemePreset;
+
+    let blend = |fg: u32, bg: u32, alpha: f32| -> u32 {
+        let ch = |shift: u32| -> u32 {
+            let f = ((fg >> shift) & 0xff) as f32;
+            let b = ((bg >> shift) & 0xff) as f32;
+            (f * alpha + b * (1.0 - alpha) + 0.5).clamp(0.0, 255.0) as u32
+        };
+        (ch(16) << 16) | (ch(8) << 8) | ch(0)
+    };
+
+    for preset in ThemePreset::ALL {
+        let solid = crate::design::surfaces::canvas_fade_fill(Some(preset), SurfaceMode::Solid);
+        let solid_canvas = crate::design::surfaces::palette_for(
+            Some(preset),
+            SurfaceMode::Solid,
+            SurfaceRole::Canvas,
+            0.0,
+        )
+        .fill;
+        assert_eq!(solid, solid_canvas, "{preset:?} solid matches Canvas");
+
+        let vib = crate::design::surfaces::canvas_fade_fill(Some(preset), SurfaceMode::Vibrancy);
+        let vib_canvas = crate::design::surfaces::palette_for(
+            Some(preset),
+            SurfaceMode::Vibrancy,
+            SurfaceRole::Canvas,
+            0.0,
+        )
+        .fill;
+        let p = crate::design::surface_palette(Some(preset));
+        for (idx, shell_rgb) in [p.shell.light, p.shell.dark].into_iter().enumerate() {
+            assert_eq!(
+                vib[idx].alpha, 1.0,
+                "{preset:?} vibrancy fade reaches opaque"
+            );
+            assert_eq!(
+                vib[idx].rgb,
+                blend(vib_canvas[idx].rgb, shell_rgb, vib_canvas[idx].alpha),
+                "{preset:?} vibrancy fade blends Canvas over Shell (idx={idx})"
+            );
+        }
+    }
+}
+
+#[test]
+fn reading_edge_fades_mount_non_interactive_canvas_matched_gradients() {
+    use nsh_core::{
+        EventKind, EventPayload, GradientKind, PointerEvents, ViewProps, element::Environment,
+        geometry::deg, platform::Appearance,
+    };
+
+    #[component]
+    fn ReadingEdgeFadeHarness() -> impl IntoElement {
+        let mode = signal(SurfaceMode::Solid);
+        install_surface_mode(computed(move || mode.get()), computed(Default::default));
+        view()
+            .relative()
+            .w(px(300.0))
+            .h(px(200.0))
+            .children(reading_edge_fades())
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle fade mode")
+                    .on_press(move || {
+                        mode.update(|current| {
+                            *current = match *current {
+                                SurfaceMode::Solid => SurfaceMode::Vibrancy,
+                                SurfaceMode::Vibrancy => SurfaceMode::Solid,
+                            };
+                        });
+                    }),
+            )
+    }
+
+    for dark in [false, true] {
+        let size = nsh_core::Size::new(Points(300.0), Points(200.0));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_components(nsh_base::registry());
+        core.set_environment(Environment {
+            dark,
+            window: size,
+            ..Default::default()
+        });
+        core.set_appearance(if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        });
+        core.mount_root(&Root::new::<ReadingEdgeFadeHarness>(|| ()));
+
+        let mut props_by_id: HashMap<NodeId, ViewProps> = HashMap::new();
+        let mut styles: HashMap<NodeId, ViewStyle> = HashMap::new();
+        let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
+        let mut toggle_id = None;
+        let mut top_id = None;
+        let mut bottom_id = None;
+
+        let drain = |core: &mut Core<ApproxTextEngine>,
+                     props_by_id: &mut HashMap<NodeId, ViewProps>,
+                     styles: &mut HashMap<NodeId, ViewStyle>,
+                     frames: &mut HashMap<NodeId, nsh_core::Bounds<Points>>,
+                     toggle_id: &mut Option<NodeId>,
+                     top_id: &mut Option<NodeId>,
+                     bottom_id: &mut Option<NodeId>| {
+            for _ in 0..4 {
+                core.run_component_tasks();
+                if let Some(batch) = core.commit() {
+                    for item in batch.items {
+                        match item {
+                            MountItem::ViewProps { id, props } => {
+                                if props.accessibility.label.as_deref() == Some("Toggle fade mode")
+                                {
+                                    *toggle_id = Some(id);
+                                }
+                                match props.test_id.as_deref() {
+                                    Some("reading-fade-top") => *top_id = Some(id),
+                                    Some("reading-fade-bottom") => *bottom_id = Some(id),
+                                    _ => {}
+                                }
+                                props_by_id.insert(id, *props);
+                            }
+                            MountItem::ViewStyle { id, style } => {
+                                styles.insert(id, *style);
+                            }
+                            MountItem::Frame { id, frame } => {
+                                frames.insert(id, frame);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        };
+
+        drain(
+            &mut core,
+            &mut props_by_id,
+            &mut styles,
+            &mut frames,
+            &mut toggle_id,
+            &mut top_id,
+            &mut bottom_id,
+        );
+        let top = top_id.expect("reading-fade-top mounts");
+        let bottom = bottom_id.expect("reading-fade-bottom mounts");
+
+        assert_eq!(frames[&top].origin.y.0, 0.0);
+        assert_eq!(frames[&top].size.height.0, dimension::READING_FADE_TOP);
+        assert_eq!(frames[&top].size.width.0, 300.0 - space::SM);
+        assert_eq!(
+            frames[&bottom].origin.y.0,
+            200.0 - dimension::READING_FADE_BOTTOM
+        );
+        assert_eq!(
+            frames[&bottom].size.height.0,
+            dimension::READING_FADE_BOTTOM
+        );
+        assert_eq!(frames[&bottom].size.width.0, 300.0 - space::SM);
+
+        let check_mode = |mode: SurfaceMode,
+                          props_by_id: &HashMap<NodeId, ViewProps>,
+                          styles: &HashMap<NodeId, ViewStyle>| {
+            let expected_paint =
+                crate::design::surfaces::canvas_fade_fill(None, mode)[usize::from(dark)];
+            let expected_from: nsh_core::Color = nsh_core::color::rgb(expected_paint.rgb)
+                .to_hsla()
+                .alpha(expected_paint.alpha)
+                .into();
+
+            for (id, expected_angle, label) in
+                [(top, deg(180.0), "top"), (bottom, deg(0.0), "bottom")]
+            {
+                assert_eq!(
+                    props_by_id[&id].pointer_events,
+                    PointerEvents::None,
+                    "{label} fade must not intercept pointer or scroll events"
+                );
+                let gradients = &styles[&id]
+                    .effects
+                    .as_ref()
+                    .expect("fade gradient effect")
+                    .background_images;
+                assert_eq!(gradients.len(), 1, "{label} has one linear gradient");
+                assert_eq!(
+                    gradients[0].kind,
+                    GradientKind::Linear {
+                        angle: expected_angle,
+                    },
+                    "{label} gradient direction"
+                );
+                assert_eq!(gradients[0].stops.len(), 2, "{label} has 2 stops");
+                let start = gradients[0].stops[0].color;
+                let end = gradients[0].stops[1].color;
+                assert_eq!(start, expected_from, "{label} start matches {mode:?}");
+                assert_eq!(start.0 & 0xff, 0xff, "{label} start is opaque");
+                assert_eq!(end.0 & 0xff, 0x00, "{label} end is transparent");
+                assert_eq!(
+                    start.0 >> 8,
+                    end.0 >> 8,
+                    "{label} transparent stop keeps same RGB hue"
+                );
+            }
+        };
+
+        check_mode(SurfaceMode::Solid, &props_by_id, &styles);
+
+        assert!(core.component_event(
+            toggle_id.expect("toggle button"),
+            EventKind::Press,
+            &EventPayload::None,
+        ));
+        drain(
+            &mut core,
+            &mut props_by_id,
+            &mut styles,
+            &mut frames,
+            &mut toggle_id,
+            &mut top_id,
+            &mut bottom_id,
+        );
+        check_mode(SurfaceMode::Vibrancy, &props_by_id, &styles);
+    }
 }

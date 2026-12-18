@@ -264,13 +264,38 @@ pub fn divider() -> View {
         )
 }
 
-/// Soft scrolling edge fade for reading surfaces that omit the pane header
-/// hairline divider and dissolve scrolled content into the header and footer.
-pub const fn reading_fading_edge() -> nsh_core::FadingEdge {
-    nsh_core::FadingEdge {
-        start: nsh_core::geometry::Points(dimension::READING_FADE_TOP),
-        end: nsh_core::geometry::Points(dimension::READING_FADE_BOTTOM),
-    }
+fn reading_edge_fade(id: &'static str, height: f32, bottom: bool) -> View {
+    let base = view()
+        .test_id(id)
+        .absolute()
+        .left(px(0.0))
+        .right(px(space::SM))
+        .h(px(height))
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true);
+    let anchored = if bottom {
+        base.bottom(px(0.0)).bg_linear_to_t()
+    } else {
+        base.top(px(0.0)).bg_linear_to_b()
+    };
+    anchored
+        .gradient_from(surfaces::canvas_fade_from())
+        .gradient_to(surfaces::canvas_fade_to())
+}
+
+/// Soft top and bottom gradient overlays for reading surfaces that omit the
+/// pane header hairline divider and dissolve scrolled content cleanly.
+///
+/// Uses static `PointerEvents::None` canvas-matched scrim overlays instead of
+/// NSH 0.10.0 `fading_edge_length`: on macOS AppKit `fading_edge_length`
+/// places a `CAGradientLayer` mask on the scroll container whose layer
+/// `sublayerTransform` shifts the mask during live scroll and blanks the
+/// viewport, while on GPUI Fast it repaints clipped opacity bands per frame.
+pub fn reading_edge_fades() -> [View; 2] {
+    [
+        reading_edge_fade("reading-fade-top", dimension::READING_FADE_TOP, false),
+        reading_edge_fade("reading-fade-bottom", dimension::READING_FADE_BOTTOM, true),
+    ]
 }
 
 /// Subtle translucent fill for pill controls and chips, blended over any surface.

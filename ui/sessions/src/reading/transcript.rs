@@ -1623,7 +1623,6 @@ fn transcript_inner<Feedback: IntoElement>(
     .element_ref(&list_ref)
     .key_at(move |index| rows.with(|rows| rows.get(index).map(|row| row.id)))
     .content_padding_top(px(space::LG))
-    .fading_edge_length(style::reading_fading_edge)
     .row_gap(px(dimension::REPLY_GAP))
     .estimated_item_size(px(180.0))
     // The floating reading controls hang over the end of the stream. A list
@@ -1834,6 +1833,7 @@ fn transcript_inner<Feedback: IntoElement>(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .child(stream)
+        .children(style::reading_edge_fades())
         .child(feedback(PagingFeedback {
             status: paging.as_ref().map(|paging| paging.status),
             has_earlier: paging.as_ref().map(|paging| paging.has_earlier),

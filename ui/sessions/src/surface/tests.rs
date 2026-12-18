@@ -3416,22 +3416,95 @@ fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_t
     let mut reading_core = Core::new(ApproxTextEngine, Size::new(Points(600.0), Points(600.0)));
     reading_core.set_components(nsh_base::registry());
     reading_core.mount_root(&Root::new::<ReadingFadingEdgeHarness>(|| ()));
-    let expected = octarium_ui_kit::style::reading_fading_edge();
-    let mut matching_fading_edges = 0_usize;
+    let mut scroll_behaviors = 0_usize;
+    let mut props_by_id: std::collections::HashMap<NodeId, nsh_core::ViewProps> =
+        std::collections::HashMap::new();
+    let mut styles: std::collections::HashMap<NodeId, nsh_core::ViewStyle> =
+        std::collections::HashMap::new();
+    let mut frames: std::collections::HashMap<NodeId, nsh_core::Bounds<Points>> =
+        std::collections::HashMap::new();
+    let mut top_fades = HashSet::<NodeId>::new();
+    let mut bottom_fades = HashSet::<NodeId>::new();
     for _ in 0..8 {
         reading_core.run_component_tasks();
         if let Some(batch) = reading_core.commit() {
             for item in batch.items {
-                if let MountItem::ScrollBehavior { behavior, .. } = item
-                    && behavior.fading_edge == expected
-                {
-                    matching_fading_edges += 1;
+                match item {
+                    MountItem::ScrollBehavior { behavior, .. } => {
+                        scroll_behaviors += 1;
+                        assert!(
+                            behavior.fading_edge.is_none(),
+                            "scroll containers must not set NSH fading_edge_length (macOS sublayerTransform mask bug)"
+                        );
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        match props.test_id.as_deref() {
+                            Some("reading-fade-top") => {
+                                top_fades.insert(id);
+                            }
+                            Some("reading-fade-bottom") => {
+                                bottom_fades.insert(id);
+                            }
+                            _ => {}
+                        }
+                        props_by_id.insert(id, *props);
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    MountItem::Frame { id, frame } => {
+                        frames.insert(id, frame);
+                    }
+                    _ => {}
                 }
             }
         }
     }
+    // `transcript` sets `.bounces(false)` (emitting 1 `ScrollBehavior`);
+    // `captured_reading` uses `ScrollBehavior::default()` so NSH omits its item,
+    // and any `ScrollBehavior` emitted must leave `fading_edge` unset.
     assert_eq!(
-        matching_fading_edges, 2,
-        "both transcript list and captured preview scroll should apply reading_fading_edge()"
+        scroll_behaviors, 1,
+        "transcript list emits non-default ScrollBehavior (.bounces(false))"
     );
+    assert_eq!(
+        top_fades.len(),
+        2,
+        "both transcript and captured preview mount reading-fade-top"
+    );
+    assert_eq!(
+        bottom_fades.len(),
+        2,
+        "both transcript and captured preview mount reading-fade-bottom"
+    );
+    for (ids, expected_height, label) in [
+        (
+            &top_fades,
+            octarium_ui_kit::style::dimension::READING_FADE_TOP,
+            "reading-fade-top",
+        ),
+        (
+            &bottom_fades,
+            octarium_ui_kit::style::dimension::READING_FADE_BOTTOM,
+            "reading-fade-bottom",
+        ),
+    ] {
+        for id in ids {
+            assert_eq!(
+                props_by_id[id].pointer_events,
+                nsh_core::PointerEvents::None,
+                "{label} must use PointerEvents::None"
+            );
+            assert_eq!(frames[id].size.height.0, expected_height);
+            let gradients = &styles[id]
+                .effects
+                .as_ref()
+                .expect("fade gradient")
+                .background_images;
+            assert_eq!(gradients.len(), 1);
+            assert_eq!(gradients[0].stops.len(), 2);
+            assert_eq!(gradients[0].stops[0].color.0 & 0xff, 0xff);
+            assert_eq!(gradients[0].stops[1].color.0 & 0xff, 0x00);
+        }
+    }
 }

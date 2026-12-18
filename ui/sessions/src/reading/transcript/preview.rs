@@ -26,9 +26,8 @@ pub fn captured_reading(
     let list = element_ref();
     let positioned = std::cell::Cell::new(false);
     let user_moved = signal(false);
-    scroll()
+    let scroller = scroll()
         .scrollbar(false)
-        .fading_edge_length(style::reading_fading_edge)
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))
@@ -131,5 +130,13 @@ pub fn captured_reading(
                             ),
                         ),
                 ),
-        )
+        );
+    view()
+        .relative()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .child(scroller)
+        .children(style::reading_edge_fades())
 }

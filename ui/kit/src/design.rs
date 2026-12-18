@@ -502,6 +502,47 @@ pub mod surfaces {
             edge: [paint(p.ink.light, light_edge), paint(p.ink.dark, dark_edge)],
         }
     }
+
+    const fn blend_channel(fg: u32, bg: u32, alpha: f32) -> u32 {
+        let value = fg as f32 * alpha + bg as f32 * (1.0 - alpha) + 0.5;
+        if value <= 0.0 {
+            0
+        } else if value >= 255.0 {
+            255
+        } else {
+            value as u32
+        }
+    }
+
+    const fn blend_rgb(fg: u32, bg: u32, alpha: f32) -> u32 {
+        let r = blend_channel((fg >> 16) & 0xff, (bg >> 16) & 0xff, alpha);
+        let g = blend_channel((fg >> 8) & 0xff, (bg >> 8) & 0xff, alpha);
+        let b = blend_channel(fg & 0xff, bg & 0xff, alpha);
+        (r << 16) | (g << 8) | b
+    }
+
+    /// Opaque canvas-matched RGB stops `[light, dark]` used at the opaque edge
+    /// of scrolling fade scrims so content dissolves smoothly without a hard
+    /// clip edge in either Solid or Vibrancy mode.
+    pub(crate) const fn canvas_fade_fill(
+        preset: Option<ThemePreset>,
+        mode: SurfaceMode,
+    ) -> [Paint; 2] {
+        let canvas = palette_for(preset, mode, SurfaceRole::Canvas, 0.0).fill;
+        match mode {
+            SurfaceMode::Solid => canvas,
+            SurfaceMode::Vibrancy => {
+                let p = super::surface_palette(preset);
+                [
+                    paint(
+                        blend_rgb(canvas[0].rgb, p.shell.light, canvas[0].alpha),
+                        1.0,
+                    ),
+                    paint(blend_rgb(canvas[1].rgb, p.shell.dark, canvas[1].alpha), 1.0),
+                ]
+            }
+        }
+    }
 }
 
 /// Modern shell tint over native BehindWindow material. The app shell replaces

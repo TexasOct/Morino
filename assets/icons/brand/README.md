@@ -40,9 +40,9 @@ appears in Terminal Profiles only if it maps to an adapted terminal kind.
   `<text>`, which the canvas vector replay has no fonts for, so those agents fall
   back to the generic icon instead of an empty box.
 
-## Morino app icons (Plan A · Liquid Glass)
+## Morino app icons (Plan A · Concept 3C)
 
-- `AppIcon.icns`: Morino's macOS application icon (Plan A Concept 3C Liquid Glass),
+- `AppIcon.icns`: Morino's macOS application icon (Plan A Concept 3C flat),
   embedded into `Morino.app/Contents/Resources/AppIcon.icns` by
   [the packager](../../../packaging/distribute.py).
 - `morino-tray.pdf`: Morino's macOS menu-bar monochrome template icon (`18×18pt`),

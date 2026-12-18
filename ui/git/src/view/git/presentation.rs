@@ -252,5 +252,7 @@ pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {
         GitDiffContent::UnsupportedEncoding => tr(copy, MessageId::GitDiffEncoding),
         GitDiffContent::Submodule => tr(copy, MessageId::GitDiffSubmodule),
         GitDiffContent::MetadataOnly => tr(copy, MessageId::GitDiffMetadata),
+        GitDiffContent::Conflict => tr(copy, MessageId::GitDiffConflict),
+        GitDiffContent::Unsupported => tr(copy, MessageId::GitDiffUnsupported),
     }
 }

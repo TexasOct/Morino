@@ -84,6 +84,11 @@ pub(super) fn execute(
                     .map_err(|e: WireBackendError| e.to_api())?,
             }
         }
+        RemoteGitOperation::WorktreeDiff(request) => WireGitOperation::WorktreeDiff {
+            request: (&request)
+                .try_into()
+                .map_err(|e: WireBackendError| e.to_api())?,
+        },
     };
     let reservation: WireGitJob = lane.call(
         OPERATION_GIT_BEGIN,
@@ -103,7 +108,10 @@ pub(super) fn execute(
             ..
         }
     ) && !reservation.diff_whitespace
+        || matches!(operation, WireGitOperation::WorktreeDiff { .. }) && !reservation.worktree_diff
         || matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
+        || matches!(&operation, WireGitOperation::Graph { query } if query.filter.has_structured_filters())
+            && !reservation.graph_filters
         || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
             && !reservation.topology
         || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
@@ -152,6 +160,11 @@ pub(super) fn execute(
                 .map_err(|e: WireBackendError| e.to_api())?,
         )),
         WireGitResult::CommitDiff { observation } => Ok(RemoteGitResult::CommitDiff(
+            observation
+                .try_into()
+                .map_err(|e: WireBackendError| e.to_api())?,
+        )),
+        WireGitResult::WorktreeDiff { observation } => Ok(RemoteGitResult::WorktreeDiff(
             observation
                 .try_into()
                 .map_err(|e: WireBackendError| e.to_api())?,

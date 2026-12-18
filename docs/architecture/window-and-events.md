@@ -55,7 +55,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | --- | --- |
 | 安装插件、创建面板 | [AppHost](../../apps/octarium-client/src/nsh/app_host.rs) 安装内置目录。各插件实现 [OctariumPlugin、PanelProvider 与 PanelInstance](../../ui/surface/src/plugin/trait.rs)。 |
 | 资源、放置与生命周期 | [FrameState](../../ui/surface/src/frame/state.rs) 持有平铺树、实例、主页面和抽屉。功能包定义资源键、复用策略、标签内容、后端需求和关闭准入。 |
-| 条件渲染与原生视图 | [WorkspaceFrame](../../ui/surface/src/frame/workspace.rs) 渲染标题区、内联内容和抽屉。[驻留层](../../ui/surface/src/frame/retained_layer.rs) 按工作区与资源标识持有原生内容，移动和缩放只更新投影。 |
+| 条件渲染与原生视图 | [WorkspaceFrame](../../ui/surface/src/frame/workspace.rs) 渲染标题区、内联内容和抽屉；平铺栏头按 `pane_identity → header_leading → header_drag_zone → header_badge → 原生分栏控制组` 组合，功能包只在 `header_leading`/`header_badge` 贡献自己的控件。[驻留层](../../ui/surface/src/frame/retained_layer.rs) 按工作区与资源标识持有原生内容，移动和缩放只更新投影。 |
 | 读取与发起操作 | [HostBridge](../../ui/surface/src/plugin/bridge.rs) 提供只读快照、命令、守卫和需求声明。命令进入 Frame 队列，由 Workspace 唤醒和消费。 |
 | 工作线程与发布 | [worker](../../ui/surface/src/plugin/worker.rs) 与 `SurfaceUpdates` 将插件交给运行时循环。连接通知和定时重试共用一次批处理。功能包核对请求、服务和工作区后才接收发布。 |
 | 关闭与失效 | [CloseQueue](../../ui/surface/src/frame/closing.rs) 汇总提示、驱动确认或保存决策并轮询任务。插件核对原操作身份，失败时保留面板。 |

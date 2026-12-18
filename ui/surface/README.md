@@ -9,7 +9,7 @@ Business-agnostic Surface plugin contract and tiling workspace frame kernel.
 | Path | Owns |
 | --- | --- |
 | [`src/lib.rs`](src/lib.rs) | Public crate exports: `plugin` and `frame` |
-| [`src/plugin.rs`](src/plugin.rs) | `OctariumPlugin`, `PluginRegistry`, `PanelProvider` (`mount_shell_overlay`), `PanelDescriptor` (`occludes_native`), `PaneHeaderDivider`, `PanelInstance`, `HostBridge`, `RpcRouter`, `ClientPreferencesService`, `WorkspaceVcsService`, `DemandLedger`, and `ServiceContainer` |
+| [`src/plugin.rs`](src/plugin.rs) | `OctariumPlugin`, `PluginRegistry`, `PanelProvider` (`mount_shell_overlay`), `PanelDescriptor` (`occludes_native`), `PaneHeaderDivider`, `PanelInstance` (`header_leading`, `header_badge`, `header_divider`), `HostBridge`, `RpcRouter`, `ClientPreferencesService`, `WorkspaceVcsService`, `DemandLedger`, and `ServiceContainer` |
 | [`src/frame.rs`](src/frame.rs) | `WorkspaceFrame`, `FrameState`, tiling layout tree, right drawer host, retained native layer geometry, close custody (`CloseQueue`), and Schema V2 persistence codec (`FrameLayoutDocument`) |
 
 ## Boundaries

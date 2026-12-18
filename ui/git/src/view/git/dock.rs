@@ -12,6 +12,7 @@ use crate::{pane::GitPaneBinding, reader::GitView};
 pub struct GitDockProps {
     pub model: Prop<GitView>,
     pub composing: Memo<bool>,
+    pub blocked: Memo<bool>,
     pub tile: Memo<Option<GitTile>>,
     pub pane: GitPaneBinding,
     pub submit: Submit,

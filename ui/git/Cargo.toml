@@ -16,6 +16,7 @@ octarium-ui-surface.workspace    = true
 octarium-wire.workspace           = true
 serde.workspace         = true
 serde_json.workspace              = true
+libc.workspace                    = true
 tokio.workspace                   = true
 
 [features]

@@ -709,6 +709,7 @@ fn topology_marks_unrelated_branches_without_a_parent_and_pages_first_parent_his
         branch: Some("refs/heads/main".into()),
         search: None,
         first_parent: true,
+        ..Default::default()
     };
     let first = graph(&GitGraphQuery {
         filter: filter.clone(),

@@ -1,33 +1,105 @@
 //! Feature-owned Git panel view state, keyed by workspace.
 //!
-//! A workspace's Git tab survives tab switches, inline panel unmounts and
+//! A workspace's Git panel survives tab switches, inline panel unmounts and
 //! layout restores. The plugin owns that state so returning to the workspace
-//! paints the same view, selected commit, topology branch and graph filter
-//! instead of rebuilding fresh local signals.
+//! paints the same view, selected commit, worktree file, topology branch and
+//! graph filter instead of rebuilding fresh local signals.
+//!
+//! Selections name the thing they select: a history file keeps the complete
+//! commit target and comparison base, a worktree file keeps the repository,
+//! raw path, comparison side and the observed status revision. Labels and row
+//! indexes are never identities.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use nsh_core::prelude::{Owner, Signal, signal};
 use octarium_api::{
     WorkspaceKey,
-    git::{GitCommitTarget, GitGraphFilter},
+    git::{GitCommitFile, GitCommitTarget, GitGraphFilter, GitPath, GitRepository},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GitPaneView {
     #[default]
     Graph,
-    Detail,
+    Worktree,
     Topology,
+}
+
+/// Which side of the worktree state a diff reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GitChangeSide {
+    /// Index to working tree.
+    #[default]
+    Unstaged,
+    /// HEAD to index.
+    Staged,
+    /// Empty content to the current working-tree file.
+    Untracked,
+}
+
+impl GitChangeSide {
+    pub fn is_worktree(self) -> bool {
+        matches!(self, Self::Unstaged | Self::Untracked)
+    }
+}
+
+/// One file inside an immutable commit comparison.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitHistoryFile {
+    pub target: GitCommitTarget,
+    pub file: GitCommitFile,
+}
+
+/// One file inside the current worktree observation. `revision` is the
+/// controller revision the path was listed under; a later observation that
+/// cannot confirm the path makes the selection stale instead of relabelling it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitWorktreeFile {
+    pub workspace: WorkspaceKey,
+    pub repository: GitRepository,
+    pub path: GitPath,
+    pub side: GitChangeSide,
+    pub status_version: u64,
+}
+
+/// Independent selections kept per view so switching views restores the
+/// previous object instead of clearing it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitFileSelection {
+    pub history: Option<GitHistoryFile>,
+    pub worktree: Option<GitWorktreeFile>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GitPaneState {
     pub view: GitPaneView,
+    /// Commit selected in the log / opened from a drawer or topology.
     pub selected: Option<GitCommitTarget>,
     pub topology_branch: Option<String>,
     pub graph_filter: GitGraphFilter,
     pub topology_rail_ratio: Option<f32>,
+    pub files: GitFileSelection,
+    /// The lower diff preview is open for the selected history or worktree file.
+    pub preview_open: bool,
+    /// The diff preview fills the log column until restored.
+    pub preview_maximized: bool,
+    /// Diff preferences survive view switches and remounts.
+    pub diff_split: bool,
+    pub diff_wrap: bool,
+    pub ignore_whitespace: bool,
+    pub diff_height: Option<f32>,
+    /// Folded file-tree keys, keyed by complete repository-relative path.
+    pub folded_paths: BTreeSet<String>,
+    /// The branch rail is shown on wide panes unless the user collapsed it.
+    pub branch_rail_collapsed: bool,
+    /// On narrow panes the inspector enters from the log; selecting a commit
+    /// opens it and going back closes it.
+    pub inspector_open: bool,
+    /// The wide/medium inspector column can be collapsed by the reader.
+    pub inspector_collapsed: bool,
+    pub branch_rail_width: Option<f32>,
+    pub inspector_width: Option<f32>,
 }
 
 #[derive(Clone)]
@@ -84,11 +156,46 @@ impl GitPaneBinding {
         self.state().view
     }
 
-    pub fn select(&self, target: GitCommitTarget, detail: bool) {
+    /// Select a commit without leaving the log. A different commit leaves the
+    /// previous file selection in place as an identity hint: it no longer
+    /// matches `target`, so its diff is immediately invalid, and the UI re-picks
+    /// the same path or the first valid file once the new changes arrive.
+    pub fn select_commit(&self, target: GitCommitTarget) {
         self.update(|pane| {
-            pane.selected = Some(target);
-            if detail {
-                pane.view = GitPaneView::Detail;
+            if pane.selected.as_ref() != Some(&target) {
+                pane.selected = Some(target);
+            }
+        });
+    }
+
+    /// Open one immutable file inside the selected commit comparison.
+    pub fn open_history_file(&self, target: GitCommitTarget, file: GitCommitFile) {
+        self.update(|pane| {
+            pane.view = GitPaneView::Graph;
+            pane.selected = Some(target.clone());
+            pane.files.history = Some(GitHistoryFile { target, file });
+            pane.preview_open = true;
+        });
+    }
+
+    /// Select a file in the current workspace view.
+    pub fn select_worktree_file(&self, file: GitWorktreeFile) {
+        self.update(|pane| {
+            pane.files.worktree = Some(file);
+            pane.preview_open = true;
+        });
+    }
+
+    /// Drop a history file selection that no longer belongs to `target`.
+    pub fn retain_history_file_for(&self, target: &GitCommitTarget) {
+        self.update(|pane| {
+            if pane
+                .files
+                .history
+                .as_ref()
+                .is_some_and(|history| &history.target != target)
+            {
+                pane.files.history = None;
             }
         });
     }

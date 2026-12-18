@@ -589,14 +589,14 @@ fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
         Some(target.clone())
     ));
     let pane = state.panes.state(&workspace);
-    assert_eq!(pane.view, GitPaneView::Detail);
+    assert_eq!(pane.view, GitPaneView::Graph);
     assert_eq!(pane.selected.as_ref(), Some(&target));
     assert_eq!(
         crate::view::git::tab::tab_parts(&pane, Some(&scope)).title,
-        "Git · 01234567"
+        "Git"
     );
 
-    // The graph tab keeps the selected commit for the detail tab to return to.
+    // Re-entering with no target only focuses the pane; it keeps the view.
     assert!(super::admit_pane_navigation(&state, &scope, None));
     let pane = state.panes.state(&workspace);
     assert_eq!(pane.view, GitPaneView::Graph);
@@ -615,7 +615,7 @@ fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
     // the feature-owned pane selection or preferences.
     state.clear_view();
     let pane = state.panes.state(&workspace);
-    assert_eq!(pane.view, GitPaneView::Detail);
+    assert_eq!(pane.view, GitPaneView::Graph);
     assert_eq!(pane.selected.as_ref(), Some(&target));
     assert_eq!(
         pane.graph_filter.branch.as_deref(),
@@ -631,7 +631,7 @@ fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
     };
     assert_eq!(
         crate::view::git::tab::tab_parts(&pane, Some(&next_scope)).title,
-        "Git · 01234567"
+        "Git"
     );
     let other = test_workspace("backend");
     assert_eq!(
@@ -641,8 +641,12 @@ fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
 }
 
 #[test]
-fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_reports_presence_states() {
-    use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root, prelude::*};
+fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_reports_presence_states()
+{
+    use nsh_core::{
+        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
+        prelude::*,
+    };
     use octarium_api::git::{GitHead, GitPathStatus, GitRepository, GitStatus};
     use octarium_i18n::{I18n, message::MessageId};
     use octarium_ui_kit::style;
@@ -698,72 +702,78 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
                 nsh_base::button()
                     .accessibility_label("Step Main")
                     .on_press(move || {
-                        let mut main_view = GitView::default();
-                        main_view.presence = GitPresence::Repository;
-                        main_view.scope = Some(GitScope {
-                            workspace: set_main_ws.clone(),
-                            request: 1,
-                            incarnation: 1,
+                        view_sig.set(GitView {
+                            presence: GitPresence::Repository,
+                            scope: Some(GitScope {
+                                workspace: set_main_ws.clone(),
+                                request: 1,
+                                incarnation: 1,
+                            }),
+                            ..Default::default()
                         });
-                        view_sig.set(main_view);
                     }),
             )
             .child(
                 nsh_base::button()
                     .accessibility_label("Step Worktree")
                     .on_press(move || {
-                        let mut wt_view = GitView::default();
-                        wt_view.presence = GitPresence::Repository;
-                        wt_view.scope = Some(GitScope {
-                            workspace: set_wt_ws.clone(),
-                            request: 1,
-                            incarnation: 2,
+                        view_sig.set(GitView {
+                            presence: GitPresence::Repository,
+                            scope: Some(GitScope {
+                                workspace: set_wt_ws.clone(),
+                                request: 1,
+                                incarnation: 2,
+                            }),
+                            ..Default::default()
                         });
-                        view_sig.set(wt_view);
                     }),
             )
             .child(
                 nsh_base::button()
                     .accessibility_label("Step Loading")
                     .on_press(move || {
-                        let mut loading_view = GitView::default();
-                        loading_view.presence = GitPresence::Unknown;
-                        loading_view.overview_pending = true;
-                        loading_view.loading = true;
-                        loading_view.scope = Some(GitScope {
-                            workspace: set_load_ws.clone(),
-                            request: 1,
-                            incarnation: 2,
+                        view_sig.set(GitView {
+                            presence: GitPresence::Unknown,
+                            overview_pending: true,
+                            loading: true,
+                            scope: Some(GitScope {
+                                workspace: set_load_ws.clone(),
+                                request: 1,
+                                incarnation: 2,
+                            }),
+                            ..Default::default()
                         });
-                        view_sig.set(loading_view);
                     }),
             )
             .child(
                 nsh_base::button()
                     .accessibility_label("Step Absent")
                     .on_press(move || {
-                        let mut absent_view = GitView::default();
-                        absent_view.presence = GitPresence::Absent;
-                        absent_view.scope = Some(GitScope {
-                            workspace: set_abs_ws.clone(),
-                            request: 1,
-                            incarnation: 2,
+                        view_sig.set(GitView {
+                            presence: GitPresence::Absent,
+                            scope: Some(GitScope {
+                                workspace: set_abs_ws.clone(),
+                                request: 1,
+                                incarnation: 2,
+                            }),
+                            ..Default::default()
                         });
-                        view_sig.set(absent_view);
                     }),
             )
             .child(
                 nsh_base::button()
                     .accessibility_label("Step Failed")
                     .on_press(move || {
-                        let mut failed_view = GitView::default();
-                        failed_view.presence = GitPresence::Failed;
-                        failed_view.error = Some("git read failed".into());
-                        failed_view.scope = Some(GitScope {
-                            workspace: set_fail_ws.clone(),
-                            request: 1,
-                            incarnation: 2,
-                        });
+                        let failed_view = GitView {
+                            presence: GitPresence::Failed,
+                            error: Some("git read failed".into()),
+                            scope: Some(GitScope {
+                                workspace: set_fail_ws.clone(),
+                                request: 1,
+                                incarnation: 2,
+                            }),
+                            ..Default::default()
+                        };
                         view_sig.set(failed_view);
                     }),
             )
@@ -825,7 +835,11 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
         worktree_root: "/repo-wt-b".into(),
         workspace_root: "/repo-wt-b".into(),
     };
-    assert!(core.component_event(labels["Step Worktree"], EventKind::Press, &EventPayload::None));
+    assert!(core.component_event(
+        labels["Step Worktree"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
     drain(&mut core, &mut texts, &mut labels);
     assert!(
         observed_intents.borrow().iter().any(|intent| {
@@ -837,7 +851,11 @@ fn git_drawer_refreshes_distinct_worktrees_of_same_repo_independently_and_report
     // 3. Explicit feedback for loading / absent / failed states.
     let en = |id| I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs).tr(id, &[]);
 
-    assert!(core.component_event(labels["Step Loading"], EventKind::Press, &EventPayload::None));
+    assert!(core.component_event(
+        labels["Step Loading"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
     drain(&mut core, &mut texts, &mut labels);
 
     assert!(core.component_event(labels["Step Absent"], EventKind::Press, &EventPayload::None));

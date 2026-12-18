@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use octarium_api::{
     error::{BackendError, ErrorCode},
     git::{
-        GitBranch, GitChange, GitCommit, GitLineStats, GitPath, GitPathStatus, GitRemote,
-        GitStatus, GitSubmoduleStatus, GitWorktree,
+        GitBranch, GitChange, GitCommit, GitIdentity, GitLineStats, GitPath, GitPathStatus,
+        GitRemote, GitStatus, GitSubmoduleStatus, GitWorktree,
     },
 };
 
@@ -256,15 +256,23 @@ pub(super) fn remotes(bytes: &[u8]) -> Result<Vec<GitRemote>, BackendError> {
 }
 
 pub(super) fn log(bytes: &[u8]) -> Result<Vec<GitCommit>, BackendError> {
-    Ok(graph_log(bytes, None)?.into_iter().flatten().collect())
+    Ok(graph_log(bytes, None, None)?
+        .into_iter()
+        .flatten()
+        .collect())
 }
 
 pub(super) fn graph_log(
     bytes: &[u8],
     search: Option<&str>,
+    author: Option<&GitIdentity>,
 ) -> Result<Vec<Option<GitCommit>>, BackendError> {
     let fields = records(bytes)?.collect::<Vec<_>>();
-    let width = if search.is_some() { 7 } else { 5 };
+    let width = if search.is_some() || author.is_some() {
+        7
+    } else {
+        5
+    };
     if !fields.len().is_multiple_of(width) {
         return Err(malformed());
     }
@@ -277,6 +285,11 @@ pub(super) fn graph_log(
     fields
         .chunks_exact(width)
         .map(|record| {
+            if let Some(expected) = author
+                && (record[3] != expected.name.as_bytes() || record[5] != expected.email.as_bytes())
+            {
+                return Ok(None);
+            }
             if let Some(needle) = search
                 && ![record[0], record[3], record[4], record[5], record[6]]
                     .iter()

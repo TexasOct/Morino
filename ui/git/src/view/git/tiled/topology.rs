@@ -48,6 +48,7 @@ fn timeline_query(reference: &str, cursor: Option<GitGraphCursor>) -> GitGraphQu
             branch: Some(reference.to_owned()),
             search: None,
             first_parent: true,
+            ..Default::default()
         },
         limit: TIMELINE_PAGE,
         cursor,
@@ -223,6 +224,7 @@ pub(super) fn panel(
     pane: GitPaneBinding,
     read: Rc<dyn Fn(GitAction)>,
     copy: GitCopy,
+    reload: Signal<u64>,
 ) -> impl IntoElement {
     let entries = computed(move || model.with(|m| m.topology.clone()));
     let active_branch = {
@@ -1147,7 +1149,7 @@ pub(super) fn panel(
                         .overflow_hidden()
                         .flex_col()
                         .bg(style::color(ColorRole::Pane))
-                        .child(rail_heading(copy, refreshing))
+                        .child(rail_heading(copy, refreshing, visible, reload))
                         .child(when(
                             move || limited.get(),
                             move || {
@@ -1219,7 +1221,12 @@ pub(super) fn panel(
         )
 }
 
-fn rail_heading(copy: GitCopy, refreshing: Memo<bool>) -> View {
+fn rail_heading(
+    copy: GitCopy,
+    refreshing: Memo<bool>,
+    visible: Memo<bool>,
+    reload: Signal<u64>,
+) -> View {
     view()
         .test_id("git-topology-rail-heading")
         .flex_col()
@@ -1255,6 +1262,13 @@ fn rail_heading(copy: GitCopy, refreshing: Memo<bool>) -> View {
                                 text(move || tr(copy, MessageId::GitTopologySyncing))
                                     .modern_secondary(),
                             )
+                    },
+                ))
+                .child(when(
+                    move || visible.get(),
+                    move || {
+                        icon_action("refresh-cw", copy, MessageId::GitRefresh)
+                            .on_press(move || reload.update(|n| *n = n.wrapping_add(1)))
                     },
                 )),
         )

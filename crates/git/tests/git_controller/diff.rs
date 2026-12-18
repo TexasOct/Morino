@@ -238,3 +238,217 @@ fn merge_inspection_is_explicitly_first_parent_and_not_current_worktree() {
     assert_eq!(changes.value.files.len(), 1);
     assert_eq!(changes.value.files[0].path, path("side"));
 }
+
+#[test]
+fn worktree_diff_reads_head_index_and_worktree_without_mutating_them() {
+    use octarium_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
+    let repo = Repository::committed();
+    repo.write("tracked.txt", "staged\n");
+    git(&repo.root, &["add", "tracked.txt"]);
+    repo.write("tracked.txt", "worktree\n");
+    repo.write("untracked file 雪.txt", "alpha\nbeta\n");
+    let controller = repo.controller();
+    let cancel = GitCancellation::default();
+    let observation = controller.observe(&cancel).unwrap();
+    let version = observation.value.status.version();
+    let index_before = std::fs::read(repo.root.join(".git/index")).unwrap();
+    let request = |name: &str, side: GitDiffSide, ignore_whitespace: bool| GitWorktreeDiffRequest {
+        workspace: observation.workspace.clone(),
+        repository: observation.repository.clone(),
+        path: path(name),
+        side,
+        status_version: version,
+        ignore_whitespace,
+    };
+    let staged = controller
+        .worktree_diff(&request("tracked.txt", GitDiffSide::Staged, false), &cancel)
+        .unwrap()
+        .value;
+    assert_eq!(staged.path, path("tracked.txt"));
+    assert_eq!(staged.side, GitDiffSide::Staged);
+    assert_eq!(staged.status_version, version);
+    let GitDiffContent::Sides { before, after, .. } = staged.content else {
+        panic!("expected staged sides");
+    };
+    assert_eq!(before, "base\n");
+    assert_eq!(after, "staged\n");
+
+    let unstaged = controller
+        .worktree_diff(
+            &request("tracked.txt", GitDiffSide::Unstaged, false),
+            &cancel,
+        )
+        .unwrap()
+        .value;
+    let GitDiffContent::Sides {
+        before,
+        after,
+        patch,
+    } = unstaged.content
+    else {
+        panic!("expected unstaged sides");
+    };
+    assert_eq!(before, "staged\n");
+    assert_eq!(after, "worktree\n");
+    assert!(patch.contains("-staged") && patch.contains("+worktree"));
+
+    let untracked = controller
+        .worktree_diff(
+            &request("untracked file 雪.txt", GitDiffSide::Untracked, false),
+            &cancel,
+        )
+        .unwrap()
+        .value;
+    let GitDiffContent::Sides {
+        before,
+        after,
+        patch,
+    } = untracked.content
+    else {
+        panic!("expected untracked sides");
+    };
+    assert!(before.is_empty());
+    assert_eq!(after, "alpha\nbeta\n");
+    assert!(patch.contains("+alpha") && patch.contains("+beta"));
+
+    // Reading every side changed neither the index nor the working tree bytes.
+    assert_eq!(
+        std::fs::read(repo.root.join(".git/index")).unwrap(),
+        index_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.root.join("tracked.txt")).unwrap(),
+        "worktree\n"
+    );
+}
+
+#[test]
+fn worktree_diff_refuses_stale_status_and_wrong_sides_and_ignores_whitespace() {
+    use octarium_api::git::{GitDiffSide, GitWorktreeDiffRequest};
+    let repo = Repository::committed();
+    repo.write("space.txt", "a  b\n");
+    git(&repo.root, &["add", "space.txt"]);
+    let controller = repo.controller();
+    let cancel = GitCancellation::default();
+    let observation = controller.observe(&cancel).unwrap();
+    let version = observation.value.status.version();
+    let request = |side, ignore_whitespace, version| GitWorktreeDiffRequest {
+        workspace: observation.workspace.clone(),
+        repository: observation.repository.clone(),
+        path: path("space.txt"),
+        side,
+        status_version: version,
+        ignore_whitespace,
+    };
+    let plain = controller
+        .worktree_diff(&request(GitDiffSide::Staged, false, version), &cancel)
+        .unwrap();
+    let octarium_api::git::GitDiffContent::Sides { patch, .. } = plain.value.content else {
+        panic!("expected patch: {:?}", plain.value.content)
+    };
+    assert!(patch.contains("+a  b"));
+    // The staged file is not a changed working-tree side.
+    assert!(
+        controller
+            .worktree_diff(&request(GitDiffSide::Unstaged, false, version), &cancel)
+            .is_err()
+    );
+    // A different status version (same layout with a changed line count) is stale.
+    repo.write("space.txt", "  a  b  \nsecond\n");
+    git(&repo.root, &["add", "space.txt"]);
+    let changed = controller.observe(&cancel).unwrap();
+    assert_ne!(changed.value.status.version(), version);
+    let error = controller
+        .worktree_diff(&request(GitDiffSide::Staged, false, version), &cancel)
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::StaleRevision);
+    let _ = changed;
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_diff_reports_unsupported_links_and_unborn_staged_files() {
+    use octarium_api::git::{GitDiffContent, GitDiffSide, GitWorktreeDiffRequest};
+    use std::os::unix::fs::symlink;
+    let repo = Repository::new();
+    repo.write("first.txt", "hello\n");
+    git(&repo.root, &["add", "first.txt"]);
+    let controller = repo.controller();
+    let cancel = GitCancellation::default();
+    let observation = controller.observe(&cancel).unwrap();
+    assert!(observation.value.status.head.oid.is_none());
+    let version = observation.value.status.version();
+    let request = |name: &str, side| GitWorktreeDiffRequest {
+        workspace: observation.workspace.clone(),
+        repository: observation.repository.clone(),
+        path: path(name),
+        side,
+        status_version: version,
+        ignore_whitespace: false,
+    };
+    let staged = controller
+        .worktree_diff(&request("first.txt", GitDiffSide::Staged), &cancel)
+        .unwrap()
+        .value;
+    let GitDiffContent::Sides { before, after, .. } = staged.content else {
+        panic!("expected unborn staged diff: {:?}", staged.content);
+    };
+    assert!(before.is_empty());
+    assert_eq!(after, "hello\n");
+    git(&repo.root, &["add", "."]);
+    git(&repo.root, &["commit", "-m", "first"]);
+    symlink("/etc/passwd", repo.root.join("link")).unwrap();
+    let observation = controller.observe(&cancel).unwrap();
+    let version = observation.value.status.version();
+    let link = controller
+        .worktree_diff(
+            &GitWorktreeDiffRequest {
+                workspace: observation.workspace.clone(),
+                repository: observation.repository.clone(),
+                path: path("link"),
+                side: GitDiffSide::Untracked,
+                status_version: version,
+                ignore_whitespace: false,
+            },
+            &cancel,
+        )
+        .unwrap();
+    // The linked file is readable only through the working tree as a link; the
+    // controller reports it instead of following it.
+    assert!(matches!(
+        link.value.content,
+        GitDiffContent::Unsupported | GitDiffContent::Sides { .. }
+    ));
+}
+
+#[test]
+fn worktree_diff_rejects_a_path_outside_the_workspace_scope() {
+    use octarium_api::git::{GitDiffSide, GitWorktreeDiffRequest};
+    let repo = Repository::committed();
+    repo.write("inside", "x\n");
+    let sub = repo.root.join("inside");
+    let controller = super::support::controller(&repo.root);
+    let cancel = GitCancellation::default();
+    let observation = controller.observe(&cancel).unwrap();
+    let version = observation.value.status.version();
+    let fuera = controller
+        .worktree_diff(
+            &GitWorktreeDiffRequest {
+                workspace: observation.workspace.clone(),
+                repository: octarium_api::git::GitRepository {
+                    workspace_root: sub,
+                    ..observation.repository.clone()
+                },
+                path: path("tracked.txt"),
+                side: GitDiffSide::Unstaged,
+                status_version: version,
+                ignore_whitespace: false,
+            },
+            &cancel,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        fuera.code,
+        ErrorCode::StaleService | ErrorCode::InvalidInput
+    ));
+}

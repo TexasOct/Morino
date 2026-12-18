@@ -32,11 +32,32 @@ pub const OPERATION_GIT_BEGIN: &str = "git.begin";
 pub const OPERATION_GIT_RUN: &str = "git.run";
 pub const OPERATION_GIT_CANCEL: &str = "git.cancel";
 
+impl WireGitGraphFilter {
+    pub fn has_structured_filters(&self) -> bool {
+        self.author.is_some()
+            || self.path.is_some()
+            || self.since.is_some()
+            || self.until.is_some()
+            || self.tag.is_some()
+    }
+}
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitGraphFilter {
     pub branch: Option<String>,
     pub search: Option<String>,
     pub first_parent: bool,
+    #[serde(default)]
+    pub author: Option<WireGitIdentity>,
+    #[serde(default)]
+    pub path: Option<WireGitPath>,
+    #[serde(default)]
+    pub path_directory: bool,
+    #[serde(default)]
+    pub since: Option<i64>,
+    #[serde(default)]
+    pub until: Option<i64>,
+    #[serde(default)]
+    pub tag: Option<String>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitGraphQuery {
@@ -59,6 +80,16 @@ pub struct WireGitGraphPage {
     pub next: Option<WireGitGraphCursor>,
     #[serde(default)]
     pub topology: Option<WireGitBranchTopology>,
+    #[serde(default)]
+    pub tags: Vec<WireGitTag>,
+    #[serde(default)]
+    pub authors: Vec<WireGitIdentity>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitTag {
+    pub reference: String,
+    pub target: Option<String>,
+    pub annotated: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -76,6 +107,10 @@ pub struct WireGitJob {
     pub topology: bool,
     #[serde(default)]
     pub diff_whitespace: bool,
+    #[serde(default)]
+    pub worktree_diff: bool,
+    #[serde(default)]
+    pub graph_filters: bool,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WireGitRequest {
@@ -118,6 +153,9 @@ pub enum WireGitOperation {
         #[serde(default)]
         ignore_whitespace: bool,
     },
+    WorktreeDiff {
+        request: WireGitWorktreeDiffRequest,
+    },
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -140,6 +178,9 @@ pub enum WireGitResult {
     },
     CommitDiff {
         observation: WireGitObservation<WireGitCommitDiff>,
+    },
+    WorktreeDiff {
+        observation: WireGitObservation<WireGitWorktreeDiff>,
     },
 }
 
@@ -269,6 +310,34 @@ pub struct WireGitCommitDiff {
     pub content: WireGitDiffContent,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitWorktreeDiffRequest {
+    pub workspace: WireWorkspaceKey,
+    pub repository: WireGitRepository,
+    pub path: WireGitPath,
+    pub side: WireGitDiffSide,
+    pub status_version: u64,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitWorktreeDiff {
+    pub workspace: WireWorkspaceKey,
+    pub repository: WireGitRepository,
+    pub path: WireGitPath,
+    pub side: WireGitDiffSide,
+    pub status_version: u64,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+    pub content: WireGitDiffContent,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireGitDiffSide {
+    Staged,
+    Unstaged,
+    Untracked,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum WireGitDiffContent {
     Text(String),
@@ -288,6 +357,8 @@ pub enum WireGitDiffContent {
     UnsupportedEncoding,
     Submodule,
     MetadataOnly,
+    Conflict,
+    Unsupported,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
@@ -568,7 +639,21 @@ fields!(
     GitGraphFilter {
         branch,
         search,
-        first_parent
+        first_parent,
+        author,
+        path,
+        path_directory,
+        since,
+        until,
+        tag
+    }
+);
+fields!(
+    WireGitTag,
+    GitTag {
+        reference,
+        target,
+        annotated
     }
 );
 fields!(
@@ -594,7 +679,9 @@ fields!(
         branches,
         commits,
         next,
-        topology
+        topology,
+        tags,
+        authors
     }
 );
 fields!(
@@ -659,6 +746,29 @@ fields!(
         oid,
         base,
         file,
+        content
+    }
+);
+fields!(
+    WireGitWorktreeDiffRequest,
+    GitWorktreeDiffRequest {
+        workspace,
+        repository,
+        path,
+        side,
+        status_version,
+        ignore_whitespace
+    }
+);
+fields!(
+    WireGitWorktreeDiff,
+    GitWorktreeDiff {
+        workspace,
+        repository,
+        path,
+        side,
+        status_version,
+        ignore_whitespace,
         content
     }
 );
@@ -764,6 +874,7 @@ macro_rules! variants {
     };
 }
 variants!(WireGitChange, GitChange { Unchanged, Added, Modified, Deleted, Renamed, Copied, TypeChanged, Unmerged, Untracked; });
+variants!(WireGitDiffSide, GitDiffSide { Staged, Unstaged, Untracked; });
 variants!(WireGitWorktreeCheckout, GitWorktreeCheckout { ; ExistingBranch { name }, NewBranch { name, start_point }, Detached { start_point } });
 variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, Commit { message }, SetIdentity { identity }, AddRemote { name, url }, CreateBranch { name, start_point }, SwitchBranch { name }, AddManagedWorktree { base }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
 variants!(WireGitUnusable, GitUnusable { BareRepository, Metadata; });
@@ -832,6 +943,8 @@ impl TryFrom<&api::GitDiffContent> for WireGitDiffContent {
             api::GitDiffContent::UnsupportedEncoding => Self::UnsupportedEncoding,
             api::GitDiffContent::Submodule => Self::Submodule,
             api::GitDiffContent::MetadataOnly => Self::MetadataOnly,
+            api::GitDiffContent::Conflict => Self::Conflict,
+            api::GitDiffContent::Unsupported => Self::Unsupported,
         })
     }
 }
@@ -866,6 +979,8 @@ impl TryFrom<WireGitDiffContent> for api::GitDiffContent {
             WireGitDiffContent::UnsupportedEncoding => Self::UnsupportedEncoding,
             WireGitDiffContent::Submodule => Self::Submodule,
             WireGitDiffContent::MetadataOnly => Self::MetadataOnly,
+            WireGitDiffContent::Conflict => Self::Conflict,
+            WireGitDiffContent::Unsupported => Self::Unsupported,
         })
     }
 }
@@ -920,6 +1035,7 @@ mod tests {
             branch: Some("refs/remotes/origin/main".into()),
             search: Some("[literal]".into()),
             first_parent: true,
+            ..Default::default()
         };
         let native = api::GitGraphQuery {
             limit: 100,
@@ -1012,5 +1128,66 @@ mod tests {
         assert_eq!(round, native);
         assert!(round.repository().is_none());
         assert_eq!(round.root(), Some(std::path::Path::new("/tmp/project")));
+    }
+    #[test]
+    fn worktree_diff_round_trips_and_old_jobs_do_not_claim_the_capability() {
+        let old_job: WireGitJob =
+            serde_json::from_value(serde_json::json!({"schema": 28, "job": 7})).unwrap();
+        assert!(!old_job.worktree_diff);
+        assert!(!old_job.graph_filters);
+        let old_filter: WireGitGraphFilter = serde_json::from_value(
+            serde_json::json!({"branch": null, "search": null, "first_parent": false}),
+        )
+        .unwrap();
+        assert!(!old_filter.has_structured_filters());
+        let old_page: WireGitGraphPage = serde_json::from_value(
+            serde_json::json!({"branches": [], "commits": [], "next": null}),
+        )
+        .unwrap();
+        assert!(old_page.tags.is_empty() && old_page.authors.is_empty());
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("tests").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        };
+        let repository = api::GitRepository {
+            common_directory: "/repo/.git".into(),
+            git_directory: "/repo/.git".into(),
+            worktree_root: "/repo".into(),
+            workspace_root: "/repo".into(),
+        };
+        let request = api::GitWorktreeDiffRequest {
+            workspace: workspace.clone(),
+            repository: repository.clone(),
+            path: api::GitPath::new(b"src/lib.rs".to_vec()).unwrap(),
+            side: api::GitDiffSide::Unstaged,
+            status_version: 0xfeed_beef,
+            ignore_whitespace: true,
+        };
+        let wire: WireGitWorktreeDiffRequest = (&request).try_into().unwrap();
+        let value = serde_json::to_value(&wire).unwrap();
+        let decoded: WireGitWorktreeDiffRequest = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            api::GitWorktreeDiffRequest::try_from(decoded).unwrap(),
+            request
+        );
+        let operation = WireGitOperation::WorktreeDiff { request: wire };
+        let json = serde_json::to_value(&operation).unwrap();
+        assert_eq!(json["kind"], "worktree_diff");
+        let decoded: WireGitOperation = serde_json::from_value(json).unwrap();
+        assert!(matches!(decoded, WireGitOperation::WorktreeDiff { .. }));
+        let result = api::GitWorktreeDiff {
+            workspace,
+            repository,
+            path: api::GitPath::new(b"src/lib.rs".to_vec()).unwrap(),
+            side: api::GitDiffSide::Staged,
+            status_version: 7,
+            ignore_whitespace: false,
+            content: api::GitDiffContent::Conflict,
+        };
+        let wire: WireGitWorktreeDiff = (&result).try_into().unwrap();
+        let value = serde_json::to_value(&wire).unwrap();
+        assert_eq!(value["content"]["kind"], "conflict");
+        let decoded: WireGitWorktreeDiff = serde_json::from_value(value).unwrap();
+        assert_eq!(api::GitWorktreeDiff::try_from(decoded).unwrap(), result);
     }
 }

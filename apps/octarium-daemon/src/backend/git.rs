@@ -385,6 +385,15 @@ impl GitService {
                         .and_then(|v| WireGitObservation::try_from(&v))?,
                 })
             }
+            WireGitOperation::WorktreeDiff { request } => {
+                let request = request.try_into()?;
+                Ok(WireGitResult::WorktreeDiff {
+                    observation: controller
+                        .worktree_diff(&request, &cancel)
+                        .map_err(|e| WireBackendError::from(&e))
+                        .and_then(|v| WireGitObservation::try_from(&v))?,
+                })
+            }
         }
     }
 }
@@ -456,6 +465,8 @@ pub fn answer(
                     graph: true,
                     topology: true,
                     diff_whitespace: true,
+                    worktree_diff: true,
+                    graph_filters: true,
                     job: id,
                 })
                 .map_err(|e| WireBackendError::invalid(e.to_string()))

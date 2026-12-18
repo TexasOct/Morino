@@ -58,6 +58,43 @@ pub fn chip(tone: BadgeTone) -> View {
         .text_color(tone_ink(tone))
 }
 
+/// One-line workspace context chip placed on a pane header (for example a
+/// branch name or linked worktree). Shared by features so the 22 pt chrome
+/// keeps one recipe across Sessions, Terminal and Git.
+pub fn context_chip(
+    icon_name: &str,
+    test_id: &'static str,
+    label: impl Fn() -> String + 'static,
+    title: impl Fn() -> String + 'static,
+) -> View {
+    view()
+        .test_id(test_id)
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .h(px(22.0))
+        .px(px(6.0))
+        .gap(px(space::XXS))
+        .rounded(px(shape::TAB_CLOSE))
+        .bg(style::wash_surface())
+        .border(px(dimension::BORDER))
+        .border_color(style::line_border())
+        .label(move || SharedString::from(title()))
+        .child(
+            style::icon(icon_name)
+                .size(px(12.0))
+                .text_color(style::color(ColorRole::Muted))
+                .flex_none(),
+        )
+        .child(
+            text(label)
+                .truncate()
+                .min_w(px(0.0))
+                .modern_type(typography::WORKSPACE_METADATA)
+                .text_color(style::color(ColorRole::Muted)),
+        )
+}
+
 /// A chip whose surface, border and ink carry a caller's identity colour,
 /// such as a Git branch lane or a workspace accent. Layout matches `chip`.
 pub fn lane_chip(role: impl Fn() -> ColorRole + Copy + 'static) -> View {

@@ -13,6 +13,17 @@ use crate::{
 pub(super) struct PatchHeader {
     pub ready: Memo<bool>,
     pub actions: AnyElement,
+    /// Secondary identity line shown after the path (for example the comparison
+    /// base and target). The patch content decides nothing from it.
+    pub detail: Option<std::rc::Rc<dyn Fn() -> String>>,
+}
+
+/// Diff display preferences owned by the caller (and persisted with pane state).
+#[derive(Clone, Copy)]
+pub(super) struct PatchPrefs {
+    pub wrap: Signal<bool>,
+    pub split: Signal<bool>,
+    pub ignore: Signal<bool>,
 }
 
 pub(super) fn patch_parts(
@@ -22,19 +33,29 @@ pub(super) fn patch_parts(
     submit: Submit,
     show_files: Signal<bool>,
     attached: Option<PatchHeader>,
+    prefs: Option<PatchPrefs>,
 ) -> (View, View, Memo<bool>) {
     let preview = attached.is_some();
     let ready = attached.as_ref().map(|header| header.ready);
-    let wrap = signal(false);
+    let detail = attached.as_ref().and_then(|header| header.detail.clone());
+    let wrap = prefs.map_or_else(|| signal(false), |prefs| prefs.wrap);
     let layout = signal(None::<bool>);
     let split = computed(move || {
+        if let Some(prefs) = prefs {
+            return prefs.split.get();
+        }
         layout.get().unwrap_or_else(|| {
             // An attached preview stays unified by default, even in a maximized tile.
             !preview && maximized.is_some_and(|m| m.get())
         })
     });
     let native = computed(move || split.get() || wrap.get());
-    let ignore = computed(move || model.with(|m| m.diff_ignores_whitespace));
+    let ignore_signal = prefs.map_or_else(
+        || signal(model.with(|m| m.diff_ignores_whitespace)),
+        |prefs| prefs.ignore,
+    );
+    let ignore = computed(move || ignore_signal.get());
+    let _ = &model;
     let allowed = signal(
         None::<(
             crate::reader::GitScope,
@@ -143,7 +164,14 @@ pub(super) fn patch_parts(
             .flex_1()
             .modern_type(typography::TAB)
             .text_color(style::color(ColorRole::Body)),
-        );
+        )
+        .children(detail.clone().map(|detail| {
+            text(move || detail())
+                .truncate()
+                .flex_none()
+                .max_w(relative(0.4))
+                .modern_secondary()
+        }));
     let actions = view()
         .flex_row()
         .items_center()
@@ -192,6 +220,7 @@ pub(super) fn patch_parts(
                             });
                             if let Some((scope, generation, target, file)) = request {
                                 let next = !ignore.get_untracked();
+                                ignore_signal.set(next);
                                 let _ = submit(GitIntent {
                                     scope,
                                     generation,
@@ -208,7 +237,14 @@ pub(super) fn patch_parts(
                 .child(
                     icon_action("columns-2", copy, MessageId::GitDiffSplit)
                         .selected(move || split.get())
-                        .on_press(move || layout.set(Some(!split.get_untracked()))),
+                        .on_press(move || {
+                            let next = !split.get_untracked();
+                            if let Some(prefs) = prefs {
+                                prefs.split.set(next);
+                            } else {
+                                layout.set(Some(next));
+                            }
+                        }),
                 ),
         )
         .children(attached.map(|header| header.actions));
@@ -338,7 +374,7 @@ pub(super) fn patch_parts(
     (toolbar, body, has_patch)
 }
 
-fn patch_row(row: &Row) -> impl IntoElement + use<> {
+pub(super) fn patch_row(row: &Row) -> impl IntoElement + use<> {
     let ink = match row.kind {
         Kind::Add => ColorRole::GitAdded,
         Kind::Delete => ColorRole::GitDeleted,

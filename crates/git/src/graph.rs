@@ -1,7 +1,10 @@
 //! Read-only history traversal on immutable, daemon-resolved branch tips.
 use octarium_api::{
     error::{BackendError, ErrorCode},
-    git::{GitBranch, GitCommit, GitGraphCursor, GitGraphPage, GitGraphQuery, GitObservation},
+    git::{
+        GitBranch, GitCommit, GitGraphCursor, GitGraphPage, GitGraphQuery, GitIdentity,
+        GitObservation, GitTag,
+    },
 };
 
 use super::{GitCancellation, GitController, Operation, parse, process, read_branches};
@@ -43,9 +46,12 @@ impl GitController {
                     commits: Vec::new(),
                     next: None,
                     topology: Some(topology),
+                    tags: Vec::new(),
+                    authors: Vec::new(),
                 });
             }
-            let tips = self.graph_tips(op, query, &branches)?;
+            let tags = self.read_tags(op)?;
+            let tips = self.graph_tips(op, query, &branches, &tags)?;
             let offset = match &query.cursor {
                 None => 0,
                 Some(cursor) if cursor.filter == query.filter && cursor.tips == tips => {
@@ -63,6 +69,7 @@ impl GitController {
             } else {
                 self.walk_graph(op, query, &tips, offset)?
             };
+            let authors = self.read_authors(op, &tips)?;
             Ok(GitGraphPage {
                 branches,
                 commits,
@@ -72,8 +79,105 @@ impl GitController {
                     tips,
                     offset,
                 }),
+                tags,
+                authors,
             })
         })
+    }
+
+    fn read_tags(&self, op: &Operation<'_>) -> Result<Vec<GitTag>, BackendError> {
+        let bytes = op
+            .run(
+                &self.repository.worktree_root,
+                &process::arguments(&[
+                    "for-each-ref",
+                    "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)",
+                    "refs/tags",
+                ]),
+                &[],
+            )?
+            .success()?;
+        let mut tags = Vec::new();
+        for line in bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            if tags.len() >= 200 {
+                break;
+            }
+            let fields = line.split(|byte| *byte == 0).collect::<Vec<_>>();
+            if fields.len() != 5 {
+                return Err(parse::malformed());
+            }
+            let reference = process::text(fields[0])?.to_owned();
+            let object_type = process::text(fields[1])?;
+            let object = process::text(fields[2])?;
+            let peeled_type = process::text(fields[3])?;
+            let peeled = process::text(fields[4])?;
+            let valid_oid = |oid: &str| {
+                matches!(oid.len(), 40 | 64) && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            };
+            let (annotated, target) = match object_type {
+                "tag" => (
+                    true,
+                    (peeled_type == "commit" && valid_oid(peeled)).then(|| peeled.to_owned()),
+                ),
+                "commit" => (false, valid_oid(object).then(|| object.to_owned())),
+                _ => (false, None),
+            };
+            tags.push(GitTag {
+                reference,
+                target,
+                annotated,
+            });
+        }
+        Ok(tags)
+    }
+
+    fn read_authors(
+        &self,
+        op: &Operation<'_>,
+        tips: &[String],
+    ) -> Result<Vec<GitIdentity>, BackendError> {
+        if tips.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input = tips.join("\n") + "\n";
+        let bytes = match op.run(
+            &self.repository.worktree_root,
+            &process::arguments(&["log", "-n", "200", "--format=%an%x00%ae", "--stdin"]),
+            input.as_bytes(),
+        ) {
+            Ok(output) if output.code == Some(0) => output.stdout,
+            _ => return Ok(Vec::new()),
+        };
+        let mut authors: Vec<GitIdentity> = Vec::new();
+        for line in bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            let fields = line.split(|byte| *byte == 0).collect::<Vec<_>>();
+            if fields.len() != 2 {
+                continue;
+            }
+            let (Ok(name), Ok(email)) = (process::text(fields[0]), process::text(fields[1])) else {
+                continue;
+            };
+            if name.is_empty() || email.is_empty() {
+                continue;
+            }
+            let identity = GitIdentity {
+                name: name.to_owned(),
+                email: email.to_owned(),
+            };
+            if authors.len() >= 100 {
+                break;
+            }
+            if !authors.contains(&identity) {
+                authors.push(identity);
+            }
+        }
+        Ok(authors)
     }
 
     fn graph_tips(
@@ -81,15 +185,40 @@ impl GitController {
         op: &Operation<'_>,
         query: &GitGraphQuery,
         branches: &[GitBranch],
+        tags: &[GitTag],
     ) -> Result<Vec<String>, BackendError> {
-        if let Some(branch) = &query.filter.branch {
-            return branches
-                .iter()
-                .find(|b| &b.reference == branch)
-                .map(|b| vec![b.oid.clone()])
-                .ok_or_else(|| {
-                    BackendError::new(ErrorCode::InvalidInput, "Git branch no longer exists")
+        if query.filter.branch.is_some() || query.filter.tag.is_some() {
+            let mut tips: Option<Vec<String>> = None;
+            if let Some(branch) = &query.filter.branch {
+                let oid = branches
+                    .iter()
+                    .find(|b| &b.reference == branch)
+                    .map(|b| b.oid.clone())
+                    .ok_or_else(|| {
+                        BackendError::new(ErrorCode::InvalidInput, "Git branch no longer exists")
+                    })?;
+                tips = Some(vec![oid]);
+            }
+            if let Some(tag) = &query.filter.tag {
+                let oid = tags
+                    .iter()
+                    .find(|entry| &entry.reference == tag)
+                    .and_then(|tag| tag.target.clone())
+                    .ok_or_else(|| {
+                        BackendError::new(
+                            ErrorCode::InvalidInput,
+                            "Git tag no longer exists or does not point to a commit",
+                        )
+                    })?;
+                tips = Some(match tips {
+                    Some(mut existing) => {
+                        existing.retain(|value| value == &oid);
+                        existing
+                    }
+                    None => vec![oid],
                 });
+            }
+            return Ok(tips.unwrap_or_default());
         }
         let output = op.run(
             &self.repository.worktree_root,
@@ -124,7 +253,8 @@ impl GitController {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_lowercase);
-        let (batch, batches) = if search.is_some() {
+        let author = query.filter.author.as_ref();
+        let (batch, batches) = if search.is_some() || author.is_some() {
             (SEARCH_BATCH, SEARCH_BATCHES)
         } else {
             (query.limit + 1, 1)
@@ -136,7 +266,7 @@ impl GitController {
         for _ in 0..batches {
             let skip = format!("--skip={offset}");
             let count = format!("--max-count={batch}");
-            let format = if search.is_some() {
+            let format = if search.is_some() || author.is_some() {
                 "--format=%H%x00%P%x00%ct%x00%an%x00%s%x00%ae%x00%B"
             } else {
                 "--format=%H%x00%P%x00%ct%x00%an%x00%s"
@@ -145,15 +275,45 @@ impl GitController {
             if query.filter.first_parent {
                 args.push("--first-parent");
             }
-            args.extend(["--stdin", "--"]);
+            let mut command_args = process::arguments(&args);
+            if let Some(since) = query.filter.since {
+                command_args.push(format!("--since=@{since}").into());
+            }
+            if let Some(until) = query.filter.until
+                && until > i64::MIN
+            {
+                command_args.push(format!("--until=@{}", until - 1).into());
+            }
+            command_args.push("--stdin".into());
+            command_args.push("--".into());
+            if let Some(path) = &query.filter.path {
+                let native = process::native_path(path.as_bytes())?;
+                #[cfg(unix)]
+                let native = {
+                    use std::os::unix::ffi::OsStringExt;
+                    if query.filter.path_directory {
+                        std::ffi::OsString::from_vec(
+                            [native.as_os_str().as_encoded_bytes(), b"/"].concat(),
+                        )
+                    } else {
+                        native.into_os_string()
+                    }
+                };
+                #[cfg(not(unix))]
+                let native = {
+                    let _ = query.filter.path_directory;
+                    native.into_os_string()
+                };
+                command_args.push(native);
+            }
             let bytes = op
                 .run(
                     &self.repository.worktree_root,
-                    &process::arguments(&args),
+                    &command_args,
                     input.as_bytes(),
                 )?
                 .success()?;
-            let rows = parse::graph_log(&bytes, search.as_deref())?;
+            let rows = parse::graph_log(&bytes, search.as_deref(), author)?;
             let complete = rows.len() < batch as usize;
             for row in rows {
                 if let Some(commit) = row {

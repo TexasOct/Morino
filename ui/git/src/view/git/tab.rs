@@ -2,12 +2,11 @@
 //!
 //! The layout stores only the workspace resource; the view selection, commit
 //! target and title live in [`crate::pane::GitPaneState`] so they survive
-//! workspace switches and panel remounts.
+//! workspace switches and panel remounts. The tab keeps one stable title and
+//! decoration; the selected commit and short id live in the pane chrome and
+//! inspector instead of renaming the tab.
 
-use crate::{
-    pane::{GitPaneState, GitPaneView},
-    reader::GitScope,
-};
+use crate::{pane::GitPaneState, reader::GitScope};
 
 /// One Git tab's appearance, from its identity and the live scope.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,19 +15,9 @@ pub struct GitTabLabel {
     pub dirty: bool,
 }
 
-pub fn tab_parts(pane: &GitPaneState, live: Option<&GitScope>) -> GitTabLabel {
+pub fn tab_parts(_pane: &GitPaneState, _live: Option<&GitScope>) -> GitTabLabel {
     GitTabLabel {
-        title: label(pane, live),
+        title: "Git".to_owned(),
         dirty: false,
     }
-}
-
-fn label(pane: &GitPaneState, live: Option<&GitScope>) -> String {
-    if pane.view == GitPaneView::Detail
-        && let Some(target) = &pane.selected
-        && live.is_some_and(|scope| scope.workspace == target.workspace)
-    {
-        return format!("Git · {}", super::head::short_oid(&target.commit.oid));
-    }
-    "Git".to_owned()
 }

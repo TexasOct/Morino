@@ -27,7 +27,9 @@ observe.git_overview                    （概览观察通道）
 | `GitStatus` / `GitPathStatus` / `GitSubmoduleStatus` | 变更条目与子模块状态 |
 | `GitHead` / `GitBranch` / `GitWorktree` / `GitRemote` | 引用与工作树事实 |
 | `GitCommit` / `GitCommitTarget` / `GitCommitChanges` / `GitCommitDiff` | 历史与提交详情 |
-| `GitDiffContent` | 文本或二进制 diff |
+| `GitGraphFilter` / `GitTag` | 精确作者身份、字面路径（文件/目录区分）、半开时间区间、标签与完整引用；标签与作者候选有界返回 |
+| `GitWorktreeDiffRequest` / `WorktreeDiff` | 只读工作区比较：精确路径、比较侧（暂存/未暂存/未跟踪）与 `GitStatus::version()` 状态指纹；控制器在读取前后复核版本 |
+| `GitDiffContent` | 文本或二进制 diff；另有 `Conflict`、`Unsupported` 显式结果（冲突、链接/特殊文件） |
 | `GitObservation<T>` | 带观察元数据的读取结果 |
 
 路径是 `GitPath(Vec<u8>)`，不是 `String`：Git 路径可以不是 UTF-8，转换失败要显式处理。

@@ -15,11 +15,15 @@ use octarium_domain::workspace::WorkspaceId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{design::FeedbackLevel, style};
 use octarium_ui_surface::{
-    frame::close::{CloseJob, CloseKind},
+    frame::{
+        LeafId, SplitEdge,
+        close::{CloseJob, CloseKind},
+    },
     plugin::{
-        DemandHandle, DemandKey, DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation, fixed_width_policy,
+        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, DrawerSpec,
+        DrawerWidthRange, GuardKind, HostBridge, HostCommand, MountMode, OctariumPlugin,
+        PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey,
+        SurfaceSlot, TabPresentation, fixed_width_policy,
     },
 };
 
@@ -28,13 +32,14 @@ use worker::{GitBinding, SharedState, shared_state};
 
 use crate::{
     pane::{GitPaneBinding, GitPaneView},
-    reader::GitIntent,
+    reader::{GitIntent, GitScope},
 };
 
 use crate::view::{
     GitFeedback,
     git::{
-        self, GitCopy, GitDockProps, GitWorkspaceOpen, Submit,
+        self, GitCopy, GitDockProps, GitWorkspaceOpen, OpenGitBeside, Submit,
+        header::GitHeader,
         tiled::{GitTile, Open, OpenGitTile, TileControls},
     },
 };
@@ -58,6 +63,7 @@ pub struct GitViewServices {
     pub open_panel: Rc<dyn Fn(WorkspaceKey)>,
     pub open_worktree: Rc<dyn Fn(&Path)>,
     pub toggle_maximized: Rc<dyn Fn()>,
+    pub toast: Rc<dyn Fn(UiText, FeedbackLevel)>,
 }
 
 /// Installs the Git feature. The plugin owns its shared frame state.
@@ -121,7 +127,7 @@ impl PanelProvider for GitDrawerProvider {
         // (switching drawer tabs hides it without closing it). Closing the drawer
         // or switching workspaces drops the instance and releases the demand.
         let demand = host.declare_demand(
-            DemandKey::new("git_overview", resource.key),
+            DemandKey::new("git_overview", resource.key.clone()),
             computed(|| true),
         );
         let services = view_services(&host, &binding);
@@ -131,6 +137,7 @@ impl PanelProvider for GitDrawerProvider {
             workspace: None,
             visible: host.snapshot.visible,
             host,
+            header: None,
             _demand: demand,
         })
     }
@@ -165,6 +172,58 @@ impl PanelProvider for GitTilingProvider {
         true
     }
 
+    fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
+        if host
+            .snapshot
+            .active_resource
+            .get_untracked()
+            .is_some_and(|resource| resource.kind == GIT_KIND)
+        {
+            return Vec::new();
+        }
+        let ready = host.snapshot.connected.get_untracked()
+            && self
+                .state
+                .get()
+                .is_some_and(|binding| binding.state.scope().is_some());
+        vec![AddMenuEntry {
+            id: "open-git",
+            section: AddMenuSection::Primary,
+            order: 20,
+            icon: AddMenuIcon::Named("git-branch"),
+            label: UiText::message(MessageId::GitOpenGitWindow),
+            disabled: !ready,
+        }]
+    }
+
+    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
+        if id != "open-git" || !host.snapshot.connected.get_untracked() {
+            return;
+        }
+        let Some(binding) = self.state.get().cloned() else {
+            return;
+        };
+        let Some(scope) = binding.state.scope() else {
+            return;
+        };
+        if let Some(source) = host
+            .snapshot
+            .active_resource
+            .get_untracked()
+            .filter(|resource| resource.kind != GIT_KIND)
+        {
+            binding
+                .state
+                .remember_source(scope.workspace.clone(), source);
+        }
+        let key = serde_json::to_string(&scope.workspace).unwrap_or_default();
+        host.dispatch(HostCommand::OpenPanel {
+            slot: SurfaceSlot::Tiling,
+            resource: ResourceKey::new(GIT_KIND, key),
+            placement: PlacementHint::NewStage,
+        });
+    }
+
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let binding = shared_state(&self.state);
         let state = binding.state.clone();
@@ -172,22 +231,25 @@ impl PanelProvider for GitTilingProvider {
         // Keep the overview stream warm while the Git tab remains open in this
         // workspace; closing the tab or switching workspaces releases the demand.
         let demand = host.declare_demand(
-            DemandKey::new("git_overview", resource.key),
+            DemandKey::new("git_overview", resource.key.clone()),
             computed(|| true),
         );
         let services = view_services(&host, &binding);
+        let header = tile_header(&host, &state, &services, &resource, &workspace);
         Box::new(GitInstance {
             state,
             services,
             workspace: Some(workspace),
             visible: host.snapshot.visible,
             host,
+            header: Some(header),
             _demand: demand,
         })
     }
 }
 
 fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
+    let state = binding.state.clone();
     let connected = host.snapshot.connected;
     let active = host.snapshot.focused;
     let maximized = host.snapshot.maximized;
@@ -201,6 +263,7 @@ fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
     });
     let open_host = host.clone();
     let toggle_host = host.clone();
+    let toast_host = host.clone();
     let handle = binding.handle.clone();
     let submit: Submit = Rc::new(move |intent: GitIntent| match &handle {
         Some(handle) => handle.submit(intent),
@@ -223,15 +286,27 @@ fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
         blocked,
         submit,
         open_panel: Rc::new(move |workspace: WorkspaceKey| {
+            if let Some(source) = open_host
+                .snapshot
+                .active_resource
+                .get_untracked()
+                .filter(|resource| resource.kind != GIT_KIND && resource.kind != GIT_DRAWER_KIND)
+            {
+                state.remember_source(workspace.clone(), source);
+            }
             let key = serde_json::to_string(&workspace).unwrap_or_default();
             open_host.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
                 resource: ResourceKey::new(GIT_KIND, key),
                 placement: PlacementHint::NewStage,
             });
+            open_host.dispatch(HostCommand::CloseDrawer);
         }),
         open_worktree,
         toggle_maximized: Rc::new(move || toggle_host.dispatch(HostCommand::ToggleMaximizeSelf)),
+        toast: Rc::new(move |message, level| {
+            toast_host.dispatch(HostCommand::ShowToast { message, level });
+        }),
     }
 }
 
@@ -248,6 +323,69 @@ fn workspace_of(resource: &ResourceKey, state: &GitState) -> WorkspaceKey {
     }
 }
 
+fn tile_header(
+    host: &HostBridge,
+    state: &Rc<GitState>,
+    services: &GitViewServices,
+    resource: &ResourceKey,
+    workspace: &WorkspaceKey,
+) -> GitHeader {
+    let bounds = host.snapshot.bounds;
+    let width = computed(move || bounds.get().map_or(0.0, |bounds| bounds[2]));
+    let summary = {
+        let state = state.clone();
+        let workspace = workspace.clone();
+        computed(move || state.summary_for(&workspace))
+    };
+    let head = {
+        let state = state.clone();
+        let workspace = workspace.clone();
+        computed(move || {
+            let view = state.view();
+            view.scope
+                .as_ref()
+                .filter(|scope| scope.workspace == workspace)
+                .and_then(|_| view.displayed_status().map(|status| status.head.clone()))
+        })
+    };
+    let changed_paths = {
+        let state = state.clone();
+        let workspace = workspace.clone();
+        computed(move || {
+            let view = state.view();
+            view.scope
+                .as_ref()
+                .filter(|scope| scope.workspace == workspace)?;
+            view.displayed_status().map(|status| {
+                let mut seen = std::collections::HashSet::new();
+                status
+                    .paths
+                    .iter()
+                    .filter(|entry| seen.insert(entry.path.as_bytes()))
+                    .count()
+            })
+        })
+    };
+    let composing = (services.composing)();
+    let activate = {
+        let host = host.clone();
+        let resource = resource.clone();
+        Rc::new(move || host.dispatch(HostCommand::FocusPanel(resource.clone())))
+    };
+    GitHeader {
+        pane: GitPaneBinding::new(workspace.clone(), state.panes.clone()),
+        copy: services.copy,
+        width,
+        summary,
+        head,
+        changed_paths,
+        connected: host.snapshot.connected,
+        composing,
+        blocked: services.blocked,
+        activate,
+    }
+}
+
 struct GitInstance {
     state: Rc<GitState>,
     services: GitViewServices,
@@ -255,6 +393,7 @@ struct GitInstance {
     workspace: Option<WorkspaceKey>,
     visible: Memo<bool>,
     host: HostBridge,
+    header: Option<GitHeader>,
     _demand: DemandHandle,
 }
 
@@ -290,6 +429,16 @@ impl PanelInstance for GitInstance {
         .mount()
     }
 
+    fn header_leading(&self) -> Option<AnyElement> {
+        let header = self.header.clone()?;
+        Some(crate::view::git::header::leading(header))
+    }
+
+    fn header_badge(&self) -> Option<AnyElement> {
+        let header = self.header.clone()?;
+        Some(crate::view::git::header::badge(header))
+    }
+
     fn tab_presentation(&self) -> Option<TabPresentation> {
         let workspace = self.workspace.clone()?;
         let state = self.state.clone();
@@ -312,6 +461,18 @@ impl PanelInstance for GitInstance {
     }
 
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        if let Some(workspace) = &self.workspace
+            && let Some(source) = self.state.source_for(workspace)
+            && self
+                .host
+                .snapshot
+                .placements
+                .get_untracked()
+                .iter()
+                .any(|(resource, _)| resource == &source)
+        {
+            self.host.dispatch(HostCommand::FocusPanel(source));
+        }
         Ok(None)
     }
 }
@@ -338,6 +499,11 @@ impl GitInstance {
         provide_context(OpenGitTile(opener(
             self.state.clone(),
             self.services.clone(),
+        )));
+        provide_context(OpenGitBeside(beside_opener(
+            self.state.clone(),
+            self.services.clone(),
+            self.host.clone(),
         )));
         let model = {
             let state = self.state.clone();
@@ -378,28 +544,109 @@ fn admit_pane_navigation(
     {
         return false;
     }
-    state.panes.update(&scope.workspace, |pane| match target {
-        Some(target) => {
-            pane.selected = Some(target);
-            pane.view = GitPaneView::Detail;
-        }
-        None => {
+    // Re-entering an already open Git pane only focuses it. It keeps the
+    // current view, selection, filter and expansion instead of resetting.
+    if let Some(target) = target {
+        let graph = view.graph.as_ref();
+        state.panes.update(&scope.workspace, |pane| {
+            if pane.selected.as_ref() != Some(&target) {
+                pane.selected = Some(target.clone());
+                pane.files.history = None;
+            }
             pane.view = GitPaneView::Graph;
-        }
-    });
+            let filtered = pane.graph_filter.branch.is_some()
+                || pane.graph_filter.search.is_some()
+                || pane.graph_filter.first_parent
+                || pane.graph_filter.has_structured_filters();
+            let hidden = graph.is_some_and(|page| !page.value.commits.contains(&target.commit));
+            if filtered && hidden {
+                pane.graph_filter = Default::default();
+            }
+        });
+    }
     true
 }
 
 fn opener(state: Rc<GitState>, services: GitViewServices) -> Open {
     let connected = services.connected.clone();
     let open = services.open_panel.clone();
+    let toast = services.toast.clone();
     Rc::new(move |scope, target| {
         if !connected() {
             return;
         }
-        if admit_pane_navigation(&state, &scope, target) {
+        let before = state.panes.state(&scope.workspace).graph_filter;
+        if admit_pane_navigation(&state, &scope, target.clone()) {
+            if target.is_some() && before != state.panes.state(&scope.workspace).graph_filter {
+                toast(
+                    UiText::message(MessageId::GitFilterClearedToLocate),
+                    FeedbackLevel::Info,
+                );
+            }
             open(scope.workspace);
         }
+    })
+}
+
+fn beside_opener(
+    state: Rc<GitState>,
+    services: GitViewServices,
+    host: HostBridge,
+) -> Rc<dyn Fn(GitScope, Option<GitCommitTarget>) -> Result<(), UiText>> {
+    let connected = services.connected.clone();
+    Rc::new(move |scope, target| {
+        if !connected() {
+            return Err(UiText::message(MessageId::GitUnavailable));
+        }
+        if !admit_pane_navigation(&state, &scope, target) {
+            return Err(UiText::message(MessageId::GitStale));
+        }
+        let placements = host.snapshot.placements.get_untracked();
+        let tucked = host.snapshot.tucked_resources.get_untracked();
+        let remembered = state.source_for(&scope.workspace);
+        let source = host
+            .snapshot
+            .active_resource
+            .get_untracked()
+            .filter(|resource| {
+                resource.kind != GIT_KIND
+                    && resource.kind != GIT_DRAWER_KIND
+                    && placements.iter().any(|(known, _)| known == resource)
+            })
+            .or_else(|| {
+                remembered
+                    .clone()
+                    .filter(|resource| placements.iter().any(|(known, _)| known == resource))
+            })
+            .ok_or_else(|| {
+                if remembered.is_some() {
+                    UiText::message(MessageId::GitSourceGone)
+                } else {
+                    UiText::message(MessageId::GitNoSource)
+                }
+            })?;
+        if tucked.contains(&source) {
+            return Err(UiText::message(MessageId::GitSourceTucked));
+        }
+        let key = serde_json::to_string(&scope.workspace).unwrap_or_default();
+        let git = ResourceKey::new(GIT_KIND, key);
+        state.remember_source(scope.workspace.clone(), source.clone());
+        if placements.iter().any(|(resource, _)| resource == &git) {
+            host.dispatch(HostCommand::CombineIntoSplit {
+                source: git,
+                target: source,
+                edge: SplitEdge::Right,
+            });
+        } else {
+            host.dispatch(HostCommand::FocusPanel(source));
+            host.dispatch(HostCommand::OpenPanel {
+                slot: SurfaceSlot::Tiling,
+                resource: git,
+                placement: PlacementHint::SplitRight,
+            });
+        }
+        host.dispatch(HostCommand::CloseDrawer);
+        Ok(())
     })
 }
 
@@ -427,6 +674,7 @@ fn dock_props(
     GitDockProps {
         model,
         composing,
+        blocked: services.blocked,
         tile,
         pane,
         submit,

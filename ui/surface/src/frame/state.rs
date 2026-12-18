@@ -1145,9 +1145,7 @@ impl FrameState {
         let stage_id = self
             .stage_for_leaf(leaf)
             .ok_or(FrameError::UnknownLeaf(leaf))?;
-        let single_pane_source_stage = self
-            .stage(stage_id)
-            .is_some_and(|stage| !stage.is_split());
+        let single_pane_source_stage = self.stage(stage_id).is_some_and(|stage| !stage.is_split());
         let stage = self.stage_geometry();
         let viewport = stage.tiling_viewport;
         let base_tiling = match stage.single_pane.leaf() {
@@ -1155,9 +1153,7 @@ impl FrameState {
             None => self.tiling().clone(),
         };
         let base_rects = stage.leaf_rects;
-        let single_tab_source = self
-            .pane(leaf)
-            .is_some_and(|pane| pane.items.len() <= 1);
+        let single_tab_source = self.pane(leaf).is_some_and(|pane| pane.items.len() <= 1);
         self.drag.begin(
             key.clone(),
             stage_id,
@@ -1261,11 +1257,15 @@ impl FrameState {
         let Some(resource) = resource else {
             return (fallback.min_width, fallback.min_height);
         };
-        self.registry
-            .descriptor(resource.kind)
-            .map_or((fallback.min_width, fallback.min_height), |descriptor| {
-                (descriptor.min_size.min_width, descriptor.min_size.min_height)
-            })
+        self.registry.descriptor(resource.kind).map_or(
+            (fallback.min_width, fallback.min_height),
+            |descriptor| {
+                (
+                    descriptor.min_size.min_width,
+                    descriptor.min_size.min_height,
+                )
+            },
+        )
     }
 
     /// Compute the full stage layout projection (drawer mode/width, folded
@@ -2071,12 +2071,8 @@ impl FrameState {
                 {
                     return active_leaf;
                 }
-                self.split_leaf_inner(
-                    active_leaf,
-                    SplitEdge::Right,
-                    DEFAULT_COMPANION_SPLIT_RATIO,
-                )
-                .unwrap_or(active_leaf)
+                self.split_leaf_inner(active_leaf, SplitEdge::Right, DEFAULT_COMPANION_SPLIT_RATIO)
+                    .unwrap_or(active_leaf)
             }
             2 => {
                 if stage.single_pane != SinglePaneReason::None {
@@ -2428,10 +2424,7 @@ impl FrameState {
         leaf: LeafId,
         closed: Option<&ResourceKey>,
     ) -> Result<Option<InstanceKey>, FrameError> {
-        if self
-            .pane(leaf)
-            .is_none_or(|pane| !pane.items.is_empty())
-        {
+        if self.pane(leaf).is_none_or(|pane| !pane.items.is_empty()) {
             return Ok(None);
         }
         let Some(kind) = self
@@ -2624,10 +2617,12 @@ impl FrameState {
             .instance_for_resource(target)
             .map(|i| i.leaf)
             .ok_or_else(|| FrameError::UnknownPanel(target.clone()))?;
-        if src_leaf == target_leaf {
+        if source == target {
             return Ok(target_leaf);
         }
+        let same_leaf = src_leaf == target_leaf;
         let ratio = if edge.axis() == SplitAxis::Horizontal
+            && !same_leaf
             && self
                 .stage_for_leaf(target_leaf)
                 .and_then(|id| self.stage(id))
@@ -2637,6 +2632,9 @@ impl FrameState {
         } else {
             0.5
         };
+        // Splitting the anchor leaf first also handles moving one tab out of
+        // the anchor leaf: the source leaves the original pane and the fresh
+        // leaf keeps the anchor's tabs.
         let fresh = self.split_leaf_inner(target_leaf, edge, ratio)?;
         self.move_panel(&src_key, fresh)?;
         Ok(fresh)
@@ -3341,9 +3339,7 @@ impl FrameState {
     pub(crate) fn reset_stages(&mut self, stages: Vec<StageState>, active_stage: StageId) {
         self.drag.cancel();
         self.commands.borrow_mut().clear();
-        let existing: Vec<Instance> = std::mem::take(&mut self.instances)
-            .into_values()
-            .collect();
+        let existing: Vec<Instance> = std::mem::take(&mut self.instances).into_values().collect();
         for instance in existing {
             instance.instance.on_lifecycle(LifecycleEvent::Disposed);
         }
@@ -3357,13 +3353,7 @@ impl FrameState {
         } else {
             self.stages[0].id
         };
-        self.next_stage = self
-            .stages
-            .iter()
-            .map(|stage| stage.id)
-            .max()
-            .unwrap_or(0)
-            + 1;
+        self.next_stage = self.stages.iter().map(|stage| stage.id).max().unwrap_or(0) + 1;
         self.next_leaf = self
             .stages
             .iter()

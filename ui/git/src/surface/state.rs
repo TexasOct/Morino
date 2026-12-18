@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use nsh_core::prelude::{Owner, Signal, signal};
 use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_ui_surface::plugin::ResourceKey;
 
 use crate::{
     pane::GitPaneStore,
@@ -44,6 +45,9 @@ pub struct GitState {
     store: Signal<GitStore>,
     /// Per-workspace panel view state; not cleared with the live scope.
     pub panes: GitPaneStore,
+    /// The last same-workspace pane a drawer entry opened Git from. Kept in
+    /// memory only so closing Git can return focus; layout never stores it.
+    sources: Signal<HashMap<WorkspaceKey, ResourceKey>>,
 }
 
 impl GitState {
@@ -51,6 +55,7 @@ impl GitState {
         owner.run(|| Self {
             store: signal(GitStore::default()),
             panes: GitPaneStore::new(owner),
+            sources: signal(HashMap::new()),
         })
     }
 
@@ -153,6 +158,17 @@ impl GitState {
 
     pub fn clear_view(&self) {
         self.store.update(|store| store.view = GitView::default());
+    }
+
+    /// Remember the pane that opened Git from a drawer for this workspace.
+    pub fn remember_source(&self, workspace: WorkspaceKey, resource: ResourceKey) {
+        self.sources.update(|sources| {
+            sources.insert(workspace, resource);
+        });
+    }
+
+    pub fn source_for(&self, workspace: &WorkspaceKey) -> Option<ResourceKey> {
+        self.sources.with(|sources| sources.get(workspace).cloned())
     }
 }
 

@@ -6,7 +6,7 @@ use octarium_api::{
     BackendError, ErrorCode,
     git::{
         GitChange, GitCommitChanges, GitCommitDiff, GitCommitFile, GitCommitTarget, GitDiffContent,
-        GitObservation, GitPath,
+        GitDiffSide, GitObservation, GitPath, GitWorktreeDiff, GitWorktreeDiffRequest,
     },
 };
 
@@ -58,6 +58,255 @@ impl GitController {
             })
         })
     }
+    /// Read one working-tree comparison after confirming the requested status
+    /// version and that the exact path still belongs to the requested side.
+    pub fn worktree_diff(
+        &self,
+        request: &GitWorktreeDiffRequest,
+        cancel: &super::GitCancellation,
+    ) -> Result<GitObservation<GitWorktreeDiff>, BackendError> {
+        if request.workspace != self.workspace || request.repository != self.repository {
+            return Err(BackendError::new(
+                ErrorCode::StaleService,
+                "worktree comparison belongs to another Git controller",
+            ));
+        }
+        let root = &self.repository.worktree_root;
+        let root_rel = self
+            .repository
+            .workspace_root
+            .strip_prefix(root)
+            .map_err(|_| process::invalid("invalid Git workspace scope"))?;
+        let native = process::native_path(request.path.as_bytes())?;
+        if !root_rel.as_os_str().is_empty() && !native.starts_with(root_rel) {
+            return Err(process::invalid(
+                "worktree comparison path is outside the workspace scope",
+            ));
+        }
+        self.observe_with(cancel, |op| {
+            let status = super::read_status(op, &self.repository)?;
+            if status.version() != request.status_version {
+                return Err(BackendError::new(
+                    ErrorCode::StaleRevision,
+                    "working tree status changed; refresh before reading this diff",
+                ));
+            }
+            let entry = status.paths.iter().find(|entry| {
+                entry.path == request.path || entry.original_path.as_ref() == Some(&request.path)
+            });
+            let conflicted = entry.is_some_and(|entry| {
+                entry.conflicted
+                    || entry.index == GitChange::Unmerged
+                    || entry.worktree == GitChange::Unmerged
+            });
+            let content = if conflicted {
+                GitDiffContent::Conflict
+            } else {
+                let Some(entry) = entry else {
+                    return Err(process::invalid(
+                        "path is not listed in the current worktree status",
+                    ));
+                };
+                if entry.submodule.is_some() {
+                    GitDiffContent::Submodule
+                } else {
+                    match request.side {
+                        GitDiffSide::Staged if entry.index != GitChange::Unchanged => {
+                            self.staged_diff(op, entry, request)?
+                        }
+                        GitDiffSide::Unstaged if entry.worktree != GitChange::Unchanged => {
+                            self.unstaged_diff(op, entry, request)?
+                        }
+                        GitDiffSide::Untracked
+                            if entry.worktree == GitChange::Untracked
+                                && entry.index == GitChange::Unchanged =>
+                        {
+                            self.untracked_diff(op, entry, request)?
+                        }
+                        _ => {
+                            return Err(process::invalid(
+                                "path is not changed on the requested worktree side",
+                            ));
+                        }
+                    }
+                }
+            };
+            // The filesystem can change while the patch is assembled. Confirm
+            // the status fingerprint again before returning a result tied to it.
+            let after = super::read_status(op, &self.repository)?;
+            if after.version() != request.status_version {
+                return Err(BackendError::new(
+                    ErrorCode::StaleRevision,
+                    "working tree status changed while reading the diff",
+                ));
+            }
+            Ok(GitWorktreeDiff {
+                workspace: self.workspace.clone(),
+                repository: self.repository.clone(),
+                path: request.path.clone(),
+                side: request.side,
+                status_version: request.status_version,
+                ignore_whitespace: request.ignore_whitespace,
+                content,
+            })
+        })
+    }
+
+    fn staged_diff(
+        &self,
+        op: &Operation<'_>,
+        entry: &octarium_api::git::GitPathStatus,
+        request: &GitWorktreeDiffRequest,
+    ) -> Result<GitDiffContent, BackendError> {
+        let root = &self.repository.worktree_root;
+        let mut args = process::arguments(&[
+            "diff",
+            "--cached",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-M",
+            "-l1000",
+            "--",
+        ]);
+        args.push(process::native_path(entry.path.as_bytes())?.into_os_string());
+        if let Some(original) = &entry.original_path {
+            args.push(process::native_path(original.as_bytes())?.into_os_string());
+        }
+        let bytes = op.run(root, &args, &[])?.success()?;
+        let files = parse_files(&bytes)?;
+        let file = files
+            .iter()
+            .find(|file| {
+                file.path == entry.path || file.original_path.as_ref() == Some(&entry.path)
+            })
+            .or_else(|| files.first())
+            .ok_or_else(|| process::invalid("staged path has no diff entry"))?;
+        let old_present = !zero(&file.old_oid);
+        let new_present = !zero(&file.new_oid);
+        for (present, mode) in [
+            (&old_present, &file.old_mode),
+            (&new_present, &file.new_mode),
+        ] {
+            if *present && mode == "160000" {
+                return Ok(GitDiffContent::Submodule);
+            }
+            if *present && mode == "120000" {
+                return Ok(GitDiffContent::Unsupported);
+            }
+            if *present && !matches!(mode.as_str(), "100644" | "100755") {
+                return Ok(GitDiffContent::Unsupported);
+            }
+        }
+        let before_size = size(op, root, &file.old_oid)?;
+        let after_size = size(op, root, &file.new_oid)?;
+        if before_size > BLOB_LIMIT || after_size > BLOB_LIMIT {
+            return Ok(GitDiffContent::TooLarge {
+                actual_bytes: before_size.max(after_size),
+                limit: BLOB_LIMIT,
+            });
+        }
+        let before = if zero(&file.old_oid) {
+            None
+        } else {
+            Some(blob(op, root, &file.old_oid)?)
+        };
+        let after = if zero(&file.new_oid) {
+            None
+        } else {
+            Some(blob(op, root, &file.new_oid)?)
+        };
+        build_diff_content(
+            op,
+            &entry.path,
+            entry.original_path.as_ref().or(file.original_path.as_ref()),
+            before
+                .as_deref()
+                .map(|bytes| (bytes, file.old_mode.as_str())),
+            after
+                .as_deref()
+                .map(|bytes| (bytes, file.new_mode.as_str())),
+            request.ignore_whitespace,
+        )
+    }
+
+    fn unstaged_diff(
+        &self,
+        op: &Operation<'_>,
+        entry: &octarium_api::git::GitPathStatus,
+        request: &GitWorktreeDiffRequest,
+    ) -> Result<GitDiffContent, BackendError> {
+        let root = &self.repository.worktree_root;
+        let before = index_entry(op, root, &entry.path)?;
+        let after = match worktree_file(op, root, &entry.path)? {
+            WorktreeFile::File(bytes, mode) => Some((bytes, mode)),
+            WorktreeFile::Unsupported => return Ok(GitDiffContent::Unsupported),
+            WorktreeFile::TooLarge(bytes) => {
+                return Ok(GitDiffContent::TooLarge {
+                    actual_bytes: bytes,
+                    limit: BLOB_LIMIT,
+                });
+            }
+            WorktreeFile::Missing => None,
+        };
+        if entry.worktree == GitChange::Deleted && after.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "working tree file no longer matches its observed deletion",
+            ));
+        }
+        let before_ref = before
+            .as_ref()
+            .map(|(bytes, mode)| (bytes.as_slice(), mode.as_str()));
+        let after_ref = after
+            .as_ref()
+            .map(|(bytes, mode)| (bytes.as_slice(), mode.as_str()));
+        build_diff_content(
+            op,
+            &entry.path,
+            entry.original_path.as_ref(),
+            before_ref,
+            after_ref,
+            request.ignore_whitespace,
+        )
+    }
+
+    fn untracked_diff(
+        &self,
+        op: &Operation<'_>,
+        entry: &octarium_api::git::GitPathStatus,
+        request: &GitWorktreeDiffRequest,
+    ) -> Result<GitDiffContent, BackendError> {
+        let root = &self.repository.worktree_root;
+        let after = match worktree_file(op, root, &entry.path)? {
+            WorktreeFile::File(bytes, mode) => (bytes, mode),
+            WorktreeFile::Unsupported => return Ok(GitDiffContent::Unsupported),
+            WorktreeFile::TooLarge(bytes) => {
+                return Ok(GitDiffContent::TooLarge {
+                    actual_bytes: bytes,
+                    limit: BLOB_LIMIT,
+                });
+            }
+            WorktreeFile::Missing => {
+                return Err(BackendError::new(
+                    ErrorCode::StaleRevision,
+                    "untracked file disappeared before it could be read",
+                ));
+            }
+        };
+        build_diff_content(
+            op,
+            &entry.path,
+            None,
+            None,
+            Some((after.0.as_slice(), after.1.as_str())),
+            request.ignore_whitespace,
+        )
+    }
+
     fn read_changes(
         &self,
         op: &Operation<'_>,
@@ -297,6 +546,206 @@ impl GitController {
         })
     }
 }
+enum WorktreeFile {
+    File(Vec<u8>, String),
+    Missing,
+    Unsupported,
+    TooLarge(u64),
+}
+
+fn worktree_mode(meta: &fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 != 0 {
+            "100755".into()
+        } else {
+            "100644".into()
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        "100644".into()
+    }
+}
+
+fn worktree_file(
+    _op: &Operation<'_>,
+    root: &Path,
+    path: &GitPath,
+) -> Result<WorktreeFile, BackendError> {
+    let relative = process::native_path(path.as_bytes())?;
+    let full = root.join(&relative);
+    let meta = match fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(WorktreeFile::Missing);
+        }
+        Err(error) => return Err(io_error(error)),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Ok(WorktreeFile::Unsupported);
+    }
+    if meta.len() > BLOB_LIMIT {
+        return Ok(WorktreeFile::TooLarge(meta.len()));
+    }
+    let bytes = match fs::read(&full) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(WorktreeFile::Missing);
+        }
+        Err(error) => return Err(io_error(error)),
+    };
+    if bytes.len() as u64 > BLOB_LIMIT {
+        return Ok(WorktreeFile::TooLarge(bytes.len() as u64));
+    }
+    Ok(WorktreeFile::File(bytes, worktree_mode(&meta)))
+}
+
+fn index_entry(
+    op: &Operation<'_>,
+    root: &Path,
+    path: &GitPath,
+) -> Result<Option<(Vec<u8>, String)>, BackendError> {
+    let args = process::arguments(&["ls-files", "--stage", "-z", "--"]);
+    let mut args = args;
+    args.push(process::native_path(path.as_bytes())?.into_os_string());
+    let bytes = op.run(root, &args, &[])?.success()?;
+    let Some(record) = bytes
+        .split(|byte| *byte == 0)
+        .find(|record| !record.is_empty())
+    else {
+        return Ok(None);
+    };
+    let text = process::text(record)?;
+    let (meta, record_path) = text.split_once('\t').ok_or_else(super::parse::malformed)?;
+    let fields = meta.split(' ').collect::<Vec<_>>();
+    if fields.len() != 3 || fields[2] != "0" {
+        return Ok(None);
+    }
+    let mode = fields[0];
+    let object = fields[1];
+    if !matches!(mode, "100644" | "100755" | "120000" | "160000") {
+        return Err(super::parse::malformed());
+    }
+    oid(object)?;
+    let expected = process::native_path(path.as_bytes())?;
+    if Path::new(record_path) != expected {
+        return Ok(None);
+    }
+    if mode == "160000" {
+        return Ok(None);
+    }
+    let size = size(op, root, object)?;
+    if size > BLOB_LIMIT {
+        return Err(BackendError::new(
+            ErrorCode::Oversized,
+            "index blob exceeds the worktree diff preview limit",
+        ));
+    }
+    let content = blob(op, root, object)?;
+    Ok(Some((content, mode.to_owned())))
+}
+
+fn build_diff_content(
+    op: &Operation<'_>,
+    path: &GitPath,
+    original_path: Option<&GitPath>,
+    before: Option<(&[u8], &str)>,
+    after: Option<(&[u8], &str)>,
+    ignore_whitespace: bool,
+) -> Result<GitDiffContent, BackendError> {
+    let before_bytes = before.map_or(0, |(bytes, _)| bytes.len() as u64);
+    let after_bytes = after.map_or(0, |(bytes, _)| bytes.len() as u64);
+    if before_bytes > BLOB_LIMIT || after_bytes > BLOB_LIMIT {
+        return Ok(GitDiffContent::TooLarge {
+            actual_bytes: before_bytes.max(after_bytes),
+            limit: BLOB_LIMIT,
+        });
+    }
+    let old_bytes = before.map_or(&[][..], |(bytes, _)| bytes);
+    let new_bytes = after.map_or(&[][..], |(bytes, _)| bytes);
+    let old_mode = before.map_or("100644", |(_, mode)| mode);
+    let new_mode = after.map_or("100644", |(_, mode)| mode);
+    if old_mode == "120000" || new_mode == "120000" {
+        return Ok(GitDiffContent::Unsupported);
+    }
+    if old_bytes.contains(&0) || new_bytes.contains(&0) {
+        return Ok(GitDiffContent::Binary {
+            before_bytes,
+            after_bytes,
+        });
+    }
+    if std::str::from_utf8(old_bytes).is_err() || std::str::from_utf8(new_bytes).is_err() {
+        return Ok(GitDiffContent::UnsupportedEncoding);
+    }
+    if before.is_some() && after.is_some() && old_bytes == new_bytes && old_mode == new_mode {
+        return Ok(GitDiffContent::Sides {
+            before: String::from_utf8(old_bytes.to_vec()).expect("validated UTF-8"),
+            after: String::from_utf8(new_bytes.to_vec()).expect("validated UTF-8"),
+            patch: String::new(),
+        });
+    }
+    let temp = tempfile::tempdir().map_err(io_error)?;
+    let old_relative = Path::new("a").join(process::native_path(
+        original_path.unwrap_or(path).as_bytes(),
+    )?);
+    let new_relative = Path::new("b").join(process::native_path(path.as_bytes())?);
+    if let Some((bytes, mode)) = before {
+        let full = temp.path().join(&old_relative);
+        fs::create_dir_all(full.parent().expect("a/ prefix")).map_err(io_error)?;
+        write_snapshot(&full, bytes, mode)?;
+    }
+    if let Some((bytes, mode)) = after {
+        let full = temp.path().join(&new_relative);
+        fs::create_dir_all(full.parent().expect("b/ prefix")).map_err(io_error)?;
+        write_snapshot(&full, bytes, mode)?;
+    }
+    let mut args = process::arguments(&[
+        "-c",
+        "core.quotePath=true",
+        "diff",
+        "--no-index",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-prefix",
+        "--no-renames",
+        "--diff-algorithm=myers",
+        "--no-indent-heuristic",
+        "--unified=3",
+    ]);
+    if ignore_whitespace {
+        args.push("--ignore-all-space".into());
+    }
+    args.push("--".into());
+    args.extend([
+        if before.is_some() {
+            old_relative.into_os_string()
+        } else {
+            std::ffi::OsString::from("/dev/null")
+        },
+        if after.is_some() {
+            new_relative.into_os_string()
+        } else {
+            std::ffi::OsString::from("/dev/null")
+        },
+    ]);
+    let output = op.run(temp.path(), &args, &[])?;
+    if !matches!(output.code, Some(0 | 1)) {
+        return Ok(GitDiffContent::MetadataOnly);
+    }
+    let patch = String::from_utf8(output.stdout).map_err(|_| {
+        BackendError::new(ErrorCode::UnsupportedEncoding, "patch output is not UTF-8")
+    })?;
+    Ok(GitDiffContent::Sides {
+        before: String::from_utf8(old_bytes.to_vec()).expect("validated UTF-8"),
+        after: String::from_utf8(new_bytes.to_vec()).expect("validated UTF-8"),
+        patch,
+    })
+}
+
 fn write_snapshot(path: &Path, bytes: &[u8], mode: &str) -> Result<(), BackendError> {
     #[cfg(unix)]
     {

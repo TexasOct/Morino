@@ -10,8 +10,11 @@ use crate::frame::{
 use crate::plugin::{DragPolicy, HostCommand, InstanceKey, PaneHeaderDivider, ResourceKey};
 use nsh_base::{HandleEdge, resize_handle};
 use nsh_core::{
-    AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition, geometry::Axis,
-    keymap::When, overlay::{Align, Placement}, prelude::*,
+    AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition,
+    geometry::Axis,
+    keymap::When,
+    overlay::{Align, Placement},
+    prelude::*,
 };
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::menu::{
@@ -376,12 +379,9 @@ pub(super) fn attach_drag_responder(element: View, spec: DragResponderSpec) -> V
             let ghost_id = if let Some((ox, oy)) = cached_origin {
                 grant_origin.set(Some((ox, oy)));
                 let anchor = match &grant_spec.tab_rect {
-                    Some(tab_rect) => DragAnchor::for_tab(
-                        card_rect,
-                        tab_rect.get(),
-                        [page.0, page.1],
-                        [ox, oy],
-                    ),
+                    Some(tab_rect) => {
+                        DragAnchor::for_tab(card_rect, tab_rect.get(), [page.0, page.1], [ox, oy])
+                    }
                     None => DragAnchor::for_header(card_rect, [page.0, page.1], [ox, oy]),
                 };
                 let id = grant_spec.drag_motion.start(
@@ -478,7 +478,12 @@ pub(super) fn attach_drag_responder(element: View, spec: DragResponderSpec) -> V
             let page = (event.page.x.0, event.page.y.0);
             move_latest.set(Some(page));
             if let Some((ox, oy)) = move_origin.get() {
-                move_motion.move_to([page.0, page.1], [ox, oy], event.gesture.vx, event.gesture.vy);
+                move_motion.move_to(
+                    [page.0, page.1],
+                    [ox, oy],
+                    event.gesture.vx,
+                    event.gesture.vy,
+                );
                 let stage_ptr = [page.0 - ox, page.1 - oy];
                 let should_dispatch = {
                     let frame = move_frame.borrow();
@@ -538,7 +543,10 @@ impl TabStripSignature {
                     .into_iter()
                     .filter_map(|leaf| {
                         let pane = stage.panes.get(&leaf)?;
-                        let selected = pane.selected.clone().or_else(|| pane.items.first().cloned());
+                        let selected = pane
+                            .selected
+                            .clone()
+                            .or_else(|| pane.items.first().cloned());
                         let tucked = stage.maximized_leaf.is_some_and(|max| max != leaf);
                         Some((leaf, selected, tucked))
                     })
@@ -960,7 +968,9 @@ impl WorkspaceFrame {
                             .into_element();
                     }
                     let cards_lane_ref = element_ref();
-                    drag_motion.lane_ref.with(|cell| cell.set(Some(cards_lane_ref)));
+                    drag_motion
+                        .lane_ref
+                        .with(|cell| cell.set(Some(cards_lane_ref)));
                     let lane_measure = drag_motion;
                     let lane_strip_frame = chrome.clone();
                     view()
@@ -1131,7 +1141,9 @@ impl WorkspaceFrame {
                                                     style::icon("grip-vertical")
                                                         .size(px(12.0))
                                                         .flex_none()
-                                                        .text_color(style::color(ColorRole::Accent)),
+                                                        .text_color(style::color(
+                                                            ColorRole::Accent,
+                                                        )),
                                                 )
                                                 .children(status_dot)
                                                 .child(
@@ -1629,6 +1641,8 @@ impl WorkspaceFrame {
         let selected_instance = selected_resource
             .as_ref()
             .and_then(|res| self.state.instance_for_resource(res));
+        let header_leading =
+            selected_instance.and_then(|instance| instance.instance.header_leading());
         let header_badge = selected_instance.and_then(|instance| instance.instance.header_badge());
         let header_divider = selected_instance.map_or(PaneHeaderDivider::Hairline, |instance| {
             instance.instance.header_divider()
@@ -1648,8 +1662,8 @@ impl WorkspaceFrame {
             let tab_menu_entries = instance_entry
                 .map(|instance| instance.instance.tab_menu_entries())
                 .unwrap_or_default();
-            let inline_editor = instance_entry
-                .and_then(|instance| instance.instance.tab_inline_editor());
+            let inline_editor =
+                instance_entry.and_then(|instance| instance.instance.tab_inline_editor());
             let is_editing = computed({
                 let active = inline_editor.as_ref().map(|editor| editor.active);
                 move || active.is_some_and(|token| token.get().is_some())
@@ -1791,30 +1805,33 @@ impl WorkspaceFrame {
             let inline_row = inline_editor.map(|editor| {
                 let active_token = editor.active;
                 let mount_editor = editor.mount;
-                when(move || active_token.get().is_some(), move || {
-                    let mount_editor = mount_editor.clone();
-                    let badges = tab_leading_badges(
-                        tab_status,
-                        decoration.clone(),
-                        decoration_renders_status,
-                        dirty,
-                        tab_dirty,
-                    );
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .flex_1()
-                        .min_w(px(172.0))
-                        .h(px(dimension::COMPOSER_ACTION))
-                        .px(px(dimension::TAB_INSET_X))
-                        .gap(px(dimension::TAB_GAP))
-                        .children(badges)
-                        .child(each(
-                            move || active_token.get().into_iter().collect::<Vec<_>>(),
-                            Rc::as_ptr,
-                            move |_, _| mount_editor(),
-                        ))
-                })
+                when(
+                    move || active_token.get().is_some(),
+                    move || {
+                        let mount_editor = mount_editor.clone();
+                        let badges = tab_leading_badges(
+                            tab_status,
+                            decoration.clone(),
+                            decoration_renders_status,
+                            dirty,
+                            tab_dirty,
+                        );
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(172.0))
+                            .h(px(dimension::COMPOSER_ACTION))
+                            .px(px(dimension::TAB_INSET_X))
+                            .gap(px(dimension::TAB_GAP))
+                            .children(badges)
+                            .child(each(
+                                move || active_token.get().into_iter().collect::<Vec<_>>(),
+                                Rc::as_ptr,
+                                move |_, _| mount_editor(),
+                            ))
+                    },
+                )
             });
 
             let row = view()
@@ -1826,13 +1843,16 @@ impl WorkspaceFrame {
                 .rounded(px(shape::TAB_CLOSE))
                 .border(px(dimension::BORDER))
                 .border_color(AdaptiveColor::TRANSPARENT)
-                .style_when(move || is_editing.get(), |s| {
-                    s.min_w(px(172.0))
-                        .max_w(px(dimension::TAB_MAX))
-                        .bg(style::surface_fill(SurfaceRole::InputActive))
-                        .border_color(style::color(ColorRole::Accent))
-                        .shadow(style::selected_row_shadows())
-                })
+                .style_when(
+                    move || is_editing.get(),
+                    |s| {
+                        s.min_w(px(172.0))
+                            .max_w(px(dimension::TAB_MAX))
+                            .bg(style::surface_fill(SurfaceRole::InputActive))
+                            .border_color(style::color(ColorRole::Accent))
+                            .shadow(style::selected_row_shadows())
+                    },
+                )
                 .style_when(
                     move || is_editing.get() && dark(),
                     |s| s.shadow(style::selected_row_shadows_for(true)),
@@ -2130,8 +2150,9 @@ impl WorkspaceFrame {
                         )
                         .child(
                             reactive_menu_item(Some("external-link"), move || {
-                                locale
-                                    .with(|i| i.borrow_mut().tr(MessageId::WorkspaceDetachPane, &[]))
+                                locale.with(|i| {
+                                    i.borrow_mut().tr(MessageId::WorkspaceDetachPane, &[])
+                                })
                             })
                             .disabled_style(move |s| {
                                 s.opacity(move || style::availability_opacity(pane_count <= 1, 1.0))
@@ -2193,7 +2214,10 @@ impl WorkspaceFrame {
             .cloned()
         {
             Some(resource) => attach_drag_responder(
-                view().flex_1().min_w(px(16.0)).h(px(dimension::PANE_HEADER)),
+                view()
+                    .flex_1()
+                    .min_w(px(16.0))
+                    .h(px(dimension::PANE_HEADER)),
                 DragResponderSpec {
                     resource,
                     leaf,
@@ -2272,11 +2296,12 @@ impl WorkspaceFrame {
                         let frame = switch_frame.borrow();
                         let current_leaf = frame.state.active_leaf();
                         let mut rows: Vec<AnyElement> = Vec::new();
-                        for (idx, candidate) in frame.state.tiling().leaves().into_iter().enumerate() {
+                        for (idx, candidate) in
+                            frame.state.tiling().leaves().into_iter().enumerate()
+                        {
                             let pane = frame.state.pane(candidate);
-                            let selected = pane.and_then(|p| {
-                                p.selected.as_ref().or_else(|| p.items.first())
-                            });
+                            let selected =
+                                pane.and_then(|p| p.selected.as_ref().or_else(|| p.items.first()));
                             let label_text = selected
                                 .and_then(|res| frame.state.instance_for_resource(res))
                                 .and_then(|inst| inst.instance.tab_presentation())
@@ -2365,6 +2390,7 @@ impl WorkspaceFrame {
                     .px(px(space::SM))
                     .gap(px(space::XS))
                     .children(pane_identity)
+                    .children(header_leading)
                     .child(header_drag_zone)
                     .child(
                         view()

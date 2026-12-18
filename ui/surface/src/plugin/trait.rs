@@ -196,6 +196,14 @@ pub trait PanelInstance: 'static {
         None
     }
 
+    /// Optional interactive chrome placed directly after the pane identity in
+    /// the pane's card header and before the frame-owned drag area (for
+    /// example, a view switcher). The frame draws it verbatim and keeps the
+    /// drag zone, native controls and close affordances after it.
+    fn header_leading(&self) -> Option<AnyElement> {
+        None
+    }
+
     /// Optional compact context badge rendered on the trailing side of the
     /// pane's single-tab card header (for example, VCS branch or path context).
     fn header_badge(&self) -> Option<AnyElement> {

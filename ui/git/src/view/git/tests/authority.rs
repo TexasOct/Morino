@@ -445,6 +445,8 @@ fn reader_repaints_a_revisited_project_from_its_warm_reads() {
                     commits: vec![commit],
                     next: None,
                     topology: query.topology.then_some(topology),
+                    tags: Vec::new(),
+                    authors: Vec::new(),
                 },
             });
             PreparedGit::new(Arc::new(|| {}), move || Ok(reply))
@@ -594,6 +596,8 @@ fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_chan
                                 offset: 2,
                             }),
                             topology: None,
+                            tags: Vec::new(),
+                            authors: Vec::new(),
                         }
                     } else {
                         GitGraphPage {
@@ -601,6 +605,8 @@ fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_chan
                             commits: vec![first.clone()],
                             next: None,
                             topology: None,
+                            tags: Vec::new(),
+                            authors: Vec::new(),
                         }
                     };
                     Ok(GitOperationResult::Graph(GitObservation {
@@ -697,6 +703,7 @@ fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_chan
         branch: Some("refs/heads/main".into()),
         search: None,
         first_parent: true,
+        ..Default::default()
     };
     run(
         &mut reader,

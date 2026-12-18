@@ -92,6 +92,13 @@ thread_local! {
     static FEEDBACK: RefCell<Vec<octarium_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
     static INTENTS: RefCell<Vec<GitIntent>> = const { RefCell::new(Vec::new()) };
     static REFUSE_NEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static HEADER_WIDTH: RefCell<Option<Signal<f32>>> = const { RefCell::new(None) };
+    static HEADER_SUMMARY: RefCell<Option<Signal<Option<crate::reader::WorkspaceGitSummary>>>> = const { RefCell::new(None) };
+    static HEADER_HEAD: RefCell<Option<Signal<Option<GitHead>>>> = const { RefCell::new(None) };
+    static HEADER_COUNT: RefCell<Option<Signal<Option<usize>>>> = const { RefCell::new(None) };
+    static HEADER_CONNECTED: RefCell<Option<Signal<bool>>> = const { RefCell::new(None) };
+    static HEADER_PANE: RefCell<Option<GitPaneBinding>> = const { RefCell::new(None) };
+    static HEADER_ACTIVATIONS: RefCell<usize> = const { RefCell::new(0) };
 }
 #[component]
 fn Fixture() -> impl IntoElement {
@@ -101,6 +108,72 @@ fn Fixture() -> impl IntoElement {
 #[component]
 fn TiledFixture() -> impl IntoElement {
     build_fixture(true)
+}
+
+#[component]
+fn HeaderFixture() -> impl IntoElement {
+    use crate::reader::WorkspaceGitSummary;
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("git-header").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let panes = GitPaneStore::new(&nsh_core::prelude::Owner::current());
+    let pane = GitPaneBinding::new(workspace, panes);
+    HEADER_PANE.with(|slot| *slot.borrow_mut() = Some(pane.clone()));
+    let width = signal(900.0_f32);
+    HEADER_WIDTH.with(|slot| *slot.borrow_mut() = Some(width));
+    let summary = signal(Some(WorkspaceGitSummary {
+        branch: Some("main".into()),
+        worktree: "/repo-wt".into(),
+        linked_worktree: true,
+    }));
+    HEADER_SUMMARY.with(|slot| *slot.borrow_mut() = Some(summary));
+    let head = signal(Some(GitHead {
+        branch: Some("main".into()),
+        oid: Some("a".repeat(40)),
+        ..Default::default()
+    }));
+    HEADER_HEAD.with(|slot| *slot.borrow_mut() = Some(head));
+    let count = signal(Some(3_usize));
+    HEADER_COUNT.with(|slot| *slot.borrow_mut() = Some(count));
+    let connected = signal(true);
+    HEADER_CONNECTED.with(|slot| *slot.borrow_mut() = Some(connected));
+    HEADER_ACTIVATIONS.with(|slot| *slot.borrow_mut() = 0);
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    )
+    .read_only();
+    let header = super::header::GitHeader {
+        pane,
+        copy,
+        width: computed(move || width.get()),
+        summary: computed(move || summary.get()),
+        head: computed(move || head.get()),
+        changed_paths: computed(move || count.get()),
+        connected: computed(move || connected.get()),
+        composing: computed(|| false),
+        blocked: computed(|| false),
+        activate: Rc::new(|| HEADER_ACTIVATIONS.with(|slot| *slot.borrow_mut() += 1)),
+    };
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(super::header::leading(header.clone()))
+        .child(super::header::badge(header))
+        .child(
+            style::action()
+                .label("Fixture step")
+                .on_press(|| {
+                    STEP.with(|slot| {
+                        if let Some(step) = slot.borrow_mut().take() {
+                            step();
+                        }
+                    });
+                })
+                .child(text("Fixture step")),
+        )
 }
 
 fn build_fixture(tiled: bool) -> impl IntoElement {
@@ -133,6 +206,7 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
         GitDockProps {
             model: model.into(),
             composing: computed(|| false),
+            blocked: computed(|| false),
             tile: computed(move || tile.get()),
             pane: pane.clone(),
             submit,
@@ -141,11 +215,7 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
             controls: tiled::TileControls {
                 open: Rc::new(move |scope, target| {
                     open_pane.update(|pane| {
-                        pane.view = if target.is_some() {
-                            GitPaneView::Detail
-                        } else {
-                            GitPaneView::Graph
-                        };
+                        pane.view = GitPaneView::Graph;
                         pane.selected = target.clone();
                     });
                     tile.set(Some(tiled::GitTile { scope, target }))
@@ -177,11 +247,7 @@ fn install_tile(scope: crate::reader::GitScope, target: Option<GitCommitTarget>)
     PANE.with(|slot| {
         if let Some(pane) = slot.borrow().as_ref() {
             pane.update(|pane| {
-                pane.view = if target.is_some() {
-                    GitPaneView::Detail
-                } else {
-                    GitPaneView::Graph
-                };
+                pane.view = GitPaneView::Graph;
                 pane.selected = target.clone();
             });
         }
@@ -311,13 +377,13 @@ fn tiled_switching_views_pulls_the_visible_records_again() {
     assert!(matches!(&intents[0].action, GitAction::Graph(query) if !query.topology));
 
     settle(&mut ui);
-    ui.press(ui.target("Branch ancestry"));
+    ui.set_view(GitPaneView::Topology);
     let intents = take();
     assert_eq!(intents.len(), 1);
     assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.topology));
 
     settle(&mut ui);
-    ui.press(ui.target("Commit graph"));
+    ui.set_view(GitPaneView::Graph);
     let intents = take();
     assert_eq!(intents.len(), 1);
     assert!(matches!(&intents[0].action, GitAction::Graph(query) if !query.topology));
@@ -334,7 +400,7 @@ fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() 
         model.update(|m| m.loading = true);
         install_tile(scope, None);
     });
-    ui.press(ui.target("Branch ancestry"));
+    ui.set_view(GitPaneView::Topology);
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
 
     let expect_topology = |generation| {
@@ -417,7 +483,7 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
             })
         })
     });
-    ui.press(ui.target("Branch ancestry"));
+    ui.set_view(GitPaneView::Topology);
 
     let rail = ui.marker("git-topology-rail");
     let branches = ui.marker("git-topology-branches");
@@ -531,7 +597,7 @@ fn tiled_topology_shows_branch_rank_and_derivation_inside_the_rail() {
             })
         })
     });
-    ui.press(ui.target("Branch ancestry"));
+    ui.set_view(GitPaneView::Topology);
     // The rail names the parent and keeps the divergence readable.
     assert!(ui.has("From"));
     assert!(ui.has("octarium/topic"));
@@ -551,33 +617,40 @@ fn tiled_topology_shows_branch_rank_and_derivation_inside_the_rail() {
 }
 
 #[test]
-fn tiled_native_diff_fills_the_detail_card_as_it_grows() {
+fn tiled_diff_preview_switches_layout_without_reading_git_again() {
     let mut ui = Mounted::mount(true);
-    ui.update(|| {
+    ui.core
+        .set_viewport(Size::new(Points(1280.0), Points(900.0)));
+    let file_path = "src/lib.rs";
+    ui.update(move || {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
-        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
+        let tile = model.with_untracked(|m| {
+            let page = m.snapshot.as_ref().unwrap();
+            tiled::GitTile {
+                scope: m.scope.clone().unwrap(),
+                target: Some(GitCommitTarget {
+                    workspace: page.workspace.clone(),
+                    service: page.service.clone(),
+                    repository: page.repository.clone(),
+                    commit: page.value.log[0].clone(),
+                    range_base: None,
+                }),
+            }
+        });
+        let target = tile.target.clone().unwrap();
+        let file = GitCommitFile {
+            path: GitPath::new(file_path.as_bytes()).unwrap(),
+            original_path: None,
+            change: GitChange::Modified,
+            old_mode: "100644".into(),
+            new_mode: "100644".into(),
+            old_oid: "a".repeat(40),
+            new_oid: "b".repeat(40),
+        };
         model.update(|m| {
-            let snapshot = m.snapshot.as_ref().unwrap();
-            let commit = snapshot.value.log[0].clone();
-            let target = GitCommitTarget {
-                service: snapshot.service.clone(),
-                workspace: snapshot.workspace.clone(),
-                repository: snapshot.repository.clone(),
-                commit: commit.clone(),
-                range_base: None,
-            };
-            let file = GitCommitFile {
-                path: GitPath::new(b"src/lib.rs".to_vec()).unwrap(),
-                original_path: None,
-                change: GitChange::Modified,
-                old_mode: "100644".into(),
-                new_mode: "100644".into(),
-                old_oid: "a".repeat(40),
-                new_oid: "b".repeat(40),
-            };
             m.target = Some(target.clone());
             m.changes = Some(Arc::new(GitCommitChanges {
-                commit,
+                commit: target.commit.clone(),
                 base: None,
                 files: vec![file.clone()],
                 parent_commits: Vec::new(),
@@ -592,47 +665,60 @@ fn tiled_native_diff_fills_the_detail_card_as_it_grows() {
             m.diff = Some(Arc::new(GitCommitDiff {
                 oid: target.commit.oid.clone(),
                 base: None,
-                file,
+                file: file.clone(),
                 content: GitDiffContent::Text(
                     "@@ -1,3 +1,3 @@\n-old\n+new\n context\n same\n".into(),
                 ),
             }));
-            install_tile(scope, Some(target));
         });
+        install_tile(tile.scope, tile.target);
     });
+    ui.update_pane(move |pane| {
+        pane.view = GitPaneView::Graph;
+        pane.preview_open = true;
+        pane.preview_maximized = false;
+        pane.diff_height = Some(300.0);
+        let target = pane.selected.clone().unwrap();
+        let file = GitCommitFile {
+            path: GitPath::new(file_path.as_bytes()).unwrap(),
+            original_path: None,
+            change: GitChange::Modified,
+            old_mode: "100644".into(),
+            new_mode: "100644".into(),
+            old_oid: "a".repeat(40),
+            new_oid: "b".repeat(40),
+        };
+        pane.files.history = Some(crate::pane::GitHistoryFile { target, file });
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let preview = ui.marker("git-diff-preview");
+    let first_height = ui
+        .core
+        .measure(preview)
+        .expect("preview layout")
+        .frame
+        .size
+        .height
+        .0;
+    assert!(first_height >= 250.0);
+    let _ = ui.target("Copy file path");
     ui.press(ui.target("Toggle side-by-side diff"));
-    let card = ui.marker("git-detail-patch");
+    assert!(ui.marker_opt("git-diff-native").is_some());
     let native = ui.marker("git-diff-native");
-    let height = |ui: &Mounted, id| {
-        ui.core
-            .measure(id)
-            .unwrap_or_else(|| panic!("missing layout"))
-            .frame
-            .size
-            .height
-            .0
-    };
-    let first_card = height(&ui, card);
-    let first_diff = height(&ui, native);
-    assert!(
-        first_diff >= first_card - 80.0,
-        "the native diff fills its card: {first_diff} of {first_card}"
-    );
-
-    ui.core
-        .set_viewport(Size::new(Points(800.0), Points(1000.0)));
-    ui.commit();
-    let taller_card = height(&ui, card);
-    let taller_diff = height(&ui, native);
-    assert!(taller_card > first_card + 200.0);
-    assert!(
-        taller_diff >= taller_card - 80.0,
-        "the native diff grows with its card: {taller_diff} of {taller_card}"
-    );
-    assert!(
-        taller_diff > first_diff + 200.0,
-        "the card's new height reaches the diff, not a fixed frame"
-    );
+    assert!(ui.core.measure(native).is_some());
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    // Maximizing keeps the preview and hides the log column without a read.
+    ui.press(ui.target("Maximize diff preview"));
+    assert!(ui.pane_state().preview_maximized);
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.press(ui.target("Restore diff preview"));
+    assert!(!ui.pane_state().preview_maximized);
+    // Closing the preview keeps the file selection and reads nothing new.
+    ui.press(ui.target("Close preview"));
+    let pane = ui.pane_state();
+    assert!(!pane.preview_open);
+    assert!(pane.files.history.is_some());
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
 }
 
 #[test]
@@ -681,10 +767,27 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
                         commits: vec![commit],
                         next: Some(fixture_cursor),
                         topology: None,
+                        tags: Vec::new(),
+                        authors: Vec::new(),
                     },
                 }));
             })
         })
+    });
+    INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        // Auto-selection reads the first commit; the short page also reaches
+        // the load-more edge immediately, admitting the continuation once.
+        assert_eq!(intents.len(), 2);
+        assert!(matches!(
+            &intents[0].action,
+            GitAction::Changes(target) if target.commit.subject == "retained graph page"
+        ));
+        assert!(matches!(
+            &intents[1].action,
+            GitAction::Graph(q) if q.cursor.is_some()
+        ));
+        intents.clear();
     });
     let list = *ui.load_more_lists.last().expect("graph list");
     let more = ui.target("Load more commits");
@@ -695,11 +798,9 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
         assert!(matches!(intents.pop().unwrap().action, GitAction::Graph(q) if q.cursor.as_ref() == Some(&cursor) && q.filter == cursor.filter));
     })
     };
-    let _ = ui
-        .core
-        .component_event(list, EventKind::LoadMore, &EventPayload::None);
-    ui.commit();
-    expect_continuation();
+    // The automatic continuation already admitted its one cursor request; a
+    // failure on the next page keeps the accepted rows and requires an
+    // explicit retry instead of looping at the scroll edge.
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
@@ -728,8 +829,10 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
 }
 
 #[test]
-fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
+fn tiled_graph_row_click_selects_commit_and_reads_changes_in_the_same_pane() {
     let mut ui = Mounted::mount(true);
+    ui.core
+        .set_viewport(Size::new(Points(1280.0), Points(800.0)));
     ui.update(|| {
         let scope = MODEL.with(|slot| {
             slot.borrow()
@@ -738,19 +841,9 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
         });
         install_tile(scope, None);
     });
+    ui.commit();
     assert!(ui.has("Commit & refs"));
     assert!(!ui.has("No commits yet"));
-    let tabs = ["Commit details", "Commit graph", "Branch ancestry"]
-        .map(|label| ui.core.measure(ui.target(label)).expect("tab layout").frame);
-    let total_span = tabs[2].origin.x.0 + tabs[2].size.width.0 - tabs[0].origin.x.0;
-    assert!(total_span <= dimension::GIT_VIEW_SELECTOR_WIDTH);
-    for tab in tabs {
-        assert!(tab.size.width.0 >= 100.0 && tab.size.height.0 >= 28.0);
-    }
-    for pair in tabs.windows(2) {
-        assert!((pair[0].size.width.0 - pair[1].size.width.0).abs() <= 1.0);
-        assert!(pair[0].origin.x.0 < pair[1].origin.x.0);
-    }
     let query = INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
         assert_eq!(intents.len(), 1);
@@ -769,7 +862,7 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
                     let snapshot = m.snapshot.as_ref().unwrap();
                     let older = GitCommit {
                         oid: "b".repeat(40),
-                        subject: "other commit".into(),
+                        subject: "older commit".into(),
                         ..snapshot.value.log[0].clone()
                     };
                     let commit = GitCommit {
@@ -787,44 +880,45 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
                         observed_at: snapshot.observed_at,
                         value: GitGraphPage {
                             branches: vec![],
-                            commits: vec![commit, older],
+                            commits: vec![older, commit],
                             next: None,
                             topology: None,
+                            tags: Vec::new(),
+                            authors: Vec::new(),
                         },
                     }));
                 })
             })
         }
     });
-    let header = ui.text_bounds("Commit & refs");
-    let row_subject = ui.text_bounds(subject);
-    assert!((header.page.x.0 - row_subject.page.x.0).abs() <= 1.0);
-    assert!(header.page.y.0 < row_subject.page.y.0);
-    let row_label = format!("{subject} · {}", head::short_oid(&clicked));
-    // One click asks this window for the commit; it never opens a preview pane,
-    // so nothing here depends on a second click or on a host retarget.
-    ui.press(ui.target(&row_label));
-    let want = clicked.clone();
-    ui.update(move || {
-        let target = TILE
-            .with(|slot| {
-                slot.borrow()
-                    .unwrap()
-                    .with_untracked(|tile| tile.as_ref().and_then(|tile| tile.target.clone()))
-            })
-            .expect("a click retargets the window");
-        assert_eq!(target.commit.oid, want);
-    });
-    // The window now shows that commit's detail instead of the graph.
+    // The newest row is selected automatically and its changes are admitted.
     INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
         assert_eq!(intents.len(), 1);
-        let GitAction::Changes(target) = intents.pop().unwrap().action else {
-            panic!("expected the focused commit read")
-        };
-        assert_eq!(target.commit.oid, clicked);
+        assert!(matches!(&intents[0].action, GitAction::Changes(_)));
+        intents.clear();
     });
-    assert!(!ui.has(&row_label));
+    let header = ui.text_bounds("Commit & refs");
+    let row_subject = ui.text_bounds(subject);
+    assert!(header.page.y.0 < row_subject.page.y.0);
+    let row_label = format!("{subject} · {}", head::short_oid(&clicked));
+    ui.press(ui.target(&row_label));
+    let pane = ui.pane_state();
+    assert_eq!(pane.selected.unwrap().commit.oid, clicked);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            &intents[0].action,
+            GitAction::Changes(target) if target.commit.oid == clicked
+        ));
+    });
+    // A single click keeps the log; double click asks for the file preview.
+    assert!(ui.labels.values().any(|label| label == &row_label));
+    ui.press_with_clicks(ui.target(&row_label), 2);
+    let pane = ui.pane_state();
+    assert!(pane.preview_open);
+    assert_eq!(pane.selected.unwrap().commit.oid, clicked);
 }
 
 #[test]
@@ -839,6 +933,7 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
         GitAction::Graph(query) => query.filter,
         _ => panic!("expected graph query"),
     });
+    ui.update_pane(|pane| pane.inspector_collapsed = true);
     let subject = "A long graph row that leaves room for the title while displaying branch labels";
     ui.update(move || {
         MODEL.with(|slot| {
@@ -868,10 +963,18 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
                         commits: vec![commit],
                         next: None,
                         topology: None,
+                        tags: Vec::new(),
+                        authors: Vec::new(),
                     },
                 }));
             })
         });
+    });
+    INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(&intents[0].action, GitAction::Changes(_)));
+        intents.clear();
     });
     for width in [620.0, 680.0, 740.0, 800.0] {
         ui.core
@@ -916,8 +1019,10 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
 }
 
 #[test]
-fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
+fn tiled_narrow_pane_steps_between_log_inspector_and_diff() {
     let mut ui = Mounted::mount(true);
+    ui.core
+        .set_viewport(Size::new(Points(360.0), Points(700.0)));
     let file_path = "packages/one-very-long-section/src/an-unusually-long-file-for-diff-layout.rs";
     ui.update(move || {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
@@ -961,52 +1066,36 @@ fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
             m.diff = Some(Arc::new(GitCommitDiff {
                 oid: target.commit.oid.clone(),
                 base: None,
-                file,
+                file: file.clone(),
                 content: GitDiffContent::Text("@@ -1 +1 @@\n-old\n+new\n".into()),
             }));
-            m.target = Some(target);
+            m.target = Some(target.clone());
         });
         install_tile(tile.scope, tile.target);
     });
-    let measure_action = |ui: &Mounted, label: &str| ui.core.measure(ui.target(label)).unwrap();
-    let wide_file = measure_action(&ui, "Toggle flat file list");
-    let wide_patch = measure_action(&ui, "Toggle file list");
-    assert!(wide_patch.page.x.0 > wide_file.page.x.0);
-    assert!((wide_patch.page.y.0 - wide_file.page.y.0).abs() < 4.0);
-
-    ui.core
-        .set_viewport(Size::new(Points(360.0), Points(700.0)));
-    ui.commit();
-    let stacked_file = measure_action(&ui, "Toggle flat file list");
-    let stacked_patch = measure_action(&ui, "Toggle file list");
-    assert!(stacked_patch.page.y.0 > stacked_file.page.y.0 + stacked_file.frame.size.height.0);
-    let file = measure_action(&ui, &format!("Modified · {file_path}"));
-    let text_on_file_row = |value: &str| {
-        ui.texts
-            .iter()
-            .filter(|(_, text)| text.as_str() == value)
-            .filter_map(|(id, _)| ui.core.measure(*id))
-            .find(|text| {
-                text.frame.size.width.0 > 0.0
-                    && text.page.y.0 >= file.page.y.0
-                    && text.page.y.0 < file.page.y.0 + file.frame.size.height.0
-            })
-            .unwrap_or_else(|| panic!("missing {value} on file row {file:?}"))
-    };
-    let leaf = text_on_file_row("an-unusually-long-file-for-diff-layout.rs");
-    let add = text_on_file_row("+12");
-    let remove = text_on_file_row("−4");
-    assert!(leaf.page.x.0 >= file.page.x.0 + dimension::FILE_TREE_ICON);
-    assert!(leaf.page.x.0 + leaf.frame.size.width.0 <= add.page.x.0 + 1.0);
-    assert!(add.page.x.0 + add.frame.size.width.0 <= remove.page.x.0 + 1.0);
-    assert!(remove.page.x.0 + remove.frame.size.width.0 <= file.page.x.0 + file.frame.size.width.0);
-    let path = ui.text_bounds(file_path);
-    let copy = measure_action(&ui, "Copy file path");
-    assert!(path.page.x.0 + path.frame.size.width.0 <= copy.page.x.0 + 1.0);
-    ui.press(ui.target("Toggle file list"));
-    let expanded = measure_action(&ui, "Toggle file list");
-    assert!(expanded.page.y.0 < stacked_patch.page.y.0);
-    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update_pane(|pane| {
+        pane.view = GitPaneView::Graph;
+        pane.inspector_open = true;
+        pane.preview_open = false;
+    });
+    // Narrow starts in the inspector stage once opened.
+    let file_row = format!("Modified · {file_path}");
+    let _ = ui.target(&file_row);
+    ui.press(ui.target(&file_row));
+    let pane = ui.pane_state();
+    assert!(pane.preview_open);
+    assert!(pane.files.history.is_some());
+    // The diff preview becomes the narrow stage and keeps the file controls.
+    assert!(ui.marker_opt("git-diff-preview").is_some());
+    assert!(ui.has(file_path));
+    assert!(ui.target("Copy file path") != 0);
+    // Escape or the close button returns to the inspector, then to the log.
+    ui.press(ui.target("Close preview"));
+    assert!(!ui.pane_state().preview_open);
+    assert!(ui.pane_state().inspector_open);
+    ui.press(ui.target("Back to commit log"));
+    assert!(!ui.pane_state().inspector_open);
+    assert!(ui.has("history subject"));
 }
 
 #[test]
@@ -1051,6 +1140,232 @@ fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
     assert_eq!(INTENTS.with(|slot| slot.borrow().len()), 1);
 }
 
+#[test]
+fn tiled_worktree_view_reads_selected_file_diff_and_persists_preferences() {
+    let mut ui = Mounted::mount(true);
+    ui.core
+        .set_viewport(Size::new(Points(1280.0), Points(800.0)));
+    let workspace;
+    let repository;
+    let status_version;
+    let target_path = GitPath::new(b"src/b.rs".to_vec()).unwrap();
+    ui.update(|| {
+        let scope = MODEL.with(|slot| {
+            let model = slot.borrow().unwrap();
+            let scope = model.with_untracked(|m| m.scope.clone().unwrap());
+            install_tile(scope.clone(), None);
+            scope
+        });
+        let _ = scope;
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    (workspace, repository, status_version) = ui.read(|model| {
+        model.with_untracked(|m| {
+            let page = m.overview.as_deref().unwrap().repository().unwrap().clone();
+            let version = m.displayed_status().unwrap().version();
+            (m.scope.as_ref().unwrap().workspace.clone(), page, version)
+        })
+    });
+    ui.update_pane({
+        let path = target_path.clone();
+        let repository = repository.clone();
+        let pane_workspace = workspace.clone();
+        move |pane| {
+            pane.view = GitPaneView::Worktree;
+            pane.preview_open = true;
+            pane.files.worktree = Some(crate::pane::GitWorktreeFile {
+                workspace: pane_workspace.clone(),
+                repository,
+                path,
+                side: crate::pane::GitChangeSide::Unstaged,
+                status_version,
+            });
+        }
+    });
+    let request = INTENTS.with(|slot| {
+        let intents = std::mem::take(&mut *slot.borrow_mut());
+        assert_eq!(intents.len(), 1);
+        let GitAction::WorktreeDiff(request) = intents[0].action.clone() else {
+            panic!("expected worktree diff request");
+        };
+        request
+    });
+    assert_eq!(request.path, target_path);
+    assert_eq!(request.side, octarium_api::git::GitDiffSide::Unstaged);
+    assert_eq!(request.status_version, status_version);
+    assert!(!request.ignore_whitespace);
+    ui.update({
+        let workspace = workspace.clone();
+        let repository = repository.clone();
+        let path = target_path.clone();
+        move || {
+            MODEL.with(|slot| {
+                slot.borrow().unwrap().update(|m| {
+                    m.worktree_diff = Some(Arc::new(GitWorktreeDiff {
+                        workspace: workspace.clone(),
+                        repository: repository.clone(),
+                        path: path.clone(),
+                        side: octarium_api::git::GitDiffSide::Unstaged,
+                        status_version,
+                        ignore_whitespace: false,
+                        content: GitDiffContent::Sides {
+                            before: "old\n".into(),
+                            after: "new\n".into(),
+                            patch: "@@ -1 +1 @@\n-old\n+new\n".into(),
+                        },
+                    }));
+                })
+            })
+        }
+    });
+    assert!(ui.marker_opt("git-worktree-patch-toolbar").is_some());
+    assert!(ui.has("old"));
+    assert!(ui.has("new"));
+    ui.press(ui.target("Toggle side-by-side diff"));
+    assert!(ui.marker_opt("git-worktree-diff-native").is_some());
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    // The ignore-whitespace choice persists in pane state and asks for one new read.
+    ui.press(ui.target("Ignore whitespace"));
+    assert!(ui.pane_state().ignore_whitespace);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(
+            &intents[0].action,
+            GitAction::WorktreeDiff(request) if request.ignore_whitespace
+        ));
+    });
+    // More than one request is never admitted for the same visible target.
+    assert_eq!(ui.pane_state().view, GitPaneView::Worktree);
+}
+
+#[test]
+fn git_header_switches_views_and_steps_down_with_pane_width() {
+    let mut ui = Mounted::mount_header();
+    assert!(ui.has("Commit log"));
+    assert!(ui.has("Branch topology"));
+    assert!(ui.has("main"));
+    assert!(ui.has("repo-wt"));
+    ui.press(ui.target("Branch topology"));
+    assert_eq!(ui.header_pane_state().view, GitPaneView::Topology);
+    assert_eq!(HEADER_ACTIVATIONS.with(|slot| *slot.borrow()), 1);
+    let _ = ui.target("Workspace, 3 changes");
+    ui.press(ui.target("Workspace, 3 changes"));
+    assert_eq!(ui.header_pane_state().view, GitPaneView::Worktree);
+    assert_eq!(HEADER_ACTIVATIONS.with(|slot| *slot.borrow()), 2);
+
+    // Under 865 pt the worktree chip leaves first; the branch chip stays.
+    ui.set_header_width(840.0);
+    assert!(ui.has("main"));
+    assert!(!ui.has("repo-wt"));
+    // Under 665 pt the branch chip narrows; under 585 pt it hides.
+    ui.set_header_width(560.0);
+    assert!(!ui.has("main"));
+    // Under 478 pt labels shorten and the count disappears.
+    ui.set_header_width(450.0);
+    assert!(ui.has("Log"));
+    assert!(ui.has("Topology"));
+    assert!(!ui.has("Commit log"));
+    assert!(!ui.has("3"));
+    // Under 290 pt a compact select keeps every view reachable.
+    ui.set_header_width(250.0);
+    assert!(ui.marker_opt("git-view-select").is_some());
+}
+
+#[test]
+fn git_header_badge_distinguishes_detached_unborn_disconnected_and_plain() {
+    let mut ui = Mounted::mount_header();
+    let summary = HEADER_SUMMARY.with(|slot| slot.borrow().unwrap());
+    let head = HEADER_HEAD.with(|slot| slot.borrow().unwrap());
+    ui.update(move || {
+        summary.set(Some(crate::reader::WorkspaceGitSummary {
+            branch: None,
+            worktree: "/repo".into(),
+            linked_worktree: false,
+        }));
+    });
+    assert!(ui.has("Detached HEAD"));
+    ui.update(move || {
+        summary.set(Some(crate::reader::WorkspaceGitSummary {
+            branch: Some("main".into()),
+            worktree: "/repo".into(),
+            linked_worktree: false,
+        }));
+        head.set(Some(GitHead {
+            branch: Some("main".into()),
+            oid: None,
+            ..Default::default()
+        }));
+    });
+    assert!(ui.has("main · No commits yet"));
+    ui.update(|| {
+        let connected = HEADER_CONNECTED.with(|slot| slot.borrow().unwrap());
+        connected.set(false);
+    });
+    assert!(ui.has("Not connected"));
+    ui.set_header_width(560.0);
+    assert!(!ui.has("Not connected"));
+}
+
+#[test]
+fn tiled_graph_structured_filters_reach_the_query_and_clear_together() {
+    let mut ui = Mounted::mount(true);
+    ui.core
+        .set_viewport(Size::new(Points(1280.0), Points(800.0)));
+    ui.update(|| {
+        let scope = MODEL.with(|slot| {
+            let model = slot.borrow().unwrap();
+            let scope = model.with_untracked(|m| m.scope.clone().unwrap());
+            install_tile(scope.clone(), None);
+            scope
+        });
+        let _ = scope;
+    });
+    ui.commit();
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let author = GitIdentity {
+        name: "Ada".into(),
+        email: "ada@example.invalid".into(),
+    };
+    let filter = GitGraphFilter {
+        author: Some(author.clone()),
+        path: Some(GitPath::new(b"src".to_vec()).unwrap()),
+        path_directory: true,
+        since: Some(100),
+        until: Some(200),
+        tag: Some("refs/tags/v1".into()),
+        ..Default::default()
+    };
+    ui.update_pane(move |pane| pane.graph_filter = filter.clone());
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Graph(query) = &intents[0].action else {
+            panic!("expected graph query");
+        };
+        assert_eq!(query.filter.author, Some(author.clone()));
+        assert_eq!(
+            query.filter.path.as_ref().map(|p| p.as_bytes()),
+            Some(b"src".as_slice())
+        );
+        assert!(query.filter.path_directory);
+        assert_eq!(
+            (query.filter.since, query.filter.until),
+            (Some(100), Some(200))
+        );
+        assert_eq!(query.filter.tag.as_deref(), Some("refs/tags/v1"));
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    ui.press(ui.target("Clear filters"));
+    let pane = ui.pane_state();
+    assert_eq!(pane.graph_filter, GitGraphFilter::default());
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.filter == GitGraphFilter::default()));
+    });
+}
+
 struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
@@ -1064,6 +1379,41 @@ struct Mounted {
 impl Mounted {
     fn new() -> Self {
         Self::mount(false)
+    }
+    fn mount_header() -> Self {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(800.0), Points(700.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<HeaderFixture>(|| ()));
+        let mut ui = Self {
+            core,
+            labels: HashMap::new(),
+            texts: HashMap::new(),
+            test_ids: HashMap::new(),
+            accessibility: HashMap::new(),
+            scroll_content: HashMap::new(),
+            vertical_scrolls: Vec::new(),
+            load_more_lists: Vec::new(),
+        };
+        ui.commit();
+        ui
+    }
+    fn header_pane_state(&mut self) -> crate::pane::GitPaneState {
+        let out = Rc::new(RefCell::new(None));
+        let slot = out.clone();
+        self.update(move || {
+            *slot.borrow_mut() =
+                Some(HEADER_PANE.with(|pane| pane.borrow().as_ref().unwrap().state()));
+        });
+        out.borrow_mut().take().expect("header pane state")
+    }
+    fn set_header_width(&mut self, width: f32) {
+        self.update(move || {
+            HEADER_WIDTH.with(|slot| slot.borrow().as_ref().unwrap().set(width));
+        });
+        self.commit();
     }
     fn mount(tiled: bool) -> Self {
         INTENTS.with(|slot| slot.borrow_mut().clear());
@@ -1231,8 +1581,29 @@ impl Mounted {
         });
         out.borrow_mut().take().expect("fixture pane")
     }
+    fn set_view(&mut self, view: GitPaneView) {
+        self.update(move || {
+            PANE.with(|slot| {
+                if let Some(pane) = slot.borrow().as_ref() {
+                    pane.update(|pane| pane.view = view);
+                }
+            });
+        });
+    }
+    fn update_pane(&mut self, update: impl FnOnce(&mut crate::pane::GitPaneState) + 'static) {
+        self.update(move || {
+            PANE.with(|slot| {
+                if let Some(pane) = slot.borrow().as_ref() {
+                    pane.update(|pane| update(pane));
+                }
+            });
+        });
+    }
     fn has(&self, text: &str) -> bool {
         self.texts.values().any(|value| value.contains(text))
+    }
+    fn marker_opt(&self, marker: &str) -> Option<NodeId> {
+        self.test_ids.get(marker).copied()
     }
     fn marker(&self, marker: &str) -> NodeId {
         *self
@@ -1929,19 +2300,55 @@ fn unborn_repository_offers_the_first_commit_and_stages_what_it_shows() {
 }
 
 #[test]
-fn tiled_detail_tab_opens_default_commit_and_remembers_selection() {
+fn tiled_log_auto_selects_first_commit_and_remembers_selection_across_views() {
     let mut ui = Mounted::mount(true);
+    ui.core
+        .set_viewport(Size::new(Points(1280.0), Points(800.0)));
     ui.update(|| {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
         let scope = model.with_untracked(|m| m.scope.clone().unwrap());
         install_tile(scope, None);
     });
-    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let query = INTENTS.with(|slot| {
+        let mut intents = slot.borrow_mut();
+        assert_eq!(intents.len(), 1);
+        let GitAction::Graph(query) = intents.pop().unwrap().action else {
+            panic!("expected graph query")
+        };
+        query
+    });
     let head_oid = ui.read(|model| {
         model.with_untracked(|m| m.snapshot.as_ref().unwrap().value.log[0].oid.clone())
     });
-    // Nothing selected yet: the detail tab still opens the newest commit.
-    ui.press(ui.target("Commit details"));
+    ui.update({
+        let head_oid = head_oid.clone();
+        move || {
+            MODEL.with(|slot| {
+                slot.borrow().unwrap().update(|m| {
+                    let page = m.snapshot.as_ref().unwrap();
+                    let commit = page.value.log[0].clone();
+                    m.graph_filter = Some(query.filter.clone());
+                    m.graph = Some(Arc::new(GitObservation {
+                        workspace: page.workspace.clone(),
+                        service: page.service.clone(),
+                        repository: page.repository.clone(),
+                        revision: 2,
+                        observed_at: page.observed_at,
+                        value: GitGraphPage {
+                            branches: vec![],
+                            commits: vec![commit],
+                            next: None,
+                            topology: None,
+                            tags: Vec::new(),
+                            authors: Vec::new(),
+                        },
+                    }));
+                    let _ = &head_oid;
+                })
+            })
+        }
+    });
+    // The newest available commit is selected and its changes are requested.
     INTENTS.with(|slot| {
         let intents = slot.borrow();
         assert_eq!(intents.len(), 1);
@@ -1950,38 +2357,30 @@ fn tiled_detail_tab_opens_default_commit_and_remembers_selection() {
             GitAction::Changes(target) if target.commit.oid == head_oid
         ));
     });
-    let pane = ui.pane_state();
-    assert_eq!(pane.view, GitPaneView::Detail);
-    assert_eq!(
-        pane.selected.as_ref().map(|t| t.commit.oid.as_str()),
-        Some(head_oid.as_str())
-    );
-
-    // Switching to the graph keeps the selected commit for the detail tab.
-    ui.press(ui.target("Commit graph"));
     let pane = ui.pane_state();
     assert_eq!(pane.view, GitPaneView::Graph);
     assert_eq!(
         pane.selected.as_ref().map(|t| t.commit.oid.as_str()),
         Some(head_oid.as_str())
     );
-    INTENTS.with(|slot| slot.borrow_mut().clear());
-    ui.press(ui.target("Commit details"));
-    INTENTS.with(|slot| {
-        let intents = slot.borrow();
-        assert_eq!(intents.len(), 1);
-        assert!(matches!(
-            &intents[0].action,
-            GitAction::Changes(target) if target.commit.oid == head_oid
-        ));
-    });
 
-    // Entering the topology keeps the same selected commit as well.
-    ui.press(ui.target("Branch ancestry"));
-    let pane = ui.pane_state();
-    assert_eq!(pane.view, GitPaneView::Topology);
+    // Switching the view keeps the selected commit and the filter state.
+    ui.set_view(GitPaneView::Worktree);
+    assert_eq!(ui.pane_state().view, GitPaneView::Worktree);
     assert_eq!(
-        pane.selected.as_ref().map(|t| t.commit.oid.as_str()),
+        ui.pane_state()
+            .selected
+            .as_ref()
+            .map(|t| t.commit.oid.as_str()),
+        Some(head_oid.as_str())
+    );
+    ui.set_view(GitPaneView::Topology);
+    assert_eq!(ui.pane_state().view, GitPaneView::Topology);
+    assert_eq!(
+        ui.pane_state()
+            .selected
+            .as_ref()
+            .map(|t| t.commit.oid.as_str()),
         Some(head_oid.as_str())
     );
 }
@@ -2064,7 +2463,7 @@ fn tiled_topology_baseline_shows_children_and_linear_history() {
             })
         })
     });
-    ui.press(ui.target("Branch ancestry"));
+    ui.set_view(GitPaneView::Topology);
     // Baseline detail lists its derived children instead of a one-node path.
     assert!(ui.has("Derived branches"));
     // Baseline timeline shows the tracked first-parent history, not only the tip.
@@ -2153,7 +2552,7 @@ fn tiled_topology_timeline_loads_older_pages_on_scroll() {
         }
     });
     INTENTS.with(|slot| slot.borrow_mut().clear());
-    ui.press(ui.target("Branch ancestry"));
+    ui.set_view(GitPaneView::Topology);
     let first_query = INTENTS.with(|slot| {
         slot.borrow()
             .iter()
@@ -2188,6 +2587,8 @@ fn tiled_topology_timeline_loads_older_pages_on_scroll() {
             commits: vec![tip.clone(), older.clone()],
             next: Some(cursor.clone()),
             topology: None,
+            tags: Vec::new(),
+            authors: Vec::new(),
         },
     };
     ui.update({

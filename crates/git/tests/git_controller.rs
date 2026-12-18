@@ -3,6 +3,8 @@
 mod controls;
 #[path = "git_controller/diff.rs"]
 mod diff;
+#[path = "git_controller/filters.rs"]
+mod filters;
 #[path = "git_controller/observation.rs"]
 mod observation;
 #[path = "git_controller/onboarding.rs"]

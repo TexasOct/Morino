@@ -17,6 +17,7 @@ use octarium_ui_kit::design::FeedbackLevel;
 mod changes;
 mod dock;
 mod head;
+pub(crate) mod header;
 mod labels;
 mod patch_view;
 mod presentation;
@@ -124,6 +125,13 @@ use crate::{
 /// exact path it asked Git to create.
 pub use octarium_ui_surface::plugin::WorkspaceOpen as GitWorkspaceOpen;
 
+/// Opens Git beside the current same-workspace source pane. An error is a
+/// localizable refusal shown by the drawer without changing the layout.
+#[derive(Clone)]
+pub struct OpenGitBeside(
+    pub Rc<dyn Fn(crate::reader::GitScope, Option<GitCommitTarget>) -> Result<(), UiText>>,
+);
+
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
 
@@ -225,6 +233,8 @@ pub fn git_panel_localized(
     copy: GitCopy,
 ) -> impl IntoElement {
     let tile = use_context::<tiled::OpenGitTile>();
+    let open_beside = use_context::<OpenGitBeside>();
+    let beside_feedback = use_context::<crate::view::GitFeedback>();
     let has_tile = tile.is_some();
     // A form the reader asked for, not a step the repository derived. It is
     // cleared as soon as the fact it writes becomes true.
@@ -377,9 +387,7 @@ pub fn git_panel_localized(
             return;
         }
         let needs = model.with(|m| {
-            matches!(m.presence, GitPresence::Repository)
-                && m.snapshot.is_none()
-                && !m.loading
+            matches!(m.presence, GitPresence::Repository) && m.snapshot.is_none() && !m.loading
         });
         if needs {
             observed.set(Some(scope.clone()));
@@ -1104,6 +1112,64 @@ pub fn git_panel_localized(
                                     )
                             }
                         }))
+                        .child(when(move || displayed_repository(&model), {
+                            let tile = tile.clone();
+                            let open_beside = open_beside.clone();
+                            let feedback = beside_feedback.clone();
+                            move || {
+                                let tile = tile.clone();
+                                let open_beside = open_beside.clone();
+                                let feedback = feedback.clone();
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(space::XXS))
+                                    .child(
+                                        tiled::icon_action(
+                                            "external-link",
+                                            copy,
+                                            MessageId::GitOpenGitWindow,
+                                        )
+                                        .disabled(move || disabled.get())
+                                        .on_press({
+                                            move || {
+                                                if disabled.get_untracked() {
+                                                    return;
+                                                }
+                                                if let Some((open, scope)) = tile
+                                                    .as_ref()
+                                                    .zip(model.with_untracked(|m| m.scope.clone()))
+                                                {
+                                                    (open.0)(scope, None);
+                                                }
+                                            }
+                                        }),
+                                    )
+                                    .child(
+                                        tiled::icon_action(
+                                            "columns-2",
+                                            copy,
+                                            MessageId::GitOpenBeside,
+                                        )
+                                        .disabled(move || disabled.get())
+                                        .on_press(
+                                            move || {
+                                                if disabled.get_untracked() {
+                                                    return;
+                                                }
+                                                if let Some((beside, scope)) = open_beside
+                                                    .as_ref()
+                                                    .zip(model.with_untracked(|m| m.scope.clone()))
+                                                    && let Err(error) = (beside.0)(scope, None)
+                                                    && let Some(feedback) = &feedback
+                                                {
+                                                    (feedback.0)(error, FeedbackLevel::Error);
+                                                }
+                                            },
+                                        ),
+                                    )
+                            }
+                        }))
                         .child(
                             tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
                                 .disabled_style(move |s| {
@@ -1767,7 +1833,7 @@ fn commit_detail(
         })
     });
     let (toolbar, patch, has_diff) =
-        patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header);
+        patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header, None);
     let diff = octarium_ui_kit::surface::code_box()
         .bg(style::wash_surface())
         .border_color(style::line_border())

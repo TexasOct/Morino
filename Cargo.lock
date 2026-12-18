@@ -5514,6 +5514,7 @@ dependencies = [
 name = "octarium-ui-git"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "nsh-base",
  "nsh-core",
  "octarium-api",

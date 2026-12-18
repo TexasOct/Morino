@@ -18,6 +18,7 @@ pub enum GitOperation {
     Mutate(GitMutation),
     CommitChanges(GitCommitTarget),
     CommitDiff(GitCommitTarget, GitCommitFile, bool),
+    WorktreeDiff(GitWorktreeDiffRequest),
 }
 pub enum GitOperationResult {
     Probe(GitProbe),
@@ -29,6 +30,7 @@ pub enum GitOperationResult {
     },
     CommitChanges(GitObservation<GitCommitChanges>),
     CommitDiff(GitObservation<GitCommitDiff>),
+    WorktreeDiff(GitObservation<GitWorktreeDiff>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
@@ -143,6 +145,35 @@ pub struct GitGraphFilter {
     pub branch: Option<String>,
     pub search: Option<String>,
     pub first_parent: bool,
+    /// Exact author identity; same display names with another email differ.
+    pub author: Option<GitIdentity>,
+    /// Literal repository-relative path. A directory is marked separately so
+    /// a file and a prefix directory stay distinct.
+    pub path: Option<GitPath>,
+    pub path_directory: bool,
+    /// Half-open commit-time range `[since, until)` in Unix seconds.
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    /// Exact full tag ref, distinct from a branch of the same short name.
+    pub tag: Option<String>,
+}
+
+impl GitGraphFilter {
+    pub fn has_structured_filters(&self) -> bool {
+        self.author.is_some()
+            || self.path.is_some()
+            || self.since.is_some()
+            || self.until.is_some()
+            || self.tag.is_some()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct GitTag {
+    pub reference: String,
+    /// Commit the tag peels to; `None` when it does not point to a commit.
+    pub target: Option<String>,
+    pub annotated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
@@ -166,6 +197,10 @@ pub struct GitGraphPage {
     pub commits: Vec<GitCommit>,
     pub next: Option<GitGraphCursor>,
     pub topology: Option<GitBranchTopology>,
+    /// Bounded tag directory with peeled commit targets. Old daemons omit it.
+    pub tags: Vec<GitTag>,
+    /// Bounded authors observed on the resolved tips for filter choices.
+    pub authors: Vec<GitIdentity>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -241,6 +276,45 @@ pub struct GitCommitDiff {
     pub content: GitDiffContent,
 }
 
+/// Which side of the working-tree observation a comparison reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitDiffSide {
+    /// HEAD to index, or the empty tree for an unborn branch.
+    Staged,
+    /// Index to working tree.
+    Unstaged,
+    /// Empty content to the current untracked file.
+    Untracked,
+}
+
+/// A bounded read-only working-tree comparison request. The status version is
+/// the `GitStatus::version()` of the observation the path and side came from;
+/// a controller refuses the request when the current status differs.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct GitWorktreeDiffRequest {
+    pub workspace: WorkspaceKey,
+    pub repository: GitRepository,
+    pub path: GitPath,
+    pub side: GitDiffSide,
+    pub status_version: u64,
+    pub ignore_whitespace: bool,
+}
+
+/// One path's working-tree comparison. The response repeats the validated
+/// path, side, repository and status version so the client can reject stale
+/// or foreign results without trusting a display label.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitWorktreeDiff {
+    pub workspace: WorkspaceKey,
+    pub repository: GitRepository,
+    pub path: GitPath,
+    pub side: GitDiffSide,
+    pub status_version: u64,
+    pub ignore_whitespace: bool,
+    pub content: GitDiffContent,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GitDiffContent {
     /// Exact UTF-8 patch output. Names refer to a/ and b/ commit paths.
@@ -262,6 +336,11 @@ pub enum GitDiffContent {
     UnsupportedEncoding,
     Submodule,
     MetadataOnly,
+    /// Unmerged path. No textual patch is invented for conflict markers.
+    Conflict,
+    /// A special entry (for example a symbolic link or non-regular file) that
+    /// is reported but never followed or previewed as text.
+    Unsupported,
 }
 
 /// A nonempty, normalized, repository-relative path. Not a pathspec or a
@@ -352,6 +431,107 @@ impl GitStatus {
     /// Clean in this observation's scope, not necessarily the entire repository.
     pub fn is_clean(&self) -> bool {
         self.paths.is_empty()
+    }
+
+    /// Deterministic content fingerprint of the status facts a worktree
+    /// comparison is built from. Clients send this version and the controller
+    /// re-reads status before and after generating a patch, refusing stale
+    /// requests instead of relabelling a changed path.
+    pub fn version(&self) -> u64 {
+        fn fnv(bytes: &[u8], hash: &mut u64) {
+            for byte in bytes {
+                *hash ^= u64::from(*byte);
+                *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        fn text(value: &Option<String>, hash: &mut u64) {
+            match value {
+                Some(value) => {
+                    fnv(
+                        &u64::try_from(value.len()).unwrap_or(u64::MAX).to_le_bytes(),
+                        hash,
+                    );
+                    fnv(value.as_bytes(), hash);
+                }
+                None => fnv(&0_u64.to_le_bytes(), hash),
+            }
+        }
+        fn change(value: GitChange, hash: &mut u64) {
+            fnv(
+                &[match value {
+                    GitChange::Unchanged => 0,
+                    GitChange::Added => 1,
+                    GitChange::Modified => 2,
+                    GitChange::Deleted => 3,
+                    GitChange::Renamed => 4,
+                    GitChange::Copied => 5,
+                    GitChange::TypeChanged => 6,
+                    GitChange::Unmerged => 7,
+                    GitChange::Untracked => 8,
+                }],
+                hash,
+            );
+        }
+        fn lines(value: &Option<GitLineStats>, hash: &mut u64) {
+            match value {
+                Some(stats) => {
+                    fnv(&[1], hash);
+                    fnv(&stats.added.to_le_bytes(), hash);
+                    fnv(&stats.removed.to_le_bytes(), hash);
+                }
+                None => fnv(&[0], hash),
+            }
+        }
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        fnv(b"morino-git-status-v1", &mut hash);
+        text(&self.head.branch, &mut hash);
+        text(&self.head.oid, &mut hash);
+        text(&self.head.upstream, &mut hash);
+        for value in [self.head.ahead, self.head.behind] {
+            match value {
+                Some(value) => {
+                    fnv(&[1], &mut hash);
+                    fnv(&value.to_le_bytes(), &mut hash);
+                }
+                None => fnv(&[0], &mut hash),
+            }
+        }
+        fnv(&(self.paths.len() as u64).to_le_bytes(), &mut hash);
+        for path in &self.paths {
+            fnv(
+                &(path.path.as_bytes().len() as u64).to_le_bytes(),
+                &mut hash,
+            );
+            fnv(path.path.as_bytes(), &mut hash);
+            match &path.original_path {
+                Some(original) => {
+                    fnv(&[1], &mut hash);
+                    fnv(&(original.as_bytes().len() as u64).to_le_bytes(), &mut hash);
+                    fnv(original.as_bytes(), &mut hash);
+                }
+                None => fnv(&[0], &mut hash),
+            }
+            change(path.index, &mut hash);
+            change(path.worktree, &mut hash);
+            fnv(&[u8::from(path.conflicted)], &mut hash);
+            match &path.submodule {
+                Some(submodule) => {
+                    fnv(&[1], &mut hash);
+                    fnv(
+                        &[
+                            u8::from(submodule.commit_changed),
+                            u8::from(submodule.tracked_changes),
+                            u8::from(submodule.untracked_changes),
+                        ],
+                        &mut hash,
+                    );
+                }
+                None => fnv(&[0], &mut hash),
+            }
+            lines(&path.index_lines, &mut hash);
+            lines(&path.worktree_lines, &mut hash);
+        }
+        hash
     }
 }
 

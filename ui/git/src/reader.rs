@@ -19,10 +19,11 @@ use std::{
 use octarium_api::{
     BackendError, ErrorCode, ServiceId, WorkspaceKey,
     git::{
-        GitBranchTopology, GitCommit, GitCommitChanges, GitCommitDiff, GitCommitFile,
-        GitCommitTarget, GitGraphFilter, GitGraphPage, GitGraphQuery, GitInitRequest, GitMutation,
-        GitObservation, GitOperation, GitOperationResult, GitPath, GitProbe, GitRepository,
-        GitRepositoryState, GitSnapshot, GitStatus, GitTool, GitUnusable,
+        GitBranchTopology, GitChange, GitCommit, GitCommitChanges, GitCommitDiff, GitCommitFile,
+        GitCommitTarget, GitDiffSide, GitGraphFilter, GitGraphPage, GitGraphQuery, GitInitRequest,
+        GitMutation, GitObservation, GitOperation, GitOperationResult, GitPath, GitProbe,
+        GitRepository, GitRepositoryState, GitSnapshot, GitStatus, GitTool, GitUnusable,
+        GitWorktreeDiff, GitWorktreeDiffRequest,
     },
     observe::resources::GitOverview,
 };
@@ -127,6 +128,7 @@ pub enum GitAction {
     },
     Changes(GitCommitTarget),
     Diff(GitCommitTarget, GitCommitFile, bool),
+    WorktreeDiff(GitWorktreeDiffRequest),
 }
 
 /// Whether this root can be used as a repository at all. Absence is a rendered
@@ -190,6 +192,8 @@ pub struct GitView {
     pub changes: Option<Arc<GitCommitChanges>>,
     pub diff: Option<Arc<GitCommitDiff>>,
     pub diff_ignores_whitespace: bool,
+    /// Accepted read-only worktree comparison for the current status version.
+    pub worktree_diff: Option<Arc<GitWorktreeDiff>>,
 }
 
 fn valid_parents(changes: &GitCommitChanges) -> bool {
@@ -445,6 +449,7 @@ enum Outcome {
     Graph(Result<GitObservation<GitGraphPage>, BackendError>),
     Changes(Result<GitObservation<GitCommitChanges>, BackendError>),
     Diff(Result<GitObservation<GitCommitDiff>, BackendError>),
+    WorktreeDiff(Result<GitObservation<GitWorktreeDiff>, BackendError>),
 }
 
 impl Outcome {
@@ -481,6 +486,12 @@ impl Outcome {
                 Reply::CommitDiff(diff) => Some(diff),
                 _ => None,
             })),
+            GitAction::WorktreeDiff(_) => {
+                Self::WorktreeDiff(checked(result, |reply| match reply {
+                    Reply::WorktreeDiff(diff) => Some(diff),
+                    _ => None,
+                }))
+            }
             GitAction::Init(_) => Self::Snapshot(GitCompletion {
                 mutation: None,
                 observation: checked(result, |reply| match reply {
@@ -854,6 +865,42 @@ impl GitReader {
         let valid_target = |target: &GitCommitTarget| {
             self.view.knows_commit(target) || self.admits_restored_target(target)
         };
+        let valid_worktree = |request: &GitWorktreeDiffRequest| {
+            if !self
+                .view
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.workspace == request.workspace)
+                || self.workspace_root.as_ref() != Some(&request.repository.workspace_root)
+                || self
+                    .view
+                    .observed_repository()
+                    .is_none_or(|repository| repository != &request.repository)
+            {
+                return false;
+            }
+            let Some(status) = self.view.displayed_status() else {
+                return false;
+            };
+            status.version() == request.status_version
+                && status.paths.iter().any(|entry| {
+                    if entry.path != request.path {
+                        return false;
+                    }
+                    let conflicted = entry.conflicted
+                        || entry.index == GitChange::Unmerged
+                        || entry.worktree == GitChange::Unmerged;
+                    conflicted
+                        || match request.side {
+                            GitDiffSide::Staged => entry.index != GitChange::Unchanged,
+                            GitDiffSide::Unstaged => entry.worktree != GitChange::Unchanged,
+                            GitDiffSide::Untracked => {
+                                entry.worktree == GitChange::Untracked
+                                    && entry.index == GitChange::Unchanged
+                            }
+                        }
+                })
+        };
         let valid = match &intent.action {
             GitAction::Log(_)
             | GitAction::Observe
@@ -891,6 +938,7 @@ impl GitReader {
                         .as_ref()
                         .is_some_and(|changes| changes.files.contains(file))
             }
+            GitAction::WorktreeDiff(request) => valid_worktree(request),
         };
         if !valid {
             return;
@@ -945,6 +993,7 @@ impl GitReader {
             GitAction::Diff(target, file, ignore) => {
                 GitOperation::CommitDiff(target.clone(), file.clone(), *ignore)
             }
+            GitAction::WorktreeDiff(request) => GitOperation::WorktreeDiff(request.clone()),
         };
         let work = service.prepare(operation);
         if let Some(cancel) = self.active.take() {
@@ -991,6 +1040,9 @@ impl GitReader {
                 {
                     self.view.diff = None;
                 }
+            }
+            GitAction::WorktreeDiff(_) => {
+                self.view.worktree_diff = None;
             }
         }
         let cancel = Cancel::new(work.cancellation());
@@ -1204,6 +1256,25 @@ impl GitReader {
                     self.diff_cache.pop_front();
                 }
                 self.diff_cache.push_back((target, file, ignore, diff));
+            }
+            (GitAction::WorktreeDiff(request), Outcome::WorktreeDiff(observation)) => {
+                let observation = observation.map_err(|e| e.to_string())?;
+                self.validate_observation(&scope, &observation)?;
+                let value = observation.value;
+                if value.workspace != request.workspace
+                    || value.repository != request.repository
+                    || value.path != request.path
+                    || value.side != request.side
+                    || value.status_version != request.status_version
+                    || value.ignore_whitespace != request.ignore_whitespace
+                {
+                    return Err("Foreign worktree comparison refused".into());
+                }
+                self.view.worktree_diff = self
+                    .view
+                    .displayed_status()
+                    .is_some_and(|status| status.version() == request.status_version)
+                    .then(|| Arc::new(value));
             }
             _ => return Err("Unexpected Git read result refused".into()),
         }

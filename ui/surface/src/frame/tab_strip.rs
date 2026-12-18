@@ -301,7 +301,14 @@ fn render_strip(
     tabs_row = tabs_row.child(drop_slot_marker(stage_count));
 
     if !tucked.is_empty() {
-        tabs_row = tabs_row.child(tucked_strip(tucked, compact, blocked, locale, sink.clone()));
+        tabs_row = tabs_row.child(tucked_strip(
+            frame.clone(),
+            tucked,
+            compact,
+            blocked,
+            locale,
+            sink.clone(),
+        ));
     }
     tabs_row = tabs_row.child(
         view()
@@ -1142,14 +1149,11 @@ fn split_group_menu(
                         let restore_sink = sink.clone();
                         let res = item.resource;
                         let icon = item.icon.unwrap_or("panel-right-open");
-                        let leading = style::icon(icon)
-                            .w(px(dimension::MENU_ICON))
-                            .h(px(dimension::MENU_ICON))
-                            .text_color(style::color(ColorRole::Quiet));
+                        let live_title = live_tab_title(&frame_ref, &res, item.title);
                         rows.push(
-                            menu_item_with_leading(leading, item.title)
+                            reactive_menu_item(Some(icon), move || live_title.get())
                                 .disabled_style(|s| s.opacity(1.0))
-                                .disabled(blocked.get_untracked())
+                                .disabled(move || blocked.get())
                                 .on_select(move || {
                                     restore_sink(HostCommand::RestoreTucked(res.clone()));
                                 })
@@ -1163,7 +1167,22 @@ fn split_group_menu(
         .into_element()
 }
 
+fn live_tab_title(
+    frame_ref: &Rc<RefCell<WorkspaceFrame>>,
+    resource: &ResourceKey,
+    fallback: String,
+) -> Memo<String> {
+    frame_ref
+        .borrow()
+        .state
+        .instance_for_resource(resource)
+        .and_then(|entry| entry.instance.tab_presentation())
+        .map(|pres| pres.title)
+        .unwrap_or_else(|| computed(move || fallback.clone()))
+}
+
 fn tucked_strip(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
     tucked: Vec<TuckedTab>,
     compact: Memo<bool>,
     blocked: Memo<bool>,
@@ -1181,7 +1200,13 @@ fn tucked_strip(
         .gap(px(space::XXS));
 
     for item in tucked.iter().take(limit) {
-        row = row.child(tucked_chip(item.clone(), blocked, locale, sink.clone()));
+        row = row.child(tucked_chip(
+            frame_ref.clone(),
+            item.clone(),
+            blocked,
+            locale,
+            sink.clone(),
+        ));
     }
 
     if tucked.len() > limit {
@@ -1190,6 +1215,7 @@ fn tucked_strip(
         let popup = Popup::new();
         let open = signal(false);
         let height = signal(None::<f32>);
+        let menu_frame = frame_ref.clone();
         row = row.child(
             popup
                 .menu()
@@ -1237,11 +1263,8 @@ fn tucked_strip(
                         let restore_sink = sink.clone();
                         let res = item.resource;
                         let icon = item.icon.unwrap_or("panel-right-open");
-                        let leading = style::icon(icon)
-                            .w(px(dimension::MENU_ICON))
-                            .h(px(dimension::MENU_ICON))
-                            .text_color(style::color(ColorRole::Quiet));
-                        menu_item_with_leading(leading, item.title)
+                        let live_title = live_tab_title(&menu_frame, &res, item.title);
+                        reactive_menu_item(Some(icon), move || live_title.get())
                             .on_select(move || restore_sink(HostCommand::RestoreTucked(res.clone())))
                             .into_element()
                     },
@@ -1284,36 +1307,44 @@ fn tucked_chip_button() -> nsh_base::ButtonElement {
 }
 
 fn tucked_chip(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
     tab: TuckedTab,
     blocked: Memo<bool>,
     locale: LocaleSignal,
     sink: Rc<dyn Fn(HostCommand)>,
 ) -> AnyElement {
     let resource = tab.resource;
-    let title = tab.title;
-    let a11y_title = title.clone();
+    let live_title = live_tab_title(&frame_ref, &resource, tab.title);
+    let live_status = {
+        let fallback_status = tab.status.unwrap_or(StatusLight::Normal);
+        frame_ref
+            .borrow()
+            .state
+            .instance_for_resource(&resource)
+            .and_then(|entry| entry.instance.tab_status())
+            .unwrap_or_else(|| computed(move || fallback_status))
+    };
     let icon = tab.icon.unwrap_or("panel-right-open");
     tucked_chip_button()
         .test_id("titlebar-tucked-item")
         .disabled_style(|s| s.opacity(1.0))
         .accessibility_label(move || {
             let prefix = locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceRestoreCollapsed, &[]));
-            Some(format!("{prefix}: {a11y_title}").into())
+            Some(format!("{prefix}: {}", live_title.get()).into())
         })
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .max_w(px(175.0))
         .disabled(move || blocked.get())
         .on_press(move || sink(HostCommand::RestoreTucked(resource.clone())))
-        .children(
-            tab.status
-                .filter(|s| *s != StatusLight::Normal)
-                .map(|status| {
-                    view()
-                        .flex_none()
-                        .child(style::status_light(computed(move || status)))
-                }),
-        )
+        .child(when(
+            move || live_status.get() != StatusLight::Normal,
+            move || {
+                view()
+                    .flex_none()
+                    .child(style::status_light(live_status))
+            },
+        ))
         .child(
             style::icon(icon)
                 .size(px(dimension::FILE_TREE_ICON))
@@ -1321,7 +1352,7 @@ fn tucked_chip(
                 .flex_none(),
         )
         .child(
-            text(move || title.clone())
+            text(move || live_title.get())
                 .truncate()
                 .modern_type(typography::SECONDARY)
                 .text_color(style::color(ColorRole::Text))

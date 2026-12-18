@@ -782,3 +782,235 @@ fn a_restored_terminal_tab_requests_its_saved_binding_at_the_persisted_request()
         "restored tab asks for its persisted request on the active authority"
     );
 }
+
+#[test]
+fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use nsh_core::MountItem;
+    use nsh_core::prelude::*;
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+
+    use crate::{
+        binding::BindingView,
+        controller::{TerminalController, TerminalScope},
+        pty::{Pty, PtyOpen, PtyRead, PtyStatus},
+        runtime::TerminalSize,
+    };
+
+    #[derive(Default)]
+    struct SharedPty {
+        output: Mutex<VecDeque<PtyRead>>,
+        wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        next: Mutex<u64>,
+    }
+
+    impl SharedPty {
+        fn push(&self, bytes: &[u8]) {
+            let mut next = self.next.lock().unwrap();
+            *next += bytes.len() as u64;
+            let cursor = *next;
+            drop(next);
+            self.output.lock().unwrap().push_back(PtyRead {
+                bytes: bytes.to_vec(),
+                next: cursor,
+                status: PtyStatus::Running,
+                gap: false,
+                replay_prelude: Vec::new(),
+                program_status: None,
+                agent: None,
+            });
+            if let Some(wake) = self.wake.lock().unwrap().clone() {
+                wake();
+            }
+        }
+    }
+
+    struct LivePty(Arc<SharedPty>);
+
+    impl Pty for LivePty {
+        fn id(&self) -> u64 {
+            1
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event-driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.0.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.0.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn parsed(&self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self(self.0.clone())))
+        }
+        fn write(&self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct LiveOpener(Arc<SharedPty>);
+    impl PtyOpen for LiveOpener {
+        fn open_terminal(
+            &self,
+            _: TerminalSize,
+            _: &WorkspaceTerminalId,
+        ) -> Result<Box<dyn Pty>, String> {
+            Ok(Box::new(LivePty(self.0.clone())))
+        }
+        fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
+            unreachable!()
+        }
+    }
+
+    struct LiveBackend {
+        binding: BindingView,
+    }
+    impl super::worker::TerminalBackend for LiveBackend {
+        fn create(&self, _: Option<TerminalAgentKind>) -> Result<BindingView, String> {
+            Ok(self.binding.clone())
+        }
+        fn launch_if_idle(&self, _: u64) -> Result<(), String> {
+            let _ = self.binding.controller.launch_once(
+                1,
+                self.binding.scope.clone(),
+                self.binding.opener.clone(),
+            );
+            Ok(())
+        }
+        fn restore(
+            &self,
+            _: u64,
+            _: u64,
+            _: &WorkspaceKey,
+            _: &octarium_api::ServiceId,
+            _: crate::binding::SavedTerminal,
+        ) -> Result<Option<BindingView>, String> {
+            Ok(None)
+        }
+        fn saved(&self, _: u64) -> Option<crate::binding::SavedTerminal> {
+            None
+        }
+        fn binding(&self, request: u64) -> Option<BindingView> {
+            (request == self.binding.request).then(|| self.binding.clone())
+        }
+        fn active_bindings(&self) -> Vec<BindingView> {
+            vec![self.binding.clone()]
+        }
+        fn close_state(&self, _: u64) -> Option<TerminalState> {
+            Some(TerminalState::Running)
+        }
+        fn unopened(&self, _: u64) -> bool {
+            false
+        }
+        fn admit_close(&self, _: u64, _: bool) -> Result<Option<Box<dyn CloseJob>>, String> {
+            Ok(None)
+        }
+    }
+
+    thread_local! {
+        static LIVE_CASE: RefCell<Option<BindingView>> = const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn LiveOscHarness() -> impl IntoElement {
+        let binding_view = LIVE_CASE
+            .with(|slot| slot.borrow_mut().take())
+            .expect("live binding");
+        let plugin = TerminalPlugin::new();
+        let binding = super::worker::TerminalBinding::new(Some(Rc::new(LiveBackend {
+            binding: binding_view,
+        })));
+        assert!(plugin.state.set(binding).is_ok());
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        let host = HostBridge::new(snapshot(), HostDependencies::new(Rc::new(|_| {})));
+        let instance = registry
+            .provider(TERMINAL_KIND)
+            .unwrap()
+            .instantiate(ResourceKey::new(TERMINAL_KIND, "42"), host);
+        let pres = instance.tab_presentation().expect("presentation");
+        let title = pres.title;
+        let body = instance.mount();
+        view()
+            .flex_col()
+            .size_full()
+            .child(
+                octarium_ui_kit::style::tab().child(text(move || title.get())),
+            )
+            .child(body)
+    }
+
+    let shared = Arc::new(SharedPty::default());
+    let controller = TerminalController::start().unwrap();
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("local").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let binding_view = BindingView {
+        request: 42,
+        authority_request: 1,
+        scope: TerminalScope::new(workspace, std::env::temp_dir(), WorkspaceTerminalId::new()),
+        opener: Arc::new(LiveOpener(shared.clone())),
+        controller: controller.clone(),
+        agent_intent: None,
+    };
+    LIVE_CASE.with(|slot| *slot.borrow_mut() = Some(binding_view));
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(800.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<LiveOscHarness>(|| ()));
+
+    let mut texts: HashMap<nsh_core::NodeId, String> = HashMap::new();
+    let mut wait_for_text = |expected: &str| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    if let MountItem::Text { id, text, .. } = item {
+                        texts.insert(id, text.text.to_string());
+                    }
+                }
+            }
+            if texts.values().any(|t| t == expected) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for rendered tab title {expected:?}; controller={:?}, texts={texts:?}",
+                controller.latest().map(|v| (v.state, v.title.clone())),
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    wait_for_text("Terminal");
+
+    shared.push(b"\x1b]0;first-osc0\x07");
+    wait_for_text("first-osc0");
+
+    shared.push(b"\x1b]2;second-osc2\x1b\\");
+    wait_for_text("second-osc2");
+
+    shared.push(b"\x1b]0;\x07");
+    wait_for_text("Terminal");
+}

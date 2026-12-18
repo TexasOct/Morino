@@ -7,8 +7,9 @@ use octarium_i18n::I18n;
 use crate::perf::{self, Counter, count};
 
 use super::{
-    Kind, TabProjection, TerminalInputRecovery, TerminalLeaf, localize_terminal_page_text,
-    observe_terminal_tab, terminal_actions, terminal_body, terminal_clean_exit,
+    Kind, TabProjection, TerminalInputRecovery, TerminalLeaf,
+    body::terminal_tab_metadata,
+    localize_terminal_page_text, terminal_actions, terminal_body, terminal_clean_exit,
     terminal_input_recovery, terminal_tab_state,
 };
 
@@ -67,7 +68,6 @@ impl Kind {
             .agent_intent
             .as_ref()
             .and_then(|intent| intent.kind());
-        let (title, agent, program_status) = observe_terminal_tab(binding.controller.clone());
         let leaf = configure(TerminalLeaf::new(
             binding.controller,
             binding.scope,
@@ -75,6 +75,7 @@ impl Kind {
         ))
         .with_external_confirmation()
         .with_external_input_recovery();
+        let (title, agent, program_status) = terminal_tab_metadata(leaf.clone(), None);
         (host.recovery)(terminal_input_recovery(leaf.clone(), None));
         let copy = host.copy;
         let translations = Rc::new(move |message| {

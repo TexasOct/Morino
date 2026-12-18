@@ -5643,3 +5643,173 @@ fn dragging_split_pane_onto_sibling_center_swaps_and_orthogonal_rim_flips_axis()
         );
     });
 }
+
+#[test]
+fn top_tab_strip_updates_rendered_titles_reactively_without_frame_sync() {
+    use nsh_core::{Core, MountItem, NodeId, Points, Size};
+
+    struct LiveTitleInstance {
+        title: Memo<String>,
+    }
+
+    impl PanelInstance for LiveTitleInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+
+        fn tab_presentation(&self) -> Option<TabPresentation> {
+            Some(TabPresentation {
+                title: self.title,
+                close_title: self.title,
+                accessibility: self.title,
+                dirty: computed(|| false),
+                decoration: Rc::new(|| view().into_element()),
+            })
+        }
+    }
+
+    struct LiveTitleProvider {
+        titles: Rc<RefCell<HashMap<String, Signal<String>>>>,
+    }
+
+    impl PanelProvider for LiveTitleProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.live_title", SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            let sig = signal(resource.key.clone());
+            self.titles.borrow_mut().insert(resource.key.clone(), sig);
+            Box::new(LiveTitleInstance {
+                title: computed(move || sig.get()),
+            })
+        }
+    }
+
+    #[component]
+    fn LiveTitleHarness() -> impl IntoElement {
+        let titles = Rc::new(RefCell::new(HashMap::new()));
+        let update_titles = titles.clone();
+        let mut registry = PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(LiveTitleProvider { titles }))
+            .unwrap();
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1280.0, 800.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.live_title", "InitialSolo"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.live_title", "SplitLeft"),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.live_title", "SplitRight"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        state.tuck_leaf(state.active_leaf());
+
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let revision = signal(0_u64);
+        view()
+            .flex_col()
+            .size_full()
+            .child(crate::frame::WorkspaceFrame::mount_tab_strip(
+                frame,
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Update OSC titles")
+                    .on_press(move || {
+                        let map = update_titles.borrow();
+                        map["InitialSolo"].set("OSC-Solo-Updated-Long-Title".into());
+                        map["SplitLeft"].set("OSC-Left".into());
+                        map["SplitRight"].set("OSC-Right".into());
+                    }),
+            )
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1280.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<LiveTitleHarness>(|| ()));
+
+    let mut texts: HashMap<NodeId, String> = HashMap::new();
+    let mut labels: HashMap<String, NodeId> = HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 texts: &mut HashMap<NodeId, String>,
+                 labels: &mut HashMap<String, NodeId>| {
+        for _ in 0..8 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::Text { id, text, .. } => {
+                            texts.insert(id, text.text.to_string());
+                        }
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(lbl) = props.accessibility.label {
+                                labels.insert(lbl.to_string(), id);
+                            }
+                        }
+                        MountItem::Remove { id } => {
+                            texts.remove(&id);
+                            labels.retain(|_, node| *node != id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    };
+    drain(&mut core, &mut texts, &mut labels);
+    assert!(
+        texts.values().any(|t| t == "InitialSolo"),
+        "expected InitialSolo in {texts:?}"
+    );
+    assert!(
+        texts.values().any(|t| t == "SplitLeft"),
+        "expected SplitLeft in {texts:?}"
+    );
+    assert!(
+        texts.values().any(|t| t == "SplitRight"),
+        "expected SplitRight in {texts:?}"
+    );
+
+    // Mutate titles via their reactive Signals WITHOUT calling frame.sync() or bumping revision.
+    let btn = labels["Update OSC titles"];
+    assert!(core.component_event(
+        btn,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    drain(&mut core, &mut texts, &mut labels);
+
+    assert!(
+        texts.values().any(|t| t == "OSC-Solo-Updated-Long-Title"),
+        "standalone tab title must update reactively: {texts:?}"
+    );
+    assert!(
+        texts.values().any(|t| t == "OSC-Left"),
+        "split segment title must update reactively: {texts:?}"
+    );
+    assert!(
+        texts.values().any(|t| t == "OSC-Right")
+            && !texts.values().any(|t| t == "SplitRight"),
+        "both split segment and tucked chip must update reactively (no stale SplitRight): {texts:?}"
+    );
+}

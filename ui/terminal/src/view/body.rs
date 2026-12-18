@@ -20,6 +20,7 @@ pub use self::{
     },
     render::terminal_body,
 };
+pub(crate) use self::actions::terminal_tab_metadata;
 use super::{TerminalLeaf, observation, protocol};
 use crate::controller::{TerminalReceipt, TerminalReceiptKind, TerminalState};
 

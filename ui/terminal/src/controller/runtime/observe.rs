@@ -263,6 +263,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     replies: ReplySink(replies.clone()),
                 },
             );
+            state.title.lock_or_recover().clear();
             parser = Processor::new();
             capture = crate::capture::Capture::new();
             fresh_parser = true;

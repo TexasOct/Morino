@@ -361,3 +361,46 @@ pub fn terminal_agent(
         })
     })
 }
+
+/// Tab metadata driven by the body's shared observation pump so OSC 0/2 title,
+/// agent, and OSC 7501 status updates arrive on the same 16 ms frame as output
+/// (and retain failed/exited observations too).
+pub(crate) fn terminal_tab_metadata(
+    leaf: TerminalLeaf,
+    attach: Option<u64>,
+) -> (
+    Memo<String>,
+    Memo<Option<std::sync::Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
+    Memo<Option<crate::pty::ProgramStatus>>,
+) {
+    let initial = leaf.controller.latest();
+    let initial_title = initial
+        .as_ref()
+        .map(|view| view.title.clone())
+        .unwrap_or_default();
+    let initial_agent = initial.as_ref().and_then(|view| view.agent.clone());
+    let initial_program = initial.and_then(|view| view.program_status.clone());
+    let status = observation(&leaf, attach).status;
+    let title = computed(move || {
+        status.with(|s| {
+            s.as_ref()
+                .map(|s| s.title.clone())
+                .unwrap_or_else(|| initial_title.clone())
+        })
+    });
+    let agent = computed(move || {
+        status.with(|s| {
+            s.as_ref()
+                .map(|s| s.agent.clone())
+                .unwrap_or_else(|| initial_agent.clone())
+        })
+    });
+    let program = computed(move || {
+        status.with(|s| {
+            s.as_ref()
+                .map(|s| s.program_status.clone())
+                .unwrap_or_else(|| initial_program.clone())
+        })
+    });
+    (title, agent, program)
+}

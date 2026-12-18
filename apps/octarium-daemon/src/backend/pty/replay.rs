@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use vte::{Params, Parser, Perform};
 
 const PENDING_BYTES: usize = 512;
+const MAX_TITLE_BYTES: usize = 256;
 // Only persistent input/screen modes, never transient synchronized-output mode.
 const MODES: &[u16] = &[
     1, 6, 7, 12, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1042, 1049, 2004,
@@ -18,9 +19,23 @@ pub(super) struct Replay {
 #[derive(Default)]
 struct Protocol {
     modes: BTreeMap<u16, bool>,
+    title: Option<String>,
     pending: Vec<u8>,
     osc: bool,
     dcs: bool,
+}
+
+fn sanitize_title(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.len() <= MAX_TITLE_BYTES {
+        return trimmed.to_owned();
+    }
+    let mut end = MAX_TITLE_BYTES;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].trim_end().to_owned()
 }
 impl Replay {
     pub(super) fn evict(&mut self, bytes: &[u8]) {
@@ -91,6 +106,11 @@ impl Replay {
                 format!("\x1b[?{mode}{}", if enabled { 'h' } else { 'l' }).as_bytes(),
             );
         }
+        if let Some(title) = &self.state.title {
+            bytes.extend_from_slice(b"\x1b]2;");
+            bytes.extend_from_slice(title.as_bytes());
+            bytes.extend_from_slice(b"\x1b\\");
+        }
         // A bounded OSC/DCS prefix keeps the resumed parser inside the string
         // until its actual terminator, without retaining the evicted payload.
         bytes.extend_from_slice(&self.state.pending);
@@ -109,9 +129,24 @@ impl Perform for Protocol {
             self.pending.clear();
         }
     }
-    fn osc_dispatch(&mut self, _: &[&[u8]], _: bool) {
+    fn osc_dispatch(&mut self, params: &[&[u8]], _: bool) {
         self.osc = false;
         self.pending.clear();
+        if params.len() >= 2 && matches!(params[0], b"0" | b"2") {
+            let raw = params[1..]
+                .iter()
+                .map(|part| match std::str::from_utf8(part) {
+                    Ok(valid) => valid,
+                    Err(err) => {
+                        // A byte-bounded evicted OSC may cut a trailing multibyte scalar.
+                        std::str::from_utf8(&part[..err.valid_up_to()]).unwrap_or_default()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            let sanitized = sanitize_title(&raw);
+            self.title = (!sanitized.is_empty()).then_some(sanitized);
+        }
     }
     fn hook(&mut self, _: &Params, _: &[u8], _: bool, _: char) {
         self.dcs = true;
@@ -123,6 +158,7 @@ impl Perform for Protocol {
     fn esc_dispatch(&mut self, intermediates: &[u8], _: bool, byte: u8) {
         if intermediates.is_empty() && byte == b'c' {
             self.modes.clear();
+            self.title = None;
         }
         self.pending.clear();
     }
@@ -267,5 +303,65 @@ mod tests {
         assert!(!modes(&[&replay.prelude()]).intersects(TermMode::MOUSE_MODE));
         replay.evict(b"\x1b[?1002h\x1b[?1006h");
         assert!(modes(&[&replay.prelude()]).contains(TermMode::MOUSE_DRAG | TermMode::SGR_MOUSE));
+    }
+
+    #[test]
+    fn evicted_osc_0_and_2_titles_survive_prelude_and_respect_resets() {
+        use std::sync::{Arc, Mutex};
+
+        use alacritty_terminal::event::{Event, EventListener};
+
+        #[derive(Clone, Default)]
+        struct TitleListener(Arc<Mutex<String>>);
+
+        impl EventListener for TitleListener {
+            fn send_event(&self, event: Event) {
+                match event {
+                    Event::Title(title) => *self.0.lock().unwrap() = title,
+                    Event::ResetTitle => self.0.lock().unwrap().clear(),
+                    _ => {}
+                }
+            }
+        }
+
+        let parse_title = |chunks: &[&[u8]]| -> String {
+            let listener = TitleListener::default();
+            let mut term = Term::new(Config::default(), &TermSize::new(80, 24), listener.clone());
+            let mut parser: Processor = Processor::new();
+            for bytes in chunks {
+                parser.advance(&mut term, bytes);
+            }
+            listener.0.lock().unwrap().clone()
+        };
+
+        let mut replay = Replay::default();
+        replay.evict(b"\x1b]0;user@host: ~/project\x07");
+        assert_eq!(parse_title(&[&replay.prelude()]), "user@host: ~/project");
+
+        // ST-terminated OSC 2 replaces OSC 0 and preserves semicolons.
+        replay.evict(b"\x1b]2;a;b;c\x1b\\");
+        assert_eq!(parse_title(&[&replay.prelude()]), "a;b;c");
+
+        // Retained tail overrides the evicted checkpoint.
+        assert_eq!(
+            parse_title(&[&replay.prelude(), b"\x1b]0;live-tail\x07"]),
+            "live-tail"
+        );
+
+        // Empty title clears the checkpoint.
+        replay.evict(b"\x1b]0;\x07");
+        assert_eq!(parse_title(&[&replay.prelude()]), "");
+
+        // Full reset (RIS) clears the checkpoint too.
+        replay.evict(b"\x1b]2;before-reset\x07\x1bc");
+        assert_eq!(parse_title(&[&replay.prelude()]), "");
+
+        // Oversized title stays strictly within PTY_REPLAY_PRELUDE_BYTES.
+        let huge = format!("\x1b]2;{}\x07", "界".repeat(300));
+        replay.evict(huge.as_bytes());
+        let prelude = replay.prelude();
+        assert!(prelude.len() <= octarium_wire::pty::PTY_REPLAY_PRELUDE_BYTES);
+        let parsed = parse_title(&[&prelude]);
+        assert!(!parsed.is_empty() && parsed.len() <= MAX_TITLE_BYTES);
     }
 }

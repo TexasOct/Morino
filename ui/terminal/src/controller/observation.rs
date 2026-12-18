@@ -131,6 +131,11 @@ impl Worker {
             self.dirty = true;
         }
         let changed = runtime.take_changed();
+        let title = runtime.title();
+        if self.title != title {
+            self.title = title;
+            self.dirty = true;
+        }
         self.capture_pending |= changed | recapture;
         if !self.display_active.load(Ordering::Acquire) {
             // Keep the emulator current, but release the controller's display copy.
@@ -152,7 +157,6 @@ impl Worker {
                 [defaults[1].r, defaults[1].g, defaults[1].b],
             ];
             self.size = runtime.size();
-            self.title = runtime.title();
             self.clipboard = runtime.clipboard();
             self.dirty = true;
         }

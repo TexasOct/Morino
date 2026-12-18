@@ -158,6 +158,26 @@ class NightlyPredecessorTests(unittest.TestCase):
                     nightly.predecessor(root)
                 download.assert_called_once_with(nightly.POINTER, "channel.json", root)
 
+    def test_internal_build_accepts_legacy_and_current_brand_dmg_names(self):
+        tag = "nightly-example"
+        manifest = {
+            "octarium": {"manual_url": f"https://github.com/{nightly.REPO}/releases/tag/{tag}"},
+            "platforms": {"macos-aarch64": {
+                "url": f"https://api.github.com/repos/{nightly.REPO}/releases/assets/7"}},
+        }
+        for name in (
+            "Octarium-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg",
+            "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-self-signed.dmg",
+            "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-unsigned.dmg",
+        ):
+            release = {"tag_name": tag, "draft": False, "assets": [{"id": 7, "name": name}]}
+            with patch.object(nightly, "api", return_value=release):
+                self.assertTrue(nightly.is_internal_build(manifest), name)
+        signed = {"tag_name": tag, "draft": False, "assets": [{"id": 7,
+                  "name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-signed.dmg"}]}
+        with patch.object(nightly, "api", return_value=signed):
+            self.assertFalse(nightly.is_internal_build(manifest))
+
     def test_signed_release_must_belong_to_configured_repository(self):
         manifest = {"octarium": {"manual_url":
             "https://github.com/TexasOct/Octarium/releases/tag/nightly-example"}}

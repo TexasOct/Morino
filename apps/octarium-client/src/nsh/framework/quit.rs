@@ -34,6 +34,9 @@ pub(crate) fn cancel(host: Host) {
 }
 
 /// Restarts the app after an update has been swapped in on disk.
+///
+/// Must be called on the NSH engine thread (active reactive runtime), not
+/// inside `run_on_main_thread`.
 #[cfg(not(feature = "gpui"))]
 pub(crate) fn restart_appkit() {
     desktop::restart();

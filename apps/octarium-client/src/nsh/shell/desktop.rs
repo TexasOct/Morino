@@ -337,13 +337,18 @@ impl Desktop {
             }
             match blocking(move || crate::nsh::install_exit::commit_staged_update(staged)).await {
                 Ok(Ok(())) => {
-                    let _ = run_on_main_thread(|| {
+                    if let Err(error) = run_on_main_thread(|| {
                         framework::tray::clear();
                         framework::startup::release_desktop_resources();
-                        #[cfg(not(feature = "gpui"))]
-                        framework::quit::restart_appkit();
                     })
-                    .await;
+                    .await
+                    {
+                        eprintln!("OTA client exit main-thread cleanup: {error:?}");
+                    }
+                    // `desktop::restart()` uses NSH's reactive command queue and
+                    // must run on the engine thread after main-thread cleanup.
+                    #[cfg(not(feature = "gpui"))]
+                    framework::quit::restart_appkit();
                     #[cfg(feature = "gpui")]
                     framework::quit::end(desktop.host).await;
                 }

@@ -1,0 +1,34 @@
+name: Setup nsh CLI
+description: Install the prebuilt nsh CLI matching the Cargo-locked nsh-* version.
+
+outputs:
+  version:
+    description: Resolved nsh version without a leading v
+    value: ${{ steps.resolve.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Cargo-locked nsh version
+      id: resolve
+      shell: bash
+      run: |
+        version=$(python3 "${{ github.action_path }}/resolve_version.py")
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - name: Install prebuilt nsh CLI
+      shell: bash
+      env:
+        NSH_EXPECTED_VERSION: ${{ steps.resolve.outputs.version }}
+        NSH_VERSION: v${{ steps.resolve.outputs.version }}
+      run: |
+        curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/install.sh" | NSH_VERSION="${NSH_VERSION}" sh
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        reported=$("$HOME/.local/bin/nsh" --version)
+        echo "$reported"
+        case "$reported" in
+          "nsh ${NSH_EXPECTED_VERSION}" | "nsh ${NSH_EXPECTED_VERSION} "*) ;;
+          *)
+            echo "Expected nsh ${NSH_EXPECTED_VERSION}, got: ${reported}" >&2
+            exit 1
+            ;;
+        esac

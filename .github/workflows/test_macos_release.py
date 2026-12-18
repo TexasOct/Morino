@@ -128,7 +128,7 @@ class ReleaseGates(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         path = Path("release-candidate")
         path.mkdir()
-        dmg = "Morino-0.1.0-macos-arm64-appkit-signed.dmg"
+        dmg = "Morino-0.1.0-macos-arm64-appkit.dmg"
         (path / dmg).write_bytes(b"fixture")
         digest = hashlib.sha256(b"fixture").hexdigest()
         archive = "Morino-0.1.0-macos-aarch64.tar.gz"

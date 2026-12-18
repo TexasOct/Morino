@@ -10,6 +10,7 @@ HEALTH_DELAY="${MORINO_INSTALL_HEALTH_DELAY:-0.5}"
 CHANNEL=stable
 VERSION_INPUT=
 VERSION_TAG=
+VERSION_NIGHTLY_STAMP=
 TARGET=auto
 NO_SERVICE=0
 REMOTE_LISTEN=
@@ -172,6 +173,8 @@ validate_sha256() {
 
 normalize_version() {
     input=$1
+    VERSION_TAG=
+    VERSION_NIGHTLY_STAMP=
     case "$input" in
         v[0-9]*.[0-9]*.[0-9]*)
             candidate=$input
@@ -183,6 +186,15 @@ normalize_version() {
             candidate=$(printf '%s' "$input" |
                 sed -n 's/^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*-nightly\.\([0-9][0-9]*\)+\([0-9a-f][0-9a-f]*\)$/nightly-\1-\2/p')
             ;;
+        *-nightly.*)
+            stamp=$(printf '%s' "$input" |
+                sed -n 's/^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*-nightly\.\([0-9][0-9]*\)$/\1/p')
+            if printf '%s' "$stamp" | grep -Eq '^[0-9]{12}$'; then
+                VERSION_NIGHTLY_STAMP=$stamp
+                return 0
+            fi
+            candidate=$input
+            ;;
         [0-9]*.[0-9]*.[0-9]*)
             candidate="v$input"
             ;;
@@ -192,7 +204,7 @@ normalize_version() {
     esac
     if ! printf '%s' "$candidate" |
         grep -Eq '^(v[0-9]+\.[0-9]+\.[0-9]+|nightly-[0-9]{12}-[0-9a-f]{12})$'; then
-        die "invalid --version '$input'; expected vX.Y.Z, X.Y.Z, a nightly tag, or X.Y.Z-nightly.STAMP+COMMIT"
+        die "invalid --version '$input'; expected vX.Y.Z, X.Y.Z, a nightly tag, or X.Y.Z-nightly.STAMP"
     fi
     VERSION_TAG=$candidate
 }
@@ -356,19 +368,26 @@ resolve_release() {
             grep -oE '"tag_name": *"[^"]+"' |
             sed -E 's/.*"tag_name": *"//; s/"$//' || true)
         [ -n "$tags" ] || die "no published releases were found"
-        case "$CHANNEL" in
-            stable)
-                TAG=$(printf '%s\n' "$tags" |
-                    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
-                    head -n 1 || true)
-                ;;
-            nightly)
-                TAG=$(printf '%s\n' "$tags" |
-                    grep -E '^nightly-[0-9]{12}-[0-9a-f]{12}$' |
-                    head -n 1 || true)
-                ;;
-        esac
-        [ -n "$TAG" ] || die "no published $CHANNEL release was found; use --version to pin one"
+        if [ -n "$VERSION_NIGHTLY_STAMP" ]; then
+            TAG=$(printf '%s\n' "$tags" |
+                grep -E "^nightly-${VERSION_NIGHTLY_STAMP}-[0-9a-f]{12}\$" |
+                head -n 1 || true)
+            [ -n "$TAG" ] || die "no published nightly release was found for timestamp $VERSION_NIGHTLY_STAMP"
+        else
+            case "$CHANNEL" in
+                stable)
+                    TAG=$(printf '%s\n' "$tags" |
+                        grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
+                        head -n 1 || true)
+                    ;;
+                nightly)
+                    TAG=$(printf '%s\n' "$tags" |
+                        grep -E '^nightly-[0-9]{12}-[0-9a-f]{12}$' |
+                        head -n 1 || true)
+                    ;;
+            esac
+            [ -n "$TAG" ] || die "no published $CHANNEL release was found; use --version to pin one"
+        fi
     fi
 
     release_url="$API_BASE/releases/tags/$TAG"

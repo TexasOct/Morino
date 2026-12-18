@@ -92,7 +92,7 @@ def release_identity(ref, version, commit):
         raise RuntimeError("Invalid Nightly UTC timestamp")
     if short != commit[:12]:
         raise RuntimeError("Nightly tag does not match the source commit")
-    return "nightly", f"{version}-nightly.{stamp}+{short}"
+    return "nightly", f"{version}-nightly.{stamp}"
 
 
 def credential_dir():
@@ -265,7 +265,7 @@ def candidate():
     if host not in CLIENT_HOSTS:
         raise RuntimeError("Formal candidate names no packaged NSH client host")
     version = required("RELEASE_VERSION")
-    dmg = f"Morino-{version}-macos-arm64-{host}-signed.dmg"
+    dmg = f"Morino-{version}-macos-arm64-{host}.dmg"
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
     archive = f"Morino-{version}-macos-aarch64.tar.gz"
     tar_digest = hashlib.sha256((path / archive).read_bytes()).hexdigest()

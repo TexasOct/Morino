@@ -136,17 +136,27 @@ def predecessor(root):
     return manifest
 
 
+FORMAL_NOTARY_EVIDENCE = {
+    "notary-submit.json",
+    "notary-log.json",
+    "notary-app-submit.json",
+    "notary-app-log.json",
+}
+
+
 def is_internal_release(tag):
     release = api(f"releases/tags/{tag}")
     require(not release["draft"], "Predecessor release must not be a draft")
-    return any(
+    names = {asset["name"] for asset in release["assets"]}
+    legacy_internal = any(
         re.fullmatch(
             r"(?:Morino|Octarium)-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg",
-            asset["name"],
+            name,
         )
         is not None
-        for asset in release["assets"]
+        for name in names
     )
+    return legacy_internal or not FORMAL_NOTARY_EVIDENCE.issubset(names)
 
 
 def is_internal_build(manifest):
@@ -199,7 +209,7 @@ def build():
             a
             for a in release["assets"]
             if re.fullmatch(
-                r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg",
+                r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit(?:-signed)?\.dmg",
                 a["name"],
             )
         ]

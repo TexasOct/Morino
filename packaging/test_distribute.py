@@ -20,7 +20,7 @@ class NightlyIdentityTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         commit = "0200169523b623f233015f5bb83419505228274a"
-        expected = f"{distribute.VERSION}-nightly.202612041920+0200169523b6"
+        expected = f"{distribute.VERSION}-nightly.202612041920"
         with patch.dict(os.environ, {}, clear=True), patch.object(distribute, "datetime") as clock:
             clock.now.return_value = datetime(2026, 12, 4, 19, 20, 47, tzinfo=timezone.utc)
             self.assertEqual(distribute.nightly_identity(commit, requested=True), expected)
@@ -32,7 +32,7 @@ class NightlyIdentityTests(unittest.TestCase):
             self.assertEqual(distribute.nightly_identity(commit), expected)
 
     def test_tag_identity_is_used_as_supplied(self):
-        identity = f"{distribute.VERSION}-nightly.202612041920+0200169523b6"
+        identity = f"{distribute.VERSION}-nightly.202612041920"
         with patch.dict(os.environ, {"MORINO_OTA_NIGHTLY_IDENTITY": identity}):
             self.assertEqual(distribute.nightly_identity("0200169523b6"), identity)
 
@@ -520,7 +520,7 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertIn("nightly", updater_cfg["channels"])
 
             dmg = next(stage.glob("*.dmg"))
-            self.assertEqual(dmg.name, f"Morino-{distribute.VERSION}-macos-arm64-appkit-signed.dmg")
+            self.assertEqual(dmg.name, f"Morino-{distribute.VERSION}-macos-arm64-appkit.dmg")
             self.assertEqual(
                 distribute.json.loads((stage / "build-provenance.json").read_text())["client_host"],
                 "appkit",

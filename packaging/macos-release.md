@@ -54,7 +54,7 @@ its own ticket. Release publication generates `latest.json` + `latest.json.sig` 
 and updates the rolling `nightly` prerelease pointer when publishing nightly builds.
 installation, drag-copy, and launch test,
 confirmed publisher/artwork and supported-OS acceptance remain release-owner work.
-A `signed` filename by itself proves neither notarization nor Gatekeeper success.
+A DMG filename by itself proves neither signing, notarization, nor Gatekeeper success.
 No Node, Pi, SDK or plugins are bundled/pinned; Pi remains strictly >1.2.0.
 
 ## Official semantics checked on the implementation host

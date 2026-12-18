@@ -29,7 +29,7 @@ The `main` script changes over time. For repeatable deployment, pin a release ta
 | --- | --- |
 | `--channel stable` | Newest `vX.Y.Z` release (default) |
 | `--channel nightly` | Newest `nightly-*` prerelease |
-| `--version TAG\|VERSION` | Exact tag (`v0.1.0`, `nightly-...`) or identity (`0.1.0`, `0.1.0-nightly.STAMP+COMMIT`); overrides the channel |
+| `--version TAG\|VERSION` | Exact tag (`v0.1.0`, `nightly-...`) or identity (`0.1.0`, `0.1.0-nightly.STAMP`); overrides the channel |
 | `--target auto\|linux-amd64\|linux-arm64\|macos-arm64` | Override OS/CPU detection; macOS x86_64 is rejected |
 | `--checksum SHA256` | Require the archive to match a pinned digest as well as `SHA256SUMS` |
 | `--dry-run` | Print the resolved tag, asset, SHA-256, target, and paths without writing files |

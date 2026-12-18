@@ -172,7 +172,7 @@ fn same_or_older_version_reports_up_to_date() {
 #[test]
 fn stable_to_nightly_switch_offers_nightly_prerelease() {
     let dir = TempDir::new().unwrap();
-    let nightly_ver = "0.1.0-nightly.202612181200+abcdef123456";
+    let nightly_ver = "0.1.0-nightly.202612181200";
     let (raw, sig) = signed_manifest(
         SECRET_A,
         nightly_ver,
@@ -201,7 +201,7 @@ fn nightly_to_stable_offers_release_naturally() {
     );
     let updates = sample_runtime(
         &dir,
-        "0.1.0-nightly.202612181200+abcdef123456",
+        "0.1.0-nightly.202612181200",
         PUBLIC_A,
         vec![],
         raw,

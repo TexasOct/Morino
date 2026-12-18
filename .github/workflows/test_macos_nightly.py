@@ -41,7 +41,7 @@ class ReleaseTagTests(unittest.TestCase):
         self.assertEqual(release_identity("refs/tags/v0.1.0", "0.1.0", commit),
                          ("stable", "0.1.0"))
         self.assertEqual(release_identity("refs/tags/nightly-202410011230-0200169523b6", "0.1.0", commit),
-                         ("nightly", "0.1.0-nightly.202410011230+0200169523b6"))
+                         ("nightly", "0.1.0-nightly.202410011230"))
         with self.assertRaisesRegex(RuntimeError, "does not match the source commit"):
             release_identity("refs/tags/nightly-202410011230-aaaaaaaaaaaa", "0.1.0", commit)
         with self.assertRaisesRegex(RuntimeError, "Invalid Nightly UTC timestamp"):
@@ -188,19 +188,23 @@ class NightlyPredecessorTests(unittest.TestCase):
                 "url": f"https://github.com/{nightly.REPO}/releases/download/{tag}/Morino.tar.gz"
             }},
         }
-        for name in (
-            "Octarium-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg",
-            "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-self-signed.dmg",
-            "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-unsigned.dmg",
+        notary_assets = [{"name": name} for name in sorted(nightly.FORMAL_NOTARY_EVIDENCE)]
+        for assets in (
+            [{"name": "Octarium-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
+            [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
+            [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-unsigned.dmg"}, *notary_assets],
+            [{"name": "Morino-0.1.0-nightly.202612180828-macos-arm64-appkit.dmg"}],
         ):
-            release = {"tag_name": tag, "draft": False, "assets": [{"name": name}]}
+            release = {"tag_name": tag, "draft": False, "assets": assets}
             with patch.object(nightly, "api", return_value=release):
-                self.assertTrue(nightly.is_internal_build(manifest), name)
-        signed = {"tag_name": tag, "draft": False, "assets": [{
-            "name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-signed.dmg"
-        }]}
-        with patch.object(nightly, "api", return_value=signed):
-            self.assertFalse(nightly.is_internal_build(manifest))
+                self.assertTrue(nightly.is_internal_build(manifest), assets[0]["name"])
+        for name in (
+            "Morino-0.1.0-nightly.202612180828-macos-arm64-appkit.dmg",
+            "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-signed.dmg",
+        ):
+            signed = {"tag_name": tag, "draft": False, "assets": [{"name": name}, *notary_assets]}
+            with patch.object(nightly, "api", return_value=signed):
+                self.assertFalse(nightly.is_internal_build(manifest), name)
 
     def test_signed_release_must_belong_to_configured_repository(self):
         manifest = {"platforms": {"macos-aarch64": {
@@ -252,7 +256,7 @@ class NightlyPredecessorTests(unittest.TestCase):
             "RELEASE_TAG": new_tag,
             "RELEASE_VERSION": "0.1.0",
             "RELEASE_CHANNEL": "nightly",
-            "RELEASE_IDENTITY": f"0.1.0-nightly.202612181430+{new_commit[:12]}",
+            "RELEASE_IDENTITY": "0.1.0-nightly.202612181430",
             "RELEASE_COMMIT": new_commit,
             "RELEASE_MANUAL_NIGHTLY": "true",
             "GITHUB_REPOSITORY": nightly.REPO,
@@ -280,14 +284,15 @@ class NightlyPredecessorTests(unittest.TestCase):
             "assets": [
                 {"name": "latest.json"},
                 {"name": "latest.json.sig"},
-                {"name": "Morino-0.1.0-nightly.202612180911+4fd6cf8ef368-macos-arm64-appkit-signed.dmg"},
+                {"name": "Morino-0.1.0-nightly.202612180911-macos-arm64-appkit.dmg"},
+                *({"name": name} for name in sorted(nightly.FORMAL_NOTARY_EVIDENCE)),
             ],
         }
         env = {
             "RELEASE_TAG": "nightly-202612181430-6f27124dedb4",
             "RELEASE_VERSION": "0.1.0",
             "RELEASE_CHANNEL": "nightly",
-            "RELEASE_IDENTITY": "0.1.0-nightly.202612181430+6f27124dedb4",
+            "RELEASE_IDENTITY": "0.1.0-nightly.202612181430",
             "RELEASE_COMMIT": "6f27124dedb4",
             "RELEASE_MANUAL_NIGHTLY": "true",
             "GITHUB_REPOSITORY": nightly.REPO,
@@ -323,7 +328,7 @@ class InstallerReleaseTests(unittest.TestCase):
     def test_collect_attaches_and_hashes_daemon_installer(self):
         commit = "0200169523b623f233015f5bb83419505228274a"
         version = "0.1.0"
-        identity = "0.1.0-nightly.202612152351+0200169523b6"
+        identity = "0.1.0-nightly.202612152351"
         fingerprint = "ab" * 20
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -334,7 +339,7 @@ class InstallerReleaseTests(unittest.TestCase):
 
         mac = root / "release-candidate"
         mac.mkdir()
-        dmg = mac / f"Morino-{version}-macos-arm64-appkit-self-signed.dmg"
+        dmg = mac / f"Morino-{version}-macos-arm64-appkit.dmg"
         dmg.write_bytes(b"dmg fixture")
         tar = mac / f"Morino-{version}-macos-aarch64.tar.gz"
         tar.write_bytes(b"tar fixture")
@@ -394,7 +399,7 @@ class InstallerReleaseTests(unittest.TestCase):
             )
 
         installer = output / "install-daemon.sh"
-        self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64-appkit-self-signed.dmg")
+        self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64-appkit.dmg")
         self.assertEqual(
             [p.name for p in archives],
             [f"Morino-{identity}-macos-aarch64.tar.gz", f"Morino-{identity}-linux-x86_64.tar.gz"],

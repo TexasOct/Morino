@@ -61,7 +61,7 @@ def collect(output, version, identity, commit):
     mac_provenance = json.loads((mac / "build-provenance.json").read_text())
     manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
     if manual:
-        image = f"Morino-{version}-macos-arm64-appkit-self-signed.dmg"
+        image = f"Morino-{version}-macos-arm64-appkit.dmg"
         tar_name = f"Morino-{version}-macos-aarch64.tar.gz"
         require(
             mac_provenance["source_commit"] == commit

@@ -486,8 +486,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     image.mkdir()
     run("ditto", app, image / app.name)
     (image / "Applications").symlink_to("/Applications")
-    label = "self-signed" if fingerprint else "signed" if signing_identity else "unsigned"
-    dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}-{label}.dmg"
+    dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}.dmg"
     create_dmg(image, dmg)
     profile = os.environ.get("MORINO_NOTARY_PROFILE")
     if fingerprint:
@@ -750,7 +749,7 @@ def nightly_identity(commit, *, requested=False):
         return supplied
     if requested or os.environ.get("MORINO_OTA_NIGHTLY_BUILD"):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
-        return f"{VERSION}-nightly.{stamp}+{commit[:12]}"
+        return f"{VERSION}-nightly.{stamp}"
     return None
 
 
@@ -760,7 +759,7 @@ def main():
     parser.add_argument(
         "--nightly",
         action="store_true",
-        help="Display a UTC timestamp and commit in the built App's Nightly version",
+        help="Display a UTC timestamp in the built App's Nightly version",
     )
     parser.add_argument(
         "--output-dir", type=Path,

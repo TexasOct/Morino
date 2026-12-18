@@ -20,7 +20,7 @@ TEMPLATES = ROOT / "packaging" / "daemon"
 
 VERSION = "0.1.0"
 NIGHTLY_TAG = "nightly-202612152351-58c9572deba6"
-NIGHTLY_IDENTITY = "0.1.0-nightly.202612152351+58c9572deba6"
+NIGHTLY_IDENTITY = "0.1.0-nightly.202612152351"
 STABLE_TAG = "v0.1.0"
 STABLE_IDENTITY = "0.1.0"
 TARGETS = {
@@ -273,6 +273,7 @@ class DaemonInstallerTests(unittest.TestCase):
         cases = (
             ("0.1.0", STABLE_TAG, STABLE_IDENTITY),
             ("v0.1.0", STABLE_TAG, STABLE_IDENTITY),
+            ("0.1.0-nightly.202612152351", NIGHTLY_TAG, NIGHTLY_IDENTITY),
             ("0.1.0-nightly.202612152351+58c9572deba6", NIGHTLY_TAG, NIGHTLY_IDENTITY),
             (NIGHTLY_TAG, NIGHTLY_TAG, NIGHTLY_IDENTITY),
         )

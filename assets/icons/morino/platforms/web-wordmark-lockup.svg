@@ -1,36 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" fill="none">
-  <!-- morino.app Website Horizontal Brand Lockup (3C Emblem + Geometric Monoline Wordmark) -->
-  <!-- Left Icon Badge -->
-  <rect x="16" y="18" width="144" height="144" rx="36" fill="#F5F6F2" stroke="#DCE0D8" stroke-width="2"/>
-  <g transform="translate(88 90) scale(0.35) translate(-256 -254)">
-    <g stroke="#18332E" stroke-width="19" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M 184 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 372 272 C 378 285 369 298 354 298 H 346"/>
-      <path d="M 216 250 V 366"/>
-      <path d="M 316 274 V 366"/>
-      <path d="M 140 366 H 372"/>
-    </g>
-    <circle cx="356" cy="140" r="15" fill="#2F9E74"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120" width="420" height="120" fill="none">
+  <title>Morino — Horizontal Wordmark Lockup</title>
+  <g transform="translate(60 58) scale(0.21) translate(-256 -256)">
+    <path d="M 162.06 220.15 Q 170.00 204.00 177.94 220.15 L 221.17 308.05 Q 230.00 326.00 210.00 326.00 L 130.00 326.00 Q 110.00 326.00 118.83 308.05 Z" fill="#666666"/>
+    <path d="M 320.54 195.86 Q 330.00 176.00 339.46 195.86 L 399.68 322.33 Q 410.00 344.00 386.00 344.00 L 274.00 344.00 Q 250.00 344.00 260.32 322.33 Z" fill="#3D3D3D"/>
+    <path d="M 235.30 161.70 Q 246.00 138.00 256.70 161.70 L 336.48 338.48 Q 348.00 364.00 320.00 364.00 L 172.00 364.00 Q 144.00 364.00 155.52 338.48 Z" fill="#161616"/>
   </g>
-
-  <!-- Custom Hand-Crafted Monoline Geometric Wordmark: "morino" + ".app" -->
-  <g stroke="#18332E" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
-    <!-- m -->
-    <path d="M 200 120 V 86 A 18 18 0 0 1 236 86 V 120"/>
-    <path d="M 236 86 A 18 18 0 0 1 272 86 V 120"/>
-    <!-- o -->
-    <circle cx="318" cy="94" r="26"/>
-    <!-- r -->
-    <path d="M 368 120 V 88 A 20 20 0 0 1 388 68 H 393"/>
-    <!-- i -->
-    <path d="M 418 70 V 120"/>
-    <!-- n -->
-    <path d="M 446 120 V 89 A 21 21 0 0 1 488 89 V 120"/>
-    <!-- o -->
-    <circle cx="536" cy="94" r="26"/>
-  </g>
-  <!-- Emerald Sun Dot Over 'i' -->
-  <circle cx="418" cy="50" r="6" fill="#2F9E74"/>
-  <!-- Subtle '.app' Badge Pill -->
-  <rect x="576" y="76" width="52" height="28" rx="8" fill="#E6EFEA"/>
-  <text x="602" y="95" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600" fill="#215447">.app</text>
+  <text x="122" y="75" fill="#161616" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, sans-serif" font-size="48" font-weight="600" letter-spacing="-0.03em">Morino</text>
 </svg>

@@ -32,7 +32,7 @@ BIN = "morino"
 TRIPLE = "aarch64-apple-ios-sim"
 BUNDLE_ID = "app.morino.client"
 EXECUTABLE = "Morino"
-IOS_ICON_DIR = ROOT / "assets/icons/morino/plan-a/platforms/ios-icons"
+IOS_ICON_DIR = ROOT / "assets/icons/morino/platforms/ios-icons"
 IOS_ICON_FILES = (
     "AppIcon60x60@2x.png",
     "AppIcon60x60@3x.png",

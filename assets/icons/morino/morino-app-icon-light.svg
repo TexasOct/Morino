@@ -1,12 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
-  <title>Morino — Concept 3C (Pure Flat Bold)</title>
-
-  <!-- Pure Flat Mineral-White Apple Squircle -->
-  <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z" fill="#F6F7F4" stroke="#D2D8D0" stroke-opacity="0.75" stroke-width="1.5"/>
-
-  <!-- Pure Flat Bold 3C Emblem -->
-  <g transform="translate(256 256) scale(1.00) translate(-256 -250)">
-    <path d="M 176 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 374 272 C 380 285 371 298 356 298 H 354 M 216 254 V 366 M 316 278 V 366 M 140 366 H 372" stroke="#16372F" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="360" cy="136" r="20.5" fill="#269F74"/>
+  <title>Morino — A1 Monochrome Triad (Light)</title>
+  <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z" fill="#FAFAFA" stroke="#D9D9D9" stroke-opacity="0.85" stroke-width="1.5"/>
+  <g transform="translate(256 252) scale(0.96) translate(-256 -256)">
+    <path d="M 162.06 220.15 Q 170.00 204.00 177.94 220.15 L 221.17 308.05 Q 230.00 326.00 210.00 326.00 L 130.00 326.00 Q 110.00 326.00 118.83 308.05 Z" fill="#666666"/>
+    <path d="M 320.54 195.86 Q 330.00 176.00 339.46 195.86 L 399.68 322.33 Q 410.00 344.00 386.00 344.00 L 274.00 344.00 Q 250.00 344.00 260.32 322.33 Z" fill="#3D3D3D"/>
+    <path d="M 235.30 161.70 Q 246.00 138.00 256.70 161.70 L 336.48 338.48 Q 348.00 364.00 320.00 364.00 L 172.00 364.00 Q 144.00 364.00 155.52 338.48 Z" fill="#161616"/>
   </g>
 </svg>

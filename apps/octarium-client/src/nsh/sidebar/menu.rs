@@ -94,14 +94,15 @@ fn row_menu_body(
             move || {
                 view()
                     .flex_col()
-                    .gap(px(3.0))
+                    .gap(px(4.0))
                     .px(px(8.0))
                     .py(px(6.0))
                     .child(
                         text(move || row.get().title)
-                            .modern_type(typography::WORKSPACE_METADATA)
+                            .modern_type(typography::PROJECT_TITLE)
                             .font_weight(weight::STRONG)
-                            .text_color(style::color(ColorRole::Quiet))
+                            .text_color(style::color(ColorRole::Text))
+                            .pb(px(space::XXS))
                             .truncate(),
                     )
                     .child(when(
@@ -115,6 +116,7 @@ fn row_menu_body(
                         },
                         move || {
                             context_meta_row(
+                                "git-branch",
                                 move || tr(copy, MessageId::NavigatorContextBranch),
                                 move || {
                                     row.get()
@@ -135,6 +137,7 @@ fn row_menu_body(
                         },
                         move || {
                             context_meta_row(
+                                "server",
                                 move || tr(copy, MessageId::NavigatorContextHost),
                                 move || row.get().summary.map(|s| s.daemon).unwrap_or_default(),
                             )
@@ -144,6 +147,7 @@ fn row_menu_body(
                         move || row.get().summary.is_some(),
                         move || {
                             context_meta_row(
+                                "worktree",
                                 move || tr(copy, MessageId::NavigatorContextWorktree),
                                 move || match row.get().summary.and_then(|s| s.vcs) {
                                     Some(vcs) if vcs.linked_worktree => vcs
@@ -312,24 +316,30 @@ fn row_menu_body(
         ))
 }
 
+/// One workspace fact: an icon stands in for the field name, which stays the
+/// row's accessibility label so VoiceOver still reads "Branch: main".
 fn context_meta_row(
+    icon: &'static str,
     label: impl Fn() -> String + 'static,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
+    let value = std::rc::Rc::new(value);
+    let spoken = value.clone();
     view()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(space::SM))
+        .accessible(true)
+        .label(move || format!("{}: {}", label(), spoken()))
         .child(
-            text(label)
-                .w(px(58.0))
-                .flex_none()
-                .modern_type(typography::WORKSPACE_METADATA)
+            style::icon(icon)
+                .w(px(dimension::COMPACT_ICON))
+                .h(px(dimension::COMPACT_ICON))
                 .text_color(style::color(ColorRole::Quiet))
-                .truncate(),
+                .accessibility_elements_hidden(true),
         )
         .child(
-            text(value)
+            text(move || value())
                 .flex_grow(1.0)
                 .flex_shrink(1.0)
                 .min_w(px(0.0))

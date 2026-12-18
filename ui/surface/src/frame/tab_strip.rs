@@ -728,27 +728,7 @@ fn split_group_stage(
         });
 
     let leaves_count = spec.leaves.len();
-    for (idx, leaf) in spec.leaves.iter().enumerate() {
-        if idx > 0 {
-            let prev_leaf = spec.leaves[idx - 1].leaf;
-            let cur_leaf = leaf.leaf;
-            capsule = capsule.child(
-                view()
-                    .flex_none()
-                    .w(px(dimension::BORDER))
-                    .h(px(dimension::TOP_SPLIT_SEP_HEIGHT))
-                    .bg(style::line_border())
-                    .opacity(move || {
-                        let active = is_active_stage.get();
-                        let focused = focused_leaf.get();
-                        if active && (focused == Some(prev_leaf) || focused == Some(cur_leaf)) {
-                            0.0_f32
-                        } else {
-                            1.0_f32
-                        }
-                    }),
-            );
-        }
+    for leaf in &spec.leaves {
         capsule = capsule.child(split_segment(
             frame_ref.clone(),
             stage_id,
@@ -1051,13 +1031,22 @@ fn split_group_menu(
                 .w(px(24.0))
                 .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
                 .rounded(px(shape::TAB_CLOSE))
-                .style_when(
-                    move || is_active_stage.get(),
-                    |s| {
-                        s.bg(style::tint(ColorRole::Accent, 0.14))
-                            .text_color(style::color(ColorRole::Accent))
-                    },
-                )
+                .text_color(move || {
+                    style::color(if is_active_stage.get() {
+                        ColorRole::Accent
+                    } else {
+                        ColorRole::Muted
+                    })
+                })
+                .hover(move |s| {
+                    s.bg(style::hover_surface()).text_color(move || {
+                        style::color(if is_active_stage.get() {
+                            ColorRole::Accent
+                        } else {
+                            ColorRole::Text
+                        })
+                    })
+                })
                 .label(move || {
                     locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitGroupMenu, &[]))
                 })

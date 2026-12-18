@@ -1,77 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
-  <title>Morino — Concept 3C Liquid Glass (Clean Floating)</title>
+  <title>Morino — Concept 3C (Clean Floating · Unified Apple Proportions)</title>
   <defs>
-    <!-- Ultra-clean porcelain-white surface (no heavy diagonal gradient or color blotches) -->
     <linearGradient id="plate" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F7F9F8"/>
+      <stop offset="0%" stop-color="#FAFBF9"/>
+      <stop offset="100%" stop-color="#F3F5F1"/>
     </linearGradient>
 
-    <!-- Delicate top-rim optical glass border -->
     <linearGradient id="rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
-      <stop offset="24%" stop-color="#FFFFFF" stop-opacity="0.14"/>
-      <stop offset="78%" stop-color="#DCE4E0" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="78%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.50"/>
     </linearGradient>
 
-    <!-- Floating jade-glass emblem body -->
-    <linearGradient id="jadeCore" x1="256" y1="142" x2="256" y2="376" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#286D5C"/>
-      <stop offset="55%" stop-color="#18473D"/>
-      <stop offset="100%" stop-color="#12352E"/>
-    </linearGradient>
-
-    <!-- Floating emerald dewdrop orb -->
-    <linearGradient id="orbBody" x1="356" y1="125" x2="356" y2="155" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6EE7B7"/>
-      <stop offset="48%" stop-color="#27A377"/>
-      <stop offset="100%" stop-color="#187A57"/>
-    </linearGradient>
-    <radialGradient id="orbSpecular" cx="353" cy="133.5" r="9.5" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Multi-stage floating elevation shadows -->
-    <filter id="floatShadow" x="-16%" y="-12%" width="132%" height="142%">
-      <feDropShadow dx="0" dy="16" stdDeviation="11" flood-color="#0F332B" flood-opacity="0.16"/>
-      <feDropShadow dx="0" dy="6" stdDeviation="4" flood-color="#18634E" flood-opacity="0.18"/>
+    <filter id="floatShadow" x="-18%" y="-14%" width="136%" height="146%">
+      <feDropShadow dx="0" dy="14" stdDeviation="9" flood-color="#102922" flood-opacity="0.14"/>
+      <feDropShadow dx="0" dy="5" stdDeviation="3" flood-color="#102922" flood-opacity="0.12"/>
     </filter>
     <filter id="orbShadow" x="-80%" y="-60%" width="260%" height="280%">
-      <feDropShadow dx="0" dy="12" stdDeviation="8" flood-color="#126649" flood-opacity="0.22"/>
-      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#167856" flood-opacity="0.24"/>
+      <feDropShadow dx="0" dy="12" stdDeviation="7.5" flood-color="#146E4E" flood-opacity="0.20"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="2.5" flood-color="#146E4E" flood-opacity="0.16"/>
     </filter>
-
-    <path id="mark3c" d="M 184 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 372 272 C 378 285 369 298 354 298 H 346 M 216 250 V 366 M 316 274 V 366 M 140 366 H 372"/>
   </defs>
 
   <!-- Clean Apple Squircle Base -->
   <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z" fill="url(#plate)"/>
-  <path d="M 142 24.75 H 370 C 423.6 24.75 451.5 24.75 469.4 42.6 C 487.25 60.5 487.25 88.4 487.25 142 V 370 C 487.25 423.6 487.25 451.5 469.4 469.4 C 451.5 487.25 423.6 487.25 370 487.25 H 142 C 88.4 487.25 60.5 487.25 42.6 469.4 C 24.75 451.5 24.75 423.6 24.75 370 V 142 C 24.75 88.4 24.75 60.5 42.6 42.6 C 60.5 24.75 88.4 24.75 142 24.75 Z" stroke="#C5D0CB" stroke-opacity="0.48" stroke-width="1.5"/>
-  <path d="M 142 27 H 370 C 422.5 27 450 27 467.5 44.5 C 485 62 485 89.5 485 142 V 370 C 485 422.5 485 450 467.5 467.5 C 450 485 422.5 485 370 485 H 142 C 89.5 485 62 485 44.5 467.5 C 27 450 27 422.5 27 370 V 142 C 27 89.5 27 62 44.5 44.5 C 62 27 89.5 27 142 27 Z" stroke="url(#rim)" stroke-width="2.4"/>
+  <path d="M 142 24.75 H 370 C 423.6 24.75 451.5 24.75 469.4 42.6 C 487.25 60.5 487.25 88.4 487.25 142 V 370 C 487.25 423.6 487.25 451.5 469.4 469.4 C 451.5 487.25 423.6 487.25 370 487.25 H 142 C 88.4 487.25 60.5 487.25 42.6 469.4 C 24.75 451.5 24.75 423.6 24.75 370 V 142 C 24.75 88.4 24.75 60.5 42.6 42.6 C 60.5 24.75 88.4 24.75 142 24.75 Z" stroke="#CBD2C9" stroke-opacity="0.58" stroke-width="1.5"/>
+  <path d="M 142 26.8 H 370 C 422.6 26.8 450.2 26.8 467.7 44.3 C 485.2 61.8 485.2 89.4 485.2 142 V 370 C 485.2 422.6 485.2 450.2 467.7 467.7 C 450.2 485.2 422.6 485.2 370 485.2 H 142 C 89.4 485.2 61.8 485.2 44.3 467.7 C 26.8 450.2 26.8 422.6 26.8 370 V 142 C 26.8 89.4 26.8 61.8 44.3 44.3 C 61.8 26.8 89.4 26.8 142 26.8 Z" stroke="url(#rim)" stroke-width="2.2"/>
 
-  <!-- Floating 3C Jade Glass Mark -->
-  <g transform="translate(0 -4)">
+  <!-- Larger, Pure-Color Floating 3C Emblem -->
+  <g transform="translate(256 258) scale(1.22) translate(-256 -250)">
     <g filter="url(#floatShadow)">
-      <use href="#mark3c" stroke="url(#jadeCore)" stroke-width="18.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 184 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 372 272 C 378 285 369 298 354 298 H 346 M 216 250 V 366 M 316 274 V 366 M 140 366 H 372" stroke="#16372F" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
     </g>
-    <!-- Internal glass refraction sheen & top specular ridge -->
-    <g opacity="0.24" transform="translate(0 -3)">
-      <use href="#mark3c" stroke="#B8F5E0" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-    <g opacity="0.30" transform="translate(0 -4.5)">
-      <use href="#mark3c" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-    <g opacity="0.20" transform="translate(0 4.5)">
-      <use href="#mark3c" stroke="#7DE3C2" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-
-    <!-- Floating Emerald Dewdrop Sun Orb -->
     <g filter="url(#orbShadow)">
-      <circle cx="356" cy="140" r="15" fill="url(#orbBody)"/>
+      <circle cx="356" cy="140" r="15.5" fill="#269F74"/>
     </g>
-    <circle cx="356" cy="140" r="15" fill="url(#orbSpecular)"/>
   </g>
 </svg>

@@ -1553,3 +1553,74 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
     let _ = WorkspaceFileId::new("src/lib.rs").unwrap();
     env.stop.store(true, std::sync::atomic::Ordering::Release);
 }
+
+#[test]
+fn file_instance_mounts_header_badge_and_syncs_markdown_document() {
+    use nsh_core::{
+        ApproxTextEngine, Core, MountItem,
+        element::{ParentElement, Root},
+        prelude::{IntoElement, Points, component, signal, view},
+    };
+
+    #[component]
+    fn FileHeaderHarness() -> impl IntoElement {
+        let (editor, scope) = crate::editor::tests::mounted_documents(&["docs/guide.md"]);
+        let file = WorkspaceFileId::new("docs/guide.md").unwrap();
+        let copy = snapshot().locale;
+        let composing = signal(false);
+        let header = crate::view::editor::FileHeaderState::new(composing, copy);
+        let badge = header.view();
+        let body = crate::view::editor::single_file_body(
+            (Some(scope.workspace), Some(file)),
+            Rc::new(move || Some(editor.clone())),
+            None,
+            computed(|| true),
+            computed(|| true),
+            composing,
+            signal(None),
+            copy,
+            Some(header),
+        );
+        view().child(badge).child(body)
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<FileHeaderHarness>(|| ()));
+    let mut test_ids = std::collections::HashSet::new();
+    let mut labels = std::collections::HashSet::new();
+    while let Some(batch) = core.commit() {
+        for item in batch.items {
+            match item {
+                MountItem::ViewProps { props, .. } => {
+                    if let Some(id) = props.test_id {
+                        test_ids.insert(id.to_string());
+                    }
+                    if let Some(label) = props.accessibility.label {
+                        labels.insert(label.to_string());
+                    }
+                }
+                MountItem::AccessibilityLabel {
+                    label: Some(label), ..
+                } => {
+                    labels.insert(label.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(test_ids.contains("file-header-badge"));
+    assert!(
+        labels.contains("Save file") || labels.contains("保存文件") || labels.contains("保存"),
+        "expected Save action in header badge, got labels: {labels:?}"
+    );
+    assert!(
+        labels.contains("Preview")
+            || labels.contains("Show preview")
+            || labels.contains("预览"),
+        "expected Preview toggle in header badge, got labels: {labels:?}"
+    );
+}

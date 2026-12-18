@@ -487,6 +487,7 @@ impl PanelProvider for FileProvider {
             }
         });
 
+        let header = crate::view::editor::FileHeaderState::new(composing, host.snapshot.locale);
         Box::new(FileInstance {
             state,
             host,
@@ -494,6 +495,7 @@ impl PanelProvider for FileProvider {
             file,
             name,
             composing,
+            header,
             title,
             dirty,
             _guard: lease,
@@ -508,6 +510,7 @@ struct FileInstance {
     file: Option<WorkspaceFileId>,
     name: String,
     composing: nsh_core::prelude::Signal<bool>,
+    header: crate::view::editor::FileHeaderState,
     title: Memo<String>,
     dirty: Memo<bool>,
     _guard: Rc<RefCell<Option<GuardLease>>>,
@@ -543,6 +546,7 @@ impl PanelInstance for FileInstance {
             self.composing,
             self.state.line_jump,
             self.host.snapshot.locale,
+            Some(self.header.clone()),
         );
         if let Some(prefs) = self
             .host
@@ -560,6 +564,10 @@ impl PanelInstance for FileInstance {
                 .into_element();
         }
         body.into_element()
+    }
+
+    fn header_badge(&self) -> Option<AnyElement> {
+        Some(self.header.view())
     }
 
     fn tab_presentation(&self) -> Option<TabPresentation> {

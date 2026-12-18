@@ -302,6 +302,7 @@ pub fn document_hosts(
                     focus: Some((editor_ref, focused)),
                     line_jump: Some(line_jump),
                     single: false,
+                    header: None,
                 },
             )
             .into_element();

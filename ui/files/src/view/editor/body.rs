@@ -1,10 +1,285 @@
 //! PaneHeader-free file content; retained native input custody stays in `editor`.
-use std::{rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 use octarium_ui_syntax::service::SyntaxService;
+
+const FILE_HEADER_METADATA_BREAKPOINT: f32 = 540.0;
+const FILE_HEADER_METADATA_MAX_WIDTH: f32 = 240.0;
+
+/// Shared reactive state connecting a file pane's native header badge and editor body.
+#[derive(Clone)]
+pub struct FileHeaderState {
+    pub width: Signal<f32>,
+    pub metadata: Signal<String>,
+    pub has_document: Signal<bool>,
+    pub is_image: Signal<bool>,
+    pub editable: Signal<bool>,
+    pub dirty: Signal<bool>,
+    pub saving: Signal<bool>,
+    pub current: Signal<bool>,
+    pub preview_available: Signal<bool>,
+    pub showing_preview: Signal<bool>,
+    pub composing: Signal<bool>,
+    pub copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    pub on_action: Rc<RefCell<Option<Rc<dyn Fn(EditorAction)>>>>,
+    pub on_toggle_preview: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+}
+
+impl FileHeaderState {
+    pub fn new(
+        composing: Signal<bool>,
+        copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    ) -> Self {
+        Self {
+            width: signal(0.0),
+            metadata: signal(String::new()),
+            has_document: signal(false),
+            is_image: signal(false),
+            editable: signal(false),
+            dirty: signal(false),
+            saving: signal(false),
+            current: signal(false),
+            preview_available: signal(false),
+            showing_preview: signal(false),
+            composing,
+            copy,
+            on_action: Rc::default(),
+            on_toggle_preview: Rc::default(),
+        }
+    }
+
+    pub(super) fn clear(&self) {
+        self.has_document.try_set(false);
+        self.metadata.try_set(String::new());
+        self.is_image.try_set(false);
+        self.editable.try_set(false);
+        self.dirty.try_set(false);
+        self.saving.try_set(false);
+        self.current.try_set(false);
+        self.preview_available.try_set(false);
+        self.showing_preview.try_set(false);
+        *self.on_action.borrow_mut() = None;
+        *self.on_toggle_preview.borrow_mut() = None;
+    }
+
+    pub(super) fn dispatch(&self, action: EditorAction) {
+        let handler = self.on_action.borrow().clone();
+        if let Some(handler) = handler {
+            handler(action);
+        }
+    }
+
+    pub(super) fn toggle_preview(&self) {
+        let handler = self.on_toggle_preview.borrow().clone();
+        if let Some(handler) = handler {
+            handler();
+        }
+    }
+
+    fn show_metadata(&self) -> bool {
+        let width = self.width.get();
+        width == 0.0 || width >= FILE_HEADER_METADATA_BREAKPOINT
+    }
+
+    pub fn view(&self) -> AnyElement {
+        let state = self.clone();
+        let copy = self.copy;
+        let composing = self.composing;
+        let header_icon = move |icon: &'static str, label: MessageId| {
+            octarium_ui_kit::button::icon_button(
+                octarium_ui_kit::button::ButtonTone::Ghost,
+                octarium_ui_kit::button::ButtonSize::Compact,
+                icon,
+            )
+            .h(px(dimension::GIT_FIELD_HEIGHT))
+            .accessibility_label(move || {
+                Some(copy.with(|i18n| i18n.borrow_mut().tr(label, &[])).into())
+            })
+        };
+        when(
+            move || state.has_document.get(),
+            move || {
+                let meta_state = state.clone();
+                let save_state = state.clone();
+                let check_state = state.clone();
+                let retry_state = state.clone();
+                let save_press = state.clone();
+                let check_press = state.clone();
+                let retry_press = state.clone();
+                let toggle_source = state.clone();
+                let toggle_preview = state.clone();
+                let is_image = state.is_image;
+                let editable = state.editable;
+                let preview_available = state.preview_available;
+                let showing_preview = state.showing_preview;
+                view()
+                    .test_id("file-header-badge")
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::XXS))
+                    .h(px(dimension::PANE_HEADER))
+                    .child(when(
+                        {
+                            let show = meta_state.clone();
+                            move || show.show_metadata()
+                        },
+                        move || {
+                            let meta = meta_state.metadata;
+                            text(move || meta.get())
+                                .modern_type(typography::FILE_FOOTER)
+                                .text_color(style::color(ColorRole::Quiet))
+                                .max_w(px(FILE_HEADER_METADATA_MAX_WIDTH))
+                                .pr(px(space::XS))
+                                .truncate()
+                        },
+                    ))
+                    .child(when(
+                        move || !is_image.get(),
+                        {
+                            let save_state = save_state.clone();
+                            let save_press = save_press.clone();
+                            move || {
+                                let disabled_check = save_state.clone();
+                                let style_check = save_state.clone();
+                                let press = save_press.clone();
+                                header_icon("save", MessageId::FileSave)
+                                    .disabled_style(move |s| {
+                                        s.opacity(move || {
+                                            style::availability_opacity(
+                                                !style_check.dirty.get()
+                                                    || style_check.saving.get()
+                                                    || !style_check.current.get(),
+                                                1.0,
+                                            )
+                                        })
+                                    })
+                                    .disabled(move || {
+                                        composing.get()
+                                            || !disabled_check.dirty.get()
+                                            || disabled_check.saving.get()
+                                            || !disabled_check.current.get()
+                                    })
+                                    .on_press(move || press.dispatch(EditorAction::Save))
+                            }
+                        },
+                    ))
+                    .child({
+                        let disabled_check = check_state.clone();
+                        let style_check = check_state;
+                        header_icon("refresh-cw", MessageId::FileCheckDisk)
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(
+                                        style_check.saving.get() || !style_check.current.get(),
+                                        1.0,
+                                    )
+                                })
+                            })
+                            .disabled(move || {
+                                composing.get()
+                                    || disabled_check.saving.get()
+                                    || !disabled_check.current.get()
+                            })
+                            .on_press(move || check_press.dispatch(EditorAction::CheckDisk))
+                    })
+                    .child(when(
+                        move || !editable.get(),
+                        {
+                            let retry_state = retry_state.clone();
+                            let retry_press = retry_press.clone();
+                            move || {
+                                let disabled_check = retry_state.clone();
+                                let style_check = retry_state.clone();
+                                let press = retry_press.clone();
+                                header_icon("refresh-cw", MessageId::FileRetryOpen)
+                                    .disabled_style(move |s| {
+                                        s.opacity(move || {
+                                            style::availability_opacity(
+                                                style_check.saving.get()
+                                                    || !style_check.current.get(),
+                                                1.0,
+                                            )
+                                        })
+                                    })
+                                    .disabled(move || {
+                                        composing.get()
+                                            || disabled_check.saving.get()
+                                            || !disabled_check.current.get()
+                                    })
+                                    .on_press(move || press.dispatch(EditorAction::RetryLoad))
+                            }
+                        },
+                    ))
+                    .child(when(
+                        move || preview_available.get(),
+                        {
+                            let toggle_source = toggle_source.clone();
+                            let toggle_preview = toggle_preview.clone();
+                            move || {
+                                let source_press = toggle_source.clone();
+                                let source_disabled = toggle_source.clone();
+                                let source_style = toggle_source.clone();
+                                let preview_press = toggle_preview.clone();
+                                let preview_disabled = toggle_preview.clone();
+                                let preview_style = toggle_preview.clone();
+                                view()
+                                    .flex_row()
+                                    .flex_none()
+                                    .items_center()
+                                    .child(when(
+                                        move || showing_preview.get(),
+                                        move || {
+                                            let press = source_press.clone();
+                                            let disabled_check = source_disabled.clone();
+                                            let style_check = source_style.clone();
+                                            header_icon("code", MessageId::FileShowSource)
+                                                .disabled_style(move |st| {
+                                                    st.opacity(move || {
+                                                        style::availability_opacity(
+                                                            !style_check.current.get(),
+                                                            1.0,
+                                                        )
+                                                    })
+                                                })
+                                                .disabled(move || {
+                                                    composing.get() || !disabled_check.current.get()
+                                                })
+                                                .on_press(move || press.toggle_preview())
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || !showing_preview.get(),
+                                        move || {
+                                            let press = preview_press.clone();
+                                            let disabled_check = preview_disabled.clone();
+                                            let style_check = preview_style.clone();
+                                            header_icon("eye", MessageId::FileShowPreview)
+                                                .disabled_style(move |st| {
+                                                    st.opacity(move || {
+                                                        style::availability_opacity(
+                                                            !style_check.current.get(),
+                                                            1.0,
+                                                        )
+                                                    })
+                                                })
+                                                .disabled(move || {
+                                                    composing.get() || !disabled_check.current.get()
+                                                })
+                                                .on_press(move || press.toggle_preview())
+                                        },
+                                    ))
+                            }
+                        },
+                    ))
+            },
+        )
+        .into_element()
+    }
+}
 
 use super::{
     CompositionPin, Current, DocumentLineJump, DocumentView, Editor, EditorAction, EditorIntent,
@@ -148,6 +423,7 @@ pub fn single_file_body(
     composing: Signal<bool>,
     line_jump: Signal<Option<DocumentLineJump>>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    header: Option<FileHeaderState>,
 ) -> impl IntoElement {
     let (target_workspace, target_file) = target;
     let catalog = follow_syntax(syntax);
@@ -241,12 +517,19 @@ pub fn single_file_body(
             .filter(|doc| &doc.file == file)
             .collect::<Vec<_>>()
     });
+    let layout_header = header.clone();
+    let child_header = header;
     view()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .h_full()
+        .on_layout(move |bounds: &Bounds<Points>| {
+            if let Some(header) = &layout_header {
+                header.width.set(bounds.size.width.0);
+            }
+        })
         .child(when(
             move || matched.with(Vec::is_empty),
             move || {
@@ -291,6 +574,7 @@ pub fn single_file_body(
                         focus: Some((editor_ref, editor_focused)),
                         line_jump: Some(line_jump),
                         single: true,
+                        header: child_header.clone(),
                     },
                 )
             },
@@ -306,6 +590,41 @@ pub(super) struct Mode {
     pub preview_kind: Signal<PreviewKind>,
     pub detected: Memo<Option<String>>,
     pub copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+}
+
+pub(super) fn format_mode_metadata(
+    document: &DocumentView,
+    detected: Option<&str>,
+    showing_preview: bool,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> String {
+    copy.with(|i18n| {
+        let mut i18n = i18n.borrow_mut();
+        if document.image.is_some() {
+            let kind = image_mime_for_path(document.file.as_path());
+            return format!(
+                "{} · {}",
+                kind,
+                i18n.tr(MessageId::FileSourceReadOnly, &[])
+            );
+        }
+        let language = detected
+            .map(str::to_owned)
+            .unwrap_or_else(|| i18n.tr(MessageId::SyntaxPlainText, &[]));
+        let state = if showing_preview {
+            MessageId::FilePreviewReadOnly
+        } else if document.editable {
+            MessageId::FileSourceEditable
+        } else {
+            MessageId::FileSourceReadOnly
+        };
+        format!(
+            "{} · {} · {}",
+            language,
+            i18n.tr(MessageId::FileUtf8, &[]),
+            i18n.tr(state, &[])
+        )
+    })
 }
 
 pub(super) fn mode_bar(
@@ -335,34 +654,9 @@ pub(super) fn mode_bar(
         // header even in a narrow pane. The tab still owns file identity.
         .child(
             text(move || {
-                copy.with(|i18n| {
-                    let mut i18n = i18n.borrow_mut();
-                    let document = row.get();
-                    if document.image.is_some() {
-                        let kind = image_mime_for_path(document.file.as_path());
-                        return format!(
-                            "{} · {}",
-                            kind,
-                            i18n.tr(MessageId::FileSourceReadOnly, &[])
-                        );
-                    }
-                    let language = detected
-                        .get()
-                        .unwrap_or_else(|| i18n.tr(MessageId::SyntaxPlainText, &[]));
-                    let state = if showing_preview.get() {
-                        MessageId::FilePreviewReadOnly
-                    } else if document.editable {
-                        MessageId::FileSourceEditable
-                    } else {
-                        MessageId::FileSourceReadOnly
-                    };
-                    format!(
-                        "{} · {} · {}",
-                        language,
-                        i18n.tr(MessageId::FileUtf8, &[]),
-                        i18n.tr(state, &[])
-                    )
-                })
+                let document = row.get();
+                let language = detected.get();
+                format_mode_metadata(&document, language.as_deref(), showing_preview.get(), copy)
             })
             .modern_type(typography::FILE_FOOTER)
             .text_color(style::color(ColorRole::Quiet))

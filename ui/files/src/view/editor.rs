@@ -16,7 +16,9 @@ mod hosts;
 mod state;
 pub use dock::FileDock;
 mod preview;
-pub use body::{FileTabLabel, editor_body, editor_tab_label, file_tab_label, single_file_body};
+pub use body::{
+    FileHeaderState, FileTabLabel, editor_body, editor_tab_label, file_tab_label, single_file_body,
+};
 use hosts::HostedDocument;
 pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,
@@ -162,12 +164,13 @@ enum Surface {
     Independent(Stored<HostedDocument>, Signal<bool>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Presentation {
     surface: Surface,
     focus: Option<(ComponentRef<nsh_base::editor::Editor>, Signal<bool>)>,
     line_jump: Option<Signal<Option<DocumentLineJump>>>,
     single: bool,
+    header: Option<FileHeaderState>,
 }
 
 fn document_surface(
@@ -195,6 +198,7 @@ fn document_surface(
             focus: None,
             line_jump: None,
             single: false,
+            header: None,
         },
     )
 }
@@ -244,7 +248,7 @@ fn retained_document_surface(
                         custody.clone(),
                         catalog,
                         copy,
-                        presentation,
+                        presentation.clone(),
                     )
                 }
             })
@@ -345,6 +349,7 @@ fn loaded_document_surface(
         focus,
         line_jump,
         single: _,
+        header,
     } = presentation;
     let editor_ref = focus.map(|(reference, _)| reference);
     let focused = focus.map(|(_, focused)| focused);
@@ -528,6 +533,43 @@ fn loaded_document_surface(
             false,
         )
     };
+    let has_header = header.is_some();
+    if let Some(header) = header.clone() {
+        let action_dispatch = dispatch(owner, snapshot, composing, copy, surface);
+        *header.on_action.borrow_mut() = Some(Rc::new(move |intent| {
+            action_dispatch(row.get_untracked(), intent);
+        }));
+        *header.on_toggle_preview.borrow_mut() = Some(Rc::new(move || {
+            if preview_available.get_untracked() && !composing.get_untracked() && current() {
+                let open = !showing_preview.get_untracked();
+                if open {
+                    preview_kind.set(preview_for(
+                        row.get_untracked().file.as_path(),
+                        detected.get_untracked().is_some(),
+                    ));
+                }
+                preview_open.set(open);
+            }
+        }));
+        let sync_header = header.clone();
+        effect(move || {
+            let document = row.get();
+            let language = detected.get();
+            let previewing = showing_preview.get();
+            let metadata =
+                body::format_mode_metadata(&document, language.as_deref(), previewing, copy);
+            let _ = sync_header.metadata.try_set(metadata);
+            let _ = sync_header.is_image.try_set(false);
+            let _ = sync_header.editable.try_set(document.editable);
+            let _ = sync_header.dirty.try_set(document.dirty);
+            let _ = sync_header.saving.try_set(document.saving);
+            let _ = sync_header.current.try_set(current());
+            let _ = sync_header.preview_available.try_set(preview_available.get());
+            let _ = sync_header.showing_preview.try_set(previewing);
+            let _ = sync_header.has_document.try_set(true);
+        });
+        cleanup(move || header.clear());
+    }
     view()
         .flex_col()
         .flex_1()
@@ -711,7 +753,7 @@ fn loaded_document_surface(
                     .disabled(move || composing.get() || !current()),
                 )
         }))
-        .children(modern.then(|| {
+        .children((modern && !has_header).then(|| {
             body::mode_bar(
                 body::Mode {
                     row,
@@ -1049,6 +1091,29 @@ fn image_document_surface(
         })
     };
 
+    let has_header = presentation.header.is_some();
+    if let Some(header) = presentation.header.clone() {
+        let action_dispatch = dispatch(owner, snapshot, composing, copy, surface);
+        *header.on_action.borrow_mut() = Some(Rc::new(move |intent| {
+            action_dispatch(row.get_untracked(), intent);
+        }));
+        *header.on_toggle_preview.borrow_mut() = None;
+        let sync_header = header.clone();
+        effect(move || {
+            let document = row.get();
+            let metadata = body::format_mode_metadata(&document, None, false, copy);
+            let _ = sync_header.metadata.try_set(metadata);
+            let _ = sync_header.is_image.try_set(true);
+            let _ = sync_header.editable.try_set(document.editable);
+            let _ = sync_header.dirty.try_set(false);
+            let _ = sync_header.saving.try_set(document.saving);
+            let _ = sync_header.current.try_set(current());
+            let _ = sync_header.preview_available.try_set(false);
+            let _ = sync_header.showing_preview.try_set(false);
+            let _ = sync_header.has_document.try_set(true);
+        });
+        cleanup(move || header.clear());
+    }
     view()
         .flex_col()
         .flex_1()
@@ -1107,7 +1172,7 @@ fn image_document_surface(
                         .disabled(move || composing.get() || !current()),
                 )
         }))
-        .children(modern.then(|| {
+        .children((modern && !has_header).then(|| {
             body::mode_bar(
                 body::Mode {
                     row,

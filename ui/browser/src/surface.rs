@@ -258,12 +258,16 @@ impl PanelProvider for BrowserProvider {
 
         let copy: TabCopy = host.snapshot.locale;
         let title: Memo<String> = computed(move || tab::title(copy));
+        let chrome = view::browser::BrowserChrome::new(
+            api,
+            id.clone(),
+            copy,
+            host.snapshot.focused,
+            feedback,
+        );
         Box::new(BrowserInstance {
             id,
-            api,
-            copy,
-            interactive: host.snapshot.focused,
-            feedback,
+            chrome,
             workspace,
             state,
             title,
@@ -274,10 +278,7 @@ impl PanelProvider for BrowserProvider {
 
 struct BrowserInstance {
     id: BrowserTabId,
-    api: BrowserApi,
-    copy: TabCopy,
-    interactive: Memo<bool>,
-    feedback: Rc<dyn Fn(UiText, FeedbackLevel)>,
+    chrome: view::browser::BrowserChrome,
     workspace: Option<WorkspaceKey>,
     state: BrowserWindowState,
     title: Memo<String>,
@@ -286,19 +287,18 @@ struct BrowserInstance {
 
 impl PanelInstance for BrowserInstance {
     fn mount(&self) -> AnyElement {
-        let feedback = self.feedback.clone();
-        provide_context(BrowserFeedback(Rc::new(move |message, level| {
-            feedback(message, level);
-        })));
         // The shell owns the links modal and installs its context; a body
         // mounted outside that shell simply has no links trigger.
         let _ = use_context::<links::Links>();
-        view::browser::mount(
-            self.api.clone(),
-            self.id.clone(),
-            self.copy,
-            self.interactive,
-        )
+        self.chrome.mount_body()
+    }
+
+    fn header_leading(&self) -> Option<AnyElement> {
+        Some(self.chrome.header_leading())
+    }
+
+    fn header_badge(&self) -> Option<AnyElement> {
+        Some(self.chrome.header_badge())
     }
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
@@ -427,6 +427,69 @@ mod tests {
         core.set_components(nsh_base::registry());
         core.mount_root(&Root::new::<BrowserHarness>(|| ()));
         core.commit().unwrap();
+    }
+
+    #[component]
+    fn BrowserHeaderHarness() -> impl IntoElement {
+        use nsh_core::element::ParentElement;
+
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("backend").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        };
+        let ws_json = serde_json::to_string(&workspace).unwrap();
+        let mut snap = snapshot();
+        snap.workspace_id = computed(move || Some(ws_json.clone()));
+        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+
+        let mut registry = PluginRegistry::new();
+        registry.install(&BrowserPlugin::new()).unwrap();
+        let provider = registry.provider(BROWSER_KIND).unwrap();
+        let id = BrowserTabId::new();
+        let instance = provider.instantiate(tab::resource(&id), host);
+        let leading = instance.header_leading().expect("browser header leading");
+        let badge = instance.header_badge().expect("browser header badge");
+        let body = instance.mount();
+        nsh_core::prelude::view()
+            .child(leading)
+            .child(badge)
+            .child(body)
+    }
+
+    #[test]
+    fn browser_header_hosts_controls_and_omits_body_toolbar_on_desktop() {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.0), Points(700.0)),
+        );
+        let mut env = nsh_core::element::Environment::default();
+        env.os = nsh_core::platform::Os::MacOs;
+        env.idiom = nsh_core::platform::Idiom::Desktop;
+        core.set_environment(env);
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<BrowserHeaderHarness>(|| ()));
+        let mut test_ids = std::collections::HashSet::new();
+        while let Some(batch) = core.commit() {
+            for item in batch.items {
+                if let nsh_core::MountItem::ViewProps { props, .. } = item
+                    && let Some(id) = props.test_id
+                {
+                    test_ids.insert(id.to_string());
+                }
+            }
+        }
+        assert!(
+            test_ids.contains("browser-header-leading"),
+            "expected browser-header-leading, got test_ids: {test_ids:?}"
+        );
+        assert!(
+            test_ids.contains("browser-header-address"),
+            "expected browser-header-address, got test_ids: {test_ids:?}"
+        );
+        assert!(
+            !test_ids.contains("browser-body-toolbar"),
+            "body toolbar should be omitted on desktop header mode, got test_ids: {test_ids:?}"
+        );
     }
 
     #[component]

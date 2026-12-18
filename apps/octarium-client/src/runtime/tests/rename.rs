@@ -727,7 +727,7 @@ fn original_execution_is_nonblocking_and_selection_changes_never_retarget_it() {
 }
 
 #[test]
-fn validation_distinguishes_project_collision_from_invalid_text() {
+fn validation_allows_duplicate_names_and_rejects_invalid_text() {
     let (mut model, capture) = model();
     for invalid in [
         "",
@@ -747,10 +747,7 @@ fn validation_distinguishes_project_collision_from_invalid_text() {
     other.key.workspace = WorkspaceId::parse("other").unwrap();
     other.title = "Duplicate".into();
     model.workspaces.push(other);
-    assert_eq!(
-        validate_name(&model.workspaces, &capture.workspace, "duplicate"),
-        Err(NameError::Duplicate)
-    );
+    assert!(validate_name(&model.workspaces, &capture.workspace, "duplicate").is_ok());
     assert!(validate_name(&model.workspaces, &capture.workspace, "Old name").is_ok());
     model.workspaces[1].project_id =
         ProjectId::from_persisted_path(std::path::Path::new("/other-project")).unwrap();

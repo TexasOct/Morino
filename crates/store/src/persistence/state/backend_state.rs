@@ -227,7 +227,6 @@ impl BackendStateV7 {
             return Err(BackendStateError::InvalidWorkspaceNaming);
         }
         let mut owners = HashSet::new();
-        let mut names = HashSet::new();
         let mut checkouts = HashSet::new();
         if !self
             .archived_workspaces
@@ -247,12 +246,6 @@ impl BackendStateV7 {
                 })
             {
                 return Err(BackendStateError::InvalidWorkspace);
-            }
-            if !names.insert((
-                definition.project_id.clone(),
-                definition.name.to_lowercase(),
-            )) {
-                return Err(BackendStateError::DuplicateWorkspaceName);
             }
             if definition.session_ids.len() > MAX_SESSIONS_PER_WORKSPACE
                 || definition
@@ -822,13 +815,6 @@ impl BackendStateV7 {
         if !valid_text(&definition.name, MAX_NAME_BYTES) {
             return Err(BackendStateError::InvalidWorkspace);
         }
-        if self.workspaces.values().any(|w| {
-            w.id != definition.id
-                && w.project_id == definition.project_id
-                && w.name.to_lowercase() == definition.name.to_lowercase()
-        }) {
-            return Err(BackendStateError::DuplicateWorkspaceName);
-        }
         if definition.session_ids.len() > MAX_SESSIONS_PER_WORKSPACE {
             return Err(BackendStateError::TooManySessions);
         }
@@ -1005,7 +991,6 @@ pub enum BackendStateError {
     StaleRegistryRevision,
     NameMutationRequiresCas,
     InvalidSessionId,
-    DuplicateWorkspaceName,
     DuplicateWorkspace,
     DuplicateSessionOwner,
     InvalidSessionBinding,

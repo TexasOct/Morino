@@ -338,13 +338,22 @@ fn full_definition_update_cannot_bypass_naming_cas() {
 }
 
 #[test]
-fn invalid_and_colliding_names_publish_neither_name_nor_fence() {
+fn invalid_names_publish_neither_name_nor_fence_while_duplicate_names_succeed() {
     let (_dir, mut state, id) = fixture();
     let mut other = state.workspaces[&id].clone();
     other.id = WorkspaceId::new();
     other.name = "Other".into();
     other.session_ids.clear();
-    state.register_workspace(other).unwrap();
+    let other_id = other.id.clone();
+    state.register_workspace(other.clone()).unwrap();
+    // Duplicate WorkspaceId is still rejected atomically.
+    let before_dup_id = state.clone();
+    assert_eq!(
+        state.register_workspace(other),
+        Err(BackendStateError::DuplicateWorkspace)
+    );
+    assert_eq!(state, before_dup_id);
+
     let captured = state.workspace_naming[&id].revision;
     let before = state.clone();
     for name in [
@@ -352,13 +361,18 @@ fn invalid_and_colliding_names_publish_neither_name_nor_fence() {
         " ".into(),
         "bad\nname".into(),
         "x".repeat(257),
-        "oThEr".into(),
     ] {
         assert!(state.rename_workspace(&id, captured, name).is_err());
         assert_eq!(state, before);
     }
     state
-        .rename_workspace(&id, captured, "x".repeat(256))
+        .rename_workspace(&id, captured, "oThEr".into())
+        .unwrap();
+    assert_eq!(state.workspaces[&id].name, "oThEr");
+    assert_eq!(state.workspaces[&other_id].name, "Other");
+    let next = state.workspace_naming[&id].revision;
+    state
+        .rename_workspace(&id, next, "x".repeat(256))
         .unwrap();
 }
 

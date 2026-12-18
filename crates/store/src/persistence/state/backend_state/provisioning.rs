@@ -294,16 +294,13 @@ impl BackendStateV4 {
             let original = &record.original;
             let project = &original.intent.target.project;
             candidate.require_active_project(project)?;
-            let name = candidate
-                .available_name(project, None, "New workspace")
-                .ok_or(BackendStateError::InvalidWorkspace)?;
             candidate.workspaces.insert(
                 original.workspace.clone(),
                 WorkspaceDefinition {
                     id: original.workspace.clone(),
                     project_id: project.clone(),
                     checkout,
-                    name,
+                    name: "New workspace".to_owned(),
                     session_ids: vec![original.session.clone()],
                 },
             );

@@ -66,10 +66,6 @@ fn mutation_failure_is_atomic_and_foreign_session_tabs_are_rejected() {
     state.assign_session(&first, session.clone()).unwrap();
     let original = state.clone();
     assert_eq!(
-        state.rename_workspace(&second, "Default".into()),
-        Err(MetadataValidationError::DuplicateWorkspaceName)
-    );
-    assert_eq!(
         state.assign_session(&second, session.clone()),
         Err(MetadataValidationError::DuplicateSessionOwner)
     );
@@ -78,6 +74,16 @@ fn mutation_failure_is_atomic_and_foreign_session_tabs_are_rejected() {
         Err(MetadataValidationError::ProjectHasWorkspaces)
     );
     assert_eq!(state, original);
+
+    // Duplicate display names within the same project are allowed; identity is WorkspaceId.
+    let third = state.create_workspace(&project, "Default".into()).unwrap();
+    assert_ne!(third, first);
+    assert_ne!(third, second);
+    state.rename_workspace(&second, "Default".into()).unwrap();
+    assert_eq!(state.workspaces[&first].name, "Default");
+    assert_eq!(state.workspaces[&second].name, "Default");
+    assert_eq!(state.workspaces[&third].name, "Default");
+    let before_foreign_tab = state.clone();
 
     let mut snapshot = state.snapshots[&second].clone();
     snapshot.dock.center.children = vec![PanelSnapshot {
@@ -95,7 +101,7 @@ fn mutation_failure_is_atomic_and_foreign_session_tabs_are_rejected() {
         state.update_snapshot(snapshot),
         Err(MetadataValidationError::ForeignSessionTab)
     );
-    assert_eq!(state, original);
+    assert_eq!(state, before_foreign_tab);
 }
 
 #[test]

@@ -582,7 +582,6 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         BackendStateError::ConflictingProvisioning
         | BackendStateError::DuplicateWorkspace
         | BackendStateError::RevisionExhausted
-        | BackendStateError::DuplicateWorkspaceName
         | BackendStateError::DuplicateSessionOwner
         | BackendStateError::ConflictingSessionBinding
         | BackendStateError::NameMutationRequiresCas

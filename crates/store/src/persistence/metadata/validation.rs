@@ -148,7 +148,6 @@ impl UiStateV3 {
             }
         }
         let mut owners = HashSet::new();
-        let mut names = HashSet::new();
         for (workspace_id, definition) in &self.workspaces {
             if workspace_id != &definition.id
                 || !self.projects.contains_key(&definition.project_id)
@@ -157,12 +156,6 @@ impl UiStateV3 {
                 return Err(MetadataValidationError::InvalidWorkspace(
                     "invalid workspace definition".into(),
                 ));
-            }
-            if !names.insert((
-                definition.project_id.clone(),
-                definition.name.to_lowercase(),
-            )) {
-                return Err(MetadataValidationError::DuplicateWorkspaceName);
             }
             if definition.session_ids.len() > MAX_SESSIONS_PER_WORKSPACE {
                 return Err(MetadataValidationError::TooManySessions);
@@ -259,13 +252,6 @@ impl UiStateV3 {
         if !self.projects.contains_key(project_id) {
             return Err(MetadataValidationError::InvalidProject);
         }
-        if self
-            .workspaces
-            .values()
-            .any(|w| &w.project_id == project_id && w.name.to_lowercase() == name.to_lowercase())
-        {
-            return Err(MetadataValidationError::DuplicateWorkspaceName);
-        }
         if self.workspaces.len() >= MAX_WORKSPACES {
             return Err(MetadataValidationError::TooManyWorkspaces);
         }
@@ -293,18 +279,11 @@ impl UiStateV3 {
         name: String,
     ) -> Result<(), MetadataValidationError> {
         let name = normalized_name(name)?;
-        let workset = self
+        let workspace = self
             .workspaces
-            .get(id)
+            .get_mut(id)
             .ok_or(MetadataValidationError::MissingWorkspace)?;
-        if self.workspaces.values().any(|w| {
-            w.id != *id
-                && w.project_id == workset.project_id
-                && w.name.to_lowercase() == name.to_lowercase()
-        }) {
-            return Err(MetadataValidationError::DuplicateWorkspaceName);
-        }
-        self.workspaces.get_mut(id).unwrap().name = name;
+        workspace.name = name;
         Ok(())
     }
 
@@ -459,7 +438,6 @@ pub enum MetadataValidationError {
     SnapshotMismatch,
     DuplicateSessionOwner,
     ForeignSessionTab,
-    DuplicateWorkspaceName,
     ProjectHasWorkspaces,
     MissingWorkspace,
     InvalidSessionId,

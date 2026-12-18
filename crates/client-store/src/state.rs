@@ -81,7 +81,6 @@ impl RegistryProjection {
             }
         }
         let mut owners = HashSet::new();
-        let mut names = HashSet::new();
         let mut checkouts = HashSet::new();
         for (workspace_id, definition) in &self.workspaces {
             if workspace_id != &definition.id
@@ -94,12 +93,6 @@ impl RegistryProjection {
                 })
             {
                 return Err("InvalidWorkspace".into());
-            }
-            if !names.insert((
-                definition.project_id.clone(),
-                definition.name.to_lowercase(),
-            )) {
-                return Err("DuplicateWorkspaceName".into());
             }
             if definition.session_ids.len() > 512
                 || definition.session_ids.iter().any(|session| {
@@ -449,3 +442,39 @@ impl std::fmt::Display for ClientStateError {
 }
 
 impl std::error::Error for ClientStateError {}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn registry_projection_allows_duplicate_workspace_names_with_distinct_ids() {
+        let backend_id = BackendId::parse("local").unwrap();
+        let project_id = ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap();
+        let mut projection = RegistryProjection::new("gen-1".into(), backend_id);
+        projection.projects.insert(
+            project_id.clone(),
+            ProjectMetadata {
+                id: project_id.clone(),
+                display_name: "project".into(),
+                description: None,
+            },
+        );
+        for _ in 0..2 {
+            let id = WorkspaceId::new();
+            projection.workspaces.insert(
+                id.clone(),
+                WorkspaceDefinition {
+                    id,
+                    project_id: project_id.clone(),
+                    checkout: None,
+                    name: "New workspace".into(),
+                    session_ids: Vec::new(),
+                },
+            );
+        }
+        assert_eq!(projection.validate(), Ok(()));
+    }
+}

@@ -47,17 +47,9 @@ pub fn validate_name(
     name: &str,
 ) -> Result<(), NameError> {
     validate_registry_name(name)?;
-    let row = workspaces
+    workspaces
         .iter()
         .find(|row| &row.key == workspace)
         .ok_or(NameError::Unavailable)?;
-    if workspaces.iter().any(|other| {
-        other.key != row.key
-            && other.key.backend == row.key.backend
-            && other.project_id == row.project_id
-            && other.title.to_lowercase() == name.to_lowercase()
-    }) {
-        return Err(NameError::Duplicate);
-    }
     Ok(())
 }

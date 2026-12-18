@@ -242,7 +242,7 @@ fn applied_name(outcome: WorkspaceAutoNameOutcome) -> String {
 }
 
 #[test]
-fn placeholder_allocation_serializes_case_collisions_and_is_project_local() {
+fn placeholder_allocation_uses_default_name_with_distinct_ids() {
     let dir = tempdir().unwrap();
     let (adapter, paths) = open(dir.path(), "allocate");
     let first = placeholder(&adapter, dir.path().join("project"));
@@ -250,13 +250,12 @@ fn placeholder_allocation_serializes_case_collisions_and_is_project_local() {
     assert_eq!(first.name, "New workspace");
     assert_eq!(fence.provenance, WorkspaceNameProvenance::Placeholder);
     assert!(!fence.auto_name_settled);
-    adapter
-        .register_workspace(WorkspaceDefinition {
-            id: WorkspaceId::new(),
-            name: "NEW WORKSPACE 2".into(),
-            ..first.clone()
-        })
-        .unwrap();
+    let manual = WorkspaceDefinition {
+        id: WorkspaceId::new(),
+        name: "New workspace".into(),
+        ..first.clone()
+    };
+    adapter.register_workspace(manual.clone()).unwrap();
     let other =
         WorkspaceRegistryAdapter::open_published(paths.clone(), "allocate", backend_id()).unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -267,19 +266,22 @@ fn placeholder_allocation_serializes_case_collisions_and_is_project_local() {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 barrier.wait();
-                adapter
-                    .allocate_placeholder_workspace(&project)
-                    .unwrap()
-                    .name
+                adapter.allocate_placeholder_workspace(&project).unwrap()
             })
         })
         .collect::<Vec<_>>();
-    let mut names = workers
+    let created = workers
         .into_iter()
         .map(|w| w.join().unwrap())
         .collect::<Vec<_>>();
-    names.sort();
-    assert_eq!(names, ["New workspace 3", "New workspace 4"]);
+    let names: Vec<_> = created.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["New workspace", "New workspace"]);
+    let ids: std::collections::HashSet<_> = created
+        .iter()
+        .map(|w| w.id.clone())
+        .chain([first.id.clone(), manual.id])
+        .collect();
+    assert_eq!(ids.len(), 4);
     let second_project = placeholder(&adapter, dir.path().join("other-project"));
     assert_eq!(second_project.name, "New workspace");
     let restored =
@@ -288,12 +290,12 @@ fn placeholder_allocation_serializes_case_collisions_and_is_project_local() {
 }
 
 #[test]
-fn accepted_text_normalizes_unicode_graphemes_case_collision_and_byte_suffix() {
+fn accepted_text_normalizes_unicode_graphemes_without_collision_suffix() {
     for (input, existing, expected) in [
         (
             "\n  hello\t\0world\r\nagain  ".to_owned(),
             "HELLO WORLD AGAIN".to_owned(),
-            "hello world again 2".to_owned(),
+            "hello world again".to_owned(),
         ),
         (
             "e\u{301}".repeat(40),
@@ -304,21 +306,21 @@ fn accepted_text_normalizes_unicode_graphemes_case_collision_and_byte_suffix() {
         (
             "é\u{301}\u{302}\u{303}".repeat(40),
             "é\u{301}\u{302}\u{303}".repeat(32),
-            format!("{} 2", "é\u{301}\u{302}\u{303}".repeat(31)),
+            "é\u{301}\u{302}\u{303}".repeat(32),
         ),
         (
             "a\u{301}\u{302}\u{303}".repeat(40),
             "a\u{301}\u{302}\u{303}".repeat(32),
-            format!("{} 2", "a\u{301}\u{302}\u{303}".repeat(32)),
+            "a\u{301}\u{302}\u{303}".repeat(32),
         ),
         (
             format!("a{}", "\u{301}".repeat(127)),
             format!("a{}", "\u{301}".repeat(127)),
-            "defer".into(),
+            format!("a{}", "\u{301}".repeat(127)),
         ),
     ] {
         let dir = tempdir().unwrap();
-        let (adapter, paths) = open(dir.path(), "unicode");
+        let (adapter, _paths) = open(dir.path(), "unicode");
         let workspace = placeholder(&adapter, dir.path().join("project"));
         adapter
             .register_workspace(WorkspaceDefinition {
@@ -328,20 +330,11 @@ fn accepted_text_normalizes_unicode_graphemes_case_collision_and_byte_suffix() {
             })
             .unwrap();
         let event = accepted(&adapter, &workspace, "member", &input);
-        let before = fs::read(paths.backend_state_path("unicode")).unwrap();
         let outcome = adapter.apply_accepted_workspace_user_text(&event).unwrap();
-        if expected == "defer" {
-            assert_eq!(outcome, WorkspaceAutoNameOutcome::DeferredUnrepresentable);
-            assert_eq!(
-                fs::read(paths.backend_state_path("unicode")).unwrap(),
-                before
-            );
-        } else {
-            let name = applied_name(outcome);
-            assert_eq!(name, expected);
-            assert!(name.len() <= 256);
-            assert!(name.graphemes(true).count() <= 34); // 32-grapheme base plus suffix.
-        }
+        let name = applied_name(outcome);
+        assert_eq!(name, expected);
+        assert!(name.len() <= 256);
+        assert!(name.graphemes(true).count() <= 32);
     }
     // A long single grapheme must never be split, even without a collision.
     let dir = tempdir().unwrap();
@@ -627,32 +620,24 @@ fn simultaneous_accepted_text_has_one_winner_and_user_auto_race_never_overwrites
 #[test]
 fn prepend_space_tail_trimming_preserves_whole_source_grapheme_prefix() {
     let byte_prefix = format!("a{}b", "\u{301}".repeat(125)); // 252 bytes, two graphemes.
-    let suffix_prefix = format!("a{}b", "\u{301}".repeat(124)); // 250 bytes, two graphemes.
-    for (input, existing, expected_base, suffix) in [
+    let exact_fit = format!("a{}b \u{600} yy", "\u{301}".repeat(124)); // 256 bytes, fits intact.
+    for (input, existing, expected) in [
         (
             format!("{}\u{600} y", "x".repeat(31)),
             "occupied".to_owned(),
             "x".repeat(31),
-            "",
         ),
         (
             format!("{}\u{600} y", "x".repeat(31)),
             "x".repeat(31),
             "x".repeat(31),
-            " 2",
         ),
         (
             format!("{byte_prefix} \u{600} y"),
             "occupied".to_owned(),
             byte_prefix,
-            "",
         ),
-        (
-            format!("{suffix_prefix} \u{600} yy"),
-            format!("{suffix_prefix} \u{600} yy"),
-            suffix_prefix,
-            " 2",
-        ),
+        (exact_fit.clone(), exact_fit.clone(), exact_fit),
     ] {
         let dir = tempdir().unwrap();
         let (adapter, paths) = open(dir.path(), "grapheme-tail");
@@ -670,14 +655,13 @@ fn prepend_space_tail_trimming_preserves_whole_source_grapheme_prefix() {
         else {
             panic!("expected applied")
         };
-        assert_eq!(name, format!("{expected_base}{suffix}"));
-        let base = name.strip_suffix(suffix).unwrap();
+        assert_eq!(name, expected);
         let source_prefix = input
             .graphemes(true)
-            .take(base.graphemes(true).count())
+            .take(name.graphemes(true).count())
             .collect::<String>();
         assert_eq!(
-            base, source_prefix,
+            name, source_prefix,
             "must retain only whole source graphemes"
         );
         assert!(name.len() <= 256);

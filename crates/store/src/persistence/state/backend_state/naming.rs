@@ -70,9 +70,7 @@ impl BackendStateV3 {
                 id: WorkspaceId::new(),
                 project_id: project.clone(),
                 checkout: None,
-                name: candidate
-                    .available_name(project, None, "New workspace")
-                    .unwrap(),
+                name: "New workspace".to_owned(),
                 session_ids: Vec::new(),
             };
             candidate.workspace_naming.insert(
@@ -112,18 +110,14 @@ impl BackendStateV3 {
         if self.workspace_naming[id].auto_name_settled {
             return Ok(WorkspaceAutoNameOutcome::SkippedSettled);
         }
-        let base = match workspace_user_text_candidate(&accepted.text) {
+        let name = match workspace_user_text_candidate(&accepted.text) {
             WorkspaceUserTextCandidate::Empty => {
                 return Ok(WorkspaceAutoNameOutcome::DeferredEmpty);
             }
             WorkspaceUserTextCandidate::Unrepresentable => {
                 return Ok(WorkspaceAutoNameOutcome::DeferredUnrepresentable);
             }
-            WorkspaceUserTextCandidate::Name(base) => base,
-        };
-        let Some(name) = self.available_name(&self.workspaces[id].project_id, Some(id), &base)
-        else {
-            return Ok(WorkspaceAutoNameOutcome::DeferredUnrepresentable);
+            WorkspaceUserTextCandidate::Name(name) => name,
         };
         self.mutate(|candidate| {
             let naming = WorkspaceNaming {
@@ -140,36 +134,6 @@ impl BackendStateV3 {
                 .insert(id.clone(), naming.clone());
             Ok(WorkspaceAutoNameOutcome::Applied { name, naming })
         })
-    }
-
-    pub(super) fn available_name(
-        &self,
-        project: &ProjectId,
-        exclude: Option<&WorkspaceId>,
-        base: &str,
-    ) -> Option<String> {
-        // Registry cardinality bounds the number of occupied suffixes.
-        for number in 1..=self.workspaces.len() + 2 {
-            let suffix = if number == 1 {
-                String::new()
-            } else {
-                format!(" {number}")
-            };
-            let prefix = bounded_graphemes(base, usize::MAX, MAX_NAME_BYTES - suffix.len());
-            let prefix = trim_end_whole_graphemes(&prefix);
-            if prefix.is_empty() {
-                return None;
-            }
-            let name = format!("{prefix}{suffix}");
-            if !self.workspaces.values().any(|workspace| {
-                Some(&workspace.id) != exclude
-                    && &workspace.project_id == project
-                    && workspace.name.to_lowercase() == name.to_lowercase()
-            }) {
-                return Some(name);
-            }
-        }
-        unreachable!("more candidate names than registry entries")
     }
 }
 

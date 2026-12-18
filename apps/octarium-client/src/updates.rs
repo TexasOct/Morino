@@ -31,10 +31,10 @@ const AUTO_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 #[cfg(target_os = "macos")]
 const REMINDER_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 #[cfg(target_os = "macos")]
-const GITHUB_REPO: &str = "TexasOct/Octarium";
+const GITHUB_REPO: &str = "TexasOct/Morino";
 #[cfg(target_os = "macos")]
 const NIGHTLY_MANIFEST_URL: &str =
-    "https://github.com/TexasOct/Octarium/releases/download/nightly/latest.json";
+    "https://github.com/TexasOct/Morino/releases/download/nightly/latest.json";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ReleaseId([u8; 32]);

@@ -52,8 +52,6 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Install nsh CLI 0.10.1
-        run: cargo install nsh-cli --version 0.10.1 --locked
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
           node --test agents/pi/tests/node/*.test.mjs
@@ -113,7 +111,10 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Install nsh CLI 0.10.1
-        run: cargo install nsh-cli --version 0.10.1 --locked
+        run: |
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/v0.10.1/install.sh | NSH_VERSION=v0.10.1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
           node --test agents/pi/tests/node/*.test.mjs

@@ -93,7 +93,7 @@ fn valid_signed_manifest_offers_newer_version() {
     let (raw, sig) = signed_manifest(
         SECRET_A,
         "0.2.0",
-        "https://github.com/TexasOct/Octarium/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
         &sha,
         12,
     );
@@ -104,7 +104,7 @@ fn valid_signed_manifest_offers_newer_version() {
     assert!(updates.can_download(&candidate));
     assert_eq!(
         candidate.action.as_ref().map(Url::as_str),
-        Some("https://github.com/TexasOct/Octarium/releases/tag/v0.2.0")
+        Some("https://github.com/TexasOct/Morino/releases/tag/v0.2.0")
     );
 }
 
@@ -114,7 +114,7 @@ fn invalid_signature_is_rejected_even_with_backup_key() {
     let (raw, mut sig) = signed_manifest(
         SECRET_A,
         "0.2.0",
-        "https://github.com/TexasOct/Octarium/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
         &nsh_updater::sha256(b"fake-archive"),
         12,
     );
@@ -137,7 +137,7 @@ fn rotated_backup_key_accepts_signed_manifest() {
     let (raw, sig) = signed_manifest(
         SECRET_B,
         "0.2.0",
-        "https://github.com/TexasOct/Octarium/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
         &nsh_updater::sha256(b"fake-archive"),
         12,
     );
@@ -160,7 +160,7 @@ fn same_or_older_version_reports_up_to_date() {
     let (raw, sig) = signed_manifest(
         SECRET_A,
         "0.1.0",
-        "https://github.com/TexasOct/Octarium/releases/download/v0.1.0/Morino-0.1.0-macos-aarch64.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/v0.1.0/Morino-0.1.0-macos-aarch64.tar.gz",
         &nsh_updater::sha256(b"fake-archive"),
         12,
     );
@@ -176,7 +176,7 @@ fn stable_to_nightly_switch_offers_nightly_prerelease() {
     let (raw, sig) = signed_manifest(
         SECRET_A,
         nightly_ver,
-        "https://github.com/TexasOct/Octarium/releases/download/nightly-202612181200-abcdef123456/Morino.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/nightly-202612181200-abcdef123456/Morino.tar.gz",
         &nsh_updater::sha256(b"fake-archive"),
         12,
     );
@@ -195,7 +195,7 @@ fn nightly_to_stable_offers_release_naturally() {
     let (raw, sig) = signed_manifest(
         SECRET_A,
         "0.1.0",
-        "https://github.com/TexasOct/Octarium/releases/download/v0.1.0/Morino-0.1.0-macos-aarch64.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/v0.1.0/Morino-0.1.0-macos-aarch64.tar.gz",
         &nsh_updater::sha256(b"fake-archive"),
         12,
     );
@@ -219,7 +219,7 @@ fn download_and_snooze_transitions_work() {
     let (raw, sig) = signed_manifest(
         SECRET_A,
         "0.2.0",
-        "https://github.com/TexasOct/Octarium/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
         &sha,
         12,
     );

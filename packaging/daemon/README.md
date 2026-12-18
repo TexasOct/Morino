@@ -10,16 +10,16 @@ The release workflow uploads `install-daemon.sh` (source: [`packaging/daemon/ins
 
 ```sh
 # Latest nightly (the current preview channel)
-curl -fsSL https://raw.githubusercontent.com/TexasOct/Octarium/main/packaging/daemon/install.sh \
+curl -fsSL https://raw.githubusercontent.com/TexasOct/Morino/main/packaging/daemon/install.sh \
   | sh -s -- --channel nightly
 
 # Same with wget
-wget -qO- https://raw.githubusercontent.com/TexasOct/Octarium/main/packaging/daemon/install.sh \
+wget -qO- https://raw.githubusercontent.com/TexasOct/Morino/main/packaging/daemon/install.sh \
   | sh -s -- --channel nightly
 
 # Pin an exact release from a tag that includes the installer asset
 tag=nightly-YYYYMMDDHHMM-COMMIT  # or a stable vX.Y.Z tag
-curl -fsSL "https://github.com/TexasOct/Octarium/releases/download/$tag/install-daemon.sh" \
+curl -fsSL "https://github.com/TexasOct/Morino/releases/download/$tag/install-daemon.sh" \
   | sh -s -- --version "$tag"
 ```
 

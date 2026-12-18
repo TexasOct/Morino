@@ -16,6 +16,7 @@ from macos_nightly import (
     api,
     gh,
     is_internal_build,
+    is_internal_release,
     newest_package,
     openssl,
     predecessor,
@@ -352,7 +353,7 @@ def publish():
         root = Path(work)
         if manual and previous:
             require(
-                is_internal_build(predecessor(root)),
+                is_internal_release(previous),
                 "The current Nightly is signed and notarized. Continue with formal packages.",
             )
         _dmg, archives, provenance, files = collect(root, version, identity, commit)

@@ -28,7 +28,7 @@ OUT = ROOT / "target/distribution/morino-only"
 BINARIES = ("Morino", "morino-daemon", "morino-supervisor")
 SERVICE_BINARIES = ("morino-daemon", "morino-supervisor")
 LINUX_BINARIES = ("morino-ui", "morino-daemon", "morino-supervisor")
-GITHUB_REPO = "TexasOct/Octarium"
+GITHUB_REPO = "TexasOct/Morino"
 NIGHTLY_MANIFEST_URL = (
     f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
 )

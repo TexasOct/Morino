@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-API_BASE="${MORINO_INSTALL_API_URL:-https://api.github.com/repos/TexasOct/Octarium}"
-DOWNLOAD_BASE="${MORINO_INSTALL_DOWNLOAD_BASE:-https://github.com/TexasOct/Octarium/releases/download}"
+API_BASE="${MORINO_INSTALL_API_URL:-https://api.github.com/repos/TexasOct/Morino}"
+DOWNLOAD_BASE="${MORINO_INSTALL_DOWNLOAD_BASE:-https://github.com/TexasOct/Morino/releases/download}"
 DOWNLOADER="${MORINO_INSTALL_DOWNLOADER:-auto}"
 HEALTH_ATTEMPTS="${MORINO_INSTALL_HEALTH_ATTEMPTS:-40}"
 HEALTH_DELAY="${MORINO_INSTALL_HEALTH_DELAY:-0.5}"

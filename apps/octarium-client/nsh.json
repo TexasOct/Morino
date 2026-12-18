@@ -11,7 +11,7 @@
     "restoreBounds": true
   },
   "updater": {
-    "github": "TexasOct/Octarium"
+    "github": "TexasOct/Morino"
   },
   "rust": ".",
   "root": "App"

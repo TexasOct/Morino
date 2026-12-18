@@ -105,7 +105,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         fixture = self.server.fixture
         path = urlparse(self.path).path
-        prefix = "/repos/TexasOct/Octarium"
+        prefix = "/repos/TexasOct/Morino"
         if path == f"{prefix}/releases":
             body = json.dumps([fixture.releases[tag] for tag in fixture.order], indent=2).encode()
             return self.send_body(200, "application/json", body)
@@ -223,7 +223,7 @@ class DaemonInstallerTests(unittest.TestCase):
             {
                 "HOME": str(self.home),
                 "PATH": f"{self.fake_bin}:{environment['PATH']}",
-                "MORINO_INSTALL_API_URL": f"{self.base_url}/repos/TexasOct/Octarium",
+                "MORINO_INSTALL_API_URL": f"{self.base_url}/repos/TexasOct/Morino",
                 "MORINO_INSTALL_DOWNLOAD_BASE": f"{self.base_url}/releases/download",
                 "MORINO_INSTALL_HEALTH_ATTEMPTS": "1",
                 "MORINO_INSTALL_HEALTH_DELAY": "0",

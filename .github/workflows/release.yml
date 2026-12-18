@@ -76,7 +76,10 @@ jobs:
           name: Morino-internal-linux-x64
           path: release-artifacts/linux-app
       - name: Install nsh CLI 0.10.1
-        run: cargo install nsh-cli --version 0.10.1 --locked
+        run: |
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/v0.10.1/install.sh | NSH_VERSION=v0.10.1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
       - name: Verify, sign and publish the complete Release
         env:
           GH_TOKEN: ${{ github.token }}

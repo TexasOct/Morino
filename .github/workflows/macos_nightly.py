@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 
-REPO = "TexasOct/Octarium"
+REPO = "TexasOct/Morino"
 STAGE = Path("target/distribution/morino-only/darwin-arm64")
 CONTEXT = b"nsh-updater-manifest\0"
 PUBLIC_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -136,8 +136,7 @@ def predecessor(root):
     return manifest
 
 
-def is_internal_build(manifest):
-    tag = previous_tag(manifest)
+def is_internal_release(tag):
     release = api(f"releases/tags/{tag}")
     require(not release["draft"], "Predecessor release must not be a draft")
     return any(
@@ -150,8 +149,24 @@ def is_internal_build(manifest):
     )
 
 
+def is_internal_build(manifest):
+    return is_internal_release(previous_tag(manifest))
+
+
+def has_nsh_macos_archive(assets):
+    return any(
+        re.fullmatch(r"Morino-[A-Za-z0-9.+-]+-macos-aarch64\.tar\.gz", asset["name"])
+        is not None
+        for asset in assets
+    )
+
+
 def select():
-    if not newest_package():
+    package_tag = newest_package()
+    if not package_tag:
+        return
+    release = api(f"releases/tags/{package_tag}")
+    if not has_nsh_macos_archive(release.get("assets", [])):
         return
     with tempfile.TemporaryDirectory() as work:
         manifest = predecessor(Path(work))

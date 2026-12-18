@@ -157,7 +157,10 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Install nsh CLI 0.10.1
-        run: cargo install nsh-cli --version 0.10.1 --locked
+        run: |
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/v0.10.1/install.sh | NSH_VERSION=v0.10.1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
       - name: Regressions before credential provisioning
         run: |
           python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v

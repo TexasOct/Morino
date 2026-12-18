@@ -204,7 +204,7 @@ class NightlyPredecessorTests(unittest.TestCase):
 
     def test_signed_release_must_belong_to_configured_repository(self):
         manifest = {"platforms": {"macos-aarch64": {
-            "url": "https://github.com/TexasOct/Octarium/releases/download/nightly-202612180828-361241c0667f/Morino.tar.gz"
+            "url": "https://github.com/TexasOct/Morino/releases/download/nightly-202612180828-361241c0667f/Morino.tar.gz"
         }}}
         self.assertEqual(nightly.previous_tag(manifest), "nightly-202612180828-361241c0667f")
         manifest["platforms"]["macos-aarch64"]["url"] = (
@@ -212,6 +212,111 @@ class NightlyPredecessorTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(SystemExit, "Invalid predecessor"):
             nightly.previous_tag(manifest)
+
+    def test_manual_nightly_succeeds_from_legacy_self_signed_predecessor(self):
+        repo = tempfile.TemporaryDirectory()
+        self.addCleanup(repo.cleanup)
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", repo.name, "-c", "user.name=Release Test", "-c", "user.email=release@example.com",
+                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args], text=True,
+            ).strip()
+
+        git("init", "--quiet")
+        git("commit", "--quiet", "--allow-empty", "-m", "Legacy release")
+        commit = git("rev-parse", "HEAD")
+        legacy_tag = f"nightly-202612180911-{commit[:12]}"
+        git("tag", "--no-sign", legacy_tag)
+        git("commit", "--quiet", "--allow-empty", "-m", "Migrate to NSH")
+        new_commit = git("rev-parse", "HEAD")
+        new_tag = f"nightly-202612181430-{new_commit[:12]}"
+        legacy_release = {
+            "tag_name": legacy_tag,
+            "draft": False,
+            "prerelease": True,
+            "assets": [
+                {"name": "latest.json"},
+                {"name": "latest.json.sig"},
+                {"name": f"Morino-0.1.0-nightly.202612180911+{commit[:12]}-macos-arm64-appkit-self-signed.dmg"},
+            ],
+        }
+
+        def api_response(path):
+            if path == f"releases/tags/{legacy_tag}":
+                return legacy_release
+            return [legacy_release]
+
+        env = {
+            "GIT_DIR": str(Path(repo.name) / ".git"),
+            "RELEASE_TAG": new_tag,
+            "RELEASE_VERSION": "0.1.0",
+            "RELEASE_CHANNEL": "nightly",
+            "RELEASE_IDENTITY": f"0.1.0-nightly.202612181430+{new_commit[:12]}",
+            "RELEASE_COMMIT": new_commit,
+            "RELEASE_MANUAL_NIGHTLY": "true",
+            "GITHUB_REPOSITORY": nightly.REPO,
+        }
+        dmg = Path("Morino.dmg")
+        tar_gz = Path("Morino.tar.gz")
+        manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
+        provenance = {"ota_transport": "public-github", "bundle_id": "app.morino.ui"}
+        with patch.dict(os.environ, env), \
+                patch.object(nightly, "api", side_effect=api_response), \
+                patch.object(publish_release, "collect", return_value=(dmg, [tar_gz], provenance, [dmg, tar_gz])), \
+                patch.object(publish_release, "signer_secret", return_value=(Path("manifest.secret"), "pubB64")), \
+                patch.object(publish_release, "metadata", return_value=manifest_pair), \
+                patch.object(publish_release, "verify_draft"), \
+                patch.object(publish_release, "update_rolling_nightly"), \
+                patch.object(publish_release, "gh"):
+            publish_release.publish()
+
+    def test_manual_nightly_rejects_formal_signed_predecessor(self):
+        legacy_tag = "nightly-202612180911-4fd6cf8ef368"
+        formal_release = {
+            "tag_name": legacy_tag,
+            "draft": False,
+            "prerelease": True,
+            "assets": [
+                {"name": "latest.json"},
+                {"name": "latest.json.sig"},
+                {"name": "Morino-0.1.0-nightly.202612180911+4fd6cf8ef368-macos-arm64-appkit-signed.dmg"},
+            ],
+        }
+        env = {
+            "RELEASE_TAG": "nightly-202612181430-6f27124dedb4",
+            "RELEASE_VERSION": "0.1.0",
+            "RELEASE_CHANNEL": "nightly",
+            "RELEASE_IDENTITY": "0.1.0-nightly.202612181430+6f27124dedb4",
+            "RELEASE_COMMIT": "6f27124dedb4",
+            "RELEASE_MANUAL_NIGHTLY": "true",
+            "GITHUB_REPOSITORY": nightly.REPO,
+        }
+        with patch.dict(os.environ, env), \
+                patch.object(nightly, "api", side_effect=lambda p: formal_release if p == f"releases/tags/{legacy_tag}" else [formal_release]), \
+                patch.object(publish_release, "gh") as gh:
+            with self.assertRaisesRegex(SystemExit, "Continue with formal packages"):
+                publish_release.publish()
+            gh.assert_not_called()
+
+    def test_select_skips_legacy_predecessor_without_macos_archive(self):
+        legacy_tag = "nightly-202612180911-4fd6cf8ef368"
+        legacy_release = {
+            "tag_name": legacy_tag,
+            "draft": False,
+            "prerelease": True,
+            "assets": [
+                {"name": "latest.json"},
+                {"name": "latest.json.sig"},
+                {"name": "Morino-0.1.0-nightly.202612180911+4fd6cf8ef368-macos-arm64-appkit-signed.dmg"},
+            ],
+        }
+        with patch.object(nightly, "api", side_effect=lambda p: legacy_release if p == f"releases/tags/{legacy_tag}" else [legacy_release]), \
+                patch.object(nightly, "predecessor") as predecessor, \
+                patch("builtins.print") as printer:
+            nightly.select()
+            predecessor.assert_not_called()
+            printer.assert_not_called()
 
 
 class InstallerReleaseTests(unittest.TestCase):

@@ -185,6 +185,8 @@ pub fn close_summary_for_count(count: usize) -> Option<ClosePromptItem> {
 pub const KIND_ID: &str = "terminal";
 /// The kind as a static name, for open resource keys.
 pub const KIND_NAME: &str = "terminal";
+/// Unlocalized fallback title for a plain terminal tab before OSC 0/2 arrives.
+const DEFAULT_TERMINAL_TAB_TITLE: &str = "Terminal";
 
 /// Retained terminal mounting helpers.
 pub struct Kind;
@@ -387,7 +389,7 @@ fn label_with_program_and_title(
         }
     };
     let title = if close_title.is_empty() {
-        localize_terminal_page_text(copy, TerminalPageText::Title)
+        DEFAULT_TERMINAL_TAB_TITLE.to_owned()
     } else {
         close_title.clone()
     };

@@ -68,15 +68,17 @@ fn terminal_tab_label_uses_session_name_without_product_prefix() {
 
 #[test]
 fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
-    let mut copy = I18n::new(SupportedLocale::EnUs);
-    let fallback = terminal_tab_label(&mut copy, TerminalTabState::NotStarted, None, None);
-    let title = copy.tr(MessageId::TerminalTitle, &[]);
-    let status = copy.tr(MessageId::TerminalNotStarted, &[]);
-    assert_eq!(fallback.title, title);
-    assert!(fallback.close_title.is_empty());
-    assert_eq!(fallback.agent, None);
-    assert_eq!(fallback.accessibility, format!("{title} · {status}"));
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        let mut copy = I18n::new(locale);
+        let fallback = terminal_tab_label(&mut copy, TerminalTabState::NotStarted, None, None);
+        let status = copy.tr(MessageId::TerminalNotStarted, &[]);
+        assert_eq!(fallback.title, "Terminal");
+        assert!(fallback.close_title.is_empty());
+        assert_eq!(fallback.agent, None);
+        assert_eq!(fallback.accessibility, format!("Terminal · {status}"));
+    }
 
+    let mut copy = I18n::new(SupportedLocale::EnUs);
     let intended = terminal_tab_label(&mut copy, TerminalTabState::Starting, Some(Kind::Pi), None);
     assert_eq!(intended.agent, Some(Kind::Pi));
     assert_eq!(
@@ -145,7 +147,18 @@ fn a_plain_terminal_tab_uses_its_osc_title_like_iterm2() {
 
     let untitled =
         label_with_program_and_title(&mut copy, TerminalTabState::Running, None, None, None, "  ");
-    assert_eq!(untitled.title, copy.tr(MessageId::TerminalTitle, &[]));
+    assert_eq!(untitled.title, "Terminal");
+
+    let mut zh_copy = I18n::new(SupportedLocale::ZhCn);
+    let zh_untitled = label_with_program_and_title(
+        &mut zh_copy,
+        TerminalTabState::Running,
+        None,
+        None,
+        None,
+        "",
+    );
+    assert_eq!(zh_untitled.title, "Terminal");
 }
 
 #[test]

@@ -779,3 +779,97 @@ fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_chan
         Some(target.commit.oid.as_str())
     );
 }
+
+#[test]
+fn observed_controller_service_keeps_a_range_target_when_lane_service_differs() {
+    use crate::{
+        port::{GitService, PreparedGit},
+        reader::{GitLogPage, GitReader},
+    };
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("git-view").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let repository = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    };
+    let lane_service = ServiceId {
+        backend: workspace.backend.clone(),
+        epoch: 1,
+    };
+    let controller_service = ServiceId {
+        backend: workspace.backend.clone(),
+        epoch: 2,
+    };
+    let commit = GitCommit {
+        oid: "a".repeat(40),
+        parents: Vec::new(),
+        author: "Ada".into(),
+        committed_at: 0,
+        subject: "subject".into(),
+    };
+    let service = {
+        let workspace = workspace.clone();
+        let repository = repository.clone();
+        let controller_service = controller_service.clone();
+        let commit = commit.clone();
+        GitService::new(move |_operation| {
+            let workspace = workspace.clone();
+            let repository = repository.clone();
+            let controller_service = controller_service.clone();
+            let commit = commit.clone();
+            PreparedGit::new(Arc::new(|| {}), move || {
+                Ok(GitOperationResult::Snapshot {
+                    mutation: None,
+                    observation: Ok(GitObservation {
+                        service: controller_service.clone(),
+                        workspace: workspace.clone(),
+                        repository: repository.clone(),
+                        revision: 1,
+                        observed_at: SystemTime::UNIX_EPOCH,
+                        value: GitSnapshot {
+                            log: vec![commit.clone()],
+                            ..Default::default()
+                        },
+                    }),
+                })
+            })
+        })
+    };
+    let scope = GitScope {
+        workspace: workspace.clone(),
+        request: 1,
+        incarnation: 1,
+    };
+    let mut reader = GitReader::start().unwrap();
+    reader.attach(
+        scope.clone(),
+        lane_service,
+        service,
+        repository.workspace_root.clone(),
+    );
+    let target = GitCommitTarget {
+        service: controller_service,
+        workspace,
+        repository,
+        commit,
+        range_base: Some("b".repeat(40)),
+    };
+    reader.view.target = Some(target.clone());
+    let generation = reader.view.generation;
+    reader.submit(GitIntent {
+        scope,
+        generation,
+        action: GitAction::Log(GitLogPage::Latest(1)),
+    });
+    for _ in 0..200 {
+        if reader.tick() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(reader.view.target, Some(target));
+}

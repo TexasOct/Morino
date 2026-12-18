@@ -1397,11 +1397,32 @@ impl GitReader {
         Ok(())
     }
 
+    /// The controller service that produced the accepted facts. A workspace
+    /// lane service and a Git controller service are different identities;
+    /// once observations exist, target authority names the controller that
+    /// actually produced them.
+    fn observed_controller_service(&self) -> Option<&ServiceId> {
+        self.view
+            .snapshot
+            .as_ref()
+            .map(|snapshot| &snapshot.service)
+            .or_else(|| self.view.graph.as_ref().map(|page| &page.service))
+            .or_else(|| self.view.topology.as_ref().map(|page| &page.service))
+            .or_else(|| self.view.timeline.as_ref().map(|page| &page.service))
+    }
+
+    fn service_matches_target(&self, service: &ServiceId) -> bool {
+        match self.observed_controller_service() {
+            Some(observed) => observed == service,
+            None => self.service_id.as_ref() == Some(service),
+        }
+    }
+
     fn reconcile_comparison(&mut self) {
         let Some(target) = self.view.target.as_ref() else {
             return;
         };
-        let authority = self.service_id.as_ref() == Some(&target.service)
+        let authority = self.service_matches_target(&target.service)
             && self
                 .view
                 .scope
@@ -1429,7 +1450,7 @@ impl GitReader {
         if scope.workspace != target.workspace {
             return false;
         }
-        if self.service_id.as_ref() != Some(&target.service) {
+        if !self.service_matches_target(&target.service) {
             return false;
         }
         if self.workspace_root.as_ref() != Some(&target.repository.workspace_root) {

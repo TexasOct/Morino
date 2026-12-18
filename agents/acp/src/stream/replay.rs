@@ -31,8 +31,11 @@ impl StreamProjection {
         self.replaying = true;
         self.replay_scope = Some(scope);
         self.imported_message_keys.clear();
+        self.loaded_message_ids.clear();
+        self.continued_imported_messages.clear();
         let result = self.replay_updates(updates);
         self.imported_turn = if result.is_ok() {
+            self.loaded_message_ids = self.imported_message_keys.keys().cloned().collect();
             self.turn.take()
         } else {
             self.turn = None;
@@ -46,23 +49,19 @@ impl StreamProjection {
         &self,
         update: &acp::SessionUpdate,
     ) -> Result<bool, StreamError> {
-        let Some(imported) = &self.imported_turn else {
+        if self.imported_turn.is_none() {
             return Ok(false);
-        };
+        }
         Ok(match update {
             acp::SessionUpdate::AgentMessageChunk(chunk)
             | acp::SessionUpdate::AgentThoughtChunk(chunk) => {
                 if self.turn.is_none() {
                     true
                 } else if let Some(id) = &chunk.message_id {
-                    let position = id.to_string();
-                    imported.messages.contains_key(&position)
-                        || self
-                            .imported_message_keys
-                            .get(&position)
-                            .is_some_and(|key| {
-                                self.tools.contains("messages", key).unwrap_or(false)
-                            })
+                    // A loaded history ID is not sufficient: producers may reuse
+                    // messageIds for a new live turn. Only a loaded message that
+                    // already received a post-load continuation stays detached.
+                    self.continued_imported_messages.contains(&id.to_string())
                 } else {
                     false
                 }
@@ -88,6 +87,16 @@ impl StreamProjection {
         &mut self,
         update: &acp::SessionNotification,
     ) -> Result<Vec<SessionEvent>, StreamError> {
+        let loaded_id = match &update.update {
+            acp::SessionUpdate::AgentMessageChunk(chunk)
+            | acp::SessionUpdate::AgentThoughtChunk(chunk) => {
+                chunk.message_id.as_ref().and_then(|id| {
+                    let id = id.to_string();
+                    self.loaded_message_ids.contains(&id).then_some(id)
+                })
+            }
+            _ => None,
+        };
         let live = self.turn.take();
         self.turn = self.imported_turn.take();
         self.replaying = true;
@@ -133,6 +142,9 @@ impl StreamProjection {
         self.replaying = false;
         let mut events = mapped?;
         spilled?;
+        if let Some(id) = loaded_id {
+            self.continued_imported_messages.insert(id);
+        }
         events.retain(|event| {
             !matches!(
                 event,
@@ -1149,6 +1161,67 @@ mod tests {
                 .expect("identity must come from the source, not replay position");
             assert_eq!(entry.kind, corresponding.kind);
         }
+    }
+
+    #[test]
+    fn live_turn_reusing_a_loaded_message_id_keeps_its_own_message() {
+        let mut historical = text("agent_message_chunk", "old answer");
+        historical["messageId"] = json!("m1");
+        let (mut projection, batch, _) = project(
+            "attachment",
+            vec![text("user_message_chunk", "old question"), historical],
+        );
+        let old_entry_id = batch.entries[1].meta.id.clone().unwrap();
+
+        projection
+            .begin_prompt(1, &[acp::ContentBlock::Text(acp::TextContent::new("new"))])
+            .unwrap();
+        let mut live = text("agent_message_chunk", "new answer");
+        live["messageId"] = json!("m1");
+        let events = projection
+            .notification(&updates(vec![live]).remove(0))
+            .unwrap();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageStart { .. } | SessionEvent::MessageUpdate { .. }
+            )),
+            "live chunk was misrouted as an imported continuation: {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, SessionEvent::EntryAppended { .. }))
+        );
+        assert!(
+            projection
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.order.len() == 1),
+            "the live turn lost its intermediate message"
+        );
+        let stored = projection
+            .tools
+            .message(&old_entry_id)
+            .unwrap()
+            .expect("loaded history message remains retained");
+        assert_eq!(
+            stored.plain_text(),
+            "old answer",
+            "the loaded history entry was rewritten instead of the live turn"
+        );
+
+        let finished = projection
+            .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+            .unwrap();
+        let messages: Vec<_> = finished
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::MessageEnd { message } => Some(message.plain_text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, vec!["new answer"]);
     }
 
     #[test]

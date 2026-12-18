@@ -114,6 +114,12 @@ pub struct StreamProjection {
     /// Latest replay key per producer messageId, used to resume a detached
     /// continuation after session/load without collapsing distinct turns.
     imported_message_keys: BTreeMap<String, String>,
+    /// Producer messageIds that exist in the load history boundary.
+    loaded_message_ids: HashSet<String>,
+    /// Loaded messageIds that have already received a post-load continuation.
+    /// Only these remain owned by history while a local prompt is active; other
+    /// historical IDs may be legitimately reused by a live turn.
+    continued_imported_messages: HashSet<String>,
     /// True only while applying a detached continuation chunk.
     continuation_chunk: bool,
 }
@@ -136,6 +142,8 @@ impl StreamProjection {
             replay_scope: None,
             history_parents: BTreeMap::new(),
             imported_message_keys: BTreeMap::new(),
+            loaded_message_ids: HashSet::new(),
+            continued_imported_messages: HashSet::new(),
             continuation_chunk: false,
         }
     }

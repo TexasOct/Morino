@@ -218,6 +218,7 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn contains(&self, lane: &str, id: &str) -> Result<bool, String> {
         self.with(|inner| {
             Ok(inner

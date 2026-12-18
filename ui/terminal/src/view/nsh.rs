@@ -121,11 +121,11 @@ fn relayout_inset(measured: Memo<Metrics>) -> Signal<f32> {
 }
 
 fn debug_line(message: impl std::fmt::Display) {
-    if std::env::var_os("OCTARIUM_TERMINAL_DEBUG").is_none() {
+    if std::env::var_os("MORINO_TERMINAL_DEBUG").is_none() {
         return;
     }
     eprintln!("{message}");
-    if let Some(path) = std::env::var_os("OCTARIUM_TERMINAL_DEBUG_LOG") {
+    if let Some(path) = std::env::var_os("MORINO_TERMINAL_DEBUG_LOG") {
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
@@ -1059,7 +1059,7 @@ fn wheel_steps(lines: f64, leftover: f64) -> (i32, f64) {
 }
 
 fn debug_line_enabled() -> bool {
-    std::env::var_os("OCTARIUM_TERMINAL_DEBUG").is_some()
+    std::env::var_os("MORINO_TERMINAL_DEBUG").is_some()
 }
 
 #[cfg(test)]

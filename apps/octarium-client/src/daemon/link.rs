@@ -42,7 +42,7 @@ impl DaemonLink {
     pub(crate) fn connect(&mut self) -> Result<ServiceId, RemoteError> {
         self.disconnect();
         let admitted =
-            dial::connect_target(&self.target, "octarium-ui", env!("CARGO_PKG_VERSION"))?;
+            dial::connect_target(&self.target, "morino-ui", env!("CARGO_PKG_VERSION"))?;
         self.control = Some(admitted.control);
         Ok(admitted.service)
     }

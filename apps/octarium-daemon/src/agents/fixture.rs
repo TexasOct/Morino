@@ -1,6 +1,6 @@
 //! Deterministic agent used only by isolated E2E tests.
 //!
-//! It is composed only when `OCTARIUM_DAEMON_FIXTURE_AGENT` is set, so a normal
+//! It is composed only when `MORINO_DAEMON_FIXTURE_AGENT` is set, so a normal
 //! daemon never registers it. It speaks the real agent port and emits real
 //! session events; no provider process, credential or network path is used.
 use std::{
@@ -45,9 +45,9 @@ use octarium_domain::{
 };
 
 pub const KEY: &str = "fixture";
-pub const ENV: &str = "OCTARIUM_DAEMON_FIXTURE_AGENT";
+pub const ENV: &str = "MORINO_DAEMON_FIXTURE_AGENT";
 const PERMISSION: &str = "fixture-permission";
-const QUEUE_HOLD: &str = "OCTARIUM_DAEMON_FIXTURE_QUEUE_HOLD";
+const QUEUE_HOLD: &str = "MORINO_DAEMON_FIXTURE_QUEUE_HOLD";
 
 pub fn requested() -> bool {
     std::env::var_os(ENV).is_some()
@@ -79,7 +79,7 @@ impl AgentProfile for Profile {
                 .with(Capability::QueueFollowUp)
                 .with(Capability::QueueControl);
         }
-        if std::env::var_os("OCTARIUM_DAEMON_FIXTURE_SETTINGS").is_some() {
+        if std::env::var_os("MORINO_DAEMON_FIXTURE_SETTINGS").is_some() {
             capabilities
                 .with(Capability::ModelSwitch)
                 .with(Capability::ThinkingLevels)
@@ -88,7 +88,7 @@ impl AgentProfile for Profile {
         }
     }
     fn settings_discovery(&self) -> SettingsDiscovery {
-        if std::env::var_os("OCTARIUM_DAEMON_FIXTURE_SETTINGS").is_some() {
+        if std::env::var_os("MORINO_DAEMON_FIXTURE_SETTINGS").is_some() {
             SettingsDiscovery::Session
         } else {
             SettingsDiscovery::Offline
@@ -163,7 +163,7 @@ struct Host {
 
 impl Default for Host {
     fn default() -> Self {
-        let shutdown_hold = std::env::var("OCTARIUM_DAEMON_FIXTURE_SHUTDOWN_HOLD")
+        let shutdown_hold = std::env::var("MORINO_DAEMON_FIXTURE_SHUTDOWN_HOLD")
             .ok()
             .and_then(|spec| {
                 let (marker, release) = spec.split_once('|')?;
@@ -184,7 +184,7 @@ impl Default for Host {
             question_queue: HashMap::new(),
             active_question: HashMap::new(),
             held_clears: Vec::new(),
-            stream_append: std::env::var_os("OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND")
+            stream_append: std::env::var_os("MORINO_DAEMON_FIXTURE_STREAM_APPEND")
                 .map(PathBuf::from),
             held_appends: Vec::new(),
             queue_reservations: HashMap::new(),
@@ -521,7 +521,7 @@ impl AgentRuntimeHost for Host {
                 ObservationEvent::Snapshot(Some(Box::new(snapshot))),
             ))),
         );
-        if std::env::var_os("OCTARIUM_DAEMON_FIXTURE_SETTINGS").is_some() {
+        if std::env::var_os("MORINO_DAEMON_FIXTURE_SETTINGS").is_some() {
             self.queue(
                 &request.session,
                 AgentEvent::SelectionChanged(Box::new(fixture_settings(&native.session_id))),
@@ -540,7 +540,7 @@ impl AgentRuntimeHost for Host {
                 session_id: id.clone(),
             });
         }
-        if std::env::var_os("OCTARIUM_DAEMON_FIXTURE_SETTINGS").is_some() {
+        if std::env::var_os("MORINO_DAEMON_FIXTURE_SETTINGS").is_some() {
             let response = match &intent {
                 SessionIntent::ReadSelection => Some((
                     SessionOperation::ReadSelection,

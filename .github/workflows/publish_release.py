@@ -30,16 +30,16 @@ def collect(output, version, identity, commit):
     mac_provenance = json.loads((mac / "build-provenance.json").read_text())
     manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
     if manual:
-        image = f"Octarium-{version}-macos-arm64-appkit-self-signed.dmg"
+        image = f"Morino-{version}-macos-arm64-appkit-self-signed.dmg"
         require(mac_provenance["source_commit"] == commit and not mac_provenance["source_dirty"]
                 and mac_provenance["target"] == "darwin-arm64"
                 and mac_provenance["client_host"] == "appkit"
                 and mac_provenance.get("mode") is None
                 and mac_provenance.get("nightly_identity") == identity
-                and mac_provenance.get("self_signed_fingerprint") == os.environ["OCTARIUM_SELF_SIGNED_FINGERPRINT"]
+                and mac_provenance.get("self_signed_fingerprint") == os.environ["MORINO_SELF_SIGNED_FINGERPRINT"]
                 and set(mac.glob("*.dmg")) == {mac / image}, "Manual Nightly provenance mismatch")
-        require(os.environ.get("OCTARIUM_BUNDLE_ID") == "dev.octarium.ui", "Unexpected internal bundle ID")
-        mac_provenance["bundle_id"] = os.environ["OCTARIUM_BUNDLE_ID"]
+        require(os.environ.get("MORINO_BUNDLE_ID") == "app.morino.ui", "Unexpected internal bundle ID")
+        mac_provenance["bundle_id"] = os.environ["MORINO_BUNDLE_ID"]
     else:
         macos_release.candidate()
         image, = (name for name in mac_provenance["artifacts"] if name.endswith(".dmg"))
@@ -62,10 +62,10 @@ def collect(output, version, identity, commit):
     if not manual:
         stage(mac, image.removesuffix(".dmg") + ".zip")
     for extension in ("deb", "AppImage"):
-        stage(linux, f"Octarium-{version}-linux-x86_64.{extension}")
+        stage(linux, f"Morino-{version}-linux-x86_64.{extension}")
     for target in DAEMON_TARGETS:
         stage(Path(f"release-artifacts/daemon-host-{target}"),
-              f"octarium-daemon-{version}-{target}.tar.gz")
+              f"morino-daemon-{version}-{target}.tar.gz")
     installer = Path("packaging/daemon/install.sh")
     require(installer.is_file(), "Standalone daemon installer is missing")
     installer_asset = output / "install-daemon.sh"
@@ -80,7 +80,7 @@ def collect(output, version, identity, commit):
         dest = output / f"build-provenance-{label}.json"
         shutil.copyfile(directory / "build-provenance.json", dest)
         evidence.append(dest)
-    evidence_names = ["Octarium.app-SHA256SUMS"]
+    evidence_names = ["Morino.app-SHA256SUMS"]
     if not manual:
         evidence_names.extend(["notary-submit.json", "notary-log.json",
                                "notary-app-submit.json", "notary-app-log.json"])
@@ -92,7 +92,7 @@ def collect(output, version, identity, commit):
 def signer(root):
     key = root / "key.pem"
     with open(key, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
-        stream.write(os.environ.pop("OCTARIUM_NIGHTLY_MANIFEST_KEY").encode())
+        stream.write(os.environ.pop("MORINO_NIGHTLY_MANIFEST_KEY").encode())
     public = run(openssl(), "pkey", "-in", key, "-pubout", "-outform", "DER")
     require(any(public == PUBLIC_DER_PREFIX + pin for pin in signed_keys()),
             "Manifest signer does not match a pinned public key")
@@ -184,7 +184,7 @@ def publish():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         if manual and previous:
-            os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"] = str(sequence)
+            os.environ["MORINO_OTA_NIGHTLY_BUILD"] = str(sequence)
             require(is_internal_build(predecessor(root)),
                     "The current Nightly is signed and notarized. Continue with formal packages.")
         image, provenance, files = collect(root, version, identity, commit)
@@ -192,7 +192,7 @@ def publish():
                 "Releases require a package built for anonymous updates")
         require(provenance.get("nightly_build") == (sequence if nightly else None), "macOS build channel mismatch")
         flags = ["--prerelease"] if nightly else []
-        notes = f"Octarium {channel} for macOS and Linux. Source: `{commit}`."
+        notes = f"Morino {channel} for macOS and Linux. Source: `{commit}`."
         if manual:
             notes += "\n\nThe macOS AppKit DMG uses the TexasOct self-signed certificate and requires manual installation."
         else:
@@ -201,7 +201,7 @@ def publish():
         notes_file.write_text(f"{notes}\n\n{changelog(tag, commit, previous)}", encoding="utf-8")
         key = signer(root)
         gh("release", "create", tag, *files, "--repo", REPO, "--verify-tag", "--draft",
-           "--latest=false", *flags, "--title", f"Octarium {identity}", "--notes-file", notes_file)
+           "--latest=false", *flags, "--title", f"Morino {identity}", "--notes-file", notes_file)
         verify_draft(tag, files)
         archive = None if manual else image.with_suffix(".zip")
         latest, signature = metadata(root, key, tag, image, provenance, version, channel, sequence,

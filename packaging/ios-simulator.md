@@ -1,7 +1,7 @@
 # iOS Simulator packaging
 
 `packaging/ios_sim_package.py` builds the client's iOS executable, assembles
-`Octarium.app`, signs it ad hoc and runs it on the simulator. It is the way to
+`Morino.app`, signs it ad hoc and runs it on the simulator. It is the way to
 inspect the mobile shell, the composer and the safe-area layout while the
 mobile client has no daemon endpoint yet.
 
@@ -12,8 +12,8 @@ python3 packaging/ios_sim_package.py --release       # optimized runner
 python3 packaging/ios_sim_package.py --device <UDID|name>  # another simulator
 ```
 
-- Artifact: `target/distribution/octarium-client-ios-sim/Octarium.app`, with
-  `CFBundleIdentifier = com.octarium.client`, `CFBundleExecutable = Octarium`,
+- Artifact: `target/distribution/octarium-client-ios-sim/Morino.app`, with
+  `CFBundleIdentifier = app.morino.client`, `CFBundleExecutable = Morino`,
   `UIDeviceFamily = [1, 2]` and `NSAppTransportSecurity.NSAllowsLocalNetworking`
   for the daemon connection that comes later.
 - Runner: the client's `octarium` binary, built from the same
@@ -32,8 +32,8 @@ sidebar, pages, settings and composer render from local state.
 
 | Variable | Effect |
 | --- | --- |
-| `OCTARIUM_IOS_OFFLINE_PREVIEW=0` | dial the attach-only profile instead of previewing |
-| `OCTARIUM_IOS_PREVIEW_DRAFT=1` | open a local draft on launch (composer screenshot) |
+| `MORINO_IOS_OFFLINE_PREVIEW=0` | dial the attach-only profile instead of previewing |
+| `MORINO_IOS_PREVIEW_DRAFT=1` | open a local draft on launch (composer screenshot) |
 
 Simulator environment variables go through `simctl`'s `SIMCTL_CHILD_` prefix,
 which the script sets for the composer run.

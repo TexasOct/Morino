@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Expansion 3C: Continuous Twin-Peak 'M' Grove + Forest Sun (连峰双杉 · 一笔隐喻 M) -->
+  <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z"
+        fill="#F5F6F2"/>
+  <path d="M 142 25 H 370 C 423.5 25 451.2 25 469.1 42.9 C 487 60.8 487 88.5 487 142 V 370 C 487 423.5 487 451.2 469.1 469.1 C 451.2 487 423.5 487 370 487 H 142 C 88.5 487 60.8 487 42.9 469.1 C 25 451.2 25 423.5 25 370 V 142 C 25 88.5 25 60.8 42.9 42.9 C 60.8 25 88.5 25 142 25 Z"
+        stroke="#DCE0D8" stroke-width="2"/>
+
+  <g stroke="#18332E" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Continuous 'M' Twin Canopy With Airy Open Portals Under Both Peaks -->
+    <path d="M 186 304 H 164 C 149 304 140 291 146 278 L 206 154 C 211 143 225 143 230 154 L 265 224 C 270 234 282 234 287 224 L 308 182 C 313 171 327 171 332 182 L 374 270 C 380 283 371 296 356 296 H 348"/>
+
+    <!-- Two Clean Trunks Rising Into Open Portals -->
+    <path d="M 218 248 V 364"/>
+    <path d="M 318 272 V 364"/>
+
+    <!-- Serene Ground Baseline -->
+    <path d="M 142 364 H 374"/>
+  </g>
+
+  <!-- Quiet Emerald Forest Sun -->
+  <circle cx="358" cy="138" r="14" fill="#2F9E74"/>
+</svg>

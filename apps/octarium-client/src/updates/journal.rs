@@ -9,8 +9,8 @@ use std::{
 use octarium_paths::private::validate_file;
 use serde::{Deserialize, Serialize};
 
-pub(super) const BUNDLE: &str = "Octarium.app";
-pub(super) const WORKSPACE: &str = ".octarium-update";
+pub(super) const BUNDLE: &str = "Morino.app";
+pub(super) const WORKSPACE: &str = ".morino-update";
 pub(super) const JOURNAL: &str = "swap-v1.json";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

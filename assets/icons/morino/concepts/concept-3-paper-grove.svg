@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Concept 3: Paper Woodland Grove (素笺双木 · 极简线条林境) -->
+  <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z"
+        fill="#F5F6F2"/>
+  <path d="M 142 25 H 370 C 423.5 25 451.2 25 469.1 42.9 C 487 60.8 487 88.5 487 142 V 370 C 487 423.5 487 451.2 469.1 469.1 C 451.2 487 423.5 487 370 487 H 142 C 88.5 487 60.8 487 42.9 469.1 C 25 451.2 25 423.5 25 370 V 142 C 25 88.5 25 60.8 42.9 42.9 C 60.8 25 88.5 25 142 25 Z"
+        stroke="#DCE0D8" stroke-width="2"/>
+
+  <!-- Minimalist Geometric Dual-Tree Grove ("林 / 森の") -->
+  <g stroke="#18332E" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Foreground Rounded-Peak Pine Canopy -->
+    <path d="M 215 154 L 154 282 C 148 295 157 308 172 308 H 280 C 295 308 304 295 298 282 L 237 154 C 232 143 220 143 215 154 Z"/>
+    <!-- Foreground Trunk -->
+    <path d="M 226 254 V 364"/>
+
+    <!-- Companion Tree Canopy Arc (Clean Breathing Offset, Zero Overlap Clutter) -->
+    <path d="M 294 190 L 303 172 C 308 162 320 162 325 172 L 372 270 C 378 283 369 296 354 296 H 328"/>
+    <!-- Companion Trunk -->
+    <path d="M 328 296 V 364"/>
+
+    <!-- Quiet Horizon Baseline -->
+    <path d="M 148 364 H 368"/>
+  </g>
+</svg>

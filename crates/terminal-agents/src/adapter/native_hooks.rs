@@ -21,10 +21,10 @@ pub(super) enum Profile {
 impl TerminalAgentAdapter for Profile {
     fn program(&self) -> ProgramSpec {
         let (program, env_override) = match self {
-            Self::Antigravity => ("agy", "OCTARIUM_AGY_BIN"),
-            Self::Cursor => ("cursor-agent", "OCTARIUM_CURSOR_BIN"),
-            Self::Copilot => ("copilot", "OCTARIUM_COPILOT_BIN"),
-            Self::Droid => ("droid", "OCTARIUM_DROID_BIN"),
+            Self::Antigravity => ("agy", "MORINO_AGY_BIN"),
+            Self::Cursor => ("cursor-agent", "MORINO_CURSOR_BIN"),
+            Self::Copilot => ("copilot", "MORINO_COPILOT_BIN"),
+            Self::Droid => ("droid", "MORINO_DROID_BIN"),
         };
         ProgramSpec {
             program,

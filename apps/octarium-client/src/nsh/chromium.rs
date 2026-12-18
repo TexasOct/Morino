@@ -47,7 +47,7 @@ fn bundle_executable() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let frameworks = exe.parent()?.parent()?.join("Frameworks");
     let framework = frameworks.join("Chromium Embedded Framework.framework");
-    let helper = frameworks.join("octarium Helper.app/Contents/MacOS/octarium Helper");
+    let helper = frameworks.join("morino Helper.app/Contents/MacOS/morino Helper");
     (framework.join("Chromium Embedded Framework").is_file()
         && framework.join("Libraries/libcef_sandbox.dylib").is_file()
         && helper.is_file())

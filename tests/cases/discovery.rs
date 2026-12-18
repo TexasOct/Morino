@@ -41,7 +41,7 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     let start = || {
         SpawnedDaemon::from_local(
             LocalDaemon::start_with_environment(
-                std::env::var_os("OCTARIUM_TEST_DAEMON")
+                std::env::var_os("MORINO_TEST_DAEMON")
                     .expect("use scripts/test_client_daemon.py"),
                 &socket,
                 root.join("data"),
@@ -190,16 +190,16 @@ fn background_activity(streaming: bool) {
     let socket = directory.path().join("d.sock");
     let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
-            std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+            std::env::var_os("MORINO_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
             &socket,
             directory.path().join("data"),
             None,
             "summary-client",
             "test",
             &[
-                ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
                 (
-                    "OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND",
+                    "MORINO_DAEMON_FIXTURE_STREAM_APPEND",
                     directory.path().join("release").to_str().unwrap(),
                 ),
                 ("HOME", directory.path().to_str().unwrap()),
@@ -450,14 +450,14 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
     let socket = directory.path().join("d.sock");
     let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
-            std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+            std::env::var_os("MORINO_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
             &socket,
             directory.path().join("data"),
             None,
             "session-detail",
             "test",
             &[
-                ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
                 ("HOME", directory.path().to_str().unwrap()),
             ],
         )
@@ -703,7 +703,7 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
     let release = directory.path().join("append");
     let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
-            std::env::var_os("OCTARIUM_TEST_DAEMON")
+            std::env::var_os("MORINO_TEST_DAEMON")
                 .expect("use scripts/test_client_daemon.py -- <test command>"),
             &socket,
             directory.path().join("data"),
@@ -711,9 +711,9 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
             "delta-test",
             "test",
             &[
-                ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
                 (
-                    "OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND",
+                    "MORINO_DAEMON_FIXTURE_STREAM_APPEND",
                     release.to_str().unwrap(),
                 ),
                 ("HOME", directory.path().to_str().unwrap()),
@@ -832,7 +832,7 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
     let socket = directory.path().join("d.sock");
     let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
-            std::env::var_os("OCTARIUM_TEST_DAEMON")
+            std::env::var_os("MORINO_TEST_DAEMON")
                 .expect("use scripts/test_client_daemon.py -- <test command>"),
             &socket,
             directory.path().join("data"),
@@ -840,7 +840,7 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
             "slash-test",
             "test",
             &[
-                ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
                 ("HOME", directory.path().to_str().unwrap()),
             ],
         )

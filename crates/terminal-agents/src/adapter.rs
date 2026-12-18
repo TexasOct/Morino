@@ -15,7 +15,7 @@ mod codex;
 mod kilo;
 mod native_hooks;
 
-pub(crate) const NO_RESUME: &str = "this terminal profile does not support Octarium-managed resume";
+pub(crate) const NO_RESUME: &str = "this terminal profile does not support Morino-managed resume";
 mod opencode;
 mod pi;
 

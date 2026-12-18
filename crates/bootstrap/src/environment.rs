@@ -40,10 +40,10 @@ pub const INHERITED: [&str; 15] = [
     "LC_ALL",
     "TERM",
     "SHELL",
-    "OCTARIUM_NODE_PATH",
-    "OCTARIUM_PI_SDK_PATH",
-    "OCTARIUM_CODEX_PATH",
-    "OCTARIUM_LOG_DIR",
+    "MORINO_NODE_PATH",
+    "MORINO_PI_SDK_PATH",
+    "MORINO_CODEX_PATH",
+    "MORINO_LOG_DIR",
     "PI_CODING_AGENT_DIR",
 ];
 
@@ -101,7 +101,7 @@ fn login_path() -> Option<&'static OsString> {
 }
 
 fn probe_login_path() -> Option<OsString> {
-    if std::env::var_os("OCTARIUM_NO_LOGIN_PATH").is_some() {
+    if std::env::var_os("MORINO_NO_LOGIN_PATH").is_some() {
         return None;
     }
     let shell = std::env::var_os("SHELL")

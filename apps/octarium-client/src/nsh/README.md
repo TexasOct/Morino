@@ -44,11 +44,11 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 GPUI 的后台宿主窗以 1 × 1 点启动。可见主窗口由 NSH 的 `<Window>` 声明大小。GPUI 启动时还将 NSH 解码图片缓存的预算限制在 64 MiB 以内。正在显示的图片仍由视图持有，直到视图释放它们。
 
-设置 `OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER=1` 可将可见窗口 Overlay 的 `CAMetalLayer` drawable 上限设为 2，主层仍为 3。默认沿用 `gpui-fast` 的三缓冲，在同一窗口尺寸和缩放倍率下对比两种配置的 `IOSurface` 占用和帧时间。
+设置 `MORINO_GPUI_OVERLAY_DOUBLE_BUFFER=1` 可将可见窗口 Overlay 的 `CAMetalLayer` drawable 上限设为 2，主层仍为 3。默认沿用 `gpui-fast` 的三缓冲，在同一窗口尺寸和缩放倍率下对比两种配置的 `IOSurface` 占用和帧时间。
 
 ```sh
-cargo run --locked --bin octarium                                       # 默认 NSH（AppKit）
-cargo run --locked --bin octarium --no-default-features --features gpui  # GPUI Fast host
+cargo run --locked --bin morino                                       # 默认 NSH（AppKit）
+cargo run --locked --bin morino --no-default-features --features gpui  # GPUI Fast host
 python3 packaging/ios_sim_package.py                                    # iOS 模拟器：构建、签名、安装、启动
 ```
 
@@ -64,10 +64,10 @@ cargo test --locked -p octarium-client --no-default-features --features gpui --t
 这些命令会打开真实窗口并获取桌面焦点，默认测试不会运行这些模式：
 
 ```sh
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-bare
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-nsh
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-composer
-OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER=1 OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- nsh
+MORINO_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-bare
+MORINO_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-nsh
+MORINO_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-composer
+MORINO_GPUI_OVERLAY_DOUBLE_BUFFER=1 MORINO_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- nsh
 ```
 
 探针分别记录 AppKit 命中、鼠标按下/抬起、键盘焦点和按键交付。未遮挡处应收到输入；

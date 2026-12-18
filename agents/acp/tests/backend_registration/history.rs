@@ -12,7 +12,7 @@ fn logged_config(mode: &str, log: &std::path::Path) -> AcpAgentConfig {
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
             mode.into(),
         ])
-        .env("OCTARIUM_ACP_FIXTURE_METHOD_LOG", log.to_str().unwrap())
+        .env("MORINO_ACP_FIXTURE_METHOD_LOG", log.to_str().unwrap())
 }
 fn methods(log: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(log)

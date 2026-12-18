@@ -38,8 +38,8 @@ owning process shutdown and reaping.
   `MAX_UPDATE_BYTES` in causal FIFO order; capacity exhaustion marks `backpressure_exceeded`
   and emits `acp_backpressure_exceeded` before `Exited`.
 - Neither the ACP server nor the underlying agent is installed by this crate.
-- Codex ACP: `codex-acp` on `PATH` or `OCTARIUM_CODEX_ACP_PATH`.
-- Antigravity: `agy` on `PATH` or `OCTARIUM_AGY_PATH`, launched as `agy acp` and
+- Codex ACP: `codex-acp` on `PATH` or `MORINO_CODEX_ACP_PATH`.
+- Antigravity: `agy` on `PATH` or `MORINO_AGY_PATH`, launched as `agy acp` and
   reusing the CLI's cached sign-in.
 - A slow handshake is prepared outside the runtime writer lock
   (`prepare_start`/`install_start`); only installation is serialized with other

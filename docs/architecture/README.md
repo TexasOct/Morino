@@ -1,6 +1,6 @@
 # 架构总览
 
-Octarium 由一个桌面客户端和一个后端 daemon 组成，两者是独立进程，用一条有版本的
+Morino 由一个桌面客户端和一个后端 daemon 组成，两者是独立进程，用一条有版本的
 帧协议通信。daemon 之外还有一个 supervisor 负责进程生命周期。所有业务状态、agent
 进程、文件、Git 和 PTY 都在 daemon 侧；客户端不打开 store、不启动 agent、不执行
 workspace 上的命令。
@@ -11,7 +11,7 @@ workspace 上的命令。
         │                                               → agents, store, git, PTY)
         │ spawn / status                                        │
         ▼                                                       ▼
-  octarium-supervisor ──── owns one daemon child ───►   ~/.octarium
+  octarium-supervisor ──── owns one daemon child ───►   ~/.morino
   (one per deployment)                                  store, logs, sessions
 ```
 
@@ -53,7 +53,7 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
 2. **`ui/*` 不认识 daemon**。特性 crate 只依赖 `octarium-api` / `octarium-domain` 的值、
    `octarium-client-store` 中客户端侧的持久化类型（偏好、草稿，不接触后端 store 与 `notify` watcher），以及
    `octarium-ui-surface` 的窗口契约。除 `octarium-ui-core` 外，其余 UI 特性 crate 不直接依赖 `octarium-transport`，而通过 `octarium-ui-core` 端口（trait 或闭包）接收连接实现。
-3. **具体 agent 在业务库之外**。`octarium-agent-protocol` 描述 Octarium 需要 agent
+3. **具体 agent 在业务库之外**。`octarium-agent-protocol` 描述 Morino 需要 agent
    提供什么，不命名任何产品的命令、事件、CLI 参数或文件布局；`octarium-pi`、
    `octarium-codex`、`octarium-claude`、`octarium-acp` 向下实现它。业务库（`service`、`sessions`、
    `store`）只依赖中性契约，不构造具体 adapter。

@@ -28,12 +28,12 @@ class NightlyIdentityTests(unittest.TestCase):
             clock.reset_mock()
             self.assertIsNone(distribute.nightly_identity(commit))
             clock.now.assert_not_called()
-            os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"] = "11"
+            os.environ["MORINO_OTA_NIGHTLY_BUILD"] = "11"
             self.assertEqual(distribute.nightly_identity(commit), expected)
 
     def test_tag_identity_is_used_as_supplied(self):
         identity = f"{distribute.VERSION}-nightly.202612041920+0200169523b6"
-        with patch.dict(os.environ, {"OCTARIUM_OTA_NIGHTLY_IDENTITY": identity}):
+        with patch.dict(os.environ, {"MORINO_OTA_NIGHTLY_IDENTITY": identity}):
             self.assertEqual(distribute.nightly_identity("0200169523b6"), identity)
 
 
@@ -41,7 +41,7 @@ class DiskImageTests(unittest.TestCase):
     def test_busy_disk_image_creation_retries_without_reusing_a_partial_image(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            destination = root / "Octarium.dmg"
+            destination = root / "Morino.dmg"
 
             def invoke(*args, **kwargs):
                 self.assertFalse(destination.exists())
@@ -112,27 +112,27 @@ class LayoutTests(unittest.TestCase):
         binary.write_text("#!/bin/sh\nexit 0\n")
         binary.chmod(0o755)
 
-    def plist(self, app, executable="octarium"):
+    def plist(self, app, executable="morino"):
         import plistlib
         with (app / "Contents/Info.plist").open("wb") as f:
             plistlib.dump({"CFBundleExecutable": executable}, f)
 
     def test_macos_layout_with_spaces(self):
-        app = self.root / "Octarium.app"
-        self.binary("Octarium.app/Contents/MacOS/octarium")
-        self.binary("Octarium.app/Contents/MacOS/octarium-daemon")
-        self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
+        app = self.root / "Morino.app"
+        self.binary("Morino.app/Contents/MacOS/morino")
+        self.binary("Morino.app/Contents/MacOS/morino-daemon")
+        self.binary("Morino.app/Contents/MacOS/morino-supervisor")
         self.plist(app)
         distribute.verify_layout(app)
 
     def test_preview_requires_explicit_cef_layout_and_rejects_extra_helper(self):
-        app = self.root / "Octarium.app"
+        app = self.root / "Morino.app"
         for name in distribute.BINARIES:
-            self.binary(f"Octarium.app/Contents/MacOS/{name}")
+            self.binary(f"Morino.app/Contents/MacOS/{name}")
         with (app / "Contents/Info.plist").open("wb") as stream:
             plistlib.dump({
-                "CFBundleExecutable": "octarium",
-                "CFBundleIdentifier": "dev.octarium.ui",
+                "CFBundleExecutable": "morino",
+                "CFBundleIdentifier": "app.morino.ui",
                 "CFBundleVersion": "0.1.0",
             }, stream)
         payload = self.root / "cef"
@@ -145,7 +145,7 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unexpected macOS bundle binary payload"):
             distribute.verify_layout(app)
         distribute.verify_layout(app, allow_cef=True)
-        self.binary("Octarium.app/Contents/Frameworks/Unexpected.app/Contents/MacOS/extra")
+        self.binary("Morino.app/Contents/Frameworks/Unexpected.app/Contents/MacOS/extra")
         with self.assertRaisesRegex(RuntimeError, "Unexpected CEF framework or helper layout"):
             distribute.verify_layout(app, allow_cef=True)
 
@@ -186,18 +186,18 @@ class LayoutTests(unittest.TestCase):
                 self.fail("unexpected CEF payload")
 
     def test_macos_rejects_extra_binary_payload(self):
-        app = self.root / "Octarium.app"
+        app = self.root / "Morino.app"
         for name in distribute.BINARIES:
-            self.binary(f"Octarium.app/Contents/MacOS/{name}")
+            self.binary(f"Morino.app/Contents/MacOS/{name}")
         self.plist(app)
-        self.binary("Octarium.app/Contents/MacOS/mobile")
+        self.binary("Morino.app/Contents/MacOS/mobile")
         with self.assertRaisesRegex(RuntimeError, "Unexpected macOS bundle binary payload.*mobile"):
             distribute.verify_layout(app)
 
     def test_macos_rejects_mobile_library_in_resources(self):
-        app = self.root / "Octarium.app"
+        app = self.root / "Morino.app"
         for name in distribute.BINARIES:
-            self.binary(f"Octarium.app/Contents/MacOS/{name}")
+            self.binary(f"Morino.app/Contents/MacOS/{name}")
         self.plist(app)
         library = app / "Contents/Resources/libnsh.so"
         library.parent.mkdir()
@@ -206,34 +206,34 @@ class LayoutTests(unittest.TestCase):
             distribute.verify_layout(app)
 
     def test_missing_companion_is_rejected(self):
-        app = self.root / "Octarium.app"
-        self.binary("Octarium.app/Contents/MacOS/octarium")
+        app = self.root / "Morino.app"
+        self.binary("Morino.app/Contents/MacOS/morino")
         self.plist(app)
-        with self.assertRaisesRegex(RuntimeError, "octarium-daemon"):
+        with self.assertRaisesRegex(RuntimeError, "morino-daemon"):
             distribute.verify_layout(app)
 
     def test_missing_or_nonexecutable_supervisor_is_rejected(self):
-        self.binary("Octarium.app/Contents/MacOS/octarium")
-        self.binary("Octarium.app/Contents/MacOS/octarium-daemon")
-        app = self.root / "Octarium.app"
+        self.binary("Morino.app/Contents/MacOS/morino")
+        self.binary("Morino.app/Contents/MacOS/morino-daemon")
+        app = self.root / "Morino.app"
         self.plist(app)
-        with self.assertRaisesRegex(RuntimeError, "octarium-supervisor"):
+        with self.assertRaisesRegex(RuntimeError, "morino-supervisor"):
             distribute.verify_layout(app)
-        self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
-        (app / "Contents/MacOS/octarium-supervisor").chmod(0o600)
-        with self.assertRaisesRegex(RuntimeError, "octarium-supervisor"):
+        self.binary("Morino.app/Contents/MacOS/morino-supervisor")
+        (app / "Contents/MacOS/morino-supervisor").chmod(0o600)
+        with self.assertRaisesRegex(RuntimeError, "morino-supervisor"):
             distribute.verify_layout(app)
 
     def test_linux_real_binary_and_relative_launcher(self):
-        self.binary("usr/lib/octarium-ui/octarium-ui")
-        self.binary("usr/lib/octarium-ui/octarium-daemon")
-        self.binary("usr/lib/octarium-ui/octarium-supervisor")
+        self.binary("usr/lib/morino-ui/morino-ui")
+        self.binary("usr/lib/morino-ui/morino-daemon")
+        self.binary("usr/lib/morino-ui/morino-supervisor")
         (self.root / "usr/bin").mkdir()
-        (self.root / "usr/bin/octarium-ui").symlink_to("../lib/octarium-ui/octarium-ui")
+        (self.root / "usr/bin/morino-ui").symlink_to("../lib/morino-ui/morino-ui")
         distribute.verify_layout(self.root)
 
     def test_forbids_runtime_credentials_and_history(self):
-        self.binary("usr/lib/octarium-ui/octarium-ui")
+        self.binary("usr/lib/morino-ui/morino-ui")
         for name in ["runtime", "node_modules", "auth.json", "sessions"]:
             with self.subTest(name=name):
                 p = self.root / name
@@ -243,7 +243,7 @@ class LayoutTests(unittest.TestCase):
                 p.rmdir()
 
     def test_forbids_escaping_symlink(self):
-        self.binary("usr/lib/octarium-ui/octarium-ui")
+        self.binary("usr/lib/morino-ui/morino-ui")
         (self.root / "escape").symlink_to("/usr/bin")
         with self.assertRaises(RuntimeError):
             distribute.verify_layout(self.root)
@@ -259,7 +259,7 @@ class LayoutTests(unittest.TestCase):
         tool.touch()
 
         calls = []
-        debroot = stage / "dependency-context/debian/octarium-ui"
+        debroot = stage / "dependency-context/debian/morino-ui"
 
         def command(*args, **kwargs):
             calls.append(args)
@@ -270,8 +270,8 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(context, stage / "dependency-context")
                 self.assertEqual(
                     set(args[2:]),
-                    {f"-edebian/octarium-ui/usr/lib/octarium-ui/{name}"
-                     for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor")},
+                    {f"-edebian/morino-ui/usr/lib/morino-ui/{name}"
+                     for name in ("morino-ui", "morino-daemon", "morino-supervisor")},
                 )
                 for arg in args[2:]:
                     self.assertTrue((context / arg[2:]).is_file())
@@ -285,31 +285,31 @@ class LayoutTests(unittest.TestCase):
             distribute.linux(stage, binary, binary, binary)
         self.assertEqual(
             {args[1].name for args in calls if args[0] == "ldd"},
-            {"octarium-ui", "octarium-daemon", "octarium-supervisor"},
+            {"morino-ui", "morino-daemon", "morino-supervisor"},
         )
         self.assertEqual(next(args for args in calls if args[0] == "dpkg-deb")[3], debroot)
-        distribute.verify_layout(stage / "Octarium.AppDir")
+        distribute.verify_layout(stage / "Morino.AppDir")
         distribute.verify_layout(debroot)
         self.assertIn(
             "Depends: libvulkan1, libegl1, libwayland-client0, libxkbcommon-x11-0, libfontconfig1, libc6 (>= 2.39)",
             (debroot / "DEBIAN/control").read_text(),
         )
-        self.assertIn('"$@"', (stage / "Octarium.AppDir/AppRun").read_text())
-        subprocess.run(["sh", "-n", str(stage / "Octarium.AppDir/AppRun")], check=True)
+        self.assertIn('"$@"', (stage / "Morino.AppDir/AppRun").read_text())
+        subprocess.run(["sh", "-n", str(stage / "Morino.AppDir/AppRun")], check=True)
 
 
 class FormalReleaseTests(unittest.TestCase):
     config = {
-        "OCTARIUM_SIGN_IDENTITY": "Developer ID Application: Example (ABCDEFGHIJ)",
-        "OCTARIUM_EXPECTED_TEAM_ID": "ABCDEFGHIJ",
-        "OCTARIUM_BUNDLE_ID": "org.example.octarium",
-        "OCTARIUM_NOTARY_PROFILE": "release-profile",
+        "MORINO_SIGN_IDENTITY": "Developer ID Application: Example (ABCDEFGHIJ)",
+        "MORINO_EXPECTED_TEAM_ID": "ABCDEFGHIJ",
+        "MORINO_BUNDLE_ID": "org.example.morino",
+        "MORINO_NOTARY_PROFILE": "release-profile",
     }
 
     def test_publisher_requirement_is_literal_and_checks_identity(self):
-        for bundle in (None, self.config["OCTARIUM_BUNDLE_ID"]):
+        for bundle in (None, self.config["MORINO_BUNDLE_ID"]):
             with self.subTest(bundle=bundle), patch.object(distribute, "run") as run:
-                distribute.verify_publisher(Path("Octarium.app"), self.config, bundle)
+                distribute.verify_publisher(Path("Morino.app"), self.config, bundle)
                 expected = (
                     "=anchor apple generic and certificate "
                     "leaf[field.1.2.840.113635.100.6.1.13] "
@@ -324,7 +324,7 @@ class FormalReleaseTests(unittest.TestCase):
                     "--strict",
                     "-R",
                     expected,
-                    Path("Octarium.app"),
+                    Path("Morino.app"),
                 )
 
     @unittest.skipUnless(platform.system() == "Darwin", "requires native codesign")
@@ -348,7 +348,7 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertRaises(subprocess.CalledProcessError) as rejected,
         ):
             distribute.verify_publisher(
-                Path("/usr/bin/true"), self.config, self.config["OCTARIUM_BUNDLE_ID"]
+                Path("/usr/bin/true"), self.config, self.config["MORINO_BUNDLE_ID"]
             )
         self.assertIn("code failed to satisfy", rejected.exception.output)
         self.assertNotIn("invalid requirement specification", rejected.exception.output)
@@ -368,10 +368,10 @@ class FormalReleaseTests(unittest.TestCase):
 
     def test_publisher_configuration_and_identity_preflight(self):
         for key, value in [
-            ("OCTARIUM_EXPECTED_TEAM_ID", "bad"),
-            ("OCTARIUM_SIGN_IDENTITY", "Apple Development: Example (ABCDEFGHIJ)"),
-            ("OCTARIUM_SIGN_IDENTITY", "Developer ID Application: Example (OTHERTEAM1)"),
-            ("OCTARIUM_BUNDLE_ID", 'invalid"bundle'),
+            ("MORINO_EXPECTED_TEAM_ID", "bad"),
+            ("MORINO_SIGN_IDENTITY", "Apple Development: Example (ABCDEFGHIJ)"),
+            ("MORINO_SIGN_IDENTITY", "Developer ID Application: Example (OTHERTEAM1)"),
+            ("MORINO_BUNDLE_ID", 'invalid"bundle'),
         ]:
             with (
                 self.subTest(key=key, value=value),
@@ -390,7 +390,7 @@ class FormalReleaseTests(unittest.TestCase):
             with patch.object(
                 distribute,
                 "run",
-                return_value='"' + self.config["OCTARIUM_SIGN_IDENTITY"] + '"',
+                return_value='"' + self.config["MORINO_SIGN_IDENTITY"] + '"',
             ) as run:
                 self.assertEqual(distribute.release_config(), self.config)
                 self.assertIn("history", run.call_args.args)
@@ -414,20 +414,20 @@ class FormalReleaseTests(unittest.TestCase):
                     "reason": "compiler-artifact",
                     "target": {"name": name, "kind": ["bin"]},
                     "executable": str(Path(__file__).resolve()),
-                }) for name in ("octarium", "octarium-daemon", "octarium-supervisor"))
+                }) for name in ("morino", "morino-daemon", "morino-supervisor"))
             if args[0] == "file":
-                return "Mach-O executable" if args[-1].name in {"octarium", "octarium-daemon", "octarium-supervisor"} else "text"
+                return "Mach-O executable" if args[-1].name in {"morino", "morino-daemon", "morino-supervisor"} else "text"
             if args[:2] == ("hdiutil", "create"):
                 args[-1].write_bytes(b"image")
             if args[:3] == ("ditto", "-c", "-k"):
                 args[-1].write_bytes(b"app archive")
             elif args[0] == "/usr/bin/tar":
-                distribute.shutil.copytree(args[-3].parent / "Octarium.app", args[-1] / "Octarium.app")
+                distribute.shutil.copytree(args[-3].parent / "Morino.app", args[-1] / "Morino.app")
             elif args[0] == "ditto":
                 distribute.shutil.copytree(args[-2], args[-1])
             if args[:2] == ("hdiutil", "attach"):
                 distribute.shutil.copytree(
-                    args[-1].parent / "Octarium.app", args[-2] / "Octarium.app"
+                    args[-1].parent / "Morino.app", args[-2] / "Morino.app"
                 )
             if args[:3] == ("xcrun", "notarytool", "submit"):
                 return '{"id":"submission-id","status":"' + status + '"}'
@@ -467,8 +467,19 @@ class FormalReleaseTests(unittest.TestCase):
             ):
                 distribute.main()
             stage = out / "darwin-arm64"
+            app = stage / "Morino.app"
+            with (app / "Contents/Info.plist").open("rb") as info_stream:
+                info = plistlib.load(info_stream)
+            self.assertEqual(info["CFBundleExecutable"], "morino")
+            self.assertEqual(info["CFBundleName"], "Morino")
+            self.assertEqual(info["CFBundleDisplayName"], "Morino")
+            self.assertEqual(info["CFBundleIconFile"], "AppIcon")
+            icon = app / "Contents/Resources/AppIcon.icns"
+            self.assertTrue(icon.is_file())
+            self.assertFalse(os.access(icon, os.X_OK))
+            self.assertEqual(icon.read_bytes(), distribute.APP_ICON_ICNS.read_bytes())
             dmg = next(stage.glob("*.dmg"))
-            self.assertEqual(dmg.name, f"Octarium-{distribute.VERSION}-macos-arm64-appkit-signed.dmg")
+            self.assertEqual(dmg.name, f"Morino-{distribute.VERSION}-macos-arm64-appkit-signed.dmg")
             self.assertEqual(
                 distribute.json.loads((stage / "build-provenance.json").read_text())["client_host"],
                 "appkit",
@@ -496,8 +507,8 @@ class FormalReleaseTests(unittest.TestCase):
                 a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
             ]
             self.assertEqual(len(app_signs), 4)
-            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"octarium", "octarium-daemon", "octarium-supervisor"})
-            self.assertEqual(app_signs[3][-1].name, "Octarium.app")
+            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"morino", "morino-daemon", "morino-supervisor"})
+            self.assertEqual(app_signs[3][-1].name, "Morino.app")
             for args in app_signs:
                 self.assertIn("--timestamp", args)
                 self.assertIn("runtime", args)
@@ -510,17 +521,17 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertTrue(
                 any(a[0] == "codesign" and "-R" in a for a in calls[:image])
             )
-            app_staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple") and a[-1].name == "Octarium.app")
+            app_staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple") and a[-1].name == "Morino.app")
             final_zip = index(lambda a: a[:3] == ("ditto", "-c", "-k") and a[-1] == archive)
             self.assertLess(app_staple, final_zip)
             self.assertLess(final_zip, image)
 
     def predecessor(self, root):
-        app = root / "previous" / "Octarium.app"
+        app = root / "previous" / "Morino.app"
         bin_dir = app / "Contents/MacOS"
         bin_dir.mkdir(parents=True)
         with (app / "Contents/Info.plist").open("wb") as info:
-            plistlib.dump({"CFBundleExecutable": "octarium"}, info)
+            plistlib.dump({"CFBundleExecutable": "morino"}, info)
         for name in distribute.BINARIES:
             executable = bin_dir / name
             executable.write_bytes(f"previous signed {name}".encode())
@@ -540,7 +551,7 @@ class FormalReleaseTests(unittest.TestCase):
                 result = tools(*args, **kwargs)
                 if args[:2] == ("hdiutil", "attach"):
                     for name in distribute.BINARIES[1:]:
-                        shipped = args[-2] / "Octarium.app/Contents/MacOS" / name
+                        shipped = args[-2] / "Morino.app/Contents/MacOS" / name
                         self.assertEqual(shipped.read_bytes(), (bin_dir / name).read_bytes())
                 return result
 
@@ -548,14 +559,14 @@ class FormalReleaseTests(unittest.TestCase):
                 distribute.macos(
                     stage, binary, binary, binary, self.config, client_only_from=predecessor
                 )
-            app_bin = stage / "Octarium.app/Contents/MacOS"
+            app_bin = stage / "Morino.app/Contents/MacOS"
             for name in distribute.BINARIES[1:]:
                 self.assertEqual((app_bin / name).read_bytes(), (bin_dir / name).read_bytes())
                 self.assertFalse(any(
                     args[0] == "codesign" and "--sign" in args and args[-1] == app_bin / name
                     for args in calls
                 ))
-            self.assertEqual((app_bin / "octarium").read_bytes(), binary.read_bytes())
+            self.assertEqual((app_bin / "morino").read_bytes(), binary.read_bytes())
 
     def test_client_only_release_rejects_service_mode_change_in_final_dmg(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -568,7 +579,7 @@ class FormalReleaseTests(unittest.TestCase):
             def alter_mounted_image(*args, **kwargs):
                 result = tools(*args, **kwargs)
                 if args[:2] == ("hdiutil", "attach"):
-                    companion = args[-2] / "Octarium.app/Contents/MacOS/octarium-supervisor"
+                    companion = args[-2] / "Morino.app/Contents/MacOS/morino-supervisor"
                     companion.chmod(0o700)
                 return result
 
@@ -691,7 +702,7 @@ class FormalReleaseTests(unittest.TestCase):
                 patch.object(distribute, "macos") as package,
                 patch("sys.argv", ["distribute.py"]),
             ):
-                with self.assertRaisesRegex(RuntimeError, "current Octarium executable"):
+                with self.assertRaisesRegex(RuntimeError, "current Morino executable"):
                     distribute.main()
             package.assert_not_called()
 
@@ -700,10 +711,10 @@ class FormalReleaseTests(unittest.TestCase):
             "reason": "compiler-artifact",
             "target": {"name": name, "kind": ["bin"]},
             "executable": str(Path(__file__).resolve()),
-        }) for name in ("octarium", "octarium-daemon"))
+        }) for name in ("morino", "morino-daemon"))
         with (
             patch.object(distribute, "run", return_value=artifacts),
-            self.assertRaisesRegex(RuntimeError, "octarium-supervisor"),
+            self.assertRaisesRegex(RuntimeError, "morino-supervisor"),
         ):
             distribute.build_binaries("gpui")
 
@@ -718,7 +729,7 @@ class FormalReleaseTests(unittest.TestCase):
             with (
                 patch.object(distribute.platform, "system", return_value="Darwin"),
                 patch.object(distribute, "run", side_effect=fake),
-                self.assertRaisesRegex(RuntimeError, "current Octarium executable"),
+                self.assertRaisesRegex(RuntimeError, "current Morino executable"),
             ):
                 distribute.build_binaries(host)
             build = next(a for a in calls if a[:2] == ("cargo", "build"))

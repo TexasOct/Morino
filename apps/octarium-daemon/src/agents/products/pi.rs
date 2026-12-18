@@ -7,8 +7,8 @@ use octarium_agent_protocol::{
     SessionRecoverySupport, ToolDisplayProfile, UnavailableReason,
 };
 
-const RESOLUTION_HINT: &str = "Install Node and Pi together, or set OCTARIUM_NODE_PATH, \
-     OCTARIUM_PI_PATH and OCTARIUM_PI_SDK_PATH in the launch environment.";
+const RESOLUTION_HINT: &str = "Install Node and Pi together, or set MORINO_NODE_PATH, \
+     MORINO_PI_PATH and MORINO_PI_SDK_PATH in the launch environment.";
 
 #[derive(Clone, Copy, Debug, Default)]
 struct PiProfile;

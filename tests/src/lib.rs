@@ -14,19 +14,19 @@ use std::ffi::OsString;
 ///
 /// # Panics
 ///
-/// When `OCTARIUM_TEST_DAEMON` is unset. Run the suite through
+/// When `MORINO_TEST_DAEMON` is unset. Run the suite through
 /// `python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-service-tests`.
 pub fn daemon_binary() -> OsString {
-    binary("OCTARIUM_TEST_DAEMON")
+    binary("MORINO_TEST_DAEMON")
 }
 
 /// Absolute path to the `octarium-supervisor` binary under test.
 ///
 /// # Panics
 ///
-/// When `OCTARIUM_TEST_SUPERVISOR` is unset. See [`daemon_binary`].
+/// When `MORINO_TEST_SUPERVISOR` is unset. See [`daemon_binary`].
 pub fn supervisor_binary() -> OsString {
-    binary("OCTARIUM_TEST_SUPERVISOR")
+    binary("MORINO_TEST_SUPERVISOR")
 }
 
 fn binary(variable: &str) -> OsString {

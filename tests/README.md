@@ -28,7 +28,7 @@ python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-service-t
 ```
 
 The wrapper builds `octarium-daemon` and `octarium-supervisor`, then exports
-`OCTARIUM_TEST_DAEMON` and `OCTARIUM_TEST_SUPERVISOR`. Suites read them through
+`MORINO_TEST_DAEMON` and `MORINO_TEST_SUPERVISOR`. Suites read them through
 `octarium_service_tests::{daemon_binary, supervisor_binary}`; a bare
 `cargo nextest run -p octarium-service-tests` fails on purpose.
 

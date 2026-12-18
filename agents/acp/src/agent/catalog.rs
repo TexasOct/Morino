@@ -314,7 +314,7 @@ impl AgentCatalog for Catalog {
         true
     }
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        Ok(workspace.join(".octarium").join(self.product.key()))
+        Ok(workspace.join(".morino").join(self.product.key()))
     }
     fn saved_sessions(
         &self,
@@ -537,7 +537,7 @@ fn probe(
         let capture_options = Arc::clone(&notified_options);
         let driver = acp::Client
             .v1()
-            .name("octarium")
+            .name("morino")
             .on_receive_notification(
                 async move |notification: SessionNotification, _cx| {
                     if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
@@ -881,7 +881,7 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
         let capture_options = Arc::clone(&notified_options);
         let driver = acp::Client
             .v1()
-            .name("octarium")
+            .name("morino")
             .on_receive_notification(
                 async move |notification: SessionNotification, _cx| {
                     if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {

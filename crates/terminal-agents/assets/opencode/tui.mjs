@@ -6,12 +6,12 @@ import { randomUUID } from "node:crypto";
 export default {
   id: "octarium-terminal-observer",
   setup(api) {
-    const socket = process.env.OCTARIUM_OPENCODE_OBSERVER_SOCKET;
-    const token = process.env.OCTARIUM_OPENCODE_OBSERVER_TOKEN;
+    const socket = process.env.MORINO_OPENCODE_OBSERVER_SOCKET;
+    const token = process.env.MORINO_OPENCODE_OBSERVER_TOKEN;
     if (!socket || !token) return;
     const stream = randomUUID();
     let disposed = false;
-    const resume = process.env.OCTARIUM_OPENCODE_RESUME_SESSION;
+    const resume = process.env.MORINO_OPENCODE_RESUME_SESSION;
     let restoring = Boolean(resume);
     let seq = 0;
     let selected;

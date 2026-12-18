@@ -74,8 +74,8 @@ impl LocalDaemon {
         command
             .arg("--listen")
             .arg(socket)
-            .env("OCTARIUM_UI_DATA_DIR", data_dir)
-            .env("OCTARIUM_SESSION_DIR", sessions);
+            .env("MORINO_UI_DATA_DIR", data_dir)
+            .env("MORINO_SESSION_DIR", sessions);
         for (name, value) in environment {
             command.env(name, value);
         }

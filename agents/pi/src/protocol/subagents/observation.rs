@@ -13,11 +13,11 @@ use octarium_domain::session::subagents::{
 use serde_json::Value;
 
 pub const OBSERVATION_WIDGET_KEY: &str = "octarium-subagents";
-pub const OBSERVATION_WIDGET_PREFIX: &str = "OCTARIUM_SUBAGENTS_JSON:";
+pub const OBSERVATION_WIDGET_PREFIX: &str = "MORINO_SUBAGENTS_JSON:";
 pub const OBSERVATION_INSPECT_WIDGET_KEY: &str = "octarium-subagents-inspect";
-pub const OBSERVATION_INSPECT_WIDGET_PREFIX: &str = "OCTARIUM_SUBAGENTS_INSPECT_JSON:";
+pub const OBSERVATION_INSPECT_WIDGET_PREFIX: &str = "MORINO_SUBAGENTS_INSPECT_JSON:";
 pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "octarium-subagents-control";
-pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "OCTARIUM_SUBAGENTS_CONTROL_JSON:";
+pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "MORINO_SUBAGENTS_CONTROL_JSON:";
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_CONTENT_BYTES: usize = 128 * 1024;
 const MAX_DETAIL_BYTES: usize = 1024 * 1024;

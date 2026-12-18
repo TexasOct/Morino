@@ -72,7 +72,7 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
                 let history = json!({"version":1,"sessionId":"child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
                 let (widget, prefix, reply) = (
                     "octarium-subagents-inspect",
-                    "OCTARIUM_SUBAGENTS_INSPECT_JSON:",
+                    "MORINO_SUBAGENTS_INSPECT_JSON:",
                     json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
                 );
                 h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
@@ -135,7 +135,7 @@ session_id: key.session.clone(), generation: lease.generation,
         requests.push(request);
     }
     let send = |h: &mut Harness, index: usize, text: &str| {
-        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-inspect","widgetLines":[format!("OCTARIUM_SUBAGENTS_INSPECT_JSON:{}",serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"target":requests[index].target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[{"role":"assistant","kind":"text","text":text}]}))]});
+        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-inspect","widgetLines":[format!("MORINO_SUBAGENTS_INSPECT_JSON:{}",serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"target":requests[index].target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[{"role":"assistant","kind":"text","text":text}]}))]});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
             observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),

@@ -1,4 +1,4 @@
-# Octarium
+# Morino
 
 Use [docs/README.md](docs/README.md) to route a task to its current contract. Read only the relevant architecture or business page and the affected package README, then verify the behavior in source and tests.
 

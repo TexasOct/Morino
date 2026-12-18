@@ -111,7 +111,7 @@ pub(super) fn install(
             prefs.local_state(),
         )) as Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>
     });
-    let version = option_env!("OCTARIUM_OTA_NIGHTLY_IDENTITY")
+    let version = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
         .filter(|value| !value.is_empty())
         .unwrap_or(env!("CARGO_PKG_VERSION"));
     let settings = SettingsPanel::new(preferences).with_app_version(version);

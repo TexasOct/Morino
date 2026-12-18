@@ -61,7 +61,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
                        "output_tokens": 8, "output_tokens_details": {"reasoning_tokens": 3},
                        "total_tokens": 28}}},
         ]
-        tool_mode = os.environ.get("OCTARIUM_CODEX_FIXTURE_TOOLS")
+        tool_mode = os.environ.get("MORINO_CODEX_FIXTURE_TOOLS")
         if tool_mode in ("1", "background") and number == 1:
             # Native exec_command and its App Server item are produced by Codex,
             # not injected as fabricated Octarium tool notifications.
@@ -70,7 +70,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 command = "sleep 2; " + command
             arguments = {"cmd": command, "yield_time_ms": 1000,
                          "max_output_tokens": 100}
-            if shell := os.environ.get("OCTARIUM_CODEX_FIXTURE_SHELL"):
+            if shell := os.environ.get("MORINO_CODEX_FIXTURE_SHELL"):
                 arguments.update(shell=shell, login=False, tty=False)
             events = [events[0], {
                 "type": "response.output_item.done",
@@ -88,7 +88,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
 port = server.server_address[1]
-hook_fixture = os.environ.get("OCTARIUM_CODEX_FIXTURE_HOOKS") == "1"
+hook_fixture = os.environ.get("MORINO_CODEX_FIXTURE_HOOKS") == "1"
 hook_config = 'features = { hooks = true }\n' if hook_fixture else ''
 if hook_fixture:
     (home / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [{

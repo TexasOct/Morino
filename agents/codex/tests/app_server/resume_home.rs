@@ -1,7 +1,7 @@
 use super::*;
 
-const PHASE: &str = "OCTARIUM_CODEX_HOME_PHASE";
-const ROOT: &str = "OCTARIUM_CODEX_HOME_ROOT";
+const PHASE: &str = "MORINO_CODEX_HOME_PHASE";
+const ROOT: &str = "MORINO_CODEX_HOME_ROOT";
 
 #[test]
 fn resume_uses_captured_home_despite_fresh_process_environment() {
@@ -14,7 +14,7 @@ fn resume_uses_captured_home_despite_fresh_process_environment() {
     let launcher = workspace.join("codex fixture");
     // Passive observation only: this wrapper must not choose CODEX_HOME.
     std::fs::write(&launcher, format!(
-        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$OCTARIUM_CODEX_HOME_ROOT/$OCTARIUM_CODEX_HOME_PHASE.env\"\nexec node '{}' normal\n", script.display()
+        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$MORINO_CODEX_HOME_ROOT/$MORINO_CODEX_HOME_PHASE.env\"\nexec node '{}' normal\n", script.display()
     )).unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
     for (phase, ambient) in [

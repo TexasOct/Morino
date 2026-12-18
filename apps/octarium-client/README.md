@@ -48,8 +48,8 @@ crate; its graph excludes the backend execution crates.
   process-lifecycle path (`managed_profile_from_environment`, the managed connector, the tray and
   quit flow) is desktop-only, and `management.rs` keeps only the attach-only types.
 - The iOS shell starts into the style preview: no endpoint is configured on the device, so the
-  sidebar, pages, settings and composer render from local state. `OCTARIUM_IOS_OFFLINE_PREVIEW=0`
-  dials the attach-only profile instead, and `OCTARIUM_IOS_PREVIEW_DRAFT=1` opens a local draft on
+  sidebar, pages, settings and composer render from local state. `MORINO_IOS_OFFLINE_PREVIEW=0`
+  dials the attach-only profile instead, and `MORINO_IOS_PREVIEW_DRAFT=1` opens a local draft on
   launch for composer screenshots. The AppKit native editor is macOS-only; the iOS composer is
   NSH's own multiline input behind the same adoption binding (`octarium-ui-sessions`
   `composer/view/source_editor.rs`).
@@ -78,7 +78,7 @@ page reports `module`, `wasm` and `container` as `true`. Open Chromium DevTools
 from the toolbar and inspect the fixture's DOM, console message and network
 requests. Exercise the second link and back/forward, resize and type in the
 input, then move the tab across panes and close it. Verify the remaining pane
-keeps focus and that the preview's Chromium helper processes exit when Octarium
+keeps focus and that the preview's Chromium helper processes exit when Morino
 quits.
 
 ```sh

@@ -90,7 +90,7 @@ impl Fixture {
         }
     }
     fn start_daemon(dir: &std::path::Path, osc_resume: bool) -> LocalDaemon {
-        let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        let program = std::env::var_os("MORINO_TEST_DAEMON")
             .expect("run through scripts/test_client_daemon.py -- <test command>");
         LocalDaemon::start_with_environment(
             PathBuf::from(program),
@@ -102,10 +102,10 @@ impl Fixture {
             &[
                 ("SHELL", "/bin/sh"),
                 ("HOME", dir.to_str().unwrap()),
-                ("OCTARIUM_PI_BIN", dir.join("fake-pi").to_str().unwrap()),
-                ("OCTARIUM_KILO_BIN", dir.join("fake-kilo").to_str().unwrap()),
+                ("MORINO_PI_BIN", dir.join("fake-pi").to_str().unwrap()),
+                ("MORINO_KILO_BIN", dir.join("fake-kilo").to_str().unwrap()),
                 (
-                    "OCTARIUM_OSC7577_WORKSPACES",
+                    "MORINO_OSC7577_WORKSPACES",
                     if osc_resume { "output-test" } else { "" },
                 ),
             ],
@@ -262,7 +262,7 @@ fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
             &WorkspaceTerminalId::new(),
         )
         .unwrap();
-    pty.write(b"OCTARIUM_TLS_TEST=ALIVE; printf '__TLS_%s__' READY\n")
+    pty.write(b"MORINO_TLS_TEST=ALIVE; printf '__TLS_%s__' READY\n")
         .unwrap();
     pull_until(&pty, b"__TLS_READY__");
 
@@ -270,7 +270,7 @@ fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
     wait(|| pty.try_pull().is_err());
     let continued = fixture.workspace.pty_opener().attach(pty.id()).unwrap();
     continued
-        .write(b"printf '__STILL_%s__' \"$OCTARIUM_TLS_TEST\"\n")
+        .write(b"printf '__STILL_%s__' \"$MORINO_TLS_TEST\"\n")
         .unwrap();
     pull_until(&continued, b"__STILL_ALIVE__");
     continued.close().unwrap();
@@ -294,7 +294,7 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
         )
         .unwrap();
     let id = remote.id();
-    remote.write(b"stty -echo; OCTARIUM_RESTART_PROOF=preserved_shell_state; printf '__OLD_%s__' READY\n").unwrap();
+    remote.write(b"stty -echo; MORINO_RESTART_PROOF=preserved_shell_state; printf '__OLD_%s__' READY\n").unwrap();
     pull_until(&remote, b"__OLD_READY__");
     let key = fixture.workspace.key().clone();
     fixture
@@ -329,7 +329,7 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
         "logical restore must retain the daemon PTY"
     );
     restored
-        .write(b"printf '%s' \"$OCTARIUM_RESTART_PROOF\"\n")
+        .write(b"printf '%s' \"$MORINO_RESTART_PROOF\"\n")
         .unwrap();
     pull_until(&restored, b"preserved_shell_state");
     restored.close().unwrap();
@@ -362,19 +362,19 @@ args = sys.argv[1:]
 restoring = "--session" in args
 if restoring:
     assert args[args.index("--session") + 1] == str(path)
-    assert os.environ["OCTARIUM_RESUME_SESSION_ID"] == "native-id"
+    assert os.environ["MORINO_RESUME_SESSION_ID"] == "native-id"
     assert json.loads(path.read_text())["id"] == "native-id"
 else:
     path.write_text(json.dumps({"type": "session", "id": "native-id"}) + "\n")
 with open(path.with_suffix(".runs"), "a") as runs:
     print("restore" if restoring else "fresh", file=runs)
 with socket.socket(socket.AF_UNIX) as channel:
-    channel.connect(os.environ["OCTARIUM_PI_OBSERVER_SOCKET"])
-    channel.sendall(json.dumps({"token": os.environ["OCTARIUM_PI_OBSERVER_TOKEN"],
+    channel.connect(os.environ["MORINO_PI_OBSERVER_SOCKET"])
+    channel.sendall(json.dumps({"token": os.environ["MORINO_PI_OBSERVER_TOKEN"],
         "event": "observer.state", "stream": "test-pi", "seq": 1,
         "session": "native-id", "transcript": str(path),
         "state": {"working": False, "input": [], "permission": []}}).encode())
-if not restoring and os.environ.get("OCTARIUM_OSC7577_WORKSPACES"):
+if not restoring and os.environ.get("MORINO_OSC7577_WORKSPACES"):
     assert os.environ.get("OSC7577_TOKEN"), "7577 token missing from opted-in Pi"
 if (token := os.environ.get("OSC7577_TOKEN")) and not restoring:
     argv = ",".join(base64.b64encode(arg.encode()).decode() for arg in ("pi", "--session", "native-id"))

@@ -19,13 +19,13 @@ use crate::model::{
 use octarium_paths::private::{DeploymentLock, ensure_private_directory, validate_file};
 
 /// Companion executables ship beside the client that runs them.
-pub(crate) const DAEMON: &str = "octarium-daemon";
-pub(crate) const SUPERVISOR: &str = "octarium-supervisor";
+pub(crate) const DAEMON: &str = "morino-daemon";
+pub(crate) const SUPERVISOR: &str = "morino-supervisor";
 
 /// Resolve a bundled companion relative to the running executable.
 ///
 /// Production layouts keep all three binaries in one directory
-/// (`Octarium.app/Contents/MacOS` on macOS, `usr/lib/octarium-ui` on Linux), so
+/// (`Morino.app/Contents/MacOS` on macOS, `usr/lib/morino-ui` on Linux), so
 /// the bundle is the only authority: no environment variable and no file in the
 /// user's home may redirect which daemon this client starts.
 pub(crate) fn companion(name: &str) -> PathBuf {
@@ -354,8 +354,8 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
         .arg(&config.socket)
         .env_clear()
         .envs(config.launch.environment())
-        .env("OCTARIUM_UI_DATA_DIR", config.launch.data())
-        .env("OCTARIUM_SESSION_DIR", config.launch.sessions())
+        .env("MORINO_UI_DATA_DIR", config.launch.data())
+        .env("MORINO_SESSION_DIR", config.launch.sessions())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr);

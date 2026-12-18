@@ -17,7 +17,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSData, NSObject, NSString};
 
-pub(crate) const TITLE: &str = "Octarium";
+pub(crate) const TITLE: &str = "Morino";
 
 /// One menu row the app asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,11 +83,11 @@ pub(crate) fn show(rows: Vec<Row>, select: impl Fn(usize) -> bool + Send + 'stat
 fn icon() -> Retained<NSImage> {
     let bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/icons/brand/octarium-tray.pdf"
+        "/../../assets/icons/brand/morino-tray.pdf"
     ));
     let data = NSData::with_bytes(bytes);
     let image = NSImage::initWithData(NSImage::alloc(), &data)
-        .expect("embedded Octarium tray icon must be a valid image");
+        .expect("embedded Morino tray icon must be a valid image");
     image.setTemplate(true);
     image
 }

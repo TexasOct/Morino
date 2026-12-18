@@ -128,7 +128,7 @@ pub(super) fn portable_temporary(
     static NEXT: AtomicU64 = AtomicU64::new(1);
     for _ in 0..32 {
         let name = format!(
-            ".octarium-{}-{}.tmp",
+            ".morino-{}-{}.tmp",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
@@ -383,7 +383,7 @@ pub(super) mod unix_file {
         let mut setup = Some(setup);
         for _ in 0..32 {
             let name = CString::new(format!(
-                ".octarium-{}-{}.tmp",
+                ".morino-{}-{}.tmp",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ))

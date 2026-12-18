@@ -13,7 +13,7 @@ import tempfile
 
 REPO = "TexasOct/Octarium"
 POINTER = "ota-macos-direct-nightly"
-STAGE = Path("target/distribution/octarium-only/darwin-arm64")
+STAGE = Path("target/distribution/morino-only/darwin-arm64")
 CONTEXT = b"nsh-updater-manifest\0"
 PUBLIC_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
 NIGHTLY_TAG = re.compile(r"nightly-([0-9]{12})-([0-9a-f]{12})(?:-([1-9][0-9]*))?")
@@ -48,9 +48,9 @@ def download(tag, name, root):
 
 def signed_keys():
     keys = [base64.b64decode(key.strip(), validate=True)
-            for key in os.environ["OCTARIUM_OTA_PUBLIC_KEYS"].split(",")]
+            for key in os.environ["MORINO_OTA_PUBLIC_KEYS"].split(",")]
     require(1 <= len(keys) <= 2 and all(len(key) == 32 for key in keys),
-            "Set OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS to the pinned Ed25519 public key(s)")
+            "Set MORINO_INTERNAL_OTA_PUBLIC_KEYS to the pinned Ed25519 public key(s)")
     return keys
 
 
@@ -87,7 +87,7 @@ def newest_package():
     return max(releases)[1] if releases else None
 
 def require_earlier(sequence):
-    require(type(sequence) is int and 0 < sequence < int(os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"]),
+    require(type(sequence) is int and 0 < sequence < int(os.environ["MORINO_OTA_NIGHTLY_BUILD"]),
             "The current Nightly must precede this CI run")
 
 def predecessor(root):
@@ -141,7 +141,7 @@ def predecessor_artifact(manifest):
 
 def is_internal_build(manifest):
     _, name = predecessor_artifact(manifest)
-    return re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg", name) is not None
+    return re.fullmatch(r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg", name) is not None
 
 
 def select():
@@ -158,7 +158,7 @@ def select():
 
 def build():
     command = [sys.executable, "packaging/distribute.py", "--formal-release", "--client-host", "appkit"]
-    tag = os.environ["OCTARIUM_OTA_PREDECESSOR"]
+    tag = os.environ["MORINO_OTA_PREDECESSOR"]
     if not tag:
         subprocess.run(command, check=True)
         return
@@ -166,9 +166,9 @@ def build():
         root = Path(work)
         manifest = predecessor(root)
         require(previous_tag(manifest) == tag, "The predecessor changed before packaging")
-        require(manifest["id"] == os.environ["OCTARIUM_BUNDLE_ID"], "Predecessor bundle identifier changed")
+        require(manifest["id"] == os.environ["MORINO_BUNDLE_ID"], "Predecessor bundle identifier changed")
         artifact, name = predecessor_artifact(manifest)
-        require(re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg", name),
+        require(re.fullmatch(r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg", name),
                 "The predecessor must be a formal AppKit build")
         image = download(tag, name, root)
         require(image.stat().st_size == artifact["size"] and sha(image) == artifact["sha256"],
@@ -177,7 +177,7 @@ def build():
         mount.mkdir()
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)
         try:
-            subprocess.run([*command, "--client-only-from", mount / "Octarium.app"], check=True)
+            subprocess.run([*command, "--client-only-from", mount / "Morino.app"], check=True)
         finally:
             run("hdiutil", "detach", mount)
 

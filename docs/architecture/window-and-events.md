@@ -1,13 +1,13 @@
 # 窗口抽象、事件路由与 UI 模块接入
 
-本文描述 Octarium 目前使用的 NSH 窗口和 Surface Frame 事件机制，以及在主窗口中接入功能模块的方法。**NSH 创建窗口、执行布局并分发宿主事件；Octarium 决定窗口何时打开、内容挂在哪里，以及用户意图由谁处理。** 当前主窗由 [`AppHost`](../../apps/octarium-client/src/nsh/app_host.rs) 安装 Surface 插件并挂载 [`WorkspaceFrame`](../../ui/surface/src/frame/workspace.rs)；旧 `ui/window` 组合层不再是客户端入口。
+本文描述 Morino 目前使用的 NSH 窗口和 Surface Frame 事件机制，以及在主窗口中接入功能模块的方法。**NSH 创建窗口、执行布局并分发宿主事件；Morino 决定窗口何时打开、内容挂在哪里，以及用户意图由谁处理。** 当前主窗由 [`AppHost`](../../apps/octarium-client/src/nsh/app_host.rs) 安装 Surface 插件并挂载 [`WorkspaceFrame`](../../ui/surface/src/frame/workspace.rs)；旧 `ui/window` 组合层不再是客户端入口。
 
 ## 实现与职责
 
 | 层 | 负责什么 | 从哪里读 |
 | --- | --- | --- |
 | NSH Core、Engine 与平台宿主 | 声明式 `Window`、`WindowRef`、布局、命中和焦点路由；AppKit / GPUI 执行原生窗口请求并回报实际状态 | [NSH 版本与宿主入口](../../apps/octarium-client/src/nsh/README.md)，实际版本以 [`Cargo.lock`](../../Cargo.lock) 为准 |
-| Octarium Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；在窗口内容中提供标题栏、工作区侧栏、Surface Frame 和 Drawer 层级，并由 `SurfaceLayoutStore` 恢复/保存 Schema V2 布局 | [`app.rs`](../../apps/octarium-client/src/nsh/app.rs)、[`app_host.rs`](../../apps/octarium-client/src/nsh/app_host.rs)、[`shell.rs`](../../apps/octarium-client/src/nsh/shell.rs)、[`persistence/layout.rs`](../../apps/octarium-client/src/persistence/layout.rs)、[`ui/surface`](../../ui/surface/src/lib.rs) |
+| Morino Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；在窗口内容中提供标题栏、工作区侧栏、Surface Frame 和 Drawer 层级，并由 `SurfaceLayoutStore` 恢复/保存 Schema V2 布局 | [`app.rs`](../../apps/octarium-client/src/nsh/app.rs)、[`app_host.rs`](../../apps/octarium-client/src/nsh/app_host.rs)、[`shell.rs`](../../apps/octarium-client/src/nsh/shell.rs)、[`persistence/layout.rs`](../../apps/octarium-client/src/persistence/layout.rs)、[`ui/surface`](../../ui/surface/src/lib.rs) |
 | 功能模块与共享 UI | 功能状态、局部交互与视图；通过 Surface 插件合同、窄端口和主题 token 接入，不持有客户端组合根或原生窗口对象 | [`ui/surface`](../../ui/surface/src/lib.rs)、[`ui/kit`](../../ui/kit/README.md)、[设计规范](../../DESIGN.md) |
 
 ## 窗口：声明、状态与生命周期
@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | 设置、工作区主内容、嵌入标签或侧面板 | `SurfaceSlot::MainPage`、`Tiling`、`RightDrawer` | 共用主窗口的内容树。 |
 | 确认、命名、弹出菜单、锚定面板 | 现有 Shell/共享组件；需要锚定及外点取消时，复用适用的 NSH 树内 overlay 路径 | [Frame 对话框](../../ui/surface/src/frame/dialog.rs) 和 [`ui/kit` 的视觉原语](../../ui/kit/src/dialog.rs) 不自动创建 OS 窗口，也不自动提供焦点陷阱；调用方须明确取消、焦点归还及原生视图遮挡。 |
-| 确实需要独立原生生命周期、标题栏或系统窗口层级 | 由 Shell 评估 NSH 桌面窗口或平台 modal | `WindowKind` 的 Dialog、Panel、Popup、Overlay 预设不等同于树内 overlay。额外开窗和系统级覆盖受宿主及能力限制，不能因 NSH 有接口就认定 Octarium 已支持任意多窗。 |
+| 确实需要独立原生生命周期、标题栏或系统窗口层级 | 由 Shell 评估 NSH 桌面窗口或平台 modal | `WindowKind` 的 Dialog、Panel、Popup、Overlay 预设不等同于树内 overlay。额外开窗和系统级覆盖受宿主及能力限制，不能因 NSH 有接口就认定 Morino 已支持任意多窗。 |
 
 macOS 的 AppKit 和 GPUI 共用客户端的窗口策略，但原生焦点、IME 和遮挡细节可能不同。iOS 的 `Window` 声明按 `open` 渲染内容，由 UIKit 管原生生命周期；不要把桌面多窗、托盘或退出行为带到 iOS 模块中。
 

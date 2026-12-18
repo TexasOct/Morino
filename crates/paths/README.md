@@ -1,18 +1,18 @@
 # octarium-paths
 
-One default home for Octarium-owned data, independent of UI and adapters. Pure path
+One default home for Morino-owned data, independent of UI and adapters. Pure path
 derivation: no IO, no directory creation.
 
 **Layer**: L0.
 
 ```text
-~/.octarium/                    root
+~/.morino/                    root
   <data>/ui-metadata.json       legacy v3 document
   <data>/sessions/              native agent session storage
   <data>/client/                client-owned data
   <data>/run/                   runtime directory (socket, token)
   <data>/manager/local/         supervisor state (locks, status, store binding)
-  ~/.octarium/logs/             paired log segments
+  ~/.morino/logs/             paired log segments
 ```
 
 `bin_directories` derives the install directories a launcher-inherited `PATH` misses
@@ -21,8 +21,8 @@ directory exists is the caller's probe.
 
 ## Boundary
 
-- Overrides keep their original meaning: `OCTARIUM_UI_DATA_DIR`,
-  `OCTARIUM_SESSION_DIR`, `OCTARIUM_CLIENT_DATA_DIR`.
+- Overrides keep their original meaning: `MORINO_UI_DATA_DIR`,
+  `MORINO_SESSION_DIR`, `MORINO_CLIENT_DATA_DIR`.
 - Native agent configuration and credentials are **not** relocated here.
 - `octarium-bootstrap` performs the filesystem work for the runtime profile.
 

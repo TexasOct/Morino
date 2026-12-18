@@ -67,7 +67,7 @@ impl ProfileEndpoint {
                 endpoint.validate()?;
                 Ok(endpoint)
             }
-            "tcp" | "octarium" => {
+            "tcp" | "morino" => {
                 let (host, port) = parse_host_port(rest)?;
                 let remote = octarium_bootstrap::remote::RemoteEndpoint::new(&host, port)
                     .map_err(|_| ProfileError::Invalid("invalid remote host or port"))?;
@@ -76,7 +76,7 @@ impl ProfileEndpoint {
                 })
             }
             _ => Err(ProfileError::Invalid(
-                "unsupported URL scheme; expected tcp://host:port, octarium://host:port, or unix:///path",
+                "unsupported URL scheme; expected tcp://host:port, morino://host:port, or unix:///path",
             )),
         }
     }
@@ -576,7 +576,7 @@ impl ProfileConnections {
         }
         let target = DaemonTarget::from_profile_record(record)?;
         let dial::AdmittedConnection { control, service } =
-            dial::connect_target(&target, "octarium-ui", env!("CARGO_PKG_VERSION"))
+            dial::connect_target(&target, "morino-ui", env!("CARGO_PKG_VERSION"))
                 .map_err(ProfileError::Connection)?;
         let registry = control
             .registry_snapshot_at(&service)

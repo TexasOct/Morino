@@ -143,7 +143,7 @@ Codex 侧:
 - **hook 路线**:Claude Code hooks 可写 `/dev/tty`,社区有据此手搓 7501 的方案;
   协议本身不需要 hook,程序原生发即可(#112725 反而想把 hook 信息喂进 7501)。
 
-## 5. 结论与对 Octarium 的意义
+## 5. 结论与对 Morino 的意义
 
 1. **agent 发送侧已基本收敛**:头部 agent(Claude Code、Codex、Crush、opencode、pi、
    Amp、goose 等)全部或即将支持,实现成本被证实极低(十几行 + 现成库)。
@@ -151,7 +151,7 @@ Codex 侧:
    Zellij、Orca…)已跟进;但 Ghostty app、VS Code、WezTerm、tmux 缺席,
    tmux 被明确拒绝——"agent 在 tmux 里跑"的用户拿不到状态。
 3. **协议仍在快速演进**(0.1→0.4 只用了 12 天),issue 区集中暴露:探测竞态、
-   后台子任务建模、tmux 透传、opt-out。若 Octarium 的 NSH/daemon 体系要感知
+   后台子任务建模、tmux 透传、opt-out。若 Morino 的 NSH/daemon 体系要感知
    agent 状态,直接消费 7501 报告是低成本且面向未来的选择;发送侧若需要,
    可参考 pi 1.1.0 的"先探测后发送"模式与 Bubble Tea/OpenTUI 的库实现。
 4. 未决:Ghostty app 何时显示、tmux 是否回心转意、Gemini CLI 落地、

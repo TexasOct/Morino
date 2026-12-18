@@ -84,7 +84,7 @@ class ReleaseTagTests(unittest.TestCase):
                    "RELEASE_IDENTITY": "fixture", "RELEASE_COMMIT": commit,
                    "RELEASE_MANUAL_NIGHTLY": str(manual).lower(),
                    "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
-            dmg = Path("Octarium.dmg")
+            dmg = Path("Morino.dmg")
             manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
             provenance = {"ota_transport": "public-github", "nightly_build": 12 if channel == "nightly" else None}
             notes = []
@@ -138,7 +138,7 @@ class NightlyPredecessorTests(unittest.TestCase):
             raw.write_text("manifest")
             sig = root / "latest.json.sig"
             sig.write_text("signature")
-            with patch.dict(os.environ, {"OCTARIUM_OTA_NIGHTLY_BUILD": "12"}), \
+            with patch.dict(os.environ, {"MORINO_OTA_NIGHTLY_BUILD": "12"}), \
                     patch.object(nightly, "api", return_value=[release]), \
                     patch.object(nightly, "download", side_effect=[raw, sig]) as download, \
                     patch.object(nightly, "verify_manifest", return_value=manifest):
@@ -151,7 +151,7 @@ class NightlyPredecessorTests(unittest.TestCase):
             root = Path(work)
             pointer = root / "channel.json"
             pointer.write_text('{"sequence": 9}')
-            with patch.dict(os.environ, {"OCTARIUM_OTA_NIGHTLY_BUILD": "9"}), \
+            with patch.dict(os.environ, {"MORINO_OTA_NIGHTLY_BUILD": "9"}), \
                     patch.object(nightly, "api", return_value=[]), \
                     patch.object(nightly, "download", return_value=pointer) as download:
                 with self.assertRaisesRegex(SystemExit, "must precede"):
@@ -163,7 +163,7 @@ class NightlyPredecessorTests(unittest.TestCase):
             "https://github.com/TexasOct/Octarium/releases/tag/nightly-example"}}
         self.assertEqual(nightly.previous_tag(manifest), "nightly-example")
         manifest["octarium"]["manual_url"] = (
-            "https://github.com/TexasOct/Octarium-mirror/releases/tag/nightly-example"
+            "https://github.com/TexasOct/Morino-mirror/releases/tag/nightly-example"
         )
         with self.assertRaisesRegex(SystemExit, "Invalid predecessor"):
             nightly.previous_tag(manifest)
@@ -184,9 +184,9 @@ class InstallerReleaseTests(unittest.TestCase):
 
         mac = root / "release-candidate"
         mac.mkdir()
-        dmg = mac / f"Octarium-{version}-macos-arm64-appkit-self-signed.dmg"
+        dmg = mac / f"Morino-{version}-macos-arm64-appkit-self-signed.dmg"
         dmg.write_bytes(b"dmg fixture")
-        (mac / "Octarium.app-SHA256SUMS").write_text("fixture\n")
+        (mac / "Morino.app-SHA256SUMS").write_text("fixture\n")
         (mac / "build-provenance.json").write_text(json.dumps({
             "source_commit": commit,
             "source_dirty": False,
@@ -201,8 +201,8 @@ class InstallerReleaseTests(unittest.TestCase):
         linux = root / "release-artifacts" / "linux-app"
         linux.mkdir(parents=True)
         linux_files = [
-            linux / f"Octarium-{version}-linux-x86_64.deb",
-            linux / f"Octarium-{version}-linux-x86_64.AppImage",
+            linux / f"Morino-{version}-linux-x86_64.deb",
+            linux / f"Morino-{version}-linux-x86_64.AppImage",
         ]
         for path in linux_files:
             path.write_bytes(path.name.encode())
@@ -217,7 +217,7 @@ class InstallerReleaseTests(unittest.TestCase):
         for target in publish_release.DAEMON_TARGETS:
             directory = root / "release-artifacts" / f"daemon-host-{target}"
             directory.mkdir(parents=True)
-            archive = directory / f"octarium-daemon-{version}-{target}.tar.gz"
+            archive = directory / f"morino-daemon-{version}-{target}.tar.gz"
             archive.write_bytes(f"daemon archive {target}".encode())
             (directory / "SHA256SUMS").write_text(
                 f"{publish_release.sha(archive)}  {archive.name}\n"
@@ -229,8 +229,8 @@ class InstallerReleaseTests(unittest.TestCase):
         output.mkdir()
         env = {
             "RELEASE_MANUAL_NIGHTLY": "true",
-            "OCTARIUM_BUNDLE_ID": "dev.octarium.ui",
-            "OCTARIUM_SELF_SIGNED_FINGERPRINT": fingerprint,
+            "MORINO_BUNDLE_ID": "app.morino.ui",
+            "MORINO_SELF_SIGNED_FINGERPRINT": fingerprint,
         }
         with patch.dict(os.environ, env):
             selected_dmg, provenance, files = publish_release.collect(
@@ -238,8 +238,8 @@ class InstallerReleaseTests(unittest.TestCase):
             )
 
         installer = output / "install-daemon.sh"
-        self.assertEqual(selected_dmg, output / f"Octarium-{identity}-macos-arm64-appkit-self-signed.dmg")
-        self.assertEqual(provenance["bundle_id"], "dev.octarium.ui")
+        self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64-appkit-self-signed.dmg")
+        self.assertEqual(provenance["bundle_id"], "app.morino.ui")
         self.assertTrue(installer.is_file())
         self.assertIn(installer, files)
         self.assertNotEqual(installer.stat().st_mode & 0o111, 0)
@@ -247,7 +247,7 @@ class InstallerReleaseTests(unittest.TestCase):
         sums = (output / "SHA256SUMS").read_text()
         self.assertIn(f"{publish_release.sha(installer)}  install-daemon.sh\n", sums)
         self.assertTrue(
-            (output / f"octarium-daemon-{identity}-linux-amd64.tar.gz").is_file()
+            (output / f"morino-daemon-{identity}-linux-amd64.tar.gz").is_file()
         )
 
 

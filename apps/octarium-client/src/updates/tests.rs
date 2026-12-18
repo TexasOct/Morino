@@ -313,7 +313,7 @@ fn signed_dmg() -> (Policy, Feed) {
     signed(false, |j| {
         let hash = ring::digest::digest(&ring::digest::SHA256, IMAGE);
         j["platforms"]["macos-aarch64"] = json!({
-            "url": format!("{}v0.2.0/Octarium.dmg", fixture::ARCHIVES),
+            "url": format!("{}v0.2.0/Morino.dmg", fixture::ARCHIVES),
             "size": IMAGE.len(),
             "sha256": hash.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>(),
         });

@@ -1,7 +1,7 @@
 services:
   daemon:
-    image: ${OCTARIUM_IMAGE:?Set OCTARIUM_IMAGE to the loaded image tag}
-    user: "${OCTARIUM_UID:-1000}:${OCTARIUM_GID:-1000}"
+    image: ${MORINO_IMAGE:?Set MORINO_IMAGE to the loaded image tag}
+    user: "${MORINO_UID:-1000}:${MORINO_GID:-1000}"
     init: true
     restart: on-failure
     stop_grace_period: 30s
@@ -10,17 +10,17 @@ services:
     env_file: ./container.env
     volumes:
       - type: bind
-        source: ${OCTARIUM_STATE_DIR:?Set OCTARIUM_STATE_DIR}
-        target: /var/lib/octarium
+        source: ${MORINO_STATE_DIR:?Set MORINO_STATE_DIR}
+        target: /var/lib/morino
         bind:
           create_host_path: false
       - type: bind
-        source: ${OCTARIUM_RUNTIME_DIR:?Set OCTARIUM_RUNTIME_DIR}
-        target: /run/octarium
+        source: ${MORINO_RUNTIME_DIR:?Set MORINO_RUNTIME_DIR}
+        target: /run/morino
         bind:
           create_host_path: false
       - type: bind
-        source: ${OCTARIUM_WORKSPACES_DIR:?Set OCTARIUM_WORKSPACES_DIR}
+        source: ${MORINO_WORKSPACES_DIR:?Set MORINO_WORKSPACES_DIR}
         target: /workspaces
         bind:
           create_host_path: false

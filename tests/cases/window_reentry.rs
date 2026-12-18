@@ -8,7 +8,7 @@ mod native;
 fn main() {
     #[cfg(target_os = "macos")]
     {
-        const GRID: &str = "OCTARIUM_TERMINAL_GRID";
+        const GRID: &str = "MORINO_TERMINAL_GRID";
         if std::env::var_os(GRID).as_deref() == Some(std::ffi::OsStr::new("native")) {
             native::run();
         } else {

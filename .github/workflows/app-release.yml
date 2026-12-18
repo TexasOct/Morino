@@ -16,6 +16,20 @@ on:
         type: string
         default: 'false'
     secrets:
+      MORINO_CERTIFICATE_P12_BASE64:
+        required: false
+      MORINO_CERTIFICATE_PASSWORD:
+        required: false
+      MORINO_NOTARY_KEY_P8_BASE64:
+        required: false
+      MORINO_NOTARY_KEY_ID:
+        required: false
+      MORINO_NOTARY_ISSUER_ID:
+        required: false
+      MORINO_SELF_SIGNED_P12_BASE64:
+        required: false
+      MORINO_SELF_SIGNED_PASSWORD:
+        required: false
       OCTARIUM_CERTIFICATE_P12_BASE64:
         required: false
       OCTARIUM_CERTIFICATE_PASSWORD:
@@ -72,31 +86,31 @@ jobs:
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
         env:
-          OCTARIUM_BUNDLE_ID: dev.octarium.ui
-          OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
-          OCTARIUM_OTA_NIGHTLY_BUILD: ''
-          OCTARIUM_OTA_NIGHTLY_IDENTITY: ${{ inputs.channel == 'nightly' && inputs.identity || '' }}
+          MORINO_BUNDLE_ID: app.morino.ui
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_OTA_NIGHTLY_BUILD: ''
+          MORINO_OTA_NIGHTLY_IDENTITY: ${{ inputs.channel == 'nightly' && inputs.identity || '' }}
         run: python3 packaging/distribute.py
       - name: Linux extracted installation layout smoke
         run: |
-          stage="$PWD/target/distribution/octarium-only/linux-x64"
-          dpkg-deb --extract "$stage"/Octarium-*-linux-x86_64.deb "$stage/deb-smoke"
+          stage="$PWD/target/distribution/morino-only/linux-x64"
+          dpkg-deb --extract "$stage"/Morino-*-linux-x86_64.deb "$stage/deb-smoke"
           python3 packaging/distribute.py --verify "$stage/deb-smoke"
-          desktop-file-validate "$stage/deb-smoke/usr/share/applications/octarium.desktop"
+          desktop-file-validate "$stage/deb-smoke/usr/share/applications/morino.desktop"
           mkdir "$stage/appimage-smoke"
           cd "$stage/appimage-smoke"
-          "$stage"/Octarium-*-linux-x86_64.AppImage --appimage-extract
+          "$stage"/Morino-*-linux-x86_64.AppImage --appimage-extract
           python3 "$GITHUB_WORKSPACE/packaging/distribute.py" --verify squashfs-root
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Octarium-internal-linux-x64
+          name: Morino-internal-linux-x64
           path: |
-            target/distribution/octarium-only/linux-x64/*.deb
-            target/distribution/octarium-only/linux-x64/*.AppImage
-            target/distribution/octarium-only/linux-x64/*SHA256SUMS
-            target/distribution/octarium-only/linux-x64/build-provenance.json
-            target/distribution/octarium-only/linux-x64/ldd.txt
+            target/distribution/morino-only/linux-x64/*.deb
+            target/distribution/morino-only/linux-x64/*.AppImage
+            target/distribution/morino-only/linux-x64/*SHA256SUMS
+            target/distribution/morino-only/linux-x64/build-provenance.json
+            target/distribution/morino-only/linux-x64/ldd.txt
           if-no-files-found: warn
   macos-arm64:
     runs-on: macos-26
@@ -106,13 +120,13 @@ jobs:
       contents: read
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
-      OCTARIUM_SIGN_IDENTITY: ${{ vars.OCTARIUM_SIGN_IDENTITY }}
-      OCTARIUM_EXPECTED_TEAM_ID: ${{ vars.OCTARIUM_EXPECTED_TEAM_ID }}
-      OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
-      OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
-      OCTARIUM_OTA_NIGHTLY_BUILD: ${{ inputs.channel == 'nightly' && github.run_id || '' }}
-      OCTARIUM_OTA_NIGHTLY_IDENTITY: ${{ inputs.channel == 'nightly' && inputs.identity || '' }}
-      OCTARIUM_NOTARY_PROFILE: octarium-ci-notary
+      MORINO_SIGN_IDENTITY: ${{ vars.MORINO_SIGN_IDENTITY }}
+      MORINO_EXPECTED_TEAM_ID: ${{ vars.MORINO_EXPECTED_TEAM_ID }}
+      MORINO_BUNDLE_ID: ${{ vars.MORINO_BUNDLE_ID }}
+      MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+      MORINO_OTA_NIGHTLY_BUILD: ${{ inputs.channel == 'nightly' && github.run_id || '' }}
+      MORINO_OTA_NIGHTLY_IDENTITY: ${{ inputs.channel == 'nightly' && inputs.identity || '' }}
+      MORINO_NOTARY_PROFILE: morino-ci-notary
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,11 +164,11 @@ jobs:
       - name: Provision isolated signing and notarization credentials
         if: inputs.manual_nightly != 'true'
         env:
-          OCTARIUM_CERTIFICATE_P12_BASE64: ${{ secrets.OCTARIUM_CERTIFICATE_P12_BASE64 }}
-          OCTARIUM_CERTIFICATE_PASSWORD: ${{ secrets.OCTARIUM_CERTIFICATE_PASSWORD }}
-          OCTARIUM_NOTARY_KEY_P8_BASE64: ${{ secrets.OCTARIUM_NOTARY_KEY_P8_BASE64 }}
-          OCTARIUM_NOTARY_KEY_ID: ${{ secrets.OCTARIUM_NOTARY_KEY_ID }}
-          OCTARIUM_NOTARY_ISSUER_ID: ${{ secrets.OCTARIUM_NOTARY_ISSUER_ID }}
+          MORINO_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_CERTIFICATE_P12_BASE64 || secrets.OCTARIUM_CERTIFICATE_P12_BASE64 }}
+          MORINO_CERTIFICATE_PASSWORD: ${{ secrets.MORINO_CERTIFICATE_PASSWORD || secrets.OCTARIUM_CERTIFICATE_PASSWORD }}
+          MORINO_NOTARY_KEY_P8_BASE64: ${{ secrets.MORINO_NOTARY_KEY_P8_BASE64 || secrets.OCTARIUM_NOTARY_KEY_P8_BASE64 }}
+          MORINO_NOTARY_KEY_ID: ${{ secrets.MORINO_NOTARY_KEY_ID || secrets.OCTARIUM_NOTARY_KEY_ID }}
+          MORINO_NOTARY_ISSUER_ID: ${{ secrets.MORINO_NOTARY_ISSUER_ID || secrets.OCTARIUM_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
       - name: Formal signed and notarized DMG (no fallback)
         if: inputs.manual_nightly != 'true'
@@ -163,8 +177,8 @@ jobs:
           RELEASE_CHANNEL: ${{ inputs.channel }}
         run: |
           if [ "$RELEASE_CHANNEL" = nightly ]; then
-            export OCTARIUM_OTA_PREDECESSOR
-            OCTARIUM_OTA_PREDECESSOR=$(python3 .github/workflows/macos_nightly.py select)
+            export MORINO_OTA_PREDECESSOR
+            MORINO_OTA_PREDECESSOR=$(python3 .github/workflows/macos_nightly.py select)
             python3 .github/workflows/macos_nightly.py build
           else
             python3 packaging/distribute.py --formal-release
@@ -172,16 +186,16 @@ jobs:
       - name: Provision Nightly signing identity
         if: inputs.manual_nightly == 'true'
         env:
-          OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
-          OCTARIUM_SELF_SIGNED_P12_BASE64: ${{ secrets.OCTARIUM_SELF_SIGNED_P12_BASE64 }}
-          OCTARIUM_SELF_SIGNED_PASSWORD: ${{ secrets.OCTARIUM_SELF_SIGNED_PASSWORD }}
+          MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
+          MORINO_SELF_SIGNED_P12_BASE64: ${{ secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.OCTARIUM_SELF_SIGNED_P12_BASE64 }}
+          MORINO_SELF_SIGNED_PASSWORD: ${{ secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.OCTARIUM_SELF_SIGNED_PASSWORD }}
         run: python3 .github/workflows/macos_release.py self-signed-credentials
       - name: Package self-signed Nightly
         if: inputs.manual_nightly == 'true'
         env:
-          OCTARIUM_EXPECTED_TEAM_ID: ''
-          OCTARIUM_NOTARY_PROFILE: ''
-          OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
+          MORINO_EXPECTED_TEAM_ID: ''
+          MORINO_NOTARY_PROFILE: ''
+          MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
         run: python3 packaging/distribute.py
       - name: Remove owned credential material and restore keychain search list
         if: always()
@@ -189,23 +203,23 @@ jobs:
       - name: Upload successful release candidate and review evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Octarium-formal-macos-arm64-${{ inputs.commit }}
+          name: Morino-formal-macos-arm64-${{ inputs.commit }}
           if-no-files-found: error
           retention-days: 14
           path: |
-            target/distribution/octarium-only/darwin-arm64/*.dmg
-            target/distribution/octarium-only/darwin-arm64/*.zip
-            target/distribution/octarium-only/darwin-arm64/SHA256SUMS
-            target/distribution/octarium-only/darwin-arm64/Octarium.app-SHA256SUMS
-            target/distribution/octarium-only/darwin-arm64/build-provenance.json
-            target/distribution/octarium-only/darwin-arm64/notary-*.json
+            target/distribution/morino-only/darwin-arm64/*.dmg
+            target/distribution/morino-only/darwin-arm64/*.zip
+            target/distribution/morino-only/darwin-arm64/SHA256SUMS
+            target/distribution/morino-only/darwin-arm64/Morino.app-SHA256SUMS
+            target/distribution/morino-only/darwin-arm64/build-provenance.json
+            target/distribution/morino-only/darwin-arm64/notary-*.json
       - name: Upload notarization diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Octarium-formal-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Morino-formal-failure-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 7
           path: |
-            target/distribution/octarium-only/darwin-arm64/notary-*.json
-            target/distribution/octarium-only/darwin-arm64/notary-*-error.txt
+            target/distribution/morino-only/darwin-arm64/notary-*.json
+            target/distribution/morino-only/darwin-arm64/notary-*-error.txt

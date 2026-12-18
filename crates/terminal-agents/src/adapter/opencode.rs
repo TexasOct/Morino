@@ -25,7 +25,7 @@ impl TerminalAgentAdapter for OpenCode {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "opencode",
-            env_override: "OCTARIUM_OPENCODE_BIN",
+            env_override: "MORINO_OPENCODE_BIN",
         }
     }
 
@@ -62,8 +62,8 @@ impl TerminalAgentAdapter for OpenCode {
         let socket = launch.socket().as_os_str().to_owned();
         let token = launch.token().to_owned();
         launch.environment().extend([
-            ("OCTARIUM_OPENCODE_OBSERVER_SOCKET".into(), socket),
-            ("OCTARIUM_OPENCODE_OBSERVER_TOKEN".into(), token.into()),
+            ("MORINO_OPENCODE_OBSERVER_SOCKET".into(), socket),
+            ("MORINO_OPENCODE_OBSERVER_TOKEN".into(), token.into()),
         ]);
         let mut config = std::env::var("OPENCODE_CONFIG_CONTENT")
             .ok()
@@ -112,7 +112,7 @@ impl TerminalAgentAdapter for OpenCode {
         // --session creates missing IDs. The native TUI router only opens an
         // existing session and reports a missing selection without creating it.
         environment.push((
-            "OCTARIUM_OPENCODE_RESUME_SESSION".into(),
+            "MORINO_OPENCODE_RESUME_SESSION".into(),
             ensure_resume_id(target)?.into(),
         ));
         Ok(())

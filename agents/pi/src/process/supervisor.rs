@@ -786,7 +786,7 @@ impl RuntimeSupervisor {
     }
 
     pub fn default_pi_path() -> PathBuf {
-        std::env::var_os("OCTARIUM_PI_PATH")
+        std::env::var_os("MORINO_PI_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("pi"))
     }

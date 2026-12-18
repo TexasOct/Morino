@@ -1,6 +1,6 @@
 {
-  "name": "Octarium",
-  "id": "com.octarium.client",
+  "name": "Morino",
+  "id": "app.morino.client",
   "appearance": "system",
   "rust": ".",
   "root": "App"

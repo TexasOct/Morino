@@ -1,6 +1,6 @@
-# Octarium 术语表
+# Morino 术语表
 
-用于统一界面文案、设计讨论、文档和代码评审中的 Octarium 术语。这里定义概念及其边界；具体行为和接入方式见 [项目文档](docs/README.md)。
+用于统一界面文案、设计讨论、文档和代码评审中的 Morino 术语。这里定义概念及其边界；具体行为和接入方式见 [项目文档](docs/README.md)。
 
 ## 项目、工作区与身份
 
@@ -12,7 +12,7 @@ _避免_：把项目显示名、工作区或临时 checkout 称为项目身份�
 
 _避免_：用「目录」「窗口」或「会话」代称工作区。
 
-**托管 checkout（Managed checkout）**：附属于工作区、由 Octarium 管理的 Git 检出，用于隔离该工作区的文件操作。它仍属于原项目；托管 checkout 丢失不意味着工作区退回项目根目录。
+**托管 checkout（Managed checkout）**：附属于工作区、由 Morino 管理的 Git 检出，用于隔离该工作区的文件操作。它仍属于原项目；托管 checkout 丢失不意味着工作区退回项目根目录。
 
 **后端身份（Backend identity）**：同一后端数据实例跨重启保持的身份，与端点、进程号或 Host 显示名无关。工作区和会话的完整身份由后端向下限定作用域，改名不换身份。
 
@@ -46,11 +46,11 @@ _避免_：把「会话」「会话标签」「Agent 进程」互称。
 
 **会话记录（Transcript）**：由历史与实时会话条目组成的统一时间线。它不是厂商原生历史文件，也不是终端屏幕缓冲区。
 
-**会话 Agent（Agent）**：由 Octarium 通过会话协议驱动的外部 Agent 产品，负责处理会话输入并报告结果。需要与 Terminal Agent 对照时，使用完整的「会话 Agent」。
+**会话 Agent（Agent）**：由 Morino 通过会话协议驱动的外部 Agent 产品，负责处理会话输入并报告结果。需要与 Terminal Agent 对照时，使用完整的「会话 Agent」。
 
 **ACP（Agent Client Protocol）**：会话适配器可采用的一种外部协议。
 
-_避免_：把 ACP 称为 Agent 产品、Octarium 的内部会话契约或所有会话适配器的统称。
+_避免_：把 ACP 称为 Agent 产品、Morino 的内部会话契约或所有会话适配器的统称。
 
 **终端 Agent（Terminal Agent）**：在工作区 PTY 中运行的产品原生交互 CLI。同一产品的终端 Agent 与会话 Agent 不共享会话绑定或恢复凭据。
 

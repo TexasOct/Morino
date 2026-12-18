@@ -15,7 +15,7 @@ impl TerminalAgentAdapter for Pi {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "pi",
-            env_override: "OCTARIUM_PI_BIN",
+            env_override: "MORINO_PI_BIN",
         }
     }
 
@@ -49,8 +49,8 @@ impl TerminalAgentAdapter for Pi {
         let socket = launch.socket().as_os_str().to_owned();
         let token = launch.token().to_owned();
         launch.environment().extend([
-            ("OCTARIUM_PI_OBSERVER_SOCKET".into(), socket),
-            ("OCTARIUM_PI_OBSERVER_TOKEN".into(), token.into()),
+            ("MORINO_PI_OBSERVER_SOCKET".into(), socket),
+            ("MORINO_PI_OBSERVER_TOKEN".into(), token.into()),
             // The Octarium terminal supports OSC 8 even when Pi cannot infer
             // that from TERM. Respect an explicit disable in the launch env.
             (

@@ -153,7 +153,7 @@ impl PreparedAgent {
             &mut prepared.environment,
         )?;
         prepared.environment.push((
-            "OCTARIUM_RESUME_SESSION_ID".into(),
+            "MORINO_RESUME_SESSION_ID".into(),
             session.id.clone().into(),
         ));
         prepared.environment.extend(context.environment());
@@ -544,11 +544,11 @@ mod tests {
         let program = version_script(directory.path(), "0.0.1");
         let helper = directory.path().join("not-needed");
         for (kind, binary, env) in [
-            (K::Antigravity, "agy", "OCTARIUM_AGY_BIN"),
-            (K::Kilo, "kilo", "OCTARIUM_KILO_BIN"),
-            (K::Cursor, "cursor-agent", "OCTARIUM_CURSOR_BIN"),
-            (K::Copilot, "copilot", "OCTARIUM_COPILOT_BIN"),
-            (K::Droid, "droid", "OCTARIUM_DROID_BIN"),
+            (K::Antigravity, "agy", "MORINO_AGY_BIN"),
+            (K::Kilo, "kilo", "MORINO_KILO_BIN"),
+            (K::Cursor, "cursor-agent", "MORINO_CURSOR_BIN"),
+            (K::Copilot, "copilot", "MORINO_COPILOT_BIN"),
+            (K::Droid, "droid", "MORINO_DROID_BIN"),
         ] {
             let spec = adapter(kind).program();
             assert_eq!((spec.program, spec.env_override), (binary, env));
@@ -742,12 +742,12 @@ mod tests {
         assert!(
             pi.environment()
                 .iter()
-                .any(|(key, _)| key == "OCTARIUM_PI_OBSERVER_SOCKET")
+                .any(|(key, _)| key == "MORINO_PI_OBSERVER_SOCKET")
         );
         assert!(
             pi.environment()
                 .iter()
-                .any(|(key, _)| key == "OCTARIUM_PI_OBSERVER_TOKEN")
+                .any(|(key, _)| key == "MORINO_PI_OBSERVER_TOKEN")
         );
         let directory = Path::new(&extension[1]).parent().unwrap();
         assert!(directory.join("markdown-links.mjs").is_file());

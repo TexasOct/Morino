@@ -1310,7 +1310,7 @@ mod tests {
                 &*font,
                 "Light highlight theme",
                 "Dark highlight theme",
-                "Choose the language used in the Octarium interface.",
+                "Choose the language used in the Morino interface.",
                 "Unified font",
             ] {
                 assert!(
@@ -3114,7 +3114,7 @@ mod tests {
         ui.press("Fonts");
         ui.press("Reset group · Appearance");
         ui.press("Dark");
-        let locale = ui.target("Choose the language used in the Octarium interface.");
+        let locale = ui.target("Choose the language used in the Morino interface.");
         assert!(ui.props[&locale].accessibility.state.disabled);
         assert!(
             !ui.props[&locale]

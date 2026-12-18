@@ -3,5 +3,9 @@ edition.workspace = true
 name              = "octarium-supervisor"
 version.workspace = true
 
+[[bin]]
+name = "morino-supervisor"
+path = "src/main.rs"
+
 [dependencies]
 octarium-daemon-manager.workspace = true

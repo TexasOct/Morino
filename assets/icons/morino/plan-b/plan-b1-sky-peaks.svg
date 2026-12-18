@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Plan B1: Summer-Sky Twin Peaks (晴空连峰 · 凛色清透版连峰双杉) -->
+  <!-- Zero character elements; uses exact sampled palette (#BAEAFF, #FBF2EB, #7689A9, #3A4B76, #DD838F) -->
+  <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z"
+        fill="#BEEBFF"/>
+
+  <!-- Crisp Porcelain-Cream Graphic Inner Frame (Echoing Japanese Anime Card Border) -->
+  <path d="M 142 36 H 370 C 417 36 442 36 458 52 C 474 68 474 93 474 140 V 372 C 474 419 474 444 458 460 C 442 476 417 476 370 476 H 142 C 95 476 70 476 54 460 C 38 444 38 419 38 372 V 140 C 38 93 38 68 54 52 C 70 36 95 36 142 36 Z"
+        stroke="#FBF2EB" stroke-width="6"/>
+  <path d="M 142 25 H 370 C 423.5 25 451.2 25 469.1 42.9 C 487 60.8 487 88.5 487 142 V 370 C 487 423.5 487 451.2 469.1 469.1 C 451.2 487 423.5 487 370 487 H 142 C 88.5 487 60.8 487 42.9 469.1 C 25 451.2 25 423.5 25 370 V 142 C 25 88.5 25 60.8 42.9 42.9 C 60.8 25 88.5 25 142 25 Z"
+        stroke="#7689A9" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Crisp Uniform Flat Sky-Shadow Offset (Zero Blur 2D Cel Depth) -->
+  <g transform="translate(0 10)" stroke="#8EC4EC" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 184 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 372 272 C 378 285 369 298 354 298 H 346"/>
+    <path d="M 216 250 V 366"/>
+    <path d="M 316 274 V 366"/>
+    <path d="M 140 366 H 372"/>
+  </g>
+  <circle cx="356" cy="150" r="20" fill="#8EC4EC"/>
+
+  <!-- Porcelain-Cream Die-Cut Cel Backing Rim -->
+  <g stroke="#FBF2EB" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 184 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 372 272 C 378 285 369 298 354 298 H 346"/>
+    <path d="M 216 250 V 366"/>
+    <path d="M 316 274 V 366"/>
+    <path d="M 140 366 H 372"/>
+  </g>
+  <circle cx="356" cy="140" r="20" fill="#FBF2EB"/>
+
+  <!-- Primary Twilight-Indigo & Periwinkle Monoline -->
+  <g stroke="#3A4B76" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 184 306 H 162 C 147 306 138 293 144 280 L 204 156 C 209 145 223 145 228 156 L 263 226 C 268 236 280 236 285 226 L 306 184 C 311 173 325 173 330 184 L 372 272 C 378 285 369 298 354 298 H 346"/>
+    <path d="M 216 250 V 366" stroke="#63759B"/>
+    <path d="M 316 274 V 366" stroke="#63759B"/>
+    <path d="M 140 366 H 372"/>
+  </g>
+
+  <!-- Camellia Crimson-Rose Sun Accent -->
+  <circle cx="356" cy="140" r="14.5" fill="#DD838F"/>
+</svg>

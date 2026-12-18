@@ -9,7 +9,7 @@ use std::{
 
 use super::*;
 
-const CHILD: &str = "OCTARIUM_TEST_RUNTIME_STDERR_CHILD";
+const CHILD: &str = "MORINO_TEST_RUNTIME_STDERR_CHILD";
 const CHILD_TEST: &str = "process::supervisor::tests::stderr::runtime_lifecycle_capture_child";
 
 /// The same process fixture is used for captured and permanently full app stderr.

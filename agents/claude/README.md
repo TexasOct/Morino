@@ -33,7 +33,7 @@ normalization, native `projects/` transcript references and subprocess lifetime.
   distinguish partial previews from complete assistant blocks. Claude Code 2.1.330 was
   observed emitting one `assistant` receipt per nonempty block, before its
   `content_block_stop`. Blocks reuse the API message ID but have distinct receipt UUIDs.
-  In Octarium, each block owns a slot-0 draft and the receipt closes that draft;
+  In Morino, each block owns a slot-0 draft and the receipt closes that draft;
   a block stop is neither a message receipt nor a tool result. User `tool_result`
   blocks settle tools by call ID, and `result` settles the turn. Thinking-token
   telemetry does not create a timeline entry.
@@ -56,7 +56,7 @@ normalization, native `projects/` transcript references and subprocess lifetime.
   without another tool boundary gets `Refused`; a lost runtime gets `Unknown`. The
   callback registration is optional: if the agent refuses it the session still starts and
   `steer` stays false, so the capability is never over-declared.
-- The agent owns its store. Octarium never writes inside `<home>/projects`; it reads a
+- The agent owns its store. Morino never writes inside `<home>/projects`; it reads a
   transcript only when that is the exact native locator it was given.
 - The child is launched with `--print --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`. The

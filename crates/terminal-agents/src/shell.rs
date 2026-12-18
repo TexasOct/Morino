@@ -24,7 +24,7 @@ use crate::{
 /// Shell argv and environment edits, without changing global process state.
 pub type ShellConfiguration = (Vec<OsString>, Vec<(OsString, OsString)>);
 
-const WRAPPER_MARKER: &str = ".octarium-terminal-wrapper";
+const WRAPPER_MARKER: &str = ".morino-terminal-wrapper";
 const LIMIT: u64 = 4096;
 const KINDS: [(Kind, &str); 9] = [
     (Kind::Pi, "pi"),
@@ -469,7 +469,7 @@ fn launch(
         .parent()
         .is_some_and(|path| path.join(WRAPPER_MARKER).is_file())
     {
-        return Err("CLI override points to an Octarium terminal wrapper".into());
+        return Err("CLI override points to a Morino terminal wrapper".into());
     }
     let mut injected = Vec::new();
     let mut environment = Vec::new();
@@ -577,8 +577,8 @@ mod tests {
 
     #[test]
     fn launcher_process() {
-        if let Some(socket) = std::env::var_os("OCTARIUM_TEST_LAUNCH_SOCKET") {
-            let kind = match std::env::var("OCTARIUM_TEST_LAUNCH_KIND").as_deref() {
+        if let Some(socket) = std::env::var_os("MORINO_TEST_LAUNCH_SOCKET") {
+            let kind = match std::env::var("MORINO_TEST_LAUNCH_KIND").as_deref() {
                 Ok("codex") => Kind::Codex,
                 _ => Kind::Pi,
             };
@@ -590,8 +590,8 @@ mod tests {
             let _ = launch(
                 kind,
                 Path::new(&socket),
-                std::env::var_os("OCTARIUM_TEST_LAUNCH_TOKEN").unwrap(),
-                Path::new(&std::env::var_os("OCTARIUM_TEST_LAUNCH_BIN").unwrap()),
+                std::env::var_os("MORINO_TEST_LAUNCH_TOKEN").unwrap(),
+                Path::new(&std::env::var_os("MORINO_TEST_LAUNCH_BIN").unwrap()),
                 args,
             );
             panic!("exec should not return");
@@ -602,10 +602,10 @@ mod tests {
     fn invocation_loads_native_observer_and_preserves_shell_arguments_and_cwd() {
         let root = tempfile::tempdir().unwrap();
         let helper = root.path().join("helper");
-        fs::write(&helper, format!("#!/bin/sh\nexport OCTARIUM_TEST_LAUNCH_SOCKET=\"$2\" OCTARIUM_TEST_LAUNCH_TOKEN=\"$3\" OCTARIUM_TEST_LAUNCH_BIN=\"$4\"\nexec {} --exact shell::tests::launcher_process --nocapture\n", quote(std::env::current_exe().unwrap().as_os_str()))).unwrap();
+        fs::write(&helper, format!("#!/bin/sh\nexport MORINO_TEST_LAUNCH_SOCKET=\"$2\" MORINO_TEST_LAUNCH_TOKEN=\"$3\" MORINO_TEST_LAUNCH_BIN=\"$4\"\nexec {} --exact shell::tests::launcher_process --nocapture\n", quote(std::env::current_exe().unwrap().as_os_str()))).unwrap();
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
         let cli = root.path().join("pi");
-        fs::write(&cli, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf '%s\\n' \"$@\" > args\nprintf '%s\\n' \"$OCTARIUM_PI_OBSERVER_SOCKET\" \"$OCTARIUM_PI_OBSERVER_TOKEN\" \"$PI_HYPERLINKS\" > endpoint\npwd > cwd\nread done\n").unwrap();
+        fs::write(&cli, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf '%s\\n' \"$@\" > args\nprintf '%s\\n' \"$MORINO_PI_OBSERVER_SOCKET\" \"$MORINO_PI_OBSERVER_TOKEN\" \"$PI_HYPERLINKS\" > endpoint\npwd > cwd\nread done\n").unwrap();
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
         let integration = ShellIntegration::prepare(&helper).unwrap();
         let inherited = ShellIntegration::prepare(&helper).unwrap();
@@ -617,7 +617,7 @@ mod tests {
         ])
         .unwrap();
         let mut child = Command::new(integration.directory.path().join("bin/pi"))
-            .env_remove("OCTARIUM_PI_BIN")
+            .env_remove("MORINO_PI_BIN")
             .env_remove("PI_HYPERLINKS")
             .env("PATH", search)
             .current_dir(root.path())
@@ -829,7 +829,7 @@ login
         fs::write(
             &helper,
             format!(
-                "#!/bin/sh\nexport OCTARIUM_TEST_LAUNCH_KIND=codex OCTARIUM_TEST_LAUNCH_SOCKET=\"$2\" OCTARIUM_TEST_LAUNCH_TOKEN=\"$3\" OCTARIUM_TEST_LAUNCH_BIN=\"$4\"\nexec {} --exact shell::tests::launcher_process --nocapture\n",
+                "#!/bin/sh\nexport MORINO_TEST_LAUNCH_KIND=codex MORINO_TEST_LAUNCH_SOCKET=\"$2\" MORINO_TEST_LAUNCH_TOKEN=\"$3\" MORINO_TEST_LAUNCH_BIN=\"$4\"\nexec {} --exact shell::tests::launcher_process --nocapture\n",
                 quote(std::env::current_exe().unwrap().as_os_str())
             ),
         )
@@ -850,7 +850,7 @@ login
         ])
         .unwrap();
         let status = Command::new(integration.directory.path().join("bin/codex"))
-            .env_remove("OCTARIUM_CODEX_BIN")
+            .env_remove("MORINO_CODEX_BIN")
             .env("PATH", search)
             .current_dir(root.path())
             .stdin(Stdio::null())

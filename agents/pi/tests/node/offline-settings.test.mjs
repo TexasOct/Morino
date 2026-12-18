@@ -101,13 +101,13 @@ for (const symlink of [false, true]) {
   });
 }
 
-test('OCTARIUM_PI_PATH managed launcher precedes PATH installation', (t) => {
+test('MORINO_PI_PATH managed launcher precedes PATH installation', (t) => {
   const f = fixture(t);
   f.managed(f.install, 'home');
   f.managed(path.join(f.root, 'selected/install'), 'selected');
   const selected = f.launcher(path.join(f.root, 'selected/bin', binaryName));
   const other = f.launcher(path.join(f.home, '.pi/agent/bin', binaryName));
-  f.expect('selected', { OCTARIUM_PI_PATH: selected, PATH: path.dirname(other) });
+  f.expect('selected', { MORINO_PI_PATH: selected, PATH: path.dirname(other) });
 });
 
 for (const symlink of [false, true]) {
@@ -123,7 +123,7 @@ for (const symlink of [false, true]) {
       fs.symlinkSync(binary, alias);
       binary = alias;
     }
-    f.expect('legacy', { OCTARIUM_PI_PATH: binary, PI_MANAGED_INSTALL_ROOT: f.install });
+    f.expect('legacy', { MORINO_PI_PATH: binary, PI_MANAGED_INSTALL_ROOT: f.install });
     if (symlink) f.expect('legacy', { PATH: path.dirname(binary), PI_MANAGED_INSTALL_ROOT: f.install });
   });
 }
@@ -133,11 +133,11 @@ test('explicit SDK overrides retain priority', (t) => {
   f.managed(f.install, 'home');
   const explicit = f.sdk(path.join(f.root, 'explicit'), 'explicit');
   const packageDir = f.sdk(path.join(f.root, 'package-dir'), 'package-dir');
-  f.expect('explicit', { OCTARIUM_PI_SDK_PATH: explicit, PI_PACKAGE_DIR: packageDir });
+  f.expect('explicit', { MORINO_PI_SDK_PATH: explicit, PI_PACKAGE_DIR: packageDir });
   f.expect('package-dir', { PI_PACKAGE_DIR: packageDir });
 });
 
-for (const hint of ['OCTARIUM_PI_SDK_PATH', 'PI_PACKAGE_DIR']) {
+for (const hint of ['MORINO_PI_SDK_PATH', 'PI_PACKAGE_DIR']) {
   test(`invalid ${hint} fails despite valid home installation`, (t) => {
     const f = fixture(t);
     f.managed(f.install, 'home');
@@ -210,15 +210,15 @@ test('invalid selected launcher and managed hint fall back to valid home', (t) =
   const f = fixture(t);
   f.managed(f.install, 'home');
   const binary = f.launcher(path.join(f.root, 'invalid/bin', binaryName));
-  f.expect('home', { OCTARIUM_PI_PATH: binary, PATH: path.dirname(binary),
+  f.expect('home', { MORINO_PI_PATH: binary, PATH: path.dirname(binary),
     PI_MANAGED_INSTALL_ROOT: path.join(f.root, 'missing'), PI_CODING_AGENT_DIR: path.join(f.root, 'config') });
 });
 
 // These exercise the installed SDK and real extension loading, rather than a
 // replacement registry. Discovery fixtures above remain independent of Pi.
-const installedSdk = process.env.OCTARIUM_PI_SDK_PATH;
+const installedSdk = process.env.MORINO_PI_SDK_PATH;
 const installedOptions = {
-  skip: !installedSdk && 'Set OCTARIUM_PI_SDK_PATH to run installed-SDK catalog tests',
+  skip: !installedSdk && 'Set MORINO_PI_SDK_PATH to run installed-SDK catalog tests',
 };
 
 function catalogFixture(t, { oauthRefresh = false } = {}) {
@@ -226,7 +226,7 @@ function catalogFixture(t, { oauthRefresh = false } = {}) {
   const agent = path.join(f.home, '.pi/agent');
   const env = {
     HOME: f.home, USERPROFILE: f.home, PATH: path.dirname(process.execPath),
-    PI_CODING_AGENT_DIR: agent, OCTARIUM_PI_SDK_PATH: installedSdk,
+    PI_CODING_AGENT_DIR: agent, MORINO_PI_SDK_PATH: installedSdk,
     XDG_CACHE_HOME: path.join(f.root, 'cache'),
     XDG_CONFIG_HOME: path.join(f.root, 'config'),
     XDG_DATA_HOME: path.join(f.root, 'data'),
@@ -494,7 +494,7 @@ test('runtime explicit CLI failure cannot fall back to valid home', (t) => {
   const f = fixture(t);
   f.managed(f.install, 'fallback');
   const binary = f.launcher(path.join(f.root, 'bad/bin/pi'));
-  const result = runtimeProbe(f, { OCTARIUM_PI_PATH: binary });
+  const result = runtimeProbe(f, { MORINO_PI_PATH: binary });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /ENOENT|Cannot locate/);
   assert.equal(fs.existsSync(path.join(f.root, 'launcher-executed')), false);
@@ -505,14 +505,14 @@ test('runtime rejects independently selected CLI and SDK installations', (t) => 
   const sdk = f.sdk(path.join(f.root, 'selected sdk'), 'selected');
   const other = f.sdk(path.join(f.root, 'another sdk'), 'other');
   const binary = f.launcher(path.join(other, 'dist/cli.js'));
-  const result = runtimeProbe(f, { OCTARIUM_PI_SDK_PATH: sdk, OCTARIUM_PI_PATH: binary });
+  const result = runtimeProbe(f, { MORINO_PI_SDK_PATH: sdk, MORINO_PI_PATH: binary });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /different Pi installations/);
 });
 
 test('installed runtime probe reads bin metadata and dependency identity without state writes', installedOptions, (t) => {
   const f = fixture(t);
-  const result = runtimeProbe(f, { OCTARIUM_PI_SDK_PATH: installedSdk });
+  const result = runtimeProbe(f, { MORINO_PI_SDK_PATH: installedSdk });
   assert.equal(result.status, 0, result.stderr);
   const runtime = JSON.parse(result.stdout);
   const pkg = JSON.parse(fs.readFileSync(path.join(installedSdk, 'package.json'), 'utf8'));
@@ -530,17 +530,17 @@ test('runtime rejects incompatible Node engines and incomplete package metadata'
   const pkg = { name: packageName, version: '1.4.0', engines: { node: '>=999.0.0' } };
   const manifest = path.join(sdk, 'package.json');
   fs.writeFileSync(manifest, JSON.stringify(pkg));
-  let result = runtimeProbe(f, { OCTARIUM_PI_SDK_PATH: sdk });
+  let result = runtimeProbe(f, { MORINO_PI_SDK_PATH: sdk });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /does not satisfy/);
   pkg.engines.node = '>=22.19.0';
   fs.writeFileSync(manifest, JSON.stringify(pkg));
-  result = runtimeProbe(f, { OCTARIUM_PI_SDK_PATH: sdk });
+  result = runtimeProbe(f, { MORINO_PI_SDK_PATH: sdk });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /bin.pi entrypoint/);
   pkg.dependencies = { '@earendil-works/pi-ai': '999.0.0' };
   fs.writeFileSync(manifest, JSON.stringify(pkg));
-  result = runtimeProbe(f, { OCTARIUM_PI_SDK_PATH: sdk });
+  result = runtimeProbe(f, { MORINO_PI_SDK_PATH: sdk });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Incompatible @earendil-works\/pi-ai/);
 });
@@ -583,7 +583,7 @@ function compatibleRuntime(t) {
   const ai = path.join(modules, '@earendil-works/pi-ai');
   f.write(path.join(ai, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-ai', version: '1.3.1', type: 'module' }));
   f.write(path.join(ai, 'dist/models.js'), 'export function getSupportedThinkingLevels() {}\nexport function clampThinkingLevel() {}');
-  return { ...f, sdk, pkg, manifest, probe: () => runtimeProbe(f, { OCTARIUM_PI_SDK_PATH: sdk }) };
+  return { ...f, sdk, pkg, manifest, probe: () => runtimeProbe(f, { MORINO_PI_SDK_PATH: sdk }) };
 }
 for (const [version, accepted] of [
   ['1.1.0', false], ['1.2.0', false], ['1.2.0+build', false], ['1.2.0-rc.1', false],

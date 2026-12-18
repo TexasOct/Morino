@@ -40,7 +40,7 @@ pub(crate) fn enter() -> io::Result<DeploymentLock> {
 /// Only the canonical shipping bundle layout participates; CLI/dev binaries
 /// outside a bundle do not consult adjacent updater state.
 pub(super) fn check_installed_bundle(executable: &Path) -> io::Result<()> {
-    if !executable.ends_with("Contents/MacOS/octarium") {
+    if !executable.ends_with("Contents/MacOS/morino") {
         return Ok(());
     }
     let Some(bundle) = executable.ancestors().nth(3) else {

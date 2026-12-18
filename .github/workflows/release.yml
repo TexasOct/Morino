@@ -1,10 +1,10 @@
-name: Publish Octarium
+name: Publish Morino
 on:
   push:
     tags: ['v*', 'nightly-*']
 permissions: {}
 concurrency:
-  group: octarium-release-${{ startsWith(github.ref_name, 'nightly-') && 'nightly' || 'stable' }}
+  group: morino-release-${{ startsWith(github.ref_name, 'nightly-') && 'nightly' || 'stable' }}
   cancel-in-progress: false
 jobs:
   validate:
@@ -16,7 +16,7 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       channel: ${{ steps.source.outputs.channel }}
       identity: ${{ steps.source.outputs.identity }}
-      manual_nightly: ${{ vars.OCTARIUM_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
+      manual_nightly: ${{ vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +65,7 @@ jobs:
         run: python3 .github/workflows/macos_release.py source
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Octarium-formal-macos-arm64-${{ needs.validate.outputs.commit }}
+          name: Morino-formal-macos-arm64-${{ needs.validate.outputs.commit }}
           path: release-candidate
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -73,7 +73,7 @@ jobs:
           path: release-artifacts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Octarium-internal-linux-x64
+          name: Morino-internal-linux-x64
           path: release-artifacts/linux-app
       - name: Verify, sign and publish the complete Release
         env:
@@ -84,8 +84,8 @@ jobs:
           RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
           RELEASE_IDENTITY: ${{ needs.validate.outputs.identity }}
           RELEASE_MANUAL_NIGHTLY: ${{ needs.validate.outputs.manual_nightly }}
-          OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
-          OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
-          OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
-          OCTARIUM_NIGHTLY_MANIFEST_KEY: ${{ secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY }}
+          MORINO_BUNDLE_ID: ${{ vars.MORINO_BUNDLE_ID }}
+          MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_NIGHTLY_MANIFEST_KEY: ${{ secrets.MORINO_NIGHTLY_MANIFEST_KEY || secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY }}
         run: python3 .github/workflows/publish_release.py

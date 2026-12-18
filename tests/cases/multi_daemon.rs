@@ -61,7 +61,7 @@ fn wait_snapshot(connection: &Connection, predicate: impl Fn(&Snapshot) -> bool)
 
 #[test]
 fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("multi-daemon-")
@@ -374,7 +374,7 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
 
 #[test]
 fn removing_startup_profile_detaches_without_stopping_daemon_or_claiming_local() {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("startup-profile-")
@@ -456,7 +456,7 @@ fn removing_startup_profile_detaches_without_stopping_daemon_or_claiming_local()
 
 #[test]
 fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("remote-tcp-")
@@ -517,7 +517,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
             None,
             "remote-tcp-test",
             "test",
-            &[("OCTARIUM_LISTEN_REMOTE", remote_listen.as_str())],
+            &[("MORINO_LISTEN_REMOTE", remote_listen.as_str())],
         )
         .unwrap(),
     );

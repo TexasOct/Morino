@@ -5,7 +5,7 @@ use octarium_logging::{ColorChoice, LoggingOptions};
 
 #[test]
 fn public_always_redirected_stderr_remains_plain() {
-    const CHILD: &str = "OCTARIUM_COLOR_REDIRECT_TEST";
+    const CHILD: &str = "MORINO_COLOR_REDIRECT_TEST";
     if std::env::var_os(CHILD).is_some() {
         let guard = octarium_logging::start(
             LoggingOptions::new()

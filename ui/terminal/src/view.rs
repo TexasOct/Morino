@@ -65,10 +65,10 @@ pub const CLIPBOARD_PROP: &str = "clipboard";
 pub const EVENT: &str = "terminal";
 
 /// Whether the terminal grid draws in the NSH tree instead of a native view.
-/// In-tree by default; `OCTARIUM_TERMINAL_GRID=native` keeps the AppKit grid
+/// In-tree by default; `MORINO_TERMINAL_GRID=native` keeps the AppKit grid
 /// for comparison, and the native probes use it directly.
 pub(crate) fn in_tree_grid() -> bool {
-    std::env::var_os("OCTARIUM_TERMINAL_GRID").is_none_or(|value| value != "native")
+    std::env::var_os("MORINO_TERMINAL_GRID").is_none_or(|value| value != "native")
 }
 
 /// Whether the local opt-in Termini bridge is active.

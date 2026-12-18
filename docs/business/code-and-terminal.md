@@ -55,7 +55,7 @@ service 生命周期，并推进 revision（旧观察因此失效，成功后需
 `reader`（一次只保留最新读取）、`setup`（无仓库根目录的初始化草稿），视图在
 `view/` 并只渲染快照，不自行推断仓库状态。共享组件与配色来自
 `octarium-ui-kit`。
-工作区变更会被运行时周期性扫一遍，这样在 Octarium 之外发生的改动也能到达界面。
+工作区变更会被运行时周期性扫一遍，这样在 Morino 之外发生的改动也能到达界面。
 
 ## 终端
 
@@ -101,11 +101,11 @@ Codex、OpenCode、Pi 支持启动、原生观察和精确恢复：
 
 | 配置 | 可执行文件 | 绝对路径覆盖（daemon 环境） | 观察范围 |
 | --- | --- | --- | --- |
-| Antigravity | `agy` | `OCTARIUM_AGY_BIN` | 从原生状态栏读取当前会话标题、忙闲和明确的工具授权提示；保留自定义状态栏 |
-| Kilo Code | `kilo` | `OCTARIUM_KILO_BIN` | TUI 当前会话的忙闲、待处理输入/授权及标题；缺少状态或心跳超时则显示未知 |
-| Cursor | `cursor-agent` | `OCTARIUM_CURSOR_BIN` | 临时 Cursor 插件观察前台会话和提示提交；停止回调不代表已空闲 |
-| GitHub Copilot | `copilot` | `OCTARIUM_COPILOT_BIN` | 原生会话选择及提示提交；停止回调不代表已空闲 |
-| Factory Droid | `droid` | `OCTARIUM_DROID_BIN` | 进程级 hook 观察会话、提示提交和明确的用户中断；停止回调不代表已空闲 |
+| Antigravity | `agy` | `MORINO_AGY_BIN` | 从原生状态栏读取当前会话标题、忙闲和明确的工具授权提示；保留自定义状态栏 |
+| Kilo Code | `kilo` | `MORINO_KILO_BIN` | TUI 当前会话的忙闲、待处理输入/授权及标题；缺少状态或心跳超时则显示未知 |
+| Cursor | `cursor-agent` | `MORINO_CURSOR_BIN` | 临时 Cursor 插件观察前台会话和提示提交；停止回调不代表已空闲 |
+| GitHub Copilot | `copilot` | `MORINO_COPILOT_BIN` | 原生会话选择及提示提交；停止回调不代表已空闲 |
+| Factory Droid | `droid` | `MORINO_DROID_BIN` | 进程级 hook 观察会话、提示提交和明确的用户中断；停止回调不代表已空闲 |
 
 在支持的 shell 中，新建终端配置走普通终端的登录入口，并在工作区运行一次对应的 Agent 命令。Agent 退出后，标签继续提供 shell。启用 OSC 7577 的工作区里，程序自报的恢复命令经策略校验后同样以登录 shell 的前台任务执行；Pi 继续用适配器定位符精确恢复，不支持启动命令的 shell 使用适配器直接启动。环境变量可覆盖 CLI 路径。原生观察受适配器版本门槛和 hook 可用性约束，并尊重显式 `KILO_TUI_CONFIG`。保存的标签可重新附着到仍在运行的 PTY。
 
@@ -127,7 +127,7 @@ Codex、OpenCode、Pi 支持启动、原生观察和精确恢复：
 | 问题 | 归属 |
 | --- | --- |
 | 这个仓库当前有哪些变更 | `octarium-git` 快照 |
-| 变更能不能合入 | 用户；Octarium 只提供最小 mutation 集合 |
+| 变更能不能合入 | 用户；Morino 只提供最小 mutation 集合 |
 | 终端里显示什么 | daemon 的字节流 + 客户端 VT 解析 |
 | 终端里跑的是哪个 agent 会话 | `octarium-terminal-agents` 的身份与 resume 规则 |
 | 会话级 agent 对话 | [sessions.md](sessions.md) 与 [agents.md](agents.md) |

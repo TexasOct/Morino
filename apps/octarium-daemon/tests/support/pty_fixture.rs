@@ -9,7 +9,7 @@ pub(super) fn install(root: &Path) {
 
 pub(super) fn command(root: &Path, product: &str, seconds: u32) -> String {
     format!(
-        "OCTARIUM_TEST_AGENT_SECONDS={seconds} '{}' --exact backend::pty::fixture::agent_process --nocapture\n",
+        "MORINO_TEST_AGENT_SECONDS={seconds} '{}' --exact backend::pty::fixture::agent_process --nocapture\n",
         root.join(product).display()
     )
 }
@@ -17,7 +17,7 @@ pub(super) fn command(root: &Path, product: &str, seconds: u32) -> String {
 #[test]
 fn agent_process() {
     // Runs instantly in the ordinary suite; only the exact child invocation waits.
-    if let Ok(seconds) = std::env::var("OCTARIUM_TEST_AGENT_SECONDS") {
+    if let Ok(seconds) = std::env::var("MORINO_TEST_AGENT_SECONDS") {
         std::thread::sleep(Duration::from_secs(seconds.parse().unwrap()));
     }
 }

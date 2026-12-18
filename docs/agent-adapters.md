@@ -2,12 +2,12 @@
 
 这份指南用于接入新产品、扩展现有适配器，以及按统一标准核查已注册适配器的完成度。先决定要接入哪条链路；同一个产品可以同时接入两条，但应分别验证。
 
-| 要实现的功能 | 接入点 | Octarium 负责什么 |
+| 要实现的功能 | 接入点 | Morino 负责什么 |
 | --- | --- | --- |
 | 在会话页选择模型、发送 prompt、处理授权、历史与补全 | [会话 Agent](#会话-agent) | 通过中性协议驱动独立的会话运行时（无论 ACP 还是 Custom 协议，均遵守同一套业务功能适配规则） |
 | 在工作区终端里运行产品自己的交互式 CLI | [Terminal Agent](#terminal-agent) | 启动并接管 PTY；有原生信号时才观察，可以验证原生身份时才恢复 |
 
-例如，Claude Code 的会话 Agent 使用 `--print` 协议模式，以 `OCTARIUM_CLAUDE_PATH` 覆盖路径；Terminal Agent 则启动交互式 CLI，以 `OCTARIUM_CLAUDE_BIN` 覆盖路径。配好一条不会替另一条注册，也不会共享会话绑定或恢复凭据。两条链路都由 daemon 执行；UI 不启动 CLI、不解释厂商协议。
+例如，Claude Code 的会话 Agent 使用 `--print` 协议模式，以 `MORINO_CLAUDE_PATH` 覆盖路径；Terminal Agent 则启动交互式 CLI，以 `MORINO_CLAUDE_BIN` 覆盖路径。配好一条不会替另一条注册，也不会共享会话绑定或恢复凭据。两条链路都由 daemon 执行；UI 不启动 CLI、不解释厂商协议。
 
 ## 会话 Agent 业务功能适配规则
 
@@ -105,7 +105,7 @@ Terminal Agent 在工作区 PTY 中运行产品自己的交互式 CLI。以下�
 
 ## 适配结果维度报表
 
-**新增、扩展或核查适配器时，交付说明或 PR 必须附 Markdown 维度报表。** 每个产品按链路分表，表头注明产品稳定键、协议类型（`ACP` 或 `Custom`）、验证所用的 Octarium 修订、CLI 版本、平台和必要配置；未知就明确标注。已接入的会话 Agent **必须先按 7 个业务功能维度填写主表**，再附 `Capability::ALL`、基础运行时不变量与可选运行时端口明细表；Terminal Agent 填写其定义表与观察子维度；未接入的链路注明「未接入」。多产品横向核查须附**七大业务维度汇总矩阵**（行=7 个业务功能维度，列=各产品），但不能代替逐产品的证据。报表是文档交付与审计要求，不是应用内功能或现有 CI 门禁。
+**新增、扩展或核查适配器时，交付说明或 PR 必须附 Markdown 维度报表。** 每个产品按链路分表，表头注明产品稳定键、协议类型（`ACP` 或 `Custom`）、验证所用的 Morino 修订、CLI 版本、平台和必要配置；未知就明确标注。已接入的会话 Agent **必须先按 7 个业务功能维度填写主表**，再附 `Capability::ALL`、基础运行时不变量与可选运行时端口明细表；Terminal Agent 填写其定义表与观察子维度；未接入的链路注明「未接入」。多产品横向核查须附**七大业务维度汇总矩阵**（行=7 个业务功能维度，列=各产品），但不能代替逐产品的证据。报表是文档交付与审计要求，不是应用内功能或现有 CI 门禁。
 
 | 结论 | 填写规则 |
 | --- | --- |
@@ -147,19 +147,19 @@ Terminal Agent 在工作区 PTY 中运行产品自己的交互式 CLI。以下�
 
 ## 会话 Agent
 
-先读 [Agent 业务契约](business/agents.md) 和 [会话生命周期](business/sessions.md)。Octarium 的中性端口在 [`agents/protocol`](../agents/protocol/README.md)；支持 ACP 的产品复用 [`agents/acp`](../agents/acp/README.md)，使用原生协议的产品参照 `agents/pi`、`agents/codex` 或 `agents/claude`。
+先读 [Agent 业务契约](business/agents.md) 和 [会话生命周期](business/sessions.md)。Morino 的中性端口在 [`agents/protocol`](../agents/protocol/README.md)；支持 ACP 的产品复用 [`agents/acp`](../agents/acp/README.md)，使用原生协议的产品参照 `agents/pi`、`agents/codex` 或 `agents/claude`。
 
 ### 接入步骤
 
 1. **确定稳定身份、能力与七大业务维度清单。** 选定 `AgentKey`，在 `AgentProfile` 声明确实实现的能力，并对照上方 [7 个业务功能维度](#会话-agent-业务功能适配规则) 逐项盘点必选与条件必选项（例如确认产品是否具备 permission/mode 选项、授权请求、自动/显式压缩与原生 slash 命令）。实现 `AgentFactory` 和 `AgentCatalog`，让每个已激活的会话拥有自己的运行时；慢握手优先实现 `prepare_start` / `install_start`。产品原生消息在适配器内转换成 `SessionIntent` / `SessionEvent` 对应的行为；不支持的操作返回 `Unsupported`，不要在 `service` 或 `sessions` 中加产品分支。
-2. **实现冷目录、历史分页与滚动浏览。** ACP 产品参照 [`agy.rs`](../apps/octarium-daemon/src/agents/products/agy.rs) 声明 `Product`、启动命令与有界探针目录，并接入 daemon 的 `RetainedHistoryPageSource` + `HistoryCacheStore`；原生产品把协议、磁盘存储解析留在自己的 crate 中，优先实现冷读 `open_history_pages` + `open_history_index`，确保支持 `byte_budget`、`strict_anchor`、`SessionHistoryAround` 与 `HistoryPageContinuity`。模型目录须准确上报图片输入能力（`metadata["input"]`）、按模型思考等级以及（如有）permission/mode 选项；探测要有界，不把临时探测会话当作用户历史。注册表示「Octarium 知道这个产品」，不表示已安装或可用。
+2. **实现冷目录、历史分页与滚动浏览。** ACP 产品参照 [`agy.rs`](../apps/octarium-daemon/src/agents/products/agy.rs) 声明 `Product`、启动命令与有界探针目录，并接入 daemon 的 `RetainedHistoryPageSource` + `HistoryCacheStore`；原生产品把协议、磁盘存储解析留在自己的 crate 中，优先实现冷读 `open_history_pages` + `open_history_index`，确保支持 `byte_budget`、`strict_anchor`、`SessionHistoryAround` 与 `HistoryPageContinuity`。模型目录须准确上报图片输入能力（`metadata["input"]`）、按模型思考等级以及（如有）permission/mode 选项；探测要有界，不把临时探测会话当作用户历史。注册表示「Morino 知道这个产品」，不表示已安装或可用。
 3. **补齐交互行为、队列与命令发现，并在 daemon 注册。** 准确分类 `ToolPresentation` 与 `Compaction` 行为；底层无原生队列时复用 [`follow_up.rs`](../apps/octarium-daemon/src/agents/products/follow_up.rs) 或 `QueueCustody` 补齐 `FollowUp` 排队与 `SendNow`；按当前 Agent 协议实现 `DiscoverCommands` / `CommandsChanged`（`@` 文件寻找复用 daemon 通用方案，无需在适配器内扫描工作区）。最后接入 [`products.rs`](../apps/octarium-daemon/src/agents/products.rs) 和 [`agents.rs`](../apps/octarium-daemon/src/agents.rs) 的 `registry_with_runtime`，更新注册测试并写清安装与登录前置条件。
 4. **验证身份、权限与七大业务维度。** 检查 [`crates/agents`](../crates/agents/README.md) 的会话绑定和原生定位逻辑：项目默认值只影响新的选择，不能给既有会话换 Agent。读取目录或冷历史不应暗中加载对话；加载要校验产品、工作区与原生会话归属，失败不能改建新会话。普通授权请求没有有效应答方、已撤销或超时应 fail-closed 取消，且并发授权不可互相覆盖；不要从另一个会话借用授权。
 
 ### 定向验证
 
 ```sh
-cargo nextest run -p octarium-daemon --bin octarium-daemon -E 'test(agents::tests)'
+cargo nextest run -p octarium-daemon --bin morino-daemon -E 'test(agents::tests)'
 cargo nextest run -p octarium-agent-protocol -p octarium-agents -p octarium-service --lib
 # ACP 接入：协议、会话生命周期、注册与事件流
 cargo nextest run -p octarium-acp --lib --test connection --test runtime --test backend_registration --test stream

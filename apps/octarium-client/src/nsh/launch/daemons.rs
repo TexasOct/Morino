@@ -199,7 +199,7 @@ mod tests {
                 "edit-url",
                 "url-host",
                 "URL Host 2",
-                "octarium://127.0.0.1:7879",
+                "morino://127.0.0.1:7879",
             ])
             .unwrap(),
         )
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(
             store.load().unwrap().profiles[1].configuration.endpoint,
             ProfileEndpoint::Url {
-                url: "octarium://127.0.0.1:7879".into(),
+                url: "morino://127.0.0.1:7879".into(),
             }
         );
         execute(store.clone(), command(&["remove", "remote"]).unwrap()).unwrap();

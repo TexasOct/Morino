@@ -78,15 +78,15 @@ static PREVIEW_SOCKET: std::sync::OnceLock<std::path::PathBuf> = std::sync::Once
 
 #[cfg(feature = "ota-preview")]
 pub(super) fn configure_preview(socket: Option<&std::path::Path>) -> Result<(), &'static str> {
-    if std::env::var_os("OCTARIUM_OTA_PREVIEW_EXIT").is_none_or(|value| value != "1") {
+    if std::env::var_os("MORINO_OTA_PREVIEW_EXIT").is_none_or(|value| value != "1") {
         return Ok(());
     }
     let socket = socket.ok_or("OTA exit preview requires an explicit --socket")?;
-    if !std::env::var_os("OCTARIUM_CLIENT_DATA_DIR")
+    if !std::env::var_os("MORINO_CLIENT_DATA_DIR")
         .is_some_and(|dir| std::path::Path::new(&dir).is_absolute())
     {
         return Err(
-            "OTA exit preview requires --socket and an explicit absolute OCTARIUM_CLIENT_DATA_DIR",
+            "OTA exit preview requires --socket and an explicit absolute MORINO_CLIENT_DATA_DIR",
         );
     }
     PREVIEW_SOCKET

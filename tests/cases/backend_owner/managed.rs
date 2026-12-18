@@ -35,9 +35,9 @@ impl Drop for OwnedSupervisor {
 
 #[test]
 fn managed_local_worker_connects_without_a_registration_catalog() {
-    let daemon = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let daemon = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
-    let supervisor = std::env::var_os("OCTARIUM_TEST_SUPERVISOR")
+    let supervisor = std::env::var_os("MORINO_TEST_SUPERVISOR")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let root = tempfile::Builder::new()
         .prefix("managed-")
@@ -53,13 +53,13 @@ fn managed_local_worker_connects_without_a_registration_catalog() {
     let environment = BTreeMap::from([
         ("HOME".into(), home.to_str().unwrap().into()),
         ("PATH".into(), "/usr/bin:/bin".into()),
-        ("OCTARIUM_UI_DATA_DIR".into(), data.to_str().unwrap().into()),
+        ("MORINO_UI_DATA_DIR".into(), data.to_str().unwrap().into()),
         (
-            "OCTARIUM_SESSION_DIR".into(),
+            "MORINO_SESSION_DIR".into(),
             root.path().join("sessions").to_str().unwrap().into(),
         ),
         (
-            "OCTARIUM_LOG_DIR".into(),
+            "MORINO_LOG_DIR".into(),
             root.path().join("logs").to_str().unwrap().into(),
         ),
     ]);

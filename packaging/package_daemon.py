@@ -33,12 +33,12 @@ def build(output, expected):
     output.mkdir(parents=True, exist_ok=False)
     messages = subprocess.check_output(
         ["cargo", "build", "--locked", "--profile", "dist",
-         "-p", "octarium-daemon", "--bin", "octarium-daemon", "--message-format=json-render-diagnostics"],
+         "-p", "octarium-daemon", "--bin", "morino-daemon", "--message-format=json-render-diagnostics"],
         cwd=ROOT, text=True,
     )
     binaries = [Path(record["executable"]) for line in messages.splitlines()
                 if (record := json.loads(line)).get("reason") == "compiler-artifact"
-                and record.get("executable") and record["target"]["name"] == "octarium-daemon"]
+                and record.get("executable") and record["target"]["name"] == "morino-daemon"]
     if len(binaries) != 1:
         raise SystemExit(f"Cargo did not report exactly one daemon executable: {binaries}")
     binary, = binaries
@@ -48,13 +48,13 @@ def build(output, expected):
     subprocess.run([binary, "--help"], check=True)
 
     linux = target.startswith("linux-")
-    name = f"octarium-daemon-{VERSION}-{target}"
+    name = f"morino-daemon-{VERSION}-{target}"
     stage = output / name
     (stage / "bin").mkdir(parents=True)
     (stage / "config").mkdir()
-    shutil.copy2(binary, stage / "bin" / "octarium-daemon")
-    binary = stage / "bin" / "octarium-daemon"
-    config = ["octarium-daemon.service", "daemon.env.example"] if linux else ["dev.octarium.daemon.plist"]
+    shutil.copy2(binary, stage / "bin" / "morino-daemon")
+    binary = stage / "bin" / "morino-daemon"
+    config = ["morino-daemon.service", "daemon.env.example"] if linux else ["app.morino.daemon.plist"]
     for filename in config:
         shutil.copy2(TEMPLATES / filename, stage / "config" / filename)
     shutil.copy2(TEMPLATES / "README.md", stage / "README.md")
@@ -77,7 +77,7 @@ def build(output, expected):
         shutil.copy2(TEMPLATES / "Dockerfile", context / "Dockerfile")
         shutil.copy2(binary, context / binary.name)
         shutil.copytree(stage / "licenses", context / "licenses")
-        (output / "image-tag").write_text(f"octarium-daemon:{VERSION}-{target}\n")
+        (output / "image-tag").write_text(f"morino-daemon:{VERSION}-{target}\n")
         (output / "binary-sha256").write_text(f"{digest(binary)}\n")
 
 

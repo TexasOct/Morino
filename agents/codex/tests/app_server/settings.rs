@@ -208,7 +208,7 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
     let launcher = root.path().join("codex-local-settings");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     std::fs::write(
         &launcher,
@@ -315,7 +315,7 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
         assert_eq!(requests[1]["request"]["reasoning"]["effort"], "high");
         assert_eq!(before.session_id, started.native.session_id.0);
         assert!(before.session_file.is_none() && after.session_file.is_none());
-        assert!(!root.path().join(".octarium").exists());
+        assert!(!root.path().join(".morino").exists());
         for request in &requests {
             assert_eq!(
                 request["request"]["client_metadata"]["thread_id"],

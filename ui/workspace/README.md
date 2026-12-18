@@ -1,6 +1,6 @@
 # Client Workspace
 
-Foundational, low-coupling workspace framework crate for the Octarium client.
+Foundational, low-coupling workspace framework crate for the Morino client.
 
 The production Worker uses `selection` to correlate foreground completions with
 an admitted request and workspace, and `prewarm` (`Prewarm`, `PrewarmResources`) to

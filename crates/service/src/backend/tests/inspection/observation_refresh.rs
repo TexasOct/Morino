@@ -17,7 +17,7 @@ fn snapshot(owner: &str, epoch: &str, revision: u64) -> serde_json::Value {
 }
 
 fn publish(h: &mut Harness, lease: &RuntimeLease, snapshot: Option<serde_json::Value>) {
-    let lines = snapshot.map(|snapshot| vec![format!("OCTARIUM_SUBAGENTS_JSON:{snapshot}")]);
+    let lines = snapshot.map(|snapshot| vec![format!("MORINO_SUBAGENTS_JSON:{snapshot}")]);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: lease.session.session.clone(),

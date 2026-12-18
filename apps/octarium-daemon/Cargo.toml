@@ -4,7 +4,7 @@ name              = "octarium-daemon"
 version.workspace = true
 
 [[bin]]
-name = "octarium-daemon"
+name = "morino-daemon"
 path = "src/main.rs"
 
 [dependencies]

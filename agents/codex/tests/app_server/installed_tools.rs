@@ -10,12 +10,12 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
     let launcher = root.path().join("codex-local-tools");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(
         &launcher,
         format!(
-            "#!/bin/sh\nexport OCTARIUM_CODEX_FIXTURE_TOOLS=1\nexec python3 {} {} {} {} \"$@\"\n",
+            "#!/bin/sh\nexport MORINO_CODEX_FIXTURE_TOOLS=1\nexec python3 {} {} {} {} \"$@\"\n",
             quote(provider.to_str().unwrap()),
             quote(&native),
             quote(home.to_str().unwrap()),
@@ -58,7 +58,7 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
             }
         }
         assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,octarium_domain::TimelineItem::HistoryMessage(message) if message.role==octarium_domain::session::message::MessageRole::ToolResult && message.plain_text().contains("octarium_native_tool"))).count(),1);
-        assert!(!root.path().join(".octarium").exists());
+        assert!(!root.path().join(".morino").exists());
         assert!(host.stop(&session, Duration::from_secs(3)).is_terminal());
         host.start(
             AgentLaunchRequest::new(session.clone(), root.path()).resuming(started.native.locator),
@@ -105,10 +105,10 @@ fn installed_codex_internal_hook_does_not_escape_and_late_command_receipts_stay_
     let launcher = root.path().join("codex-local-background");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(&launcher, format!(
-        "#!/bin/sh\nexport OCTARIUM_CODEX_FIXTURE_TOOLS=background\nexport OCTARIUM_CODEX_FIXTURE_HOOKS=1\nexec python3 {} {} {} {} \"$@\"\n",
+        "#!/bin/sh\nexport MORINO_CODEX_FIXTURE_TOOLS=background\nexport MORINO_CODEX_FIXTURE_HOOKS=1\nexec python3 {} {} {} {} \"$@\"\n",
         quote(provider.to_str().unwrap()), quote(&native),
         quote(root.path().join("home").to_str().unwrap()),
         quote(root.path().join("requests.jsonl").to_str().unwrap()),

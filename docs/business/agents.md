@@ -1,6 +1,6 @@
 # Agent
 
-Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品。本页描述这个端口、实现
+Morino 不实现 agent，它通过一个中性端口驱动外部 agent 产品。本页描述这个端口、实现
 目录、模型与设置、子代理观察，以及现有适配器的差异。新增或扩展适配器见
 [会话 Agent 接入指南](../agent-adapters.md#会话-agent)。
 
@@ -9,7 +9,7 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 
 ## 中性端口
 
-`octarium-agent-protocol` 只回答"Octarium 需要 agent 提供什么"，不命名任何产品的
+`octarium-agent-protocol` 只回答"Morino 需要 agent 提供什么"，不命名任何产品的
 命令、事件、JSONL 形状、CLI 参数、文件布局或版本号。
 
 | 端口 | 必需 | 调用方 | 职责 |
@@ -70,8 +70,8 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 | --- | --- | --- |
 | `octarium-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
 | `octarium-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期、并发权限队列、`skills/list` 与 `skills/changed` 斜杠技能发现） | 不依赖 Pi 或 GPUI |
-| `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `OCTARIUM_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
-| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`OCTARIUM_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
+| `octarium-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `MORINO_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
+| `octarium-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`MORINO_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
 
 四者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
 因此会话运行时、投影和 UI 不为产品分支。
@@ -92,7 +92,7 @@ Claude Code 的模型目录来自一次有界握手：启动 `--print` 子进程
 绝对路径生成，否则适配器会读到相邻目录。
 
 Antigravity 走 `agy` 自带的 ACP 服务：`agy acp` 复用 CLI 已登录凭据，模型、思考级别、
-权限与命令都由会话配置发现；`OCTARIUM_AGY_PATH` 只在需要指定可执行文件时覆盖 `agy`。
+权限与命令都由会话配置发现；`MORINO_AGY_PATH` 只在需要指定可执行文件时覆盖 `agy`。
 未安装 `agy` 不影响 daemon 注册，只有实际使用该产品时才报告不可用。
 
 ACP 只在 `session/new` 里给出模型、思考级别与 mode/config option，因此 ACP 产品也提供会话外的目录：
@@ -150,11 +150,11 @@ Claude Code 自己发布子代理生命周期：`system/task_started`、`task_pr
 
 ### Pi 扩展观察
 
-观察以 Octarium 自有 Pi 扩展实现，不重写插件源码、不安装 module-loader hook、不锁定
+观察以 Morino 自有 Pi 扩展实现，不重写插件源码、不安装 module-loader hook、不锁定
 bundle 文件名：
 
 ```
-父会话（Pi）── documented status / RPC 通知 ──► Octarium 观察器
+父会话（Pi）── documented status / RPC 通知 ──► Morino 观察器
 原生子会话 ◄── pi-subagents/required-child-extensions 导出（session-local）── 观察器
 ```
 

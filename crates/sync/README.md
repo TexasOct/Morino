@@ -1,6 +1,6 @@
 # octarium-sync
 
-Poison-tolerant lock access: the one place Octarium's lock policy lives.
+Poison-tolerant lock access: the one place Morino's lock policy lives.
 
 **Layer**: L0.
 

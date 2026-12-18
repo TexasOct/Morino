@@ -80,7 +80,7 @@ function childEntry(grant) {
     new URL("./observer-child.mjs", import.meta.url),
     "utf8",
   );
-  const root = join(homedir(), ".cache", "octarium");
+  const root = join(homedir(), ".cache", "morino");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const cache = join(root, "observer-extensions");
   privateDirectory(cache);

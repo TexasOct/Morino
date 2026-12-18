@@ -32,7 +32,7 @@ pub(crate) fn profile() -> crate::management::LocalProfile {
 
 /// Whether the iOS shell renders without dialing: the style preview is the
 /// default until an endpoint is configured on the device, and
-/// `OCTARIUM_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
+/// `MORINO_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
 #[cfg(target_os = "ios")]
 pub(crate) fn offline_preview() -> bool {
     crate::daemon::ios_offline_preview()

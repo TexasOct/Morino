@@ -8,7 +8,7 @@ mod managed;
 
 #[test]
 fn backend_owner_replacement_and_failure_leave_another_backend_usable() {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("owners-")

@@ -1,6 +1,6 @@
 //! Opt-in, content-free frame-cost counters for the native terminal bridge.
 //!
-//! `OCTARIUM_TERMINAL_PERF=1` is captured once, exactly like
+//! `MORINO_TERMINAL_PERF=1` is captured once, exactly like
 //! [`crate::memory::enabled`]. Disabled counters are never incremented and no
 //! report is printed. Enabled numbers are process-wide deltas between reports
 //! and contain counts and milliseconds only: never terminal text, titles, paths,
@@ -21,32 +21,32 @@ use octarium_sync::PoisonExt;
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("OCTARIUM_TERMINAL_PERF").is_some_and(|v| v == "1"))
+    *ENABLED.get_or_init(|| std::env::var_os("MORINO_TERMINAL_PERF").is_some_and(|v| v == "1"))
 }
 
 /// Restores the pre-measurement polling behavior for one comparison run:
 /// the 100 ms `observeFocus` command, whole-view invalidation on every frame,
 /// a 16 ms drain for a parked pane, and the 16/16 ms tab and measure polls.
 ///
-/// `OCTARIUM_TERMINAL_LEGACY_POLLS=1` selects it. It exists so before/after
+/// `MORINO_TERMINAL_LEGACY_POLLS=1` selects it. It exists so before/after
 /// numbers come from the same build and the same window; it is not a supported
 /// mode and no behavior may be added behind it.
 pub fn legacy() -> bool {
     static LEGACY: OnceLock<bool> = OnceLock::new();
     *LEGACY.get_or_init(|| {
-        std::env::var_os("OCTARIUM_TERMINAL_LEGACY_POLLS").is_some_and(|v| v == "1")
+        std::env::var_os("MORINO_TERMINAL_LEGACY_POLLS").is_some_and(|v| v == "1")
     })
 }
 
 /// Verbose, content-free bridge tracing for one diagnostic run.
 ///
-/// `OCTARIUM_TERMINAL_TRACE=1` logs agent observation transitions and the
+/// `MORINO_TERMINAL_TRACE=1` logs agent observation transitions and the
 /// presence of program metadata; it never logs terminal text, titles, paths or
 /// input. Use it to tell "the daemon reports no agent" from "the tab does not
 /// draw it".
 pub fn trace() -> bool {
     static TRACE: OnceLock<bool> = OnceLock::new();
-    *TRACE.get_or_init(|| std::env::var_os("OCTARIUM_TERMINAL_TRACE").is_some_and(|v| v == "1"))
+    *TRACE.get_or_init(|| std::env::var_os("MORINO_TERMINAL_TRACE").is_some_and(|v| v == "1"))
 }
 
 /// One counted bridge event. Variants are stable enough to read in a log line;

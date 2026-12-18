@@ -29,7 +29,7 @@ impl TerminalAgentAdapter for Codex {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "codex",
-            env_override: "OCTARIUM_CODEX_BIN",
+            env_override: "MORINO_CODEX_BIN",
         }
     }
 
@@ -103,8 +103,8 @@ impl TerminalAgentAdapter for Codex {
 
     fn configured_name_source(&self) -> Option<crate::names::Source> {
         name::source(
-            std::env::var_os("OCTARIUM_CODEX_SESSION_INDEX").as_deref(),
-            std::env::var_os("OCTARIUM_CODEX_STATE_DB").as_deref(),
+            std::env::var_os("MORINO_CODEX_SESSION_INDEX").as_deref(),
+            std::env::var_os("MORINO_CODEX_STATE_DB").as_deref(),
         )
     }
 

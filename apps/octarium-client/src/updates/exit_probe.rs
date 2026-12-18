@@ -20,9 +20,9 @@ use super::{
 const PREFIX: &str = "ota-exit-preview-";
 const ARG: &str = "--ota-preview-exchange";
 const CHECK: &str = "--ota-preview-check-daemon";
-const CLIENT: &str = "Contents/MacOS/octarium";
-const SERVICES: [&str; 2] = ["octarium-daemon", "octarium-supervisor"];
-const MARKER: &str = "octarium-preview-bundle";
+const CLIENT: &str = "Contents/MacOS/morino";
+const SERVICES: [&str; 2] = ["morino-daemon", "morino-supervisor"];
+const MARKER: &str = "morino-preview-bundle";
 
 /// Replace the stopped client process with the helper entry. The private
 /// fixture remains available to inspect under the explicit client data root.
@@ -86,7 +86,7 @@ pub(crate) fn run_helper() -> Option<ExitCode> {
 }
 
 fn client_root() -> io::Result<PathBuf> {
-    let root = std::env::var_os("OCTARIUM_CLIENT_DATA_DIR")
+    let root = std::env::var_os("MORINO_CLIENT_DATA_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or_else(|| io::Error::other("an explicit client data root is required"))?;
@@ -94,7 +94,7 @@ fn client_root() -> io::Result<PathBuf> {
 }
 
 pub(super) fn preview_lock_root() -> io::Result<Option<PathBuf>> {
-    if std::env::var_os("OCTARIUM_OTA_PREVIEW_EXIT").is_some_and(|value| value == "1") {
+    if std::env::var_os("MORINO_OTA_PREVIEW_EXIT").is_some_and(|value| value == "1") {
         return client_root().map(Some);
     }
     // A relaunched preview keeps the same fence as the helper. A normal dev
@@ -146,7 +146,7 @@ pub(super) fn recover_on_startup(executable: &Path, root: &Path) -> io::Result<(
     drop(desktop);
     Err(Command::new(executable)
         .args(std::env::args_os().skip(1))
-        .env_remove("OCTARIUM_OTA_PREVIEW_EXIT")
+        .env_remove("MORINO_OTA_PREVIEW_EXIT")
         .exec())
 }
 
@@ -192,7 +192,7 @@ fn restart(parent: &Path, socket: &Path) -> io::Result<()> {
     Err(Command::new(executable)
         .arg("--socket")
         .arg(socket)
-        .env_remove("OCTARIUM_OTA_PREVIEW_EXIT")
+        .env_remove("MORINO_OTA_PREVIEW_EXIT")
         .stdin(Stdio::null())
         .exec())
 }
@@ -200,7 +200,7 @@ fn restart(parent: &Path, socket: &Path) -> io::Result<()> {
 fn check_daemon(socket: &Path) -> io::Result<()> {
     let control = crate::ipc::ClientControl::connect_socket(
         socket,
-        "Octarium update check",
+        "Morino update check",
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(io::Error::other)?;

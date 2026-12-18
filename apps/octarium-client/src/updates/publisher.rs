@@ -12,7 +12,7 @@ use std::{
 use ring::digest;
 use semver::Version;
 
-const BINARIES: [&str; 3] = ["octarium", "octarium-daemon", "octarium-supervisor"];
+const BINARIES: [&str; 3] = ["morino", "morino-daemon", "morino-supervisor"];
 
 /// A Developer ID build anchors on the Apple chain. An internal build cannot:
 /// it only proves the candidate carries the same signing certificate as the
@@ -117,7 +117,7 @@ impl Publisher {
                     .arg(directory.path()),
                 cancel,
             )?;
-            let app = directory.path().join("Octarium.app");
+            let app = directory.path().join("Morino.app");
             let mut entries = std::fs::read_dir(directory.path()).map_err(|_| ())?;
             if !entries
                 .next()
@@ -163,7 +163,7 @@ impl Publisher {
             cancel,
         );
         let inspected = attached.and_then(|()| {
-            let app = mount.join("Octarium.app");
+            let app = mount.join("Morino.app");
             self.verify_app(&app, expected, cancel)?;
             inspect(&app)
         });
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn accepts_only_literal_formal_signing_identity() {
-        let publisher = Publisher::formal("ABCDE12345", "com.octarium.client").unwrap();
+        let publisher = Publisher::formal("ABCDE12345", "app.morino.client").unwrap();
         assert!(
             publisher
                 .image_requirement
@@ -335,9 +335,9 @@ mod tests {
         assert!(
             publisher
                 .app_requirement
-                .ends_with("identifier \"com.octarium.client\"")
+                .ends_with("identifier \"app.morino.client\"")
         );
-        assert_eq!(publisher.bundle, "com.octarium.client");
+        assert_eq!(publisher.bundle, "app.morino.client");
         assert!(
             publisher
                 .verify(
@@ -348,7 +348,7 @@ mod tests {
                 .is_err()
         );
         for (team, app) in [
-            ("", "com.octarium.client"),
+            ("", "app.morino.client"),
             ("ABCDE12345", "com.bad\" or true"),
             ("ABCDE12345", "com..bad"),
         ] {
@@ -360,22 +360,22 @@ mod tests {
     #[test]
     fn continuity_needs_the_installed_certificate_and_names_only_the_bundle() {
         let root = tempfile::tempdir().unwrap();
-        let installed = root.path().join("Octarium.app");
+        let installed = root.path().join("Morino.app");
         std::fs::create_dir_all(installed.join("Contents/MacOS")).unwrap();
         // Unsigned bundles carry no certificate, so no internal replacement
         // policy can be derived from them.
-        assert!(Publisher::continuity("com.octarium.client", &installed).is_none());
+        assert!(Publisher::continuity("app.morino.client", &installed).is_none());
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn unsigned_image_is_not_copied_to_the_installation_volume() {
         let root = tempfile::tempdir().unwrap();
-        let installed = root.path().join("Octarium.app");
+        let installed = root.path().join("Morino.app");
         std::fs::create_dir(&installed).unwrap();
         let image = root.path().join("unsigned.dmg");
         std::fs::write(&image, b"not a signed disk image").unwrap();
-        let publisher = Publisher::formal("ABCDE12345", "com.octarium.client").unwrap();
+        let publisher = Publisher::formal("ABCDE12345", "app.morino.client").unwrap();
 
         assert!(
             publisher

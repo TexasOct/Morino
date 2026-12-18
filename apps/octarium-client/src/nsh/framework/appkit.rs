@@ -40,7 +40,7 @@ pub(crate) fn run() -> ExitCode {
                 .main_window(crate::nsh::app::main_window_options()),
         ),
         platform::AppOptions {
-            title: "Octarium".into(),
+            title: "Morino".into(),
             size: (1180, 780),
             data_dir: Some(crate::nsh::app::shell_storage_directory()),
             ..Default::default()

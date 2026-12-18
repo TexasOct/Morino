@@ -48,7 +48,7 @@ static LEDGER: Ledger = Ledger([
 fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var_os("OCTARIUM_NATIVE_SURFACE_MEMORY").is_some_and(|v| v == "1")
+        std::env::var_os("MORINO_NATIVE_SURFACE_MEMORY").is_some_and(|v| v == "1")
     })
 }
 

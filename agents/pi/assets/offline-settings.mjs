@@ -21,7 +21,7 @@ function packageRoot(input) {
     directory = parent;
   }
   throw new Error(
-    "Cannot locate installed Pi SDK; set OCTARIUM_PI_SDK_PATH to its package directory",
+    "Cannot locate installed Pi SDK; set MORINO_PI_SDK_PATH to its package directory",
   );
 }
 
@@ -58,13 +58,13 @@ function executablePackageRoot(binary) {
 }
 
 function resolveSdk() {
-  if (process.env.OCTARIUM_PI_SDK_PATH)
-    return packageRoot(process.env.OCTARIUM_PI_SDK_PATH);
+  if (process.env.MORINO_PI_SDK_PATH)
+    return packageRoot(process.env.MORINO_PI_SDK_PATH);
   if (process.env.PI_PACKAGE_DIR)
     return packageRoot(process.env.PI_PACKAGE_DIR);
-  if (process.env.OCTARIUM_PI_PATH) {
+  if (process.env.MORINO_PI_PATH) {
     try {
-      return executablePackageRoot(process.env.OCTARIUM_PI_PATH);
+      return executablePackageRoot(process.env.MORINO_PI_PATH);
     } catch (error) {
       if (process.argv[1] === "--runtime") throw error;
     }
@@ -92,7 +92,7 @@ function resolveSdk() {
     return managedPackageRoot(path.join(os.homedir(), ".pi/agent/install"));
   } catch {}
   throw new Error(
-    "Pi SDK is unavailable; set OCTARIUM_PI_SDK_PATH to its installed package directory",
+    "Pi SDK is unavailable; set MORINO_PI_SDK_PATH to its installed package directory",
   );
 }
 
@@ -124,12 +124,12 @@ try {
   if (process.argv[1] === "--runtime") {
     const canonicalRoot = fs.realpathSync(root);
     if (
-      process.env.OCTARIUM_PI_PATH &&
-      fs.realpathSync(executablePackageRoot(process.env.OCTARIUM_PI_PATH)) !==
+      process.env.MORINO_PI_PATH &&
+      fs.realpathSync(executablePackageRoot(process.env.MORINO_PI_PATH)) !==
         canonicalRoot
     ) {
       throw new Error(
-        "OCTARIUM_PI_PATH and OCTARIUM_PI_SDK_PATH select different Pi installations",
+        "MORINO_PI_PATH and MORINO_PI_SDK_PATH select different Pi installations",
       );
     }
     const pkg = JSON.parse(

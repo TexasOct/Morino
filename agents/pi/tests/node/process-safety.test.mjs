@@ -44,9 +44,9 @@ test("guard blocks actual Node network surfaces, allows canonical private socket
     for(const surface of [dns,dns.promises,new dns.Resolver(),new dns.promises.Resolver()]) for(const name of ["lookup","lookupService","resolve","resolve4","resolve6","resolveAny","resolveCaa","resolveCname","resolveMx","resolveNaptr","resolveNs","resolvePtr","resolveSoa","resolveSrv","resolveTxt","reverse"]) {
       if(typeof surface[name]==="function") assert.throws(()=>surface[name]("network-forbidden.invalid",()=>{}),/forbids network/);
     }
-    symlinkSync("/tmp",process.env.OCTARIUM_FIXTURE_ROOT+"/escape");
-    assert.throws(()=>net.connect(process.env.OCTARIUM_FIXTURE_ROOT+"/escape/not-owned.sock"),/forbids network/);
-    const path=process.env.OCTARIUM_FIXTURE_ROOT+"/private.sock";
+    symlinkSync("/tmp",process.env.MORINO_FIXTURE_ROOT+"/escape");
+    assert.throws(()=>net.connect(process.env.MORINO_FIXTURE_ROOT+"/escape/not-owned.sock"),/forbids network/);
+    const path=process.env.MORINO_FIXTURE_ROOT+"/private.sock";
     const server=net.createServer(socket=>socket.end("private"));
     await new Promise(resolve=>server.listen(path,resolve));
     await new Promise((resolve,reject)=>{const socket=net.connect(path);socket.on("error",reject);socket.on("data",bytes=>assert.equal(bytes.toString(),"private"));socket.on("end",resolve);});
@@ -54,7 +54,7 @@ test("guard blocks actual Node network surfaces, allows canonical private socket
     const child=spawn(process.execPath,["--input-type=module","-e",'import assert from "node:assert/strict"; import dgram from "node:dgram";assert.throws(()=>dgram.createSocket("udp4"),/forbids network/);console.log("descendant guard active");'],{stdio:["ignore","pipe","pipe"]});
     let text="";child.stdout.on("data",bytes=>text+=bytes);await new Promise(resolve=>child.on("exit",code=>{assert.equal(code,0);resolve();}));assert.match(text,/descendant guard active/);`;
   const result=spawnSync(process.execPath,["--input-type=module","-e",script],{encoding:"utf8",cwd:root,timeout:5000,
-    env:{PATH:process.env.PATH,HOME:root,OCTARIUM_FIXTURE_ROOT:root,OCTARIUM_OWNERSHIP_DIR:directory,OCTARIUM_OWNERSHIP_SECRET:"synthetic-test-capability",OCTARIUM_CAPTURE_DEADLINE:String(Date.now()+10000),NODE_OPTIONS:`--import=${guard}`}});
+    env:{PATH:process.env.PATH,HOME:root,MORINO_FIXTURE_ROOT:root,MORINO_OWNERSHIP_DIR:directory,MORINO_OWNERSHIP_SECRET:"synthetic-test-capability",MORINO_CAPTURE_DEADLINE:String(Date.now()+10000),NODE_OPTIONS:`--import=${guard}`}});
   assert.equal(result.status,0,result.stderr);
   const receipt=await cleanup({directory,secret:"synthetic-test-capability",rootPid:result.pid,deadline:Date.now()+2000});
   assert.deepEqual(receipt.errors,[]);

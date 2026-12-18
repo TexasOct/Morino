@@ -51,9 +51,9 @@ scrollback; `view/emulator.rs` adapts `alacritty_terminal` to it, and the
 controller keeps its own parse for status, title, links, images and OSC 52.
 
 ```sh
-cargo run --locked --bin octarium                                  # in-tree grid
-cargo run --locked --bin octarium --no-default-features --features gpui
-OCTARIUM_TERMINAL_GRID=native cargo run --locked --bin octarium     # native AppKit grid
+cargo run --locked --bin morino                                  # in-tree grid
+cargo run --locked --bin morino --no-default-features --features gpui
+MORINO_TERMINAL_GRID=native cargo run --locked --bin morino     # native AppKit grid
 ```
 
 The in-tree grid is the default. Settings → Fonts → Terminal sets the font
@@ -116,13 +116,13 @@ From the repository root:
 
 ```sh
 bash ui/terminal/termini/build.sh
-OCTARIUM_TERMINI_BRIDGE="$PWD/target/termini/libOctariumTermini.dylib" \
-  cargo run --locked --bin octarium
+MORINO_TERMINI_BRIDGE="$PWD/target/termini/libOctariumTermini.dylib" \
+  cargo run --locked --bin morino
 ```
 
 Open a terminal panel. This switches the live renderer to Termini while the
 existing AppKit grid retains keyboard, IME, selection, scrollback and clipboard
-custody. The PTY remains daemon-owned. Launch without `OCTARIUM_TERMINI_BRIDGE`
+custody. The PTY remains daemon-owned. Launch without `MORINO_TERMINI_BRIDGE`
 to use the existing renderer. The experiment does not change shipped builds.
 The replay journal is capped at 4 MiB per terminal; if it overflows, the panel
 falls back to the existing renderer rather than replaying incomplete VT data.

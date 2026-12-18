@@ -156,7 +156,7 @@ fn real_daemon_codex_process_send_now_promotes_tail_and_queued_turns_alternate_i
     let socket = directory.path().join("d.sock");
     let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
-            std::env::var_os("OCTARIUM_TEST_DAEMON")
+            std::env::var_os("MORINO_TEST_DAEMON")
                 .expect("run through scripts/test_client_daemon.py -- <test command>"),
             &socket,
             directory.path().join("data"),
@@ -165,7 +165,7 @@ fn real_daemon_codex_process_send_now_promotes_tail_and_queued_turns_alternate_i
             "test",
             &[
                 (
-                    "OCTARIUM_CODEX_PATH",
+                    "MORINO_CODEX_PATH",
                     launcher.to_str().expect("UTF-8 launcher path"),
                 ),
                 (

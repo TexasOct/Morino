@@ -13,7 +13,7 @@ use installed_config::codex_config;
 /// The registration control never opens a real agy session.
 fn agy_config() -> AcpAgentConfig {
     AcpAgentConfig::new(
-        std::env::var_os("OCTARIUM_AGY_PATH")
+        std::env::var_os("MORINO_AGY_PATH")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "agy".into()),
     )
@@ -100,9 +100,9 @@ fn installed_antigravity_reopens_saved_history() {
     };
     use octarium_domain::{SessionId, session::history::SessionEntryKind};
 
-    let workspace = std::env::var_os("OCTARIUM_AGY_HISTORY_WORKSPACE")
+    let workspace = std::env::var_os("MORINO_AGY_HISTORY_WORKSPACE")
         .map(std::path::PathBuf::from)
-        .expect("set OCTARIUM_AGY_HISTORY_WORKSPACE to a workspace with saved ACP history")
+        .expect("set MORINO_AGY_HISTORY_WORKSPACE to a workspace with saved ACP history")
         .canonicalize()
         .unwrap();
     let config = agy_config();
@@ -110,7 +110,7 @@ fn installed_antigravity_reopens_saved_history() {
     let catalog = Catalog::new(product, config.clone());
     let mut saved = catalog.saved_sessions(&workspace, &workspace).unwrap();
     saved.sort_by_key(|row| std::cmp::Reverse(row.summary.last_activity));
-    let index = std::env::var("OCTARIUM_AGY_HISTORY_INDEX")
+    let index = std::env::var("MORINO_AGY_HISTORY_INDEX")
         .map(|value| value.parse::<usize>().unwrap())
         .unwrap_or(0);
     let saved = saved

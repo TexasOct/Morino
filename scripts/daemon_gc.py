@@ -25,8 +25,8 @@ import time
 
 # Product executable -> argument that names the socket it publishes.
 PRODUCTS = {
-    "octarium-daemon": "--listen",
-    "octarium-supervisor": "--socket",
+    "morino-daemon": "--listen",
+    "morino-supervisor": "--socket",
 }
 GRACE_SECONDS = 3.0
 

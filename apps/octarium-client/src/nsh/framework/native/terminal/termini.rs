@@ -27,10 +27,10 @@ fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
         use std::os::unix::ffi::OsStrExt as _;
-        let path = std::env::var_os("OCTARIUM_TERMINI_BRIDGE")?;
+        let path = std::env::var_os("MORINO_TERMINI_BRIDGE")?;
         let path = std::path::Path::new(&path);
         if !path.is_absolute() {
-            eprintln!("Termini: OCTARIUM_TERMINI_BRIDGE must be an absolute path; using Alacritty");
+            eprintln!("Termini: MORINO_TERMINI_BRIDGE must be an absolute path; using Alacritty");
             return None;
         }
         let path = CString::new(path.as_os_str().as_bytes()).ok()?;

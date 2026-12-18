@@ -87,7 +87,7 @@ impl AgentFactory for Factory {
 }
 pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentRegistration {
     let config = AcpAgentConfig::new(
-        std::env::var_os("OCTARIUM_AGY_PATH")
+        std::env::var_os("MORINO_AGY_PATH")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "agy".into()),
     )

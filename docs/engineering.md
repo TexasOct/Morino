@@ -11,7 +11,7 @@
 - 一个文件只承担一个模块职责。子模块超过一层时建目录，不建 `foo_bar_baz.rs`。
 - `use` / `pub use` 遵循最小导出：禁止 `pub use ...::*` / `pub(crate) use ...::*`；模块只显式导出其边界需要的项，crate 内调用方直接导入定义模块，不经过多层 re-export 桶。跨模块通配导入同样禁止；同一测试模块直接 `use super::*` 取被测父模块的私有项可保留。
 - `patches/` 只放两类东西：上游缺陷的最小修复，和为了让宿主实现上游已声明的能力而必须暴露的通用接缝。
-  Octarium 自己的启动、菜单栏、退出策略等业务代码一律留在 `apps/`，不写进补丁。
+  Morino 自己的启动、菜单栏、退出策略等业务代码一律留在 `apps/`，不写进补丁。
 
 ## 增量内环
 
@@ -49,13 +49,13 @@ cargo test -p octarium-client --no-default-features --features gpui-probes --loc
 
 这些命令**不带 `-j`**：并发度由主机配置（`[build] jobs` 或核数）决定。测试串行由
 `--test-threads=1` 保证。wrapper 的 `-- <command>` 模式会先构建 daemon 与 supervisor
-产物，并把绝对路径通过 `OCTARIUM_TEST_DAEMON` / `OCTARIUM_TEST_SUPERVISOR` 传给该命令。
+产物，并把绝对路径通过 `MORINO_TEST_DAEMON` / `MORINO_TEST_SUPERVISOR` 传给该命令。
 
 wrapper 默认运行 `octarium-service-tests`；`-- <command>` 模式运行任意给定命令。
 不要用裸调用、`--features ui-tests` 或旧的 target 过滤当作当前验证。
 
 离线命令要求 Cargo 缓存里已有锁定版本。SDK 发现类测试需要 Node（`PATH` 上或
-`OCTARIUM_NODE_PATH`）。无头测试与历史 GPUI 虚拟窗口回执都不构成原生 OS 交互或视觉验收。
+`MORINO_NODE_PATH`）。无头测试与历史 GPUI 虚拟窗口回执都不构成原生 OS 交互或视觉验收。
 
 ### 守护进程残留
 
@@ -137,14 +137,14 @@ python3 packaging/distribute.py --client-host gpui \
 - 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
 - AppKit 与 GPUI 的打包依赖图各自只包含所选的 NSH 后端。两种宿主仍复用 Composer 和终端的原生 AppKit 控件。GPUI 原生测试使用上面的显式 feature，AppKit 的导航探针随默认测试运行。
 - macOS 产物从当前工作区一起构建 `octarium`、`octarium-daemon`、`octarium-supervisor`。打包在签名前校验 `.app` 只包含这三个可执行文件，不接受额外的原生库、framework 或移动端安装包。重复构建可用 `--output-dir target/distribution/<新目录>`。
-- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Octarium 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。默认打包 AppKit 宿主，`--client-host gpui` 用同一条流水线打包 GPUI 宿主，产物文件名带宿主名，两个包是同一 bundle id 的两个宿主，同时安装会互相替换。
-- 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Octarium 代码。
+- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Morino 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。默认打包 AppKit 宿主，`--client-host gpui` 用同一条流水线打包 GPUI 宿主，产物文件名带宿主名，两个包是同一 bundle id 的两个宿主，同时安装会互相替换。
+- 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Morino 代码。
 - 包内三个二进制按「运行中可执行文件的同目录」解析（`<bundle>/Contents/MacOS`），不受环境变量或任何持久化路径影响；部署目录只写运行时状态。
 - 启动环境每次重新发现：`PATH` 取环境值 ⊕ 安装目录推导 ⊕ 登录 shell 的 `PATH`，所以 Finder 启动也能找到用户自备的 Node 与 Pi。
 - 用户自备兼容的 Node、Pi agent（> 1.2.0）与插件。
 - 前置条件与验收见 [packaging/macos-release.md](../packaging/macos-release.md)。
 - iOS 模拟器外壳单独打包，不进 macOS 产物：`python3 packaging/ios_sim_package.py` 构建客户端的
-  `octarium` 可执行文件并组装 `Octarium.app`。iOS 构建不启用桌面宿主 feature，链接同一个客户端
+  `octarium` 可执行文件并组装 `Morino.app`。iOS 构建不启用桌面宿主 feature，链接同一个客户端
   crate 与 NSH 的 UIKit 运行时，不链接 daemon、supervisor 或 `octarium-daemon-manager`：
   iOS 上的客户端是 attach-only，不启动也不托管任何 daemon。命令与验收见
   [packaging/ios-simulator.md](../packaging/ios-simulator.md)。
@@ -176,7 +176,7 @@ python3 packaging/distribute.py --client-host gpui \
 - 单文件 module 的测试直接写在实现文件内的 `#[cfg(test)] mod tests { ... }`，不再保留旁路 `foo/tests.rs`。
 - 多文件复合 module 的测试收敛在 module 同级的 `foo/tests.rs` 与 `foo/tests/`，根文件只声明 `#[cfg(test)] mod tests;`；不要在 module 根文件内联测试或保留散落的 `*_tests.rs`。`foo/tests.rs` 可以继续用 `mod <group>;` 组织 `foo/tests/` 下的分组文件，不写 `foo/tests/mod.rs`。
 - 单个 crate 的跨模块测试放 `<package>/tests/`；不要在 `src/` 保留 `src/tests.rs` 或 `src/tests/` 聚合器。需要私有访问的测试放回所属 module 的测试位置，禁止为迁移测试而放宽 `pub` / `pub(crate)` / `pub(super)`。
-- 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`apps/octarium-client/src/` 下的单测禁止出现 `OCTARIUM_TEST_DAEMON` 或 `LocalDaemon::start`（由架构测试守卫）。
+- 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`apps/octarium-client/src/` 下的单测禁止出现 `MORINO_TEST_DAEMON` 或 `LocalDaemon::start`（由架构测试守卫）。
 - 各 `ui/*` 插件 crate 自持自己的插件运行期与 surface 测试，可通过 `cargo test -p octarium-ui-<name> --lib` 独立运行，不依赖客户端装配或 daemon 二进制。
 - `apps/octarium-client` 的单测仅覆盖插件装配（`composition/plugins.rs`）、daemon 管理与多连接池、IPC/持久化/更新/壳层单测，以及耦合宿主源码的 GPUI 探针；不再承载具体 feature 插件内部行为测试或真实 daemon 进程测试。
 - 根 `tests/`（`octarium-service-tests`）承接真实 daemon / 多进程服务级套件（如 `multi_daemon`、`daemon_profiles`、`files`、`pty` 等）以及跨 crate 的复杂应用与原生窗口测试（`composer_metrics`、`window_reentry`）。
@@ -188,7 +188,7 @@ python3 packaging/distribute.py --client-host gpui \
 - 用 fixture 而不是真实产品做单测；真实 provider 的对照是单独记录的证据，不是 crate 契约。
 - 一个测试只验证一个可观测行为；避免"大而全"的集成测试替代单元边界。
 - 项目自有 JavaScript 一律 ESM `.mjs`。Node 控件放在各自 crate 的 `tests/node/`。
-- 安装态对照可用 `OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1` 把"跳过"变成失败。
+- 安装态对照可用 `MORINO_REQUIRE_PUBLIC_OBSERVER=1` 把"跳过"变成失败。
 - 断言窗口/分页/游标时用真实边界样本，不用"差不多"的计数。
 
 ## 文档维护

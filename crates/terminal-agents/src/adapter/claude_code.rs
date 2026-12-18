@@ -30,7 +30,7 @@ impl TerminalAgentAdapter for ClaudeCode {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "claude",
-            env_override: "OCTARIUM_CLAUDE_BIN",
+            env_override: "MORINO_CLAUDE_BIN",
         }
     }
 

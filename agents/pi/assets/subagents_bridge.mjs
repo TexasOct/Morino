@@ -225,7 +225,7 @@ export default function subagentsBridge(pi, observer) {
         const data = { ...snapshot, kind: "octarium.subagents.snapshot" };
         const source = JSON.stringify(data);
         if (source === lastSource) return;
-        wire(SNAPSHOT_KEY, "OCTARIUM_SUBAGENTS_JSON:", data);
+        wire(SNAPSHOT_KEY, "MORINO_SUBAGENTS_JSON:", data);
         lastSource = source;
       })
       .catch((error) => {
@@ -515,7 +515,7 @@ export default function subagentsBridge(pi, observer) {
         !capable
       )
         return;
-      wire(DETAIL_KEY, "OCTARIUM_SUBAGENTS_INSPECT_JSON:", {
+      wire(DETAIL_KEY, "MORINO_SUBAGENTS_INSPECT_JSON:", {
         ...detail,
         kind: "octarium.subagents.inspect-reply",
         // Octarium renders child evidence only from its own capture. A plugin
@@ -595,7 +595,7 @@ export default function subagentsBridge(pi, observer) {
         !controlCapable
       )
         return;
-      wire(CONTROL_KEY, "OCTARIUM_SUBAGENTS_CONTROL_JSON:", {
+      wire(CONTROL_KEY, "MORINO_SUBAGENTS_CONTROL_JSON:", {
         ...receipt,
         kind: "octarium.subagents.control-reply",
       });

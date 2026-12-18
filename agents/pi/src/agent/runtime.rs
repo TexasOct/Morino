@@ -1005,7 +1005,7 @@ for line in sys.stdin:
             matches!(result.payload, ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.inspect && !inventory.subagents.steer)
         );
         let incoming = event(RuntimeEventKind::Record(decode_record(
-            json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-control","widgetLines":[format!("OCTARIUM_SUBAGENTS_CONTROL_JSON:{}", json!({"kind":"octarium.subagents.control-reply","version":1,"requestId":"original","target":{"ownerSessionUuid":"foreign","providerId":"pi-subagents","runId":"r","nodeId":"n","epoch":"e"},"state":"unknown"}))]}),
+            json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-control","widgetLines":[format!("MORINO_SUBAGENTS_CONTROL_JSON:{}", json!({"kind":"octarium.subagents.control-reply","version":1,"requestId":"original","target":{"ownerSessionUuid":"foreign","providerId":"pi-subagents","runId":"r","nodeId":"n","epoch":"e"},"state":"unknown"}))]}),
         )));
         assert!(matches!(
             incoming.kind,

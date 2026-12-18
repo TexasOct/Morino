@@ -26,7 +26,7 @@ the daemon/UI owners.
   semantics, saved formats and SDK/plugin compatibility.
 - Lightweight path: `runtime.rs`, `agent.rs` and `history.rs` do not pull the GUI or a
   daemon. Pi probes are bounded and cancellable.
-- Subagent observation is implemented as Octarium-owned Pi extensions, without
+- Subagent observation is implemented as Morino-owned Pi extensions, without
   rewriting plugin sources or pinning bundle filenames.
 - Nothing here advertises a capability it cannot prove; missing SDKs degrade to a
   reported absence.

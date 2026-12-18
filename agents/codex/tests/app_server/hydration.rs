@@ -91,7 +91,7 @@ fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
             restored.blocks,
             vec![ContentBlock::Text("+terminal".into())]
         );
-        assert!(!root.path().join(".octarium").exists());
+        assert!(!root.path().join(".morino").exists());
         if generation < 3 {
             assert_eq!(
                 host.start(

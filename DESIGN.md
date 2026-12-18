@@ -1,4 +1,4 @@
-# Octarium 设计规范
+# Morino 设计规范
 
 本文是界面设计与样式的入口：新增界面、改样式、做 UI 评审时先读这里。当前视觉目标以
 [Dia 桌面交互稿](docs/previews/dia-style-redesign-prototype.html)为准（对照 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；窄屏对照见[移动端对照稿](docs/previews/mobile-workspace-prototype.html)，本地服务 `python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews`），改造顺序见[Dia 改造计划](docs/dia-redesign-plan.md)。预览只作视觉参考，不是行为契约；状态、身份、权限、持久化与生命周期一律以
@@ -16,7 +16,7 @@
 
 ## 1. 设计方向
 
-Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入是主任务，文件、终端、Git
+Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是主任务，文件、终端、Git
 和子代理围绕当前工作展开。
 
 - **原生桌面优先**：保留窗口操作、键盘路径、菜单、可调整面板与持久导航。

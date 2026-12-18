@@ -340,7 +340,7 @@ pub(super) fn spawn(
     }
     let mut child = command.spawn().map_err(|e| AgentStartError::Unavailable {
         reason: format!("Could not start Codex: {e}"),
-        hint: Some("Install Codex or set OCTARIUM_CODEX_PATH".into()),
+        hint: Some("Install Codex or set MORINO_CODEX_PATH".into()),
     })?;
     let pid = child.id();
     let stdin = child.stdin.take().expect("piped stdin");
@@ -1048,7 +1048,7 @@ impl Worker {
                     _ => None,
                 };
                 self.queue(match result { Some(result) => json!({"id":frame["id"],"result":result}),
-                    None => json!({"id":frame["id"],"error":{"code":-32601,"message":"Octarium does not support this server request"}}) })?;
+                    None => json!({"id":frame["id"],"error":{"code":-32601,"message":"Morino does not support this server request"}}) })?;
                 if !self
                     .emitter
                     .event(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {

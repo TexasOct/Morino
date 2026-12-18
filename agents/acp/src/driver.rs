@@ -439,7 +439,7 @@ pub(crate) async fn run(
     let physical_exit = shared.physical_exit.clone();
     let driver = acp::Client
         .v1()
-        .name("octarium")
+        .name("morino")
         .on_receive_notification(
             async move |update: SessionNotification, _cx| {
                 if let Some(expected) = observed.lock().unwrap_or_else(|e| e.into_inner()).as_ref()

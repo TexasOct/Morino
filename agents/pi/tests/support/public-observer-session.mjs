@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 
-const config = JSON.parse(fs.readFileSync(process.env.OCTARIUM_OBSERVER_FIXTURE_CONFIG, "utf8"));
+const config = JSON.parse(fs.readFileSync(process.env.MORINO_OBSERVER_FIXTURE_CONFIG, "utf8"));
 const { sdk, installed, root, bridge, provider, scenario, deadline } = config;
 const sdkModule = await import(pathToFileURL(join(sdk, "dist/index.js")).href);
 const { AuthStorage } = await import(pathToFileURL(join(sdk, "dist/core/auth-storage.js")).href);
@@ -37,7 +37,7 @@ const uiContext = { setWidget: (key, lines) => widgets.push({ key, lines }), not
   setWorkingMessage: () => {}, setWorkingVisible: () => {}, setWorkingIndicator: () => {}, setHiddenThinkingLabel: () => {},
   setFooter: () => {}, setHeader: () => {}, setTitle: () => {}, getEditorText: () => "" };
 const latest = (key, prefix) => widgets.filter(w => w.key === key && w.lines).map(w => JSON.parse(w.lines[0].slice(prefix.length))).at(-1);
-const snapshot = () => latest("octarium-subagents", "OCTARIUM_SUBAGENTS_JSON:");
+const snapshot = () => latest("octarium-subagents", "MORINO_SUBAGENTS_JSON:");
 const captures = () => {
   const collect = nodes => nodes.flatMap(node => [node, ...collect(node.children ?? [])]);
   return collect(snapshot()?.roots ?? []).filter(node => node.identity?.providerId === "pi-session-observer");
@@ -49,7 +49,7 @@ async function inspect(node) {
   const target = { ...node.identity, epoch: snapshot().epoch };
   const requestId = `actual-sdk-${++requestSequence}`;
   await session.prompt("/octarium-subagents-inspect " + Buffer.from(JSON.stringify({ requestId, target })).toString("base64url"));
-  const detail = latest("octarium-subagents-inspect", "OCTARIUM_SUBAGENTS_INSPECT_JSON:");
+  const detail = latest("octarium-subagents-inspect", "MORINO_SUBAGENTS_INSPECT_JSON:");
   assert.equal(detail?.requestId, requestId, "inspection belongs to this original request");
   assert.deepEqual(detail.target, target);
   assert.equal(detail.history.sessionId, node.identity.runId);
@@ -145,7 +145,7 @@ try {
   fs.writeFileSync(config.report, JSON.stringify({ scenario, sdkVersion: JSON.parse(fs.readFileSync(join(sdk, "package.json"))).version,
     producerVersion: JSON.parse(fs.readFileSync(join(installed, "package.json"))).version,
     captures: captures().length, nativeParentSettlements: lifecycle.length, runnerClosed: scenario !== "foreground", passed: true }), { mode: 0o600 });
-  console.log(`OCTARIUM_PUBLIC_OBSERVER:${scenario}:ok`);
+  console.log(`MORINO_PUBLIC_OBSERVER:${scenario}:ok`);
 } finally {
   // Release only fixture computations, never synthetic execution/observer facts.
   for (const name of ["child", "grandchild"]) fs.writeFileSync(join(root, `${name}.release`), "cleanup", { mode: 0o600 });

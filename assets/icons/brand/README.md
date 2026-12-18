@@ -40,7 +40,16 @@ appears in Terminal Profiles only if it maps to an adapted terminal kind.
   `<text>`, which the canvas vector replay has no fonts for, so those agents fall
   back to the generic icon instead of an empty box.
 
-- `octarium.svg`: Octarium's launcher mark, installed by
+## Morino app icons (Plan A · Liquid Glass)
+
+- `AppIcon.icns`: Morino's macOS application icon (Plan A Concept 3C Liquid Glass),
+  embedded into `Morino.app/Contents/Resources/AppIcon.icns` by
   [the packager](../../../packaging/distribute.py).
+- `morino-tray.pdf`: Morino's macOS menu-bar monochrome template icon (`18×18pt`),
+  embedded by the client tray host.
+- `morino.svg`: Morino's launcher mark, installed on Linux by
+  [the packager](../../../packaging/distribute.py).
+
+Full multi-platform SVG masters (Plan A and Plan B) live under [`../morino/`](../morino/).
 
 These marks are separate from the [Tabler UI icon family](../tabler/README.md).

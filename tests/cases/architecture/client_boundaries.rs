@@ -169,7 +169,7 @@ fn client_lib_tests_never_spawn_daemon_binaries() {
             continue;
         }
         let code = masked_source(&source(&path), false);
-        for forbidden in ["OCTARIUM_TEST_DAEMON", "LocalDaemon::start"] {
+        for forbidden in ["MORINO_TEST_DAEMON", "LocalDaemon::start"] {
             assert!(
                 !code.contains(forbidden),
                 "{} must not reference `{forbidden}`; move real-daemon suites to root tests/",

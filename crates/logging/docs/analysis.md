@@ -2,7 +2,7 @@
 
 [Logging owner](../README.md) · [Public facade](../src/lib.rs)
 
-Use this contract for human-assisted or AI-assisted **offline** analysis. Octarium
+Use this contract for human-assisted or AI-assisted **offline** analysis. Morino
 logging does not upload files, call a model or automatically infer root causes.
 Logs are observations, not an audit journal or the source of business state.
 

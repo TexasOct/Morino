@@ -2,10 +2,10 @@
 
 - [Tabler UI icons](icons/tabler/README.md): the subset used by the product UI.
 - [Catppuccin file icons](icons/catppuccin/README.md): full upstream pack and associations; Files embeds Latte and Mocha.
-- [Brand marks](icons/brand/README.md): Octarium's launcher mark, agent artwork
+- [Brand marks](icons/brand/README.md): Morino's launcher mark, agent artwork
   for adapted agents, and display-only marks for the other ACP registry agents.
 - [Syntax](syntax/README.md): bundled grammars, themes, fixtures, and upstream licenses.
 
 UI icons and production syntax resources are embedded at build time. The Linux
-packager installs the Octarium launcher mark from this directory. User-imported
+packager installs the Morino launcher mark from this directory. User-imported
 syntax resources still live in the app's data directory.

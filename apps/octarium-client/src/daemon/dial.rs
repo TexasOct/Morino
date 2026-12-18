@@ -232,7 +232,7 @@ impl ClientControl {
         connect_profile(profile, client_name, client_version)
     }
 
-    /// Connect to a remote daemon endpoint (`tcp://` / `octarium://`) with an
+    /// Connect to a remote daemon endpoint (`tcp://` / `morino://`) with an
     /// optional pinned backend identity and empty auth stub.
     pub fn connect_remote(
         host: impl Into<String>,

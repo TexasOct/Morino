@@ -42,7 +42,7 @@ test('embedded bridge has one mjs entry and explicit sibling imports', async () 
   assert.doesNotMatch(inventory, /subagents_preload|patch-pi-subagents|pi-subagents-monitoring/);
   for (const name of ['app-bridge.mjs', 'observer-parent.mjs', 'observer-child.mjs', 'subagents_bridge.mjs', 'subagents-registration.mjs']) {
     const module = readFileSync(new URL(`../../assets/${name}`, import.meta.url), 'utf8');
-    assert.doesNotMatch(module, /registerHooks|chunk-[A-Z0-9]+|\.patch\.json|OCTARIUM_SUBAGENTS_FULL_TREE/);
+    assert.doesNotMatch(module, /registerHooks|chunk-[A-Z0-9]+|\.patch\.json|MORINO_SUBAGENTS_FULL_TREE/);
     if (name === 'observer-parent.mjs' || name === 'observer-child.mjs')
       assert.doesNotMatch(module, /pi-subagents/);
   }

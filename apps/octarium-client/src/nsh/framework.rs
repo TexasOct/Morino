@@ -100,6 +100,6 @@ pub fn run() -> std::process::ExitCode {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn run() -> std::process::ExitCode {
-    eprintln!("The Octarium client hosts currently support macOS and iOS only.");
+    eprintln!("The Morino client hosts currently support macOS and iOS only.");
     std::process::ExitCode::FAILURE
 }

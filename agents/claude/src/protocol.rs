@@ -1962,10 +1962,10 @@ mod tests {
         // No immediate reply: the worker decides using its steering queue.
         assert!(decoded.replies.is_empty());
 
-        let answer = hook_response("hook-1", Some("User steer from Octarium: more"));
+        let answer = hook_response("hook-1", Some("User steer from Morino: more"));
         assert_eq!(
             answer["response"]["response"]["hookSpecificOutput"]["additionalContext"],
-            "User steer from Octarium: more"
+            "User steer from Morino: more"
         );
         let keep = hook_response("hook-1", None);
         assert!(

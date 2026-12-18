@@ -380,7 +380,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .flex_col()
         .child(panel.app_version.map(|version| {
             setting_row(
-                || "Octarium".into(),
+                || "Morino".into(),
                 None::<fn() -> String>,
                 text(move || copy.format(T::SettingsAboutVersion, &[("version", version.into())]))
                     .modern_type(typography::SETTINGS_ROW)

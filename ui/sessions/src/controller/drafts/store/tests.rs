@@ -296,7 +296,7 @@ fn another_process_lock_refuses_without_modifying_the_document() {
             "controller::drafts::store::tests::child_lock_attempt",
             "--nocapture",
         ])
-        .env("OCTARIUM_DRAFT_LOCK_TEST", directory.path())
+        .env("MORINO_DRAFT_LOCK_TEST", directory.path())
         .output()
         .unwrap();
     assert!(
@@ -317,7 +317,7 @@ fn another_process_lock_refuses_without_modifying_the_document() {
 #[cfg(unix)]
 #[test]
 fn child_lock_attempt() {
-    let Some(root) = std::env::var_os("OCTARIUM_DRAFT_LOCK_TEST") else {
+    let Some(root) = std::env::var_os("MORINO_DRAFT_LOCK_TEST") else {
         return;
     };
     let (store, key, _) = fixture(Path::new(&root));
@@ -340,7 +340,7 @@ fn a_process_killed_after_commit_leaves_payload_and_proof_together() {
             "controller::drafts::store::tests::child_commit_then_wait",
             "--nocapture",
         ])
-        .env("OCTARIUM_DRAFT_CRASH_TEST", directory.path())
+        .env("MORINO_DRAFT_CRASH_TEST", directory.path())
         .spawn()
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -365,7 +365,7 @@ fn a_process_killed_after_commit_leaves_payload_and_proof_together() {
 }
 #[test]
 fn child_commit_then_wait() {
-    let Some(root) = std::env::var_os("OCTARIUM_DRAFT_CRASH_TEST") else {
+    let Some(root) = std::env::var_os("MORINO_DRAFT_CRASH_TEST") else {
         return;
     };
     let root = Path::new(&root);

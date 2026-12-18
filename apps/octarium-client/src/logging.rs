@@ -302,7 +302,7 @@ pub(crate) fn begin(launch: LaunchMode, host: Host) -> Option<LoggingGuard> {
             Some(guard)
         }
         Err(error) => {
-            eprintln!("octarium-ui logging unavailable: {error}");
+            eprintln!("morino-ui logging unavailable: {error}");
             None
         }
     }
@@ -335,7 +335,7 @@ fn options() -> LoggingOptions {
     let mut options = LoggingOptions::from_environment()
         .with_process_role(ProcessRole::Client)
         .with_build(build);
-    if std::env::var_os("OCTARIUM_LOG_DIR").is_none() {
+    if std::env::var_os("MORINO_LOG_DIR").is_none() {
         let directory = octarium_paths::UserPaths::discover().logs();
         if let Ok(selected) = options.clone().with_directory(directory) {
             options = selected;

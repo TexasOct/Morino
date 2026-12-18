@@ -7,7 +7,7 @@ use objc2_quartz_core::CAMetalLayer;
 fn double_buffered() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var_os("OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER").is_some_and(|v| v == "1")
+        std::env::var_os("MORINO_GPUI_OVERLAY_DOUBLE_BUFFER").is_some_and(|v| v == "1")
     })
 }
 

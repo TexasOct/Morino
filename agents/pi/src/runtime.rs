@@ -38,7 +38,7 @@ impl ResolvedRuntime {
     }
     pub fn helper_command(&self) -> Command {
         let mut command = Command::new(&self.node);
-        command.env("OCTARIUM_PI_SDK_PATH", &self.package);
+        command.env("MORINO_PI_SDK_PATH", &self.package);
         command
     }
 }
@@ -60,9 +60,9 @@ impl RuntimeOptions {
     pub fn capture() -> Result<Self, String> {
         Ok(Self {
             executable: std::env::current_exe().map_err(|e| e.to_string())?,
-            node: std::env::var_os("OCTARIUM_NODE_PATH"),
-            pi: std::env::var_os("OCTARIUM_PI_PATH"),
-            sdk: std::env::var_os("OCTARIUM_PI_SDK_PATH")
+            node: std::env::var_os("MORINO_NODE_PATH"),
+            pi: std::env::var_os("MORINO_PI_PATH"),
+            sdk: std::env::var_os("MORINO_PI_SDK_PATH")
                 .or_else(|| std::env::var_os("PI_PACKAGE_DIR")),
             path: std::env::var_os("PATH").unwrap_or_default(),
             search: octarium_paths::UserPaths::discover().bin_directories(),
@@ -140,15 +140,15 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
             "--runtime",
         ])
         .env("PATH", &options.path)
-        .env_remove("OCTARIUM_PI_PATH")
-        .env_remove("OCTARIUM_PI_SDK_PATH")
+        .env_remove("MORINO_PI_PATH")
+        .env_remove("MORINO_PI_SDK_PATH")
         .env_remove("PI_PACKAGE_DIR");
     if let Some(sdk) = &options.sdk {
-        command.env("OCTARIUM_PI_SDK_PATH", sdk);
+        command.env("MORINO_PI_SDK_PATH", sdk);
     }
     if let Some(pi) = &options.pi {
         command.env(
-            "OCTARIUM_PI_PATH",
+            "MORINO_PI_PATH",
             find_executable(pi, &options.path, &options.search)
                 .map_err(ResolutionError::NotInstalled)?,
         );
@@ -261,9 +261,9 @@ mod tests {
             .tempdir()
             .unwrap();
         let executable = temp.path().join(if mac {
-            "Octarium.app/Contents/MacOS/octarium-ui"
+            "Morino.app/Contents/MacOS/morino-ui"
         } else {
-            "usr/bin/octarium-ui"
+            "usr/bin/morino-ui"
         });
         std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
         let root = temp.path().join("user installation");
@@ -325,7 +325,7 @@ mod tests {
                 runtime
                     .helper_command()
                     .get_envs()
-                    .any(|(key, value)| key == "OCTARIUM_PI_SDK_PATH"
+                    .any(|(key, value)| key == "MORINO_PI_SDK_PATH"
                         && value == Some(runtime.package.as_os_str()))
             );
         }
@@ -334,7 +334,7 @@ mod tests {
     fn installed_layout_does_not_require_or_select_a_payload() {
         for mac in [true, false] {
             let (_temp, options, root) = fixture(mac);
-            // Octarium-only packaging creates no runtime payload. Even a stale
+            // Morino-only packaging creates no runtime payload. Even a stale
             // payload from an older install must not supersede user discovery.
             assert!(resolve(&options).is_ok());
             let stale = options

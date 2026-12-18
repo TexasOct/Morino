@@ -44,7 +44,7 @@ test("discovers either producer load order and coalesces unchanged observations 
       await new Promise(resolve => setTimeout(resolve, 140));
       assert.equal(f.widgets.length, before);
       assert.equal(f.calls.filter(call => call.method === "observe").length, 2);
-      assert.equal(JSON.parse(f.widgets[0].lines[0].slice("OCTARIUM_SUBAGENTS_JSON:".length)).kind, "octarium.subagents.snapshot");
+      assert.equal(JSON.parse(f.widgets[0].lines[0].slice("MORINO_SUBAGENTS_JSON:".length)).kind, "octarium.subagents.snapshot");
     } finally { producer(); f.stop(); }
     assert.equal(f.listeners.size, 0);
   }
@@ -65,7 +65,7 @@ test("selected inspection is exact, bounded and emit/retract correlated; foreign
     await f.commands.get("octarium-subagents-inspect").handler(encode({ requestId: "native-42", target, limit: 100 }), f.ctx);
     const details = f.widgets.filter(widget => widget.key === "octarium-subagents-inspect");
     assert.equal(details.length, 2);
-    const reply = JSON.parse(details[0].lines[0].slice("OCTARIUM_SUBAGENTS_INSPECT_JSON:".length));
+    const reply = JSON.parse(details[0].lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
     assert.deepEqual(reply.target, target); assert.equal(reply.requestId, "native-42"); assert.equal(reply.task, "Exact\n任务");
     assert.equal(reply.producer, "plugin", "a plugin reply never claims captured evidence");
     assert.equal(details[1].lines, undefined);
@@ -125,7 +125,7 @@ test("observation failure retracts live freshness and recovery republishes an un
     assert.equal(f.widgets.at(-1).lines, undefined);
     fail = false; f.events.emit(readyEvent, { capabilities: { runObservation: { version: 1 } } });
     await wait(() => f.widgets.at(-1).lines !== undefined);
-    assert.equal(JSON.parse(f.widgets.at(-1).lines[0].slice("OCTARIUM_SUBAGENTS_JSON:".length)).revision, 1);
+    assert.equal(JSON.parse(f.widgets.at(-1).lines[0].slice("MORINO_SUBAGENTS_JSON:".length)).revision, 1);
     f.events.emit(readyEvent, { capabilities: {} });
     assert.equal(f.widgets.at(-1).lines, undefined);
     assert.ok(f.calls.every(call => ["ping", "observe"].includes(call.method)));
@@ -155,7 +155,7 @@ test("explicit child control uses the exact method and stable request ID; receip
     assert.ok(controlCalls.every(call => call.requestId === input.requestId));
     assert.deepEqual(controlCalls[0].params, { target, message: input.message });
     assert.deepEqual(controlCalls[1].params, { target });
-    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "octarium-subagents-control" && widget.lines).lines[0].slice("OCTARIUM_SUBAGENTS_CONTROL_JSON:".length));
+    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "octarium-subagents-control" && widget.lines).lines[0].slice("MORINO_SUBAGENTS_CONTROL_JSON:".length));
     assert.deepEqual(receipt.target, target);
     assert.equal(receipt.state, "queued");
     for (const bad of [{ ...input, target: { ...target, ownerSessionUuid: "foreign" } }, { ...input, message: " " }, { ...input, message: "😀".repeat(2049) }]) {
@@ -183,7 +183,7 @@ test("control capability is separate and a mismatched control reply remains unkn
     assert.equal(writes, 0);
     f.events.emit(readyEvent, { capabilities: { runObservation: { version: 1 }, observedAgentControl: { version: 1 } } });
     await f.commands.get("octarium-subagents-steer").handler(encoded, f.ctx);
-    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "octarium-subagents-control" && widget.lines).lines[0].slice("OCTARIUM_SUBAGENTS_CONTROL_JSON:".length));
+    const receipt = JSON.parse(f.widgets.find(widget => widget.key === "octarium-subagents-control" && widget.lines).lines[0].slice("MORINO_SUBAGENTS_CONTROL_JSON:".length));
     assert.equal(receipt.state, "unknown");
     assert.deepEqual(receipt.target, target);
     assert.equal(writes, 1);
@@ -231,10 +231,10 @@ test('suppressed renderer write is restored on sampler failure and capability ad
 });
 
 test('renderer update during status request wins over its late reply; bridge leaves environment unchanged',async()=>{
- const f=fixture();const saved=process.env.OCTARIUM_SUBAGENTS_FULL_TREE;
+ const f=fixture();const saved=process.env.MORINO_SUBAGENTS_FULL_TREE;
  const producer=f.events.on(requestEvent,r=>{if(r.method==='ping')f.reply(r,{capabilities:{asyncStatusSnapshot:{fullTree:1}}});});
  try {
-  f.handlers.get('session_start')({},f.ctx);assert.equal(process.env.OCTARIUM_SUBAGENTS_FULL_TREE,saved);
+  f.handlers.get('session_start')({},f.ctx);assert.equal(process.env.MORINO_SUBAGENTS_FULL_TREE,saved);
   await wait(()=>f.calls.some(r=>r.method==='status'));const request=f.calls.find(r=>r.method==='status');
   f.ctx.ui.setWidget('subagent-async',['healthy-newer']);
   f.reply(request,{asyncSnapshot:{projection:'full',version:1,runs:[]}});await new Promise(r=>setTimeout(r,10));

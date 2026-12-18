@@ -1,7 +1,7 @@
 # Pi Markdown parser bundle
 
 `lezer-markdown.mjs` is a standalone ESM bundle for the Pi terminal adapter.
-Pi does not expose its tokenizer to extensions. Octarium materializes its
+Pi does not expose its tokenizer to extensions. Morino materializes its
 extension outside the Pi package tree, so the bundle avoids package lookup
 or npm installation at launch. Source offsets let the transformer edit only
 link destinations.
@@ -10,7 +10,7 @@ The bundle contains MIT-licensed [@lezer/markdown 1.8.1](https://www.npmjs.com/p
 [@lezer/common 1.5.5](https://www.npmjs.com/package/@lezer/common/v/1.5.5) and
 [@lezer/highlight 1.2.3](https://www.npmjs.com/package/@lezer/highlight/v/1.2.3).
 The upstream notices are alongside it (common and highlight have identical
-license files) and included in Octarium’s distribution notices.
+license files) and included in Morino’s distribution notices.
 
 To regenerate in a clean temporary directory with Node and npm:
 

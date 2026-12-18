@@ -1086,7 +1086,7 @@ fn file_links(mtm: MainThreadMarker) {
 // release, without adding a product debug accessor or inspecting any text.
 fn hidden_memory() {
     use octarium_ui_terminal::memory;
-    assert!(memory::enabled(), "run with OCTARIUM_TERMINAL_MEMORY=1");
+    assert!(memory::enabled(), "run with MORINO_TERMINAL_MEMORY=1");
     let mut f = Fixture::new();
     f.ready();
     f.until(|_| {

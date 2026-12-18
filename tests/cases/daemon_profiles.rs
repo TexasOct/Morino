@@ -87,7 +87,7 @@ fn profile_connect_allows_an_unrelated_edit_during_first_trust() {
 
 #[test]
 fn two_local_registrations_connect_disconnect_and_remove_independently() {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let root = tempfile::Builder::new()
         .prefix("profiles-")

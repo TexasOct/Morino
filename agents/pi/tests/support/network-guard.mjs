@@ -11,7 +11,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { appendFileSync,realpathSync,existsSync } from "node:fs";
 import "./lifecycle.mjs";
 const lifecycle = event => {
-  if (process.env.OCTARIUM_FIXTURE_TRACE) appendFileSync(process.env.OCTARIUM_FIXTURE_TRACE,
+  if (process.env.MORINO_FIXTURE_TRACE) appendFileSync(process.env.MORINO_FIXTURE_TRACE,
     `${JSON.stringify({event,pid:process.pid,at:Date.now(),argv:process.argv})}\n`);
 };
 lifecycle("node-process-start");
@@ -32,7 +32,7 @@ function privatePath(path) {
   // TCP ports even though path.resolve would place them in the private cwd.
   if (typeof path !== "string" || !isAbsolute(path)) return false;
   try {
-    const root=realpathSync(process.env.OCTARIUM_FIXTURE_ROOT),parent=existsSync(path)?dirname(realpathSync(path)):realpathSync(dirname(resolve(path)));
+    const root=realpathSync(process.env.MORINO_FIXTURE_ROOT),parent=existsSync(path)?dirname(realpathSync(path)):realpathSync(dirname(resolve(path)));
     return parent===root || parent.startsWith(`${root}${sep}`);
   } catch { return false; }
 }

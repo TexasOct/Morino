@@ -1,6 +1,6 @@
 # octarium-ui-core
 
-Headless, NSH-free foundational core for the Octarium client.
+Headless, NSH-free foundational core for the Morino client.
 
 ## Entry points
 

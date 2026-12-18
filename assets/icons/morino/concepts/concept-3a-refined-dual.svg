@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Expansion 3A: Refined Open-Line Dual Grove + Prompt Horizon (素笺双木 · 留白精修版) -->
+  <path d="M 142 24 H 370 C 424 24 452 24 470 42 C 488 60 488 88 488 142 V 370 C 488 424 488 452 470 470 C 452 488 424 488 370 488 H 142 C 88 488 60 488 42 470 C 24 452 24 424 24 370 V 142 C 24 88 24 60 42 42 C 60 24 88 24 142 24 Z"
+        fill="#F5F6F2"/>
+  <path d="M 142 25 H 370 C 423.5 25 451.2 25 469.1 42.9 C 487 60.8 487 88.5 487 142 V 370 C 487 423.5 487 451.2 469.1 469.1 C 451.2 487 423.5 487 370 487 H 142 C 88.5 487 60.8 487 42.9 469.1 C 25 451.2 25 423.5 25 370 V 142 C 25 88.5 25 60.8 42.9 42.9 C 60.8 25 88.5 25 142 25 Z"
+        stroke="#DCE0D8" stroke-width="2"/>
+
+  <g stroke="#18332E" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Foreground Pine Canopy with Clean Open Breathing Portal at Base (Zero '+' Crossing) -->
+    <path d="M 194 306 H 168 C 153 306 144 293 150 280 L 211 152 C 216 141 228 141 233 152 L 294 280 C 300 293 291 306 276 306 H 250"/>
+    <!-- Foreground Trunk Rising Cleanly Into Canopy Heart -->
+    <path d="M 222 244 V 364"/>
+
+    <!-- Companion Pine Canopy Arc (Airy Breathing Offset) -->
+    <path d="M 290 190 L 300 170 C 305 160 317 160 322 170 L 370 270 C 376 283 367 296 352 296 H 324"/>
+    <!-- Companion Trunk -->
+    <path d="M 324 296 V 364"/>
+
+    <!-- Quiet Horizon Prompt Baseline -->
+    <path d="M 146 364 H 332"/>
+  </g>
+
+  <!-- Subtle Forest-Emerald Terminal Dot -->
+  <circle cx="366" cy="364" r="10" fill="#2F9E74"/>
+</svg>

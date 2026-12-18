@@ -868,7 +868,7 @@ impl Worker {
         if let Some(position) = position {
             let steer = self.steers.remove(position);
             if !steer.receipt_only {
-                answer = Some(format!("User steer from Octarium: {}", steer.text));
+                answer = Some(format!("User steer from Morino: {}", steer.text));
             }
             let identity = subagents::identity(&self.subagents_owner(), &steer.run_id);
             self.control_receipt(
@@ -1153,7 +1153,7 @@ impl Worker {
         let reply = protocol::permission_response(
             &pending.request_id,
             allow,
-            "Denied by the Octarium user",
+            "Denied by the Morino user",
             pending.input.clone(),
         );
         match self.write(&reply) {

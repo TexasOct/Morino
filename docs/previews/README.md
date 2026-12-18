@@ -1,4 +1,4 @@
-# Octarium 预览
+# Morino 预览
 
 浏览用的静态 HTML 原型。[Dia 桌面交互稿](dia-style-redesign-prototype.html)是 [DESIGN.md](../../DESIGN.md) 采用的当前视觉参考，
 **不是**原生验收或行为契约；演示交互不证明生产能力已经接入。

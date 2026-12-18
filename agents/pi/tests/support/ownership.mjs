@@ -124,22 +124,22 @@ export async function cleanup({directory,secret,rootPid,deadline,receipt}) {
   return result;
 }
 export function installOwnership(childProcess) {
-  const directory=process.env.OCTARIUM_OWNERSHIP_DIR,secret=process.env.OCTARIUM_OWNERSHIP_SECRET;
+  const directory=process.env.MORINO_OWNERSHIP_DIR,secret=process.env.MORINO_OWNERSHIP_SECRET;
   if(!directory || !secret) throw new Error("missing authenticated process ownership");
-  const deadline=Number(process.env.OCTARIUM_CAPTURE_DEADLINE);
+  const deadline=Number(process.env.MORINO_CAPTURE_DEADLINE);
   const identity=probe(process.pid,deadline);
   if(!identity) throw new Error("current process identity unavailable");
-  const root=realpathSync(process.env.OCTARIUM_FIXTURE_ROOT);
+  const root=realpathSync(process.env.MORINO_FIXTURE_ROOT);
   if(!(identity.cwd===root || identity.cwd.startsWith(`${root}/`))) throw new Error("current process outside isolated root");
-  const own=recordProcess(directory,secret,identity,{parentPid:Number(process.env.OCTARIUM_PARENT_PID)||process.ppid,parentNonce:process.env.OCTARIUM_PARENT_NONCE,kind:"self"});
+  const own=recordProcess(directory,secret,identity,{parentPid:Number(process.env.MORINO_PARENT_PID)||process.ppid,parentNonce:process.env.MORINO_PARENT_NONCE,kind:"self"});
   process.on("exit",code=>appendFileSync(join(directory,"exits.jsonl"),`${JSON.stringify({pid:process.pid,nonce:own.nonce,code})}\n`));
   const original=childProcess.spawn;
   childProcess.spawn=function(...args) {
     const optionsIndex=Array.isArray(args[1])?2:1,options=args[optionsIndex]??{};
-    const env={...(options.env??process.env),OCTARIUM_PARENT_PID:String(process.pid),OCTARIUM_PARENT_NONCE:own.nonce};
-    const root=realpathSync(process.env.OCTARIUM_FIXTURE_ROOT),cwd=realpathSync(options.cwd??process.cwd());
-    if(!(cwd===root || cwd.startsWith(`${root}/`)) || env.OCTARIUM_OWNERSHIP_SECRET!==secret
-      || env.OCTARIUM_OWNERSHIP_DIR!==directory
+    const env={...(options.env??process.env),MORINO_PARENT_PID:String(process.pid),MORINO_PARENT_NONCE:own.nonce};
+    const root=realpathSync(process.env.MORINO_FIXTURE_ROOT),cwd=realpathSync(options.cwd??process.cwd());
+    if(!(cwd===root || cwd.startsWith(`${root}/`)) || env.MORINO_OWNERSHIP_SECRET!==secret
+      || env.MORINO_OWNERSHIP_DIR!==directory
       || env.NODE_OPTIONS!==`--import=${fileURLToPath(new URL("./network-guard.mjs",import.meta.url))}`) throw new Error("refuse unisolated descendant launch");
     args[optionsIndex]={...options,env};
     const child=original.apply(this,args);

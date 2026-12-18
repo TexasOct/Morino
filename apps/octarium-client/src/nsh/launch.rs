@@ -11,10 +11,10 @@ pub(super) enum Launch {
 }
 
 pub(super) fn help() -> &'static str {
-    "octarium-ui [--socket PATH]\n\nStart the Octarium NSH client. Default startup manages the local daemon through its adjacent daemon and supervisor companions. An explicit --socket is attach-only; failed business operations are never replayed."
+    "morino [--socket PATH]\n\nStart the Morino NSH client. Default startup manages the local daemon through its adjacent daemon and supervisor companions. An explicit --socket is attach-only; failed business operations are never replayed."
 }
 
-pub(super) const DAEMON_HELP: &str = "\nDaemon registrations (offline; no remote daemon required):\n  daemons list\n  daemons add-local ID LABEL /absolute/daemon.sock\n  daemons edit-local ID LABEL /absolute/daemon.sock\n  daemons add-url ID LABEL tcp://HOST:PORT\n  daemons edit-url ID LABEL tcp://HOST:PORT\n  daemons add-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons edit-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons remove ID\n  daemons check ID        Verify daemon identity, then disconnect\n  --daemon ID             Open a previously verified local registration\n\nURL profiles (tcp:// or octarium://) connect over TCP without auth for now; pinned QUIC profiles remain unavailable until QUIC pairing lands. Local registrations are attach-only. Removal never stops a daemon or deletes its data.";
+pub(super) const DAEMON_HELP: &str = "\nDaemon registrations (offline; no remote daemon required):\n  daemons list\n  daemons add-local ID LABEL /absolute/daemon.sock\n  daemons edit-local ID LABEL /absolute/daemon.sock\n  daemons add-url ID LABEL tcp://HOST:PORT\n  daemons edit-url ID LABEL tcp://HOST:PORT\n  daemons add-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons edit-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons remove ID\n  daemons check ID        Verify daemon identity, then disconnect\n  --daemon ID             Open a previously verified local registration\n\nURL profiles (tcp:// or morino://) connect over TCP without auth for now; pinned QUIC profiles remain unavailable until QUIC pairing lands. Local registrations are attach-only. Removal never stops a daemon or deletes its data.";
 
 pub(super) fn registered_profile(
     id: &crate::daemon::ProfileId,

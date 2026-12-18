@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-API_BASE="${OCTARIUM_INSTALL_API_URL:-https://api.github.com/repos/TexasOct/Octarium}"
-DOWNLOAD_BASE="${OCTARIUM_INSTALL_DOWNLOAD_BASE:-https://github.com/TexasOct/Octarium/releases/download}"
-DOWNLOADER="${OCTARIUM_INSTALL_DOWNLOADER:-auto}"
-HEALTH_ATTEMPTS="${OCTARIUM_INSTALL_HEALTH_ATTEMPTS:-40}"
-HEALTH_DELAY="${OCTARIUM_INSTALL_HEALTH_DELAY:-0.5}"
+API_BASE="${MORINO_INSTALL_API_URL:-https://api.github.com/repos/TexasOct/Octarium}"
+DOWNLOAD_BASE="${MORINO_INSTALL_DOWNLOAD_BASE:-https://github.com/TexasOct/Octarium/releases/download}"
+DOWNLOADER="${MORINO_INSTALL_DOWNLOADER:-auto}"
+HEALTH_ATTEMPTS="${MORINO_INSTALL_HEALTH_ATTEMPTS:-40}"
+HEALTH_DELAY="${MORINO_INSTALL_HEALTH_DELAY:-0.5}"
 
 CHANNEL=stable
 VERSION_INPUT=
@@ -80,7 +80,7 @@ usage() {
     cat <<'EOF'
 Usage: install.sh [options]
 
-Install the Octarium standalone daemon for the current non-root user.
+Install the Morino standalone daemon for the current non-root user.
 
 Release selection:
   --channel stable|nightly     Install the newest release in a channel (default: stable)
@@ -127,7 +127,7 @@ select_downloader() {
             HTTP=wget
             ;;
         *)
-            die "OCTARIUM_INSTALL_DOWNLOADER must be auto, curl, or wget"
+            die "MORINO_INSTALL_DOWNLOADER must be auto, curl, or wget"
             ;;
     esac
 }
@@ -201,7 +201,7 @@ validate_remote_listen() {
     [ -n "$REMOTE_LISTEN" ] || return 0
 
     if ! printf '%s' "$REMOTE_LISTEN" |
-        grep -Eq '^((tcp|octarium)://)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):[0-9]+$'; then
+        grep -Eq '^((tcp|morino)://)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):[0-9]+$'; then
         die "invalid --listen-remote '$REMOTE_LISTEN'; expected host:port or tcp://host:port"
     fi
 
@@ -283,7 +283,7 @@ detect_platform() {
 }
 
 set_layout() {
-    BIN="$HOME/.local/bin/octarium-daemon"
+    BIN="$HOME/.local/bin/morino-daemon"
     if [ "$ACTION" = uninstall ]; then
         case "$OS" in
             Linux)
@@ -314,18 +314,18 @@ set_layout() {
 
     case "$SERVICE_MANAGER" in
         systemd)
-            SERVICE_PATH="$HOME/.config/systemd/user/octarium-daemon.service"
-            ENV_DIR="$HOME/.config/octarium-daemon"
+            SERVICE_PATH="$HOME/.config/systemd/user/morino-daemon.service"
+            ENV_DIR="$HOME/.config/morino-daemon"
             ENV_PATH="$ENV_DIR/daemon.env"
             runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-            SOCKET_PATH="$runtime_dir/octarium-daemon/daemon.sock"
+            SOCKET_PATH="$runtime_dir/morino-daemon/daemon.sock"
             ;;
         launchd)
-            SERVICE_PATH="$HOME/Library/LaunchAgents/dev.octarium.daemon.plist"
-            SOCKET_PATH="$HOME/.octarium-standalone/run/daemon.sock"
+            SERVICE_PATH="$HOME/Library/LaunchAgents/app.morino.daemon.plist"
+            SOCKET_PATH="$HOME/.morino-standalone/run/daemon.sock"
             ;;
         none)
-            SOCKET_PATH="$HOME/.octarium-standalone/run/daemon.sock"
+            SOCKET_PATH="$HOME/.morino-standalone/run/daemon.sock"
             ;;
     esac
 }
@@ -376,7 +376,7 @@ resolve_release() {
         die "release $TAG was not found at $API_BASE"
     }
     asset_matches=$(printf '%s\n' "$release" |
-        grep -oE '"name": *"octarium-daemon-[^"]*-'"$TARGET"'\.tar\.gz"' |
+        grep -oE '"name": *"morino-daemon-[^"]*-'"$TARGET"'\.tar\.gz"' |
         sed -E 's/.*"name": *"//; s/"$//' || true)
     asset_count=$(printf '%s\n' "$asset_matches" | grep -c . || true)
     [ "$asset_count" -eq 1 ] ||
@@ -433,12 +433,12 @@ print_plan() {
 rollback() {
     failed=0
     if [ "$SERVICE_MANAGER" = systemd ]; then
-        systemctl --user stop octarium-daemon.service >/dev/null 2>&1 || true
+        systemctl --user stop morino-daemon.service >/dev/null 2>&1 || true
         if [ "$HAD_SERVICE" -eq 0 ]; then
-            systemctl --user disable --now octarium-daemon.service >/dev/null 2>&1 || true
+            systemctl --user disable --now morino-daemon.service >/dev/null 2>&1 || true
         fi
         if [ "$HAD_BIN" -eq 1 ]; then
-            if cp -p "$tmp/backup/octarium-daemon" "$BIN.rollback.$$" &&
+            if cp -p "$tmp/backup/morino-daemon" "$BIN.rollback.$$" &&
                 chmod 755 "$BIN.rollback.$$" &&
                 mv -f "$BIN.rollback.$$" "$BIN"; then
                 :
@@ -449,7 +449,7 @@ rollback() {
             rm -f "$BIN" || failed=1
         fi
         if [ "$HAD_SERVICE" -eq 1 ]; then
-            if cp -p "$tmp/backup/octarium-daemon.service" "$SERVICE_PATH.rollback.$$" &&
+            if cp -p "$tmp/backup/morino-daemon.service" "$SERVICE_PATH.rollback.$$" &&
                 mv -f "$SERVICE_PATH.rollback.$$" "$SERVICE_PATH"; then
                 :
             else
@@ -464,13 +464,13 @@ rollback() {
         fi
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         if [ "$HAD_SERVICE" -eq 1 ]; then
-            systemctl --user enable --now octarium-daemon.service >/dev/null 2>&1 ||
+            systemctl --user enable --now morino-daemon.service >/dev/null 2>&1 ||
                 failed=1
         fi
     else
-        launchctl bootout "gui/$(id -u)/dev.octarium.daemon" >/dev/null 2>&1 || true
+        launchctl bootout "gui/$(id -u)/app.morino.daemon" >/dev/null 2>&1 || true
         if [ "$HAD_BIN" -eq 1 ]; then
-            if cp -p "$tmp/backup/octarium-daemon" "$BIN.rollback.$$" &&
+            if cp -p "$tmp/backup/morino-daemon" "$BIN.rollback.$$" &&
                 chmod 755 "$BIN.rollback.$$" &&
                 mv -f "$BIN.rollback.$$" "$BIN"; then
                 :
@@ -481,7 +481,7 @@ rollback() {
             rm -f "$BIN" || failed=1
         fi
         if [ "$HAD_SERVICE" -eq 1 ]; then
-            if cp -p "$tmp/backup/dev.octarium.daemon.plist" \
+            if cp -p "$tmp/backup/app.morino.daemon.plist" \
                 "$SERVICE_PATH.rollback.$$" &&
                 mv -f "$SERVICE_PATH.rollback.$$" "$SERVICE_PATH"; then
                 :
@@ -518,7 +518,7 @@ wait_healthy() {
 }
 
 install_daemon() {
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/octarium-install.XXXXXX")
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/morino-install.XXXXXX")
     chmod 700 "$tmp"
     resolve_release
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -543,17 +543,17 @@ install_daemon() {
     tar -xzf "$archive" -C "$tmp/extract" || {
         die "could not extract $ASSET"
     }
-    binaries=$(find "$tmp/extract" -type f -name octarium-daemon -print || true)
+    binaries=$(find "$tmp/extract" -type f -name morino-daemon -print || true)
     binary_count=$(printf '%s\n' "$binaries" | grep -c . || true)
     [ "$binary_count" -eq 1 ] || die "archive $ASSET does not contain exactly one daemon binary"
     case "$binaries" in
-        */bin/octarium-daemon)
+        */bin/morino-daemon)
             ;;
         *)
             die "archive $ASSET has an unexpected daemon binary path"
             ;;
     esac
-    root=${binaries%/bin/octarium-daemon}
+    root=${binaries%/bin/morino-daemon}
     [ -f "$root/build.json" ] || die "archive $ASSET is missing build.json"
     [ -x "$binaries" ] || die "archive $ASSET daemon binary is not executable"
 
@@ -589,14 +589,14 @@ install_daemon() {
         cp "$binaries" "$BIN.new.$$"
         chmod 755 "$BIN.new.$$"
         mv -f "$BIN.new.$$" "$BIN"
-        info "installed octarium-daemon $TAG ($TARGET) to $BIN"
+        info "installed morino-daemon $TAG ($TARGET) to $BIN"
         info "service not configured (--no-service)"
         return 0
     fi
 
     mkdir -p "$tmp/backup"
     if [ -e "$BIN" ] || [ -L "$BIN" ]; then
-        cp -p "$BIN" "$tmp/backup/octarium-daemon"
+        cp -p "$BIN" "$tmp/backup/morino-daemon"
         HAD_BIN=1
     fi
     if [ -e "$SERVICE_PATH" ] || [ -L "$SERVICE_PATH" ]; then
@@ -610,23 +610,23 @@ install_daemon() {
         if [ -n "$REMOTE_LISTEN" ]; then
             awk -v addr="$REMOTE_LISTEN" '
                 /^ExecStart=/ {
-                    print "ExecStart=%h/.local/bin/octarium-daemon --listen %t/octarium-daemon/daemon.sock --listen-remote " addr
+                    print "ExecStart=%h/.local/bin/morino-daemon --listen %t/morino-daemon/daemon.sock --listen-remote " addr
                     next
                 }
                 { print }
-            ' "$root/config/octarium-daemon.service" > "$tmp/octarium-daemon.service"
-            grep -q '^ExecStart=.*--listen-remote ' "$tmp/octarium-daemon.service" ||
+            ' "$root/config/morino-daemon.service" > "$tmp/morino-daemon.service"
+            grep -q '^ExecStart=.*--listen-remote ' "$tmp/morino-daemon.service" ||
                 die "could not render the systemd unit from the daemon archive"
         else
-            cp "$root/config/octarium-daemon.service" "$tmp/octarium-daemon.service"
+            cp "$root/config/morino-daemon.service" "$tmp/morino-daemon.service"
         fi
     else
         mkdir -p "$(dirname "$SERVICE_PATH")"
         xml_home=$(printf '%s' "$HOME" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
         escaped_home=$(printf '%s' "$xml_home" | sed 's/[\\&|]/\\&/g')
         sed "s|/Users/REPLACE_ME|$escaped_home|g" \
-            "$root/config/dev.octarium.daemon.plist" > "$tmp/dev.octarium.daemon.plist"
-        if grep -q '/Users/REPLACE_ME' "$tmp/dev.octarium.daemon.plist"; then
+            "$root/config/app.morino.daemon.plist" > "$tmp/app.morino.daemon.plist"
+        if grep -q '/Users/REPLACE_ME' "$tmp/app.morino.daemon.plist"; then
             die "could not render the LaunchAgent plist from the daemon archive"
         fi
         if [ -n "$REMOTE_LISTEN" ]; then
@@ -637,18 +637,18 @@ install_daemon() {
                     next
                 }
                 { print }
-            ' "$tmp/dev.octarium.daemon.plist" > "$tmp/dev.octarium.daemon.plist.new"
-            mv "$tmp/dev.octarium.daemon.plist.new" "$tmp/dev.octarium.daemon.plist"
-            grep -q '<string>--listen-remote</string>' "$tmp/dev.octarium.daemon.plist" ||
+            ' "$tmp/app.morino.daemon.plist" > "$tmp/app.morino.daemon.plist.new"
+            mv "$tmp/app.morino.daemon.plist.new" "$tmp/app.morino.daemon.plist"
+            grep -q '<string>--listen-remote</string>' "$tmp/app.morino.daemon.plist" ||
                 die "could not render the LaunchAgent plist from the daemon archive"
         fi
     fi
 
     TRANSACTION=1
     if [ "$SERVICE_MANAGER" = systemd ]; then
-        systemctl --user stop octarium-daemon.service >/dev/null 2>&1 || true
+        systemctl --user stop morino-daemon.service >/dev/null 2>&1 || true
     else
-        launchctl bootout "gui/$(id -u)/dev.octarium.daemon" >/dev/null 2>&1 || true
+        launchctl bootout "gui/$(id -u)/app.morino.daemon" >/dev/null 2>&1 || true
     fi
 
     if ! {
@@ -670,7 +670,7 @@ install_daemon() {
             }
             CREATED_ENV=1
         fi
-        cp "$tmp/octarium-daemon.service" "$SERVICE_PATH.new.$$" &&
+        cp "$tmp/morino-daemon.service" "$SERVICE_PATH.new.$$" &&
             chmod 644 "$SERVICE_PATH.new.$$" &&
             mv -f "$SERVICE_PATH.new.$$" "$SERVICE_PATH" || {
             rollback || true
@@ -680,12 +680,12 @@ install_daemon() {
             rollback || true
             die "systemctl --user daemon-reload failed"
         }
-        systemctl --user enable --now octarium-daemon.service || {
+        systemctl --user enable --now morino-daemon.service || {
             rollback || true
-            die "could not enable and start octarium-daemon.service"
+            die "could not enable and start morino-daemon.service"
         }
     else
-        cp "$tmp/dev.octarium.daemon.plist" "$SERVICE_PATH.new.$$" &&
+        cp "$tmp/app.morino.daemon.plist" "$SERVICE_PATH.new.$$" &&
             chmod 644 "$SERVICE_PATH.new.$$" &&
             mv -f "$SERVICE_PATH.new.$$" "$SERVICE_PATH" || {
             rollback || true
@@ -699,15 +699,15 @@ install_daemon() {
 
     if ! wait_healthy; then
         if [ "$SERVICE_MANAGER" = systemd ]; then
-            logs_hint="journalctl --user -u octarium-daemon.service"
+            logs_hint="journalctl --user -u morino-daemon.service"
         else
-            logs_hint="launchctl print gui/$(id -u)/dev.octarium.daemon"
+            logs_hint="launchctl print gui/$(id -u)/app.morino.daemon"
         fi
         rollback || true
         die "daemon did not become healthy at $SOCKET_PATH; previous installation restored (check $logs_hint)"
     fi
     TRANSACTION=0
-    info "installed octarium-daemon $TAG ($TARGET) to $BIN"
+    info "installed morino-daemon $TAG ($TARGET) to $BIN"
     case "$SERVICE_MANAGER" in
         systemd)
             info "service: systemd user unit ($SERVICE_PATH)"
@@ -725,8 +725,8 @@ install_daemon() {
 
 uninstall_daemon() {
     if [ "$PURGE" -eq 1 ]; then
-        data_root="$HOME/.octarium-standalone"
-        config_root="$HOME/.config/octarium-daemon"
+        data_root="$HOME/.morino-standalone"
+        config_root="$HOME/.config/morino-daemon"
         [ ! -L "$data_root" ] || die "refusing to purge symlinked $data_root"
         [ ! -L "$config_root" ] || die "refusing to purge symlinked $config_root"
     fi
@@ -742,7 +742,7 @@ uninstall_daemon() {
         esac
         info "[dry-run] binary: $BIN"
         if [ "$PURGE" -eq 1 ]; then
-            info "[dry-run] would purge $HOME/.octarium-standalone and $HOME/.config/octarium-daemon"
+            info "[dry-run] would purge $HOME/.morino-standalone and $HOME/.config/morino-daemon"
         else
             info "[dry-run] would keep daemon data, logs, and daemon.env"
         fi
@@ -754,14 +754,14 @@ uninstall_daemon() {
 
     if [ "$OS" = Linux ]; then
         if have systemctl && [ -f "$SERVICE_PATH" ]; then
-            if ! systemctl --user disable --now octarium-daemon.service >/dev/null 2>&1; then
-                warn "could not stop or disable octarium-daemon.service via systemctl --user"
+            if ! systemctl --user disable --now morino-daemon.service >/dev/null 2>&1; then
+                warn "could not stop or disable morino-daemon.service via systemctl --user"
             fi
             systemctl --user daemon-reload >/dev/null 2>&1 || true
         fi
     elif [ "$OS" = Darwin ]; then
         if have launchctl; then
-            launchctl bootout "gui/$(id -u)/dev.octarium.daemon" >/dev/null 2>&1 || true
+            launchctl bootout "gui/$(id -u)/app.morino.daemon" >/dev/null 2>&1 || true
         fi
     fi
 
@@ -771,8 +771,8 @@ uninstall_daemon() {
     rm -f "$BIN"
     info "removed standalone daemon service and binary"
     if [ "$PURGE" -eq 1 ]; then
-        rm -rf "$HOME/.octarium-standalone" "$HOME/.config/octarium-daemon"
-        info "purged $HOME/.octarium-standalone and $HOME/.config/octarium-daemon"
+        rm -rf "$HOME/.morino-standalone" "$HOME/.config/morino-daemon"
+        info "purged $HOME/.morino-standalone and $HOME/.config/morino-daemon"
     else
         info "kept daemon data, logs, and daemon.env"
     fi
@@ -895,12 +895,12 @@ parse_args() {
     fi
     case "$HEALTH_ATTEMPTS" in
         ''|*[!0-9]*)
-            die "OCTARIUM_INSTALL_HEALTH_ATTEMPTS must be a positive integer"
+            die "MORINO_INSTALL_HEALTH_ATTEMPTS must be a positive integer"
             ;;
     esac
-    [ "$HEALTH_ATTEMPTS" -ge 1 ] || die "OCTARIUM_INSTALL_HEALTH_ATTEMPTS must be positive"
+    [ "$HEALTH_ATTEMPTS" -ge 1 ] || die "MORINO_INSTALL_HEALTH_ATTEMPTS must be positive"
     if ! printf '%s' "$HEALTH_DELAY" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
-        die "OCTARIUM_INSTALL_HEALTH_DELAY must be a non-negative number"
+        die "MORINO_INSTALL_HEALTH_DELAY must be a non-negative number"
     fi
 }
 

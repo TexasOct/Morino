@@ -32,11 +32,11 @@ const NIGHTLY_POINTER_TAG: &str = "ota-macos-direct-nightly";
 type Response = (&'static str, String, Vec<u8>);
 
 #[cfg(not(feature = "ota-preview"))]
-const APP_ID: Option<&str> = option_env!("OCTARIUM_BUNDLE_ID");
+const APP_ID: Option<&str> = option_env!("MORINO_BUNDLE_ID");
 
 #[cfg(not(feature = "ota-preview"))]
 pub(super) fn publisher() -> Option<super::publisher::Publisher> {
-    super::publisher::Publisher::formal(option_env!("OCTARIUM_EXPECTED_TEAM_ID")?, APP_ID?)
+    super::publisher::Publisher::formal(option_env!("MORINO_EXPECTED_TEAM_ID")?, APP_ID?)
 }
 
 /// The installation policy. A Developer ID build keeps its Apple anchor; an
@@ -46,7 +46,7 @@ pub(super) fn install_publisher(
     installed: &std::path::Path,
 ) -> Option<super::publisher::Publisher> {
     let bundle = APP_ID?;
-    if let Some(team) = option_env!("OCTARIUM_EXPECTED_TEAM_ID") {
+    if let Some(team) = option_env!("MORINO_EXPECTED_TEAM_ID") {
         return super::publisher::Publisher::formal(team, bundle);
     }
     super::publisher::Publisher::continuity(bundle, installed)
@@ -54,7 +54,7 @@ pub(super) fn install_publisher(
 
 #[cfg(not(feature = "ota-preview"))]
 fn nightly_build_marker() -> Option<&'static str> {
-    option_env!("OCTARIUM_OTA_NIGHTLY_BUILD").filter(|value| !value.is_empty())
+    option_env!("MORINO_OTA_NIGHTLY_BUILD").filter(|value| !value.is_empty())
 }
 
 #[cfg(not(feature = "ota-preview"))]
@@ -68,7 +68,7 @@ pub(super) fn config(nightly: bool) -> Option<Config> {
 
     let app_id = APP_ID.filter(|id| !id.is_empty())?;
     let publisher = publisher();
-    let keys = option_env!("OCTARIUM_OTA_PUBLIC_KEYS")?
+    let keys = option_env!("MORINO_OTA_PUBLIC_KEYS")?
         .split(',')
         .map(|key| STANDARD.decode(key.trim()).ok()?.try_into().ok())
         .collect::<Option<Vec<[u8; 32]>>>()?;
@@ -265,7 +265,7 @@ fn transfer_dmg(
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_err(|_| ())?;
-                let quarantine = format!("0081;{:x};Octarium;", now.as_secs());
+                let quarantine = format!("0081;{:x};Morino;", now.as_secs());
                 return Command::new("/usr/bin/xattr")
                     .args(["-w", "com.apple.quarantine", &quarantine])
                     .arg(path)

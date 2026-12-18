@@ -53,7 +53,7 @@ fn main_window<E: IntoElements>(
 ) -> nsh_core::element::desktop::Window {
     nsh_core::element::desktop::window()
         .id("main")
-        .title("Octarium")
+        .title("Morino")
         .attributes(titlebar_attributes(dimension::WINDOW_HEADER))
         .default_size(main_window_default_size())
         .restore_bounds(true)

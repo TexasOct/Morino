@@ -18,7 +18,7 @@ impl TerminalAgentAdapter for Kilo {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "kilo",
-            env_override: "OCTARIUM_KILO_BIN",
+            env_override: "MORINO_KILO_BIN",
         }
     }
 
@@ -48,8 +48,8 @@ impl TerminalAgentAdapter for Kilo {
         launch.environment().extend([
             ("KILO_TUI_CONFIG".into(), config.into_os_string()),
             ("KILO_NO_DAEMON".into(), "1".into()),
-            ("OCTARIUM_KILO_OBSERVER_SOCKET".into(), socket),
-            ("OCTARIUM_KILO_OBSERVER_TOKEN".into(), token.into()),
+            ("MORINO_KILO_OBSERVER_SOCKET".into(), socket),
+            ("MORINO_KILO_OBSERVER_TOKEN".into(), token.into()),
         ]);
         Ok(())
     }

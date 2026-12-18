@@ -26,7 +26,7 @@ fn register_seeded_readers(h: &mut Harness, key: &octarium_api::SessionKey) {
         .conversation_mut();
     for inspection in &mut c.subagent_observation.inspections {
         let event = crate::pi::protocol::decode_record(
-            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"octarium-subagents-inspect", "widgetLines":[format!("OCTARIUM_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
+            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"octarium-subagents-inspect", "widgetLines":[format!("MORINO_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
         );
         let crate::pi::protocol::DecodedRecord::Event(event) = event else {
             panic!("inspection fixture");

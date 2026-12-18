@@ -44,7 +44,7 @@ octarium
 
 | 项 | 位置 / 规则 |
 | --- | --- |
-| 数据根 | `$HOME/.octarium`（可用 `OCTARIUM_UI_DATA_DIR` 覆盖） |
+| 数据根 | `$HOME/.morino`（可用 `MORINO_UI_DATA_DIR` 覆盖） |
 | 运行时目录 | `<data>/run`，owner-only `0700` |
 | 默认 socket | `<run>/daemon.sock` |
 | 认证 token | socket 旁的 owner-only `0600` 文件，首次启动原子发布 |
@@ -78,14 +78,14 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 [部署指南](../../packaging/daemon/README.md)。
 
 桌面工件把 `octarium`、`octarium-daemon`、`octarium-supervisor` 放在同一个目录
-（macOS `Octarium.app/Contents/MacOS`，Linux `usr/lib/octarium-ui`）。这三个二进制是包的
+（macOS `Morino.app/Contents/MacOS`，Linux `usr/lib/morino-ui`）。这三个二进制是包的
 一部分，不是用户配置：
 
 - 客户端每次启动按 `current_exe()` 的兄弟文件解析 supervisor 与 daemon，没有环境变量
   能改变启动哪一个二进制。
 - supervisor 同样按自己的 `current_exe()` 解析 daemon。
 - 部署目录（`<data>/manager/local`）只保存进程状态、日志尾巴和 store 绑定
-  （`backend.json`）。端点、可执行体与环境快照都不落盘，所以整棵 `~/.octarium` 复制到
+  （`backend.json`）。端点、可执行体与环境快照都不落盘，所以整棵 `~/.morino` 复制到
   另一台主机后仍能启动。
 - 启动环境每次重新捕获：`PATH` 取「环境 `PATH` ⊕ `octarium-paths` 推导的安装目录
   （Homebrew、`~/.local/bin`、npm/pnpm/bun/volta/asdf/mise/nvm 等）⊕ 登录 shell 的

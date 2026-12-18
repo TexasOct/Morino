@@ -114,7 +114,7 @@ class WarmupDepsTests(unittest.TestCase):
         self.assertNotIn("octarium-daemon", commands[1])
         self.assertEqual(
             commands[2],
-            ("cargo", "build", "--profile", "dist", "--locked", "-p", "octarium-daemon", "--bin", "octarium-daemon"),
+            ("cargo", "build", "--profile", "dist", "--locked", "-p", "octarium-daemon", "--bin", "morino-daemon"),
         )
 
 

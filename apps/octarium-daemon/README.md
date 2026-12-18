@@ -35,10 +35,10 @@ PTY over the protocol.
   replays an admitted request.
 - Client disconnects do not stop running sessions.
 
-Experimental Pi PTY resume uses the comma-separated `OCTARIUM_OSC7577_WORKSPACES`
+Experimental Pi PTY resume uses the comma-separated `MORINO_OSC7577_WORKSPACES`
 daemon environment variable. The entries are workspace IDs. An opted-in managed
 Pi launch can register `pi --session` for the native session already observed
-by Octarium. Reopening a saved Pi tab can use the registered session after a
+by Morino. Reopening a saved Pi tab can use the registered session after a
 daemon restart, including when the client has no saved locator. The daemon stores the validated locator privately
 in `daemon-pty-resume-v1` under the deployment store.
 
@@ -59,7 +59,7 @@ See [standalone deployment](../../packaging/daemon/README.md) for supported pack
 In **Manage hosts → Local → View host**, turn on **Secure listener**. It is off
 by default. Changes take effect without restarting the daemon; turning it off
 closes the TLS listener and its lanes, not the Unix connection or running tasks.
-Octarium picks a free loopback port and generates fresh TLS credentials on each
+Morino picks a free loopback port and generates fresh TLS credentials on each
 activation. Only the on/off choice is stored. The desktop app's normal connection
 still uses Unix; local integrations can use `ClientControl::connect_local_tls`
 with the private socket to enroll and connect without handling certificates or

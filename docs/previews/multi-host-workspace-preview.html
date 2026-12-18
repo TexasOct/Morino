@@ -917,8 +917,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   const RETRY_CFG = { auto: true, maxAttempts: 8 };
   let HOSTS = [
     { id: 'mini', name: 'mini-texas', kind: '本机', managed: true, endpoint: 'unix://~/Library/Application Support/Octarium/daemon.sock', fingerprint: 'bk_9f3a…c210', version: 'v0.4.2', latency: '1 ms', lastSeen: '当前在线', status: 'online', color: 'var(--h1)', attempt: 0, maxAttempts: 8, nextIn: 0, phase: '', error: '', notice: '' },
-    { id: 'studio', name: 'studio-linux', kind: '远程', managed: false, endpoint: 'octarium://100.84.12.9:9470', fingerprint: 'bk_4d81…e09a', version: 'v0.4.2', latency: '18 ms', lastSeen: '当前在线', status: 'online', color: 'var(--h2)', attempt: 0, maxAttempts: 8, nextIn: 0, phase: '', error: '', notice: '' },
-    { id: 'build', name: 'build-box', kind: '远程', managed: false, endpoint: 'octarium://build-box.internal:9470', fingerprint: 'bk_82c0…441e', version: 'v0.4.1', latency: '—', lastSeen: '昨天 19:40', status: 'exhausted', color: 'var(--h3)', attempt: 8, exhaustedMax: 8, maxAttempts: 8, nextIn: 0, phase: '', error: '远端拒绝连接 (ECONNREFUSED)', notice: '' },
+    { id: 'studio', name: 'studio-linux', kind: '远程', managed: false, endpoint: 'morino://100.84.12.9:9470', fingerprint: 'bk_4d81…e09a', version: 'v0.4.2', latency: '18 ms', lastSeen: '当前在线', status: 'online', color: 'var(--h2)', attempt: 0, maxAttempts: 8, nextIn: 0, phase: '', error: '', notice: '' },
+    { id: 'build', name: 'build-box', kind: '远程', managed: false, endpoint: 'morino://build-box.internal:9470', fingerprint: 'bk_82c0…441e', version: 'v0.4.1', latency: '—', lastSeen: '昨天 19:40', status: 'exhausted', color: 'var(--h3)', attempt: 8, exhaustedMax: 8, maxAttempts: 8, nextIn: 0, phase: '', error: '远端拒绝连接 (ECONNREFUSED)', notice: '' },
   ];
   const PROJECTS = { mini: ['minipi-ui', 'octarium-docs'], studio: ['minipi-ui', 'gpu-bench'], build: ['release-infra'] };
   const BRAND = { 'pi': '#brand-pi', 'claude-code': '#brand-claude-code', 'codex': '#brand-codex', 'opencode': '#brand-opencode' };
@@ -1135,9 +1135,9 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
           <button type="button" data-form-mode="url" aria-pressed="${!byCode}">直连地址</button>
         </div>` : ''}
       </div>
-      ${isAdd ? `<small class="inspect-note">${byCode ? '在远端运行 octarium-daemon pair 获取地址与一次性配对码，握手时自动绑定主机指纹。' : '直接填写可达的 octarium:// 或 quic:// 守护进程地址（适用于局域网或 Tailnet 开发环境）。'}</small>` : ''}
+      ${isAdd ? `<small class="inspect-note">${byCode ? '在远端运行 octarium-daemon pair 获取地址与一次性配对码，握手时自动绑定主机指纹。' : '直接填写可达的 morino:// 或 quic:// 守护进程地址（适用于局域网或 Tailnet 开发环境）。'}</small>` : ''}
       <div class="hform-grid">
-        <label class="hfield"><span>Daemon 地址</span><input data-hfield="endpoint" required placeholder="${byCode ? 'quic://devbox.tailnet:9470' : 'octarium://192.168.1.48:9470'}" value="${esc(hostForm.endpoint)}"></label>
+        <label class="hfield"><span>Daemon 地址</span><input data-hfield="endpoint" required placeholder="${byCode ? 'quic://devbox.tailnet:9470' : 'morino://192.168.1.48:9470'}" value="${esc(hostForm.endpoint)}"></label>
         ${byCode ? `<label class="hfield"><span>一次性配对码</span><input data-hfield="pairCode" placeholder="OCTA-7429-K9M2" value="${esc(hostForm.pairCode)}"></label>` : ''}
         <label class="hfield"><span>${byCode ? '显示名称（可选）' : '显示名称'}</span><input data-hfield="name" ${byCode ? '' : 'required'} maxlength="40" placeholder="例如 devbox-ubuntu" value="${esc(hostForm.name)}"></label>
       </div>
@@ -2123,7 +2123,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     }
     if (q('[data-form-sample]') && hostForm) {
       const n = HOSTS.length + 1;
-      hostForm.endpoint = hostForm.pairMode === 'code' ? `quic://devbox-${n}.tailnet:9470` : `octarium://192.168.1.${40 + n}:9470`;
+      hostForm.endpoint = hostForm.pairMode === 'code' ? `quic://devbox-${n}.tailnet:9470` : `morino://192.168.1.${40 + n}:9470`;
       hostForm.pairCode = hostForm.pairMode === 'code' ? 'OCTA-7429-K9M2' : '';
       hostForm.name = `devbox-${n}`;
       hostForm.error = ''; hostForm.probeOk = '';

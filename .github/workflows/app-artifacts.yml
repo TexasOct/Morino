@@ -60,31 +60,31 @@ jobs:
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
         env:
-          OCTARIUM_BUNDLE_ID: dev.octarium.ui
-          OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
-          OCTARIUM_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
-          OCTARIUM_OTA_NIGHTLY_IDENTITY: ''
+          MORINO_BUNDLE_ID: app.morino.ui
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
+          MORINO_OTA_NIGHTLY_IDENTITY: ''
         run: python3 packaging/distribute.py
       - name: Linux extracted installation layout smoke
         run: |
-          stage="$PWD/target/distribution/octarium-only/linux-x64"
-          dpkg-deb --extract "$stage"/Octarium-*-linux-x86_64.deb "$stage/deb-smoke"
+          stage="$PWD/target/distribution/morino-only/linux-x64"
+          dpkg-deb --extract "$stage"/Morino-*-linux-x86_64.deb "$stage/deb-smoke"
           python3 packaging/distribute.py --verify "$stage/deb-smoke"
-          desktop-file-validate "$stage/deb-smoke/usr/share/applications/octarium.desktop"
+          desktop-file-validate "$stage/deb-smoke/usr/share/applications/morino.desktop"
           mkdir "$stage/appimage-smoke"
           cd "$stage/appimage-smoke"
-          "$stage"/Octarium-*-linux-x86_64.AppImage --appimage-extract
+          "$stage"/Morino-*-linux-x86_64.AppImage --appimage-extract
           python3 "$GITHUB_WORKSPACE/packaging/distribute.py" --verify squashfs-root
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Octarium-internal-linux-x64
+          name: Morino-internal-linux-x64
           path: |
-            target/distribution/octarium-only/linux-x64/*.deb
-            target/distribution/octarium-only/linux-x64/*.AppImage
-            target/distribution/octarium-only/linux-x64/*SHA256SUMS
-            target/distribution/octarium-only/linux-x64/build-provenance.json
-            target/distribution/octarium-only/linux-x64/ldd.txt
+            target/distribution/morino-only/linux-x64/*.deb
+            target/distribution/morino-only/linux-x64/*.AppImage
+            target/distribution/morino-only/linux-x64/*SHA256SUMS
+            target/distribution/morino-only/linux-x64/build-provenance.json
+            target/distribution/morino-only/linux-x64/ldd.txt
           if-no-files-found: warn
   macos-arm64:
     runs-on: macos-26
@@ -117,17 +117,17 @@ jobs:
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
         env:
-          OCTARIUM_BUNDLE_ID: dev.octarium.ui
-          OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
-          OCTARIUM_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
-          OCTARIUM_OTA_NIGHTLY_IDENTITY: ''
+          MORINO_BUNDLE_ID: app.morino.ui
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
+          MORINO_OTA_NIGHTLY_IDENTITY: ''
         run: python3 packaging/distribute.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: Octarium-internal-darwin-arm64
+          name: Morino-internal-darwin-arm64
           path: |
-            target/distribution/octarium-only/darwin-arm64/*.dmg
-            target/distribution/octarium-only/darwin-arm64/*SHA256SUMS
-            target/distribution/octarium-only/darwin-arm64/build-provenance.json
+            target/distribution/morino-only/darwin-arm64/*.dmg
+            target/distribution/morino-only/darwin-arm64/*SHA256SUMS
+            target/distribution/morino-only/darwin-arm64/build-provenance.json
           if-no-files-found: warn

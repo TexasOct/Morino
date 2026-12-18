@@ -81,7 +81,7 @@ fn assert_drawable_counts() {
             .and_then(|layer| layer.downcast::<objc2_quartz_core::CAMetalLayer>().ok())
             .expect("GPUI base Metal layer");
         let overlay = super::native::overlay::layer(&attachment).expect("GPUI overlay Metal layer");
-        let enabled = std::env::var_os("OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER").as_deref()
+        let enabled = std::env::var_os("MORINO_GPUI_OVERLAY_DOUBLE_BUFFER").as_deref()
             == Some(std::ffi::OsStr::new("1"));
         assert_eq!(base.maximumDrawableCount(), 3);
         assert_eq!(overlay.maximumDrawableCount(), if enabled { 2 } else { 3 });

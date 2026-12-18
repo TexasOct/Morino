@@ -45,7 +45,7 @@ impl Server {
             CertificateParams::new(vec![SERVER_NAME.into()]).map_err(io::Error::other)?;
         params
             .distinguished_name
-            .push(DnType::CommonName, "Octarium loopback server");
+            .push(DnType::CommonName, "Morino loopback server");
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let server_cert = params
@@ -58,7 +58,7 @@ impl Server {
         let mut params = CertificateParams::default();
         params
             .distinguished_name
-            .push(DnType::CommonName, "Octarium loopback client authority");
+            .push(DnType::CommonName, "Morino loopback client authority");
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
         let ca = params.self_signed(&ca_key).map_err(io::Error::other)?;
@@ -111,7 +111,7 @@ impl Server {
         let mut params = CertificateParams::default();
         params
             .distinguished_name
-            .push(DnType::CommonName, "Octarium loopback client");
+            .push(DnType::CommonName, "Morino loopback client");
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         let cert = params

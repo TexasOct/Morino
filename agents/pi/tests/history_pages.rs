@@ -6,23 +6,23 @@ use octarium_domain::session::projection::StreamingBlock;
 use serde_json::Value;
 
 #[test]
-#[ignore = "requires newly generated offline SessionManager fixture via OCTARIUM_PI_HISTORY_FIXTURE"]
+#[ignore = "requires newly generated offline SessionManager fixture via MORINO_PI_HISTORY_FIXTURE"]
 fn installed_native_file_pages_match_session_manager_without_modification() {
-    assert_native_pages("OCTARIUM_PI_HISTORY_FIXTURE", 17, 51);
+    assert_native_pages("MORINO_PI_HISTORY_FIXTURE", 17, 51);
 }
 
 #[test]
-#[ignore = "requires isolated real-provider session via OCTARIUM_PI_LIVE_HISTORY_FIXTURE"]
+#[ignore = "requires isolated real-provider session via MORINO_PI_LIVE_HISTORY_FIXTURE"]
 fn isolated_live_history_pages_match_settled_native_entries_without_modification() {
-    assert_native_pages("OCTARIUM_PI_LIVE_HISTORY_FIXTURE", 2, 2);
+    assert_native_pages("MORINO_PI_LIVE_HISTORY_FIXTURE", 2, 2);
 }
 
 #[test]
 #[ignore = "requires isolated live event capture and native fixture; never calls a provider"]
 fn isolated_live_events_reconcile_only_after_native_history_catchup() {
-    let fixture_path = std::env::var_os("OCTARIUM_PI_LIVE_HISTORY_FIXTURE")
+    let fixture_path = std::env::var_os("MORINO_PI_LIVE_HISTORY_FIXTURE")
         .expect("explicit isolated native fixture required");
-    let events_path = std::env::var_os("OCTARIUM_PI_LIVE_EVENTS")
+    let events_path = std::env::var_os("MORINO_PI_LIVE_EVENTS")
         .expect("explicit isolated event capture required");
     let fixture: Value = serde_json::from_slice(&std::fs::read(fixture_path).unwrap()).unwrap();
     let events: Vec<Value> = serde_json::from_slice(&std::fs::read(events_path).unwrap()).unwrap();

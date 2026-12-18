@@ -179,7 +179,7 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
     );
     let native = started.native.locator.clone();
     assert!(
-        !root.path().join(".octarium").exists(),
+        !root.path().join(".morino").exists(),
         "no descriptor or transcript sidecar"
     );
     assert_eq!(

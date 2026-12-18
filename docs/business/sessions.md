@@ -1,6 +1,6 @@
 # 会话
 
-会话是 Octarium 的核心对象：一条 agent 对话的全部可观察状态。本页描述它的创建、运行时、
+会话是 Morino 的核心对象：一条 agent 对话的全部可观察状态。本页描述它的创建、运行时、
 输入路径、transcript 投影、历史读取、权限和关闭。agent 适配细节见 [agents.md](agents.md)。
 
 相关 crate：`octarium-domain/session`、`octarium-api`、`octarium-sessions`、

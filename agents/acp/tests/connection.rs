@@ -587,7 +587,7 @@ fn image_prompt_over_one_mib_succeeds_within_prompt_budget() {
 fn sdk_shutdown_kills_and_reaps_its_owned_agent() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("agent.pid");
-    let config = config("cancel").env("OCTARIUM_ACP_FIXTURE_PID_FILE", path.to_str().unwrap());
+    let config = config("cancel").env("MORINO_ACP_FIXTURE_PID_FILE", path.to_str().unwrap());
     let mut connection =
         AcpConnection::connect(config, SessionOptions::new(directory.path())).unwrap();
     let pid = std::fs::read_to_string(path).unwrap();

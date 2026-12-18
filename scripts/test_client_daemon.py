@@ -39,8 +39,8 @@ def main():
         return status
     environment = os.environ.copy()
     for name, variable in [
-        ("octarium-daemon", "OCTARIUM_TEST_DAEMON"),
-        ("octarium-supervisor", "OCTARIUM_TEST_SUPERVISOR"),
+        ("morino-daemon", "MORINO_TEST_DAEMON"),
+        ("morino-supervisor", "MORINO_TEST_SUPERVISOR"),
     ]:
         artifact = artifacts.get(name)
         if not artifact or not Path(artifact).is_file():

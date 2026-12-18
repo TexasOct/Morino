@@ -368,8 +368,8 @@ pub(crate) static INVENTORY: &[&EventSpec] = &[
 
 /// Starts the daemon's file-backed logging instance.
 ///
-/// `OCTARIUM_LOG_DIR` keeps authority when set. Otherwise the daemon writes
-/// under `UserPaths::logs()` (`$HOME/.octarium/logs`) so its durable records
+/// `MORINO_LOG_DIR` keeps authority when set. Otherwise the daemon writes
+/// under `UserPaths::logs()` (`$HOME/.morino/logs`) so its durable records
 /// share the application's lifecycle root rather than the platform log folder.
 pub(crate) fn start() -> Result<LoggingGuard, InitError> {
     start_with(options())
@@ -402,7 +402,7 @@ fn options() -> LoggingOptions {
     let mut options = LoggingOptions::from_environment()
         .with_process_role(ProcessRole::Daemon)
         .with_build(build);
-    if std::env::var_os("OCTARIUM_LOG_DIR").is_none() {
+    if std::env::var_os("MORINO_LOG_DIR").is_none() {
         let directory = octarium_paths::UserPaths::discover().logs();
         if let Ok(selected) = options.clone().with_directory(directory) {
             options = selected;

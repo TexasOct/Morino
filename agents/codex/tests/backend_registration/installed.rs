@@ -92,7 +92,7 @@ fn assert_native_completion(
         backend: adopted.backend_id,
         workspace,
     };
-    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let mut registry = octarium_agent_protocol::AgentRegistry::new();
     registry
         .register(registration::registration(

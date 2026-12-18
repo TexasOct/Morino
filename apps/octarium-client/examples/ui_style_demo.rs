@@ -150,8 +150,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ),
     )?;
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
-    let daemon_bin = binary("octarium-daemon");
-    let client_bin = binary("octarium");
+    let daemon_bin = binary("morino-daemon");
+    let client_bin = binary("morino");
     let home = directory.path().to_string_lossy().into_owned();
     let daemon = LocalDaemon::start_with_environment(
         &daemon_bin,
@@ -161,7 +161,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "ui-style-demo-seed",
         "0.1",
         &[
-            ("OCTARIUM_CODEX_PATH", &launcher.to_string_lossy()),
+            ("MORINO_CODEX_PATH", &launcher.to_string_lossy()),
             ("HOME", &home),
         ],
     )?;
@@ -281,7 +281,7 @@ fn seed_and_launch(
     let queued = wait_for(&backend, &session, |snapshot| {
         snapshot.queue.len() == 2 && snapshot.queue.iter().all(|item| item.mutable)
     });
-    println!("Octarium UI 样式演示已准备：");
+    println!("Morino UI 样式演示已准备：");
     println!("  项目/工作区：UI 样式演示 / 队列与 Composer 样式");
     println!(
         "  队列：{:?}",
@@ -322,15 +322,15 @@ fn seed_and_launch(
 
 fn run_dialogs() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::Builder::new()
-        .prefix("octarium-dialogs-demo-")
+        .prefix("morino-dialogs-demo-")
         .tempdir_in("/tmp")?;
     let root = directory.path().join("project");
     std::fs::create_dir_all(&root)?;
     let root = root.canonicalize()?;
     let socket = directory.path().join("demo.sock");
     let home = directory.path().to_string_lossy().into_owned();
-    let daemon_bin = binary("octarium-daemon");
-    let client_bin = binary("octarium");
+    let daemon_bin = binary("morino-daemon");
+    let client_bin = binary("morino");
     let daemon = LocalDaemon::start_with_environment(
         &daemon_bin,
         &socket,
@@ -339,7 +339,7 @@ fn run_dialogs() -> Result<(), Box<dyn std::error::Error>> {
         "ui-dialogs-demo-seed",
         "0.1",
         &[
-            ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+            ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
             ("HOME", &home),
         ],
     )?;
@@ -445,7 +445,7 @@ fn seed_dialogs_and_launch(
             && snapshot.extension_request_version.is_some()
     });
 
-    println!("Octarium 对话框样式演示已准备：");
+    println!("Morino 对话框样式演示已准备：");
     println!("  项目/工作区：UI 对话框演示 / 授权与提问样式");
     println!("  会话 1「演示 · 操作授权」：等待一次操作授权确认（拒绝 / 允许一次 / 始终允许）");
     println!("  会话 2「演示 · 连续提问」：3 道连续提问（单选 → 输入 → 确认）");

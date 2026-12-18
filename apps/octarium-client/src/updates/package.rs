@@ -47,9 +47,9 @@ impl Prepared {
             .tempdir_in(directory)
             .map_err(|_| ())?;
         let path = staged.path().join(if artifact.zip {
-            "Octarium.zip"
+            "Morino.zip"
         } else {
-            "Octarium.dmg"
+            "Morino.dmg"
         });
         if cancel.load(Ordering::Acquire) {
             return Err(());

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Octarium-only artifacts; Node, Pi and plugins remain user-managed."""
+"""Native Morino-only artifacts; Node, Pi and plugins remain user-managed."""
 
 import argparse
 from datetime import datetime, timezone
@@ -22,8 +22,10 @@ from pathlib import Path
 import chromium
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "target/distribution/octarium-only"
-BINARIES = ("octarium", "octarium-daemon", "octarium-supervisor")
+OUT = ROOT / "target/distribution/morino-only"
+BINARIES = ("morino", "morino-daemon", "morino-supervisor")
+PACKAGES = ("octarium-client", "octarium-daemon", "octarium-supervisor")
+APP_ICON_ICNS = ROOT / "assets/icons/brand/AppIcon.icns"
 # The macOS NSH client hosts: `gpui` (GPUI Fast) and `appkit`. They differ only
 # in the client binary; the daemon and supervisor are the same.
 CLIENT_HOSTS = ("appkit", "gpui")
@@ -136,29 +138,29 @@ def collect_notices(stage, native=None, *, target=None):
 def release_config():
     """Fail before building or staging; CI owns credential provisioning/cleanup."""
     names = (
-        "OCTARIUM_SIGN_IDENTITY",
-        "OCTARIUM_EXPECTED_TEAM_ID",
-        "OCTARIUM_BUNDLE_ID",
-        "OCTARIUM_NOTARY_PROFILE",
+        "MORINO_SIGN_IDENTITY",
+        "MORINO_EXPECTED_TEAM_ID",
+        "MORINO_BUNDLE_ID",
+        "MORINO_NOTARY_PROFILE",
     )
     config = {name: os.environ.get(name, "").strip() for name in names}
     missing = [name for name, value in config.items() if not value]
     if missing:
         raise RuntimeError("Formal release requires " + ", ".join(missing))
-    team = config["OCTARIUM_EXPECTED_TEAM_ID"]
-    identity = config["OCTARIUM_SIGN_IDENTITY"]
+    team = config["MORINO_EXPECTED_TEAM_ID"]
+    identity = config["MORINO_SIGN_IDENTITY"]
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
-        raise RuntimeError("OCTARIUM_EXPECTED_TEAM_ID must be a 10-character Team ID")
+        raise RuntimeError("MORINO_EXPECTED_TEAM_ID must be a 10-character Team ID")
     if not identity.startswith("Developer ID Application: ") or not identity.endswith(
         f" ({team})"
     ):
         raise RuntimeError(
             "Signing identity must be Developer ID Application for expected team"
         )
-    bundle = config["OCTARIUM_BUNDLE_ID"]
+    bundle = config["MORINO_BUNDLE_ID"]
     if not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle):
         raise RuntimeError(
-            "OCTARIUM_BUNDLE_ID must be a confirmed reverse-DNS identifier"
+            "MORINO_BUNDLE_ID must be a confirmed reverse-DNS identifier"
         )
     identities = run("security", "find-identity", "-v", "-p", "codesigning")
     if f'"{identity}"' not in identities:
@@ -170,7 +172,7 @@ def release_config():
         "notarytool",
         "history",
         "--keychain-profile",
-        config["OCTARIUM_NOTARY_PROFILE"],
+        config["MORINO_NOTARY_PROFILE"],
         "--output-format",
         "json",
     )
@@ -181,7 +183,7 @@ def verify_publisher(path, config, bundle=None):
     # Developer ID Application certificate OID, Apple anchor and nonempty expected OU.
     requirement = (
         "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] "
-        f'and certificate leaf[subject.OU] = "{config["OCTARIUM_EXPECTED_TEAM_ID"]}"'
+        f'and certificate leaf[subject.OU] = "{config["MORINO_EXPECTED_TEAM_ID"]}"'
     )
     if bundle:
         requirement += f' and identifier "{bundle}"'
@@ -269,7 +271,7 @@ def service_payload(app, release):
 def create_dmg(source, destination):
     for attempt in range(3):
         try:
-            return run("hdiutil", "create", "-volname", "Octarium", "-srcfolder", source,
+            return run("hdiutil", "create", "-volname", "Morino", "-srcfolder", source,
                        "-format", "UDZO", destination, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as error:
             if attempt == 2 or "Resource busy" not in (error.stderr or ""):
@@ -284,31 +286,33 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
           client_only_from=None, cef_payload=None, cef_helper=None):
     retained = None
     if client_only_from is not None:
-        if not release or client_only_from.name != "Octarium.app":
-            raise RuntimeError("Client-only packaging requires a formal predecessor Octarium.app")
+        if not release or client_only_from.name != "Morino.app":
+            raise RuntimeError("Client-only packaging requires a formal predecessor Morino.app")
         predecessor_cef = (client_only_from / "Contents/Frameworks" / chromium.FRAMEWORK).is_dir()
         verify_layout(client_only_from, allow_cef=predecessor_cef)
         retained = service_payload(client_only_from, release)
-        verify_publisher(client_only_from, release, release["OCTARIUM_BUNDLE_ID"])
+        verify_publisher(client_only_from, release, release["MORINO_BUNDLE_ID"])
         daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in BINARIES[1:])
 
-    app = stage / "Octarium.app"
+    app = stage / "Morino.app"
     c = app / "Contents"
     (c / "MacOS").mkdir(parents=True)
     (c / "Resources").mkdir()
     shutil.copytree(stage / "licenses", c / "Resources/licenses")
+    shutil.copyfile(APP_ICON_ICNS, c / "Resources/AppIcon.icns")
     shutil.copy2(binary, c / "MacOS" / BINARIES[0])
-    shutil.copy2(daemon, c / "MacOS/octarium-daemon")
-    shutil.copy2(supervisor, c / "MacOS/octarium-supervisor")
+    shutil.copy2(daemon, c / "MacOS" / BINARIES[1])
+    shutil.copy2(supervisor, c / "MacOS" / BINARIES[2])
     with (c / "Info.plist").open("wb") as f:
         plistlib.dump(
             {
+                "CFBundleDisplayName": "Morino",
                 "CFBundleExecutable": BINARIES[0],
-                "CFBundlePackageType": "APPL",
-                "CFBundleIdentifier": release["OCTARIUM_BUNDLE_ID"]
+                "CFBundleIconFile": "AppIcon",
+                "CFBundleIdentifier": release["MORINO_BUNDLE_ID"]
                 if release
-                else "dev.octarium.ui",
-                "CFBundleName": "Octarium",
+                else "app.morino.ui",
+                "CFBundleName": "Morino",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": VERSION,
                 "CFBundleVersion": VERSION,
@@ -321,12 +325,12 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         chromium.install(app, cef_payload, cef_helper)
     verify_layout(app, allow_cef=cef_payload is not None)
     identity = (
-        release["OCTARIUM_SIGN_IDENTITY"]
+        release["MORINO_SIGN_IDENTITY"]
         if release
-        else os.environ.get("OCTARIUM_SIGN_IDENTITY")
+        else os.environ.get("MORINO_SIGN_IDENTITY")
     )
-    fingerprint = os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT")
-    keychain = os.environ.get("OCTARIUM_SELF_SIGNED_KEYCHAIN")
+    fingerprint = os.environ.get("MORINO_SELF_SIGNED_FINGERPRINT")
+    keychain = os.environ.get("MORINO_SELF_SIGNED_KEYCHAIN")
     if fingerprint or keychain:
         if release or not fingerprint or not re.fullmatch(r"[A-F0-9]{40}", fingerprint) or not keychain:
             raise RuntimeError("Self-signed Nightly requires its certificate fingerprint and keychain")
@@ -376,19 +380,19 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         run("codesign", "--force", "--deep", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
     if release:
-        verify_publisher(app, release, release["OCTARIUM_BUNDLE_ID"])
+        verify_publisher(app, release, release["MORINO_BUNDLE_ID"])
     if retained is not None and service_payload(app, release) != retained:
         raise RuntimeError("Client-only signing changed the installed service payload")
     variant = "-chromium-preview" if cef_payload is not None else ""
     ota_zip = None
     if release:
-        ota_zip = stage / f"Octarium-{VERSION}-macos-arm64-{host}{variant}-signed.zip"
+        ota_zip = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}-signed.zip"
         with tempfile.TemporaryDirectory(prefix="app-notary-", dir=stage) as work:
             directory = Path(work)
             submission = directory / "app-submission.zip"
             zip_args = ("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app)
             run(*zip_args, submission)
-            notarize(submission, stage, release["OCTARIUM_NOTARY_PROFILE"],
+            notarize(submission, stage, release["MORINO_NOTARY_PROFILE"],
                      staple=app, evidence="notary-app")
             run(*zip_args, ota_zip)
             extracted = directory / "extracted"
@@ -396,9 +400,9 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             run("/usr/bin/tar", "-x", "-p", "--mac-metadata", "-f", ota_zip, "-C", extracted)
             packaged_app = extracted / app.name
             if list(extracted.iterdir()) != [packaged_app] or packaged_app.is_symlink():
-                raise RuntimeError("Final ZIP must contain one Octarium.app bundle")
+                raise RuntimeError("Final ZIP must contain one Morino.app bundle")
             verify_layout(packaged_app, allow_cef=cef_payload is not None)
-            verify_publisher(packaged_app, release, release["OCTARIUM_BUNDLE_ID"])
+            verify_publisher(packaged_app, release, release["MORINO_BUNDLE_ID"])
             run("xcrun", "stapler", "validate", packaged_app)
             run("spctl", "--assess", "--type", "execute", "--verbose=2", packaged_app)
             if retained is not None and service_payload(packaged_app, release) != retained:
@@ -409,9 +413,9 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     run("ditto", app, image / app.name)
     (image / "Applications").symlink_to("/Applications")
     label = "self-signed" if fingerprint else "signed" if identity else "unsigned"
-    dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}{variant}-{label}.dmg"
+    dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}-{label}.dmg"
     create_dmg(image, dmg)
-    profile = os.environ.get("OCTARIUM_NOTARY_PROFILE")
+    profile = os.environ.get("MORINO_NOTARY_PROFILE")
     if fingerprint:
         requirement = f'=certificate leaf = H"{fingerprint}"'
         run("codesign", "--force", *sign_args, "--sign", fingerprint, dmg)
@@ -429,7 +433,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     elif release:
         run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
         verify_publisher(dmg, release)
-        notarize(dmg, stage, release["OCTARIUM_NOTARY_PROFILE"])
+        notarize(dmg, stage, release["MORINO_NOTARY_PROFILE"])
         verify_publisher(dmg, release)
         run(
             "spctl",
@@ -447,7 +451,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         try:
             contained_app = mount / app.name
             verify_layout(contained_app, allow_cef=cef_payload is not None)
-            verify_publisher(contained_app, release, release["OCTARIUM_BUNDLE_ID"])
+            verify_publisher(contained_app, release, release["MORINO_BUNDLE_ID"])
             if retained is not None and service_payload(contained_app, release) != retained:
                 raise RuntimeError("Final DMG changed the retained service payload")
             run("spctl", "--assess", "--type", "execute", "--verbose=2", contained_app)
@@ -455,7 +459,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             run("hdiutil", "detach", mount)
     elif profile:
         if not identity:
-            raise RuntimeError("Notarization requires OCTARIUM_SIGN_IDENTITY")
+            raise RuntimeError("Notarization requires MORINO_SIGN_IDENTITY")
         run(
             "xcrun",
             "notarytool",
@@ -470,65 +474,65 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
 
 
 def linux(stage, binary, daemon, supervisor):
-    app = stage / "Octarium.AppDir"
-    lib = app / "usr/lib/octarium-ui"
+    app = stage / "Morino.AppDir"
+    lib = app / "usr/lib/morino-ui"
     lib.mkdir(parents=True)
-    shutil.copy2(binary, lib / "octarium-ui")
-    shutil.copy2(daemon, lib / "octarium-daemon")
-    shutil.copy2(supervisor, lib / "octarium-supervisor")
-    shutil.copytree(stage / "licenses", app / "usr/share/doc/octarium-ui/licenses")
+    shutil.copy2(binary, lib / "morino-ui")
+    shutil.copy2(daemon, lib / "morino-daemon")
+    shutil.copy2(supervisor, lib / "morino-supervisor")
+    shutil.copytree(stage / "licenses", app / "usr/share/doc/morino-ui/licenses")
     (app / "usr/bin").mkdir()
-    (app / "usr/bin/octarium-ui").symlink_to("../lib/octarium-ui/octarium-ui")
+    (app / "usr/bin/morino-ui").symlink_to("../lib/morino-ui/morino-ui")
     desktop = (
-        "[Desktop Entry]\nType=Application\nName=Octarium\nExec=octarium-ui\n"
-        "Icon=octarium\nCategories=Development;\nTerminal=false\n"
+        "[Desktop Entry]\nType=Application\nName=Morino\nExec=morino-ui\n"
+        "Icon=morino\nCategories=Development;\nTerminal=false\n"
     )
-    (app / "octarium.desktop").write_text(desktop)
-    shutil.copy2(ROOT / "assets/icons/brand/octarium.svg", app / "octarium.svg")
+    (app / "morino.desktop").write_text(desktop)
+    shutil.copy2(ROOT / "assets/icons/brand/morino.svg", app / "morino.svg")
     for folder, name, text in [
-        ("applications", "octarium.desktop", desktop),
-        ("icons/hicolor/scalable/apps", "octarium.svg", (app / "octarium.svg").read_text()),
+        ("applications", "morino.desktop", desktop),
+        ("icons/hicolor/scalable/apps", "morino.svg", (app / "morino.svg").read_text()),
     ]:
         dest = app / "usr/share" / folder
         dest.mkdir(parents=True)
         (dest / name).write_text(text)
     (app / "AppRun").write_text(
         '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
-        'exec "$HERE/usr/lib/octarium-ui/octarium-ui" "$@"\n'
+        'exec "$HERE/usr/lib/morino-ui/morino-ui" "$@"\n'
     )
     (app / "AppRun").chmod(0o755)
     sums(app)
-    linked = "\n".join(run("ldd", lib / name) for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor"))
+    linked = "\n".join(run("ldd", lib / name) for name in ("morino-ui", "morino-daemon", "morino-supervisor"))
     (stage / "ldd.txt").write_text(linked)
     if "not found" in linked:
         raise RuntimeError("Missing shared libraries; inspect ldd.txt")
     context = stage / "dependency-context"
-    package_dir = Path("debian/octarium-ui")
+    package_dir = Path("debian/morino-ui")
     debroot = context / package_dir
     shutil.copytree(app / "usr", debroot / "usr", symlinks=True)
     (debroot / "DEBIAN").mkdir()
     (context / "debian/control").write_text(
-        "Source: octarium-ui\n\nPackage: octarium-ui\nArchitecture: any\n"
+        "Source: morino-ui\n\nPackage: morino-ui\nArchitecture: any\n"
     )
     deb_lib = package_dir / lib.relative_to(app)
     deps = run(
         "dpkg-shlibdeps",
         "-O",
-        *(f"-e{deb_lib / name}" for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor")),
+        *(f"-e{deb_lib / name}" for name in ("morino-ui", "morino-daemon", "morino-supervisor")),
         cwd=context,
     )
     if "shlibs:Depends=" not in deps:
         raise RuntimeError("No Debian shared library dependencies discovered")
     (debroot / "DEBIAN/control").write_text(
-        f"Package: octarium-ui\nVersion: {VERSION}\nArchitecture: amd64\n"
-        "Maintainer: Octarium contributors\nDescription: Octarium native desktop UI\n"
+        f"Package: morino-ui\nVersion: {VERSION}\nArchitecture: amd64\n"
+        "Maintainer: Morino contributors\nDescription: Morino native desktop UI\n"
         "Depends: "
         + "libvulkan1, libegl1, libwayland-client0, "
         + "libxkbcommon-x11-0, libfontconfig1, "
         + deps.split("shlibs:Depends=")[1].strip()
         + "\n"
     )
-    deb = stage / f"Octarium-{VERSION}-linux-x86_64.deb"
+    deb = stage / f"Morino-{VERSION}-linux-x86_64.deb"
     run("dpkg-deb", "--root-owner-group", "--build", debroot, deb)
     # Numbered upstream releases keep the SHA-256 pins meaningful across CI runs.
     tool = download(
@@ -542,7 +546,7 @@ def linux(stage, binary, daemon, supervisor):
         "runtime-x86_64",
     )
     tool.chmod(0o755)
-    image = stage / f"Octarium-{VERSION}-linux-x86_64.AppImage"
+    image = stage / f"Morino-{VERSION}-linux-x86_64.AppImage"
     run(
         tool,
         "--appimage-extract-and-run",
@@ -590,13 +594,13 @@ def verify_layout(root, *, allow_cef=False):
                 raise RuntimeError("Unexpected macOS bundle executable")
         names = BINARIES
     else:
-        executables = root / "usr/lib/octarium-ui"
-        names = ("octarium-ui", *BINARIES[1:])
+        executables = root / "usr/lib/morino-ui"
+        names = ("morino-ui", *BINARIES[1:])
     for name in names:
         binary = executables / name
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise RuntimeError(f"Missing executable: {binary}")
-    print(f"Octarium-only layout passed: {root}", flush=True)
+    print(f"Morino-only layout passed: {root}", flush=True)
 
 
 def build_binaries(host, *, client_only=False, cef_payload=None):
@@ -605,7 +609,7 @@ def build_binaries(host, *, client_only=False, cef_payload=None):
     `host` picks the macOS NSH client host: `gpui` (GPUI Fast) or `appkit`.
     """
     names = BINARIES[:1] if client_only else BINARIES
-    packages = ("octarium-client", *BINARIES[1:])[:len(names)]
+    packages = PACKAGES[:len(names)]
     features = f"octarium-client/{host}"
     env = os.environ.copy()
     if cef_payload is not None:
@@ -636,15 +640,15 @@ def build_binaries(host, *, client_only=False, cef_payload=None):
             artifacts[name].append(Path(message["executable"]))
     for name, paths in artifacts.items():
         if len(paths) != 1 or not paths[0].is_file():
-            raise RuntimeError(f"Cargo did not report exactly one current Octarium executable: {name}")
+            raise RuntimeError(f"Cargo did not report exactly one current Morino executable: {name}")
     return tuple(artifacts[name][0] for name in names)
 
 
 def nightly_identity(commit, *, requested=False):
-    supplied = os.environ.get("OCTARIUM_OTA_NIGHTLY_IDENTITY")
+    supplied = os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY")
     if supplied:
         return supplied
-    if requested or os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD"):
+    if requested or os.environ.get("MORINO_OTA_NIGHTLY_BUILD"):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
         return f"{VERSION}-nightly.{stamp}+{commit[:12]}"
     return None
@@ -677,7 +681,7 @@ def main():
         help="Require macOS Developer ID, expected publisher and notarization",
     )
     parser.add_argument(
-        "--client-only-from", type=Path, metavar="OCTARIUM.APP",
+        "--client-only-from", type=Path, metavar="MORINO.APP",
         help="Preserve the exact signed service executables from this formal predecessor app",
     )
     args = parser.parse_args()
@@ -713,7 +717,7 @@ def package(args, release, native, host, stage, cef_payload):
     commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
     identity = nightly_identity(commit, requested=args.nightly)
     if identity:
-        os.environ["OCTARIUM_OTA_NIGHTLY_IDENTITY"] = identity
+        os.environ["MORINO_OTA_NIGHTLY_IDENTITY"] = identity
     stage.mkdir(parents=True, exist_ok=False)
     if args.client_only_from:
         binary, *helpers = build_binaries(host, client_only=True, cef_payload=cef_payload)
@@ -728,19 +732,19 @@ def package(args, release, native, host, stage, cef_payload):
         "target": native,
         "client_host": host if native == "darwin-arm64" else "appkit",
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
-        "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
+        "payload": "Morino client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
     if identity:
         provenance["nightly_identity"] = identity
     if native == "darwin-arm64":
         provenance["ota_transport"] = "public-github"
-    if native == "darwin-arm64" and (fingerprint := os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT")):
+    if native == "darwin-arm64" and (fingerprint := os.environ.get("MORINO_SELF_SIGNED_FINGERPRINT")):
         provenance["self_signed_fingerprint"] = fingerprint
-    if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):
+    if native == "darwin-arm64" and (nightly := os.environ.get("MORINO_OTA_NIGHTLY_BUILD")):
         provenance["nightly_build"] = int(nightly)
     if cef_payload is not None:
         provenance.update({
-            "payload": "Octarium client with Chromium preview, daemon and local supervisor",
+            "payload": "Morino client with Chromium preview, daemon and local supervisor",
             "cef_version": chromium.CEF_VERSION,
             "chromium_version": chromium.CHROMIUM_VERSION,
             "cef_archive_sha256": chromium.ARCHIVE_SHA256,
@@ -753,7 +757,7 @@ def package(args, release, native, host, stage, cef_payload):
         else linux(stage, binary, daemon, supervisor)
     )
     verify_layout(
-        stage / ("Octarium.app" if native == "darwin-arm64" else "Octarium.AppDir"),
+        stage / ("Morino.app" if native == "darwin-arm64" else "Morino.AppDir"),
         allow_cef=cef_payload is not None,
     )
     (stage / "SHA256SUMS").write_text(
@@ -763,13 +767,13 @@ def package(args, release, native, host, stage, cef_payload):
         provenance.update(
             {
                 "mode": "formal-release",
-                "team_id": release["OCTARIUM_EXPECTED_TEAM_ID"],
-                "bundle_id": release["OCTARIUM_BUNDLE_ID"],
+                "team_id": release["MORINO_EXPECTED_TEAM_ID"],
+                "bundle_id": release["MORINO_BUNDLE_ID"],
                 "artifacts": {p.name: sha(p) for p in artifacts},
             }
         )
     if args.client_only_from:
-        provenance["retained_service_payload"] = service_payload(stage / "Octarium.app", release)
+        provenance["retained_service_payload"] = service_payload(stage / "Morino.app", release)
     js(stage / "build-provenance.json", provenance)
     print("\n".join(str(p) for p in artifacts))
 

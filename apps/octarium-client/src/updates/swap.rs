@@ -187,7 +187,7 @@ impl<'a> Swap<'a> {
 
     fn swap_names(&self) -> io::Result<()> {
         self.check_service_payload()?;
-        let name = c"Octarium.app";
+        let name = c"Morino.app";
         // SAFETY: both directory descriptors and the C string stay live for the call.
         let result = unsafe {
             libc::renameatx_np(
@@ -231,7 +231,7 @@ impl<'a> Swap<'a> {
 pub(super) fn check_service_layout(left: &Path, right: &Path) -> io::Result<()> {
     let left = service_directory(left)?;
     let right = service_directory(right)?;
-    for name in ["octarium-daemon", "octarium-supervisor"] {
+    for name in ["morino-daemon", "morino-supervisor"] {
         if !same_service_layout(&left.join(name), &right.join(name))? {
             return Err(io::Error::other(format!(
                 "client OTA cannot change the {name} layout"
@@ -293,8 +293,8 @@ mod tests {
             let bin = path.join("Contents/MacOS");
             fs::create_dir_all(&bin).unwrap();
             for (name, bytes) in [
-                ("octarium-daemon", b"original daemon".as_slice()),
-                ("octarium-supervisor", b"original supervisor".as_slice()),
+                ("morino-daemon", b"original daemon".as_slice()),
+                ("morino-supervisor", b"original supervisor".as_slice()),
             ] {
                 let executable = bin.join(name);
                 fs::write(&executable, bytes).unwrap();
@@ -338,9 +338,9 @@ mod tests {
                     "updates::swap::tests::handoff_process",
                     "--nocapture",
                 ])
-                .env("OCTARIUM_TEST_HANDOFF_ROOT", &path)
+                .env("MORINO_TEST_HANDOFF_ROOT", &path)
                 .env(
-                    "OCTARIUM_TEST_HANDOFF_ROLE",
+                    "MORINO_TEST_HANDOFF_ROLE",
                     if disposition == "missing-receipt" {
                         "helper"
                     } else {
@@ -390,11 +390,11 @@ mod tests {
 
     #[test]
     fn handoff_process() {
-        let Some(root) = std::env::var_os("OCTARIUM_TEST_HANDOFF_ROOT").map(PathBuf::from) else {
+        let Some(root) = std::env::var_os("MORINO_TEST_HANDOFF_ROOT").map(PathBuf::from) else {
             return;
         };
         use super::super::startup::enter_in;
-        let role = std::env::var("OCTARIUM_TEST_HANDOFF_ROLE").unwrap();
+        let role = std::env::var("MORINO_TEST_HANDOFF_ROLE").unwrap();
         if role == "helper" {
             let desktop = StoppedDesktop::reserve(&root).unwrap();
             let handoff = SwapPermit::receive(std::io::stdin().lock(), &desktop).unwrap();
@@ -449,7 +449,7 @@ mod tests {
         let mut helper = std::process::Command::new(helper_path);
         helper
             .args(["--exact", "updates::swap::tests::handoff_process"])
-            .env("OCTARIUM_TEST_HANDOFF_ROLE", "helper");
+            .env("MORINO_TEST_HANDOFF_ROLE", "helper");
         let error = handoff.after_shutdown(role != "failed-save", &mut helper);
         match role.as_str() {
             "failed-exec" => assert_eq!(error.unwrap_err().kind(), io::ErrorKind::NotFound),
@@ -471,11 +471,11 @@ mod tests {
         assert!(Swap::open(&path, &desktop).is_err());
         swap.recover().unwrap(); // crash before exchange leaves the old bundle installed
         assert_eq!(versions(root.path()), (b"old".to_vec(), b"new".to_vec()));
-        let executable = path.join(BUNDLE).join("Contents/MacOS/octarium");
+        let executable = path.join(BUNDLE).join("Contents/MacOS/morino");
         let staged_executable = path
             .join(WORKSPACE)
             .join(BUNDLE)
-            .join("Contents/MacOS/octarium");
+            .join("Contents/MacOS/morino");
         assert!(super::super::startup::check_installed_bundle(&executable).is_ok());
         assert!(super::super::startup::check_installed_bundle(&staged_executable).is_err());
         swap.exchange().unwrap();
@@ -498,17 +498,17 @@ mod tests {
         let desktop = StoppedDesktop::reserve(&path).unwrap();
         let swap = Swap::open(&path, &desktop).unwrap();
         let staged = path.join(WORKSPACE).join(BUNDLE).join("Contents/MacOS");
-        let daemon = staged.join("octarium-daemon");
+        let daemon = staged.join("morino-daemon");
         fs::set_permissions(&daemon, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(begin_fixture(&swap).is_err());
         assert!(!path.join(WORKSPACE).join(JOURNAL).exists());
         fs::set_permissions(&daemon, fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(&daemon, b"newer daemon").unwrap();
         begin_fixture(&swap).unwrap();
-        fs::remove_file(staged.join("octarium-supervisor")).unwrap();
+        fs::remove_file(staged.join("morino-supervisor")).unwrap();
         std::os::unix::fs::symlink(
-            path.join(BUNDLE).join("Contents/MacOS/octarium-supervisor"),
-            staged.join("octarium-supervisor"),
+            path.join(BUNDLE).join("Contents/MacOS/morino-supervisor"),
+            staged.join("morino-supervisor"),
         )
         .unwrap();
         assert!(swap.exchange().is_err());
@@ -527,7 +527,7 @@ mod tests {
         swap.accept().unwrap();
         assert!(
             super::super::startup::check_installed_bundle(
-                &path.join(BUNDLE).join("Contents/MacOS/octarium")
+                &path.join(BUNDLE).join("Contents/MacOS/morino")
             )
             .is_ok()
         );
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(versions(&path), (b"old".to_vec(), b"new".to_vec()));
         assert!(
             super::super::startup::check_installed_bundle(
-                &path.join(BUNDLE).join("Contents/MacOS/octarium")
+                &path.join(BUNDLE).join("Contents/MacOS/morino")
             )
             .is_ok()
         );

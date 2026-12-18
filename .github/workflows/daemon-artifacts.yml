@@ -54,10 +54,10 @@ jobs:
         run: |
           host_dir=$(mktemp -d)
           tar -xzf "$OUT"/host/*.tar.gz -C "$host_dir"
-          python3 -B packaging/smoke_daemon.py "$host_dir"/octarium-daemon-*/bin/octarium-daemon
-          install -D -m 755 "$host_dir"/octarium-daemon-*/bin/octarium-daemon "$HOME/.local/bin/octarium-daemon"
+          python3 -B packaging/smoke_daemon.py "$host_dir"/morino-daemon-*/bin/morino-daemon
+          install -D -m 755 "$host_dir"/morino-daemon-*/bin/morino-daemon "$HOME/.local/bin/morino-daemon"
           install -d -m 700 "$host_dir/xdg-runtime"
-          XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/octarium-daemon-*/config/*.service
+          XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/morino-daemon-*/config/*.service
           (
             cd "$OUT/host"
             shasum -a 256 -- ./*.tar.gz > SHA256SUMS
@@ -109,10 +109,10 @@ jobs:
         run: |
           host_dir=$(mktemp -d)
           tar -xzf "$OUT"/host/*.tar.gz -C "$host_dir"
-          python3 -B packaging/smoke_daemon.py "$host_dir"/octarium-daemon-*/bin/octarium-daemon
-          install -D -m 755 "$host_dir"/octarium-daemon-*/bin/octarium-daemon "$HOME/.local/bin/octarium-daemon"
+          python3 -B packaging/smoke_daemon.py "$host_dir"/morino-daemon-*/bin/morino-daemon
+          install -D -m 755 "$host_dir"/morino-daemon-*/bin/morino-daemon "$HOME/.local/bin/morino-daemon"
           install -d -m 700 "$host_dir/xdg-runtime"
-          XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/octarium-daemon-*/config/*.service
+          XDG_RUNTIME_DIR="$host_dir/xdg-runtime" systemd-analyze --user verify "$host_dir"/morino-daemon-*/config/*.service
           (
             cd "$OUT/host"
             shasum -a 256 -- ./*.tar.gz > SHA256SUMS
@@ -164,8 +164,8 @@ jobs:
         run: |
           host_dir=$(mktemp -d)
           tar -xzf "$OUT"/host/*.tar.gz -C "$host_dir"
-          python3 -B packaging/smoke_daemon.py "$host_dir"/octarium-daemon-*/bin/octarium-daemon
-          plutil -lint -- "$host_dir"/octarium-daemon-*/config/*.plist
+          python3 -B packaging/smoke_daemon.py "$host_dir"/morino-daemon-*/bin/morino-daemon
+          plutil -lint -- "$host_dir"/morino-daemon-*/config/*.plist
           (
             cd "$OUT/host"
             shasum -a 256 -- ./*.tar.gz > SHA256SUMS

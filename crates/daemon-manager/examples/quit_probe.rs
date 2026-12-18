@@ -7,8 +7,8 @@ use octarium_daemon_manager::{LocalLaunch, LocalProfile, shutdown_local};
 fn main() {
     let paths = octarium_paths::UserPaths::discover();
     let launch = LocalLaunch::new(
-        "/Applications/Octarium.app/Contents/MacOS/octarium-daemon",
-        "/Applications/Octarium.app/Contents/MacOS/octarium-supervisor",
+        "/Applications/Morino.app/Contents/MacOS/morino-daemon",
+        "/Applications/Morino.app/Contents/MacOS/morino-supervisor",
         paths.data(),
         paths.sessions(),
     );

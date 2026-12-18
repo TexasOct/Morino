@@ -9,9 +9,9 @@ mod terminal_fixture;
 mod nsh;
 #[cfg(target_os = "macos")]
 fn main() {
-    if std::env::var("OCTARIUM_TEST_REAL_GPUI_WINDOWS").as_deref() != Ok("1") {
+    if std::env::var("MORINO_TEST_REAL_GPUI_WINDOWS").as_deref() != Ok("1") {
         println!(
-            "skipped real GPUI window regression; requires explicit OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 opt-in"
+            "skipped real GPUI window regression; requires explicit MORINO_TEST_REAL_GPUI_WINDOWS=1 opt-in"
         );
         return;
     }

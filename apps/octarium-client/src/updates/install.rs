@@ -24,7 +24,7 @@ use super::{
 
 const HELPER: &str = "--ota-install-helper";
 const PROBE: &str = "--ota-install-probe";
-const EXECUTABLE: &str = "Contents/MacOS/octarium";
+const EXECUTABLE: &str = "Contents/MacOS/morino";
 
 pub(crate) struct Installation {
     updates: Updates,
@@ -42,7 +42,7 @@ fn installed_bundle() -> io::Result<PathBuf> {
         .ancestors()
         .nth(3)
         .filter(|bundle| bundle.ends_with(BUNDLE) && exe == bundle.join(EXECUTABLE))
-        .ok_or_else(|| io::Error::other("installation requires a packaged Octarium.app"))?;
+        .ok_or_else(|| io::Error::other("installation requires a packaged Morino.app"))?;
     let info = bundle.symlink_metadata()?;
     // SAFETY: geteuid takes no arguments.
     if !info.is_dir() || info.uid() != unsafe { libc::geteuid() } {
@@ -241,7 +241,7 @@ impl Installation {
         let directory = tempfile::Builder::new()
             .prefix("installer-")
             .tempdir_in(parent.join(WORKSPACE))?;
-        let helper = directory.path().join("octarium");
+        let helper = directory.path().join("morino");
         fs::copy(self.installed.join(EXECUTABLE), &helper)?;
         let handoff = self.staged.publish(&AtomicBool::new(false))?;
         let directory = directory.keep();
@@ -275,7 +275,7 @@ pub(crate) fn run_helper() -> Option<ExitCode> {
     Some(match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Octarium installer: {error}");
+            eprintln!("Morino installer: {error}");
             ExitCode::FAILURE
         }
     })
@@ -315,7 +315,7 @@ fn restart(socket: &Path, version: &semver::Version) -> io::Result<()> {
     let accepted = result.is_ok();
     if let Err(error) = result {
         super::startup::check_installed_bundle(&executable)?;
-        eprintln!("Octarium installer restored the previous release after {error}");
+        eprintln!("Morino installer restored the previous release after {error}");
     }
     // On success, exec closes both advisory locks before the new host starts.
     // On failure, they still fence the installed path and presentation state.
@@ -329,7 +329,7 @@ fn restart(socket: &Path, version: &semver::Version) -> io::Result<()> {
     let error = relaunch();
     if accepted {
         swap.recover_failed_exec()?;
-        eprintln!("Octarium installer restored the previous release after {error}");
+        eprintln!("Morino installer restored the previous release after {error}");
         return Err(relaunch());
     }
     Err(error)
@@ -338,7 +338,7 @@ fn restart(socket: &Path, version: &semver::Version) -> io::Result<()> {
 fn probe_daemon(socket: &Path) -> io::Result<()> {
     let control = crate::ipc::ClientControl::connect_socket(
         socket,
-        "Octarium update check",
+        "Morino update check",
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(io::Error::other)?;

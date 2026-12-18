@@ -149,7 +149,7 @@ mod tests {
 
         let stage = StagedBundle::copy(&installed, &source, &cancel, |_| Ok(())).unwrap();
         assert_eq!(identity(stage.app())?.device, identity(&installed)?.device);
-        assert!(check_installed_bundle(&stage.app().join("Contents/MacOS/octarium")).is_err());
+        assert!(check_installed_bundle(&stage.app().join("Contents/MacOS/morino")).is_err());
         assert_eq!(fs::read(stage.app().join("release"))?, b"candidate");
         drop(stage);
         assert_eq!(fs::read_dir(&workspace)?.count(), 0);

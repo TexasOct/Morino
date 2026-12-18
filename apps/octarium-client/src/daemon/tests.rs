@@ -123,9 +123,9 @@ fn url_profile_parses_normalizes_and_rejects_invalid_inputs() {
         }
     );
     assert_eq!(
-        ProfileEndpoint::parse_url("octarium://[::1]:7878").unwrap(),
+        ProfileEndpoint::parse_url("morino://[::1]:7878").unwrap(),
         ProfileEndpoint::Url {
-            url: "octarium://[::1]:7878".into()
+            url: "morino://[::1]:7878".into()
         }
     );
     assert_eq!(

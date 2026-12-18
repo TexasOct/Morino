@@ -43,7 +43,7 @@ pub fn open_profile_preferences(
     move || {
         let control = ClientControl::connect_profile(
             profile.clone(),
-            "octarium-ui",
+            "morino-ui",
             env!("CARGO_PKG_VERSION"),
         )
         .map_err(|e| e.to_string())?;

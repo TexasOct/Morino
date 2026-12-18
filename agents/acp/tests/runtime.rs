@@ -959,7 +959,7 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
     let directory = tempfile::tempdir().unwrap();
     let method_log = directory.path().join("methods.jsonl");
     let config = config("auto-approve").env(
-        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        "MORINO_ACP_FIXTURE_METHOD_LOG",
         method_log.to_string_lossy(),
     );
     let product = agent::PRODUCT.with_auto_approve(
@@ -1250,7 +1250,7 @@ fn acp_resume_classifies_load_unsupported_load_missing_auth_and_valid_negotiatio
 
     let run_cfg = |mode: &str| {
         config(mode).env(
-            "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+            "MORINO_ACP_FIXTURE_METHOD_LOG",
             method_log.to_str().unwrap(),
         )
     };
@@ -1343,7 +1343,7 @@ fn acp_cancel_preserves_trailing_turn_updates_coalesces_duplicates_and_never_can
     let dir = tempfile::tempdir().unwrap();
     let method_log = dir.path().join("cancel-methods.jsonl");
     let cfg = config("cancel-streaming").env(
-        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        "MORINO_ACP_FIXTURE_METHOD_LOG",
         method_log.to_str().unwrap(),
     );
     let mut host = agent::registration(cfg).factory.host();
@@ -1485,7 +1485,7 @@ fn acp_resume_only_agent_negotiates_exact_recovery_without_history_replay() {
     let dir = tempfile::tempdir().unwrap();
     let method_log = dir.path().join("methods.jsonl");
     let cfg = config("resume-only").env(
-        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        "MORINO_ACP_FIXTURE_METHOD_LOG",
         method_log.to_str().unwrap(),
     );
     let mut host = agent::registration(cfg).factory.host();
@@ -1559,7 +1559,7 @@ fn acp_load_method_not_found_falls_back_to_session_resume() {
     let dir = tempfile::tempdir().unwrap();
     let method_log = dir.path().join("methods.jsonl");
     let cfg = config("load-fallback-resume").env(
-        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        "MORINO_ACP_FIXTURE_METHOD_LOG",
         method_log.to_str().unwrap(),
     );
     let mut host = agent::registration(cfg).factory.host();
@@ -1602,7 +1602,7 @@ fn acp_session_close_is_sent_on_graceful_shutdown_when_advertised() {
     let dir = tempfile::tempdir().unwrap();
     let method_log = dir.path().join("methods.jsonl");
     let cfg = config("close-capable").env(
-        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        "MORINO_ACP_FIXTURE_METHOD_LOG",
         method_log.to_str().unwrap(),
     );
     let mut host = agent::registration(cfg).factory.host();

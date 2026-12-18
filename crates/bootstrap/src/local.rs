@@ -6,7 +6,7 @@
 //!
 //! The daemon and client must derive exactly the same default socket without
 //! one of them trusting a world-writable shared directory. The default is
-//! `$HOME/.octarium/run`, beside the other Octarium-owned data; an explicit
+//! `$HOME/.morino/run`, beside the other Morino-owned data; an explicit
 //! data root also isolates its runtime socket.
 use std::{
     fs,

@@ -139,7 +139,7 @@ pub(super) fn run() {
             .expect("single-pane GPUI window");
         let any: gpui::AnyWindowHandle = handle.into();
         cx.spawn(async move |cx| {
-            let expect_termini = std::env::var_os("OCTARIUM_TEST_EXPECT_TERMINI").is_some();
+            let expect_termini = std::env::var_os("MORINO_TEST_EXPECT_TERMINI").is_some();
             for _ in 0..400 {
                 terminal.pump();
                 if grid.frame().size == NSSize::new(280., 160.)

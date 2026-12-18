@@ -416,7 +416,7 @@ fn link_loss_reconnects_and_reacquires_the_same_workspace() {
     let observed = wait_model(&connection, |model| model.service.is_some());
     let request = observed.request;
     assert_eq!(observed.selected.as_ref(), Some(&key));
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let socket = directory.path().join("d.sock");
     let data = directory.path().join("data");
@@ -457,7 +457,7 @@ fn switching_workspace_during_link_recovery_acquires_latest_selection() {
     wait_model(&connection, |model| {
         model.service.is_some() && model.selected.as_ref() == Some(&key_a)
     });
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let socket = directory.path().join("d.sock");
     let data = directory.path().join("data");
@@ -810,7 +810,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         let socket = directory.path().join("d.sock");
         let new_daemon = SpawnedDaemon::from_local(
             LocalDaemon::start(
-                std::env::var_os("OCTARIUM_TEST_DAEMON").unwrap(),
+                std::env::var_os("MORINO_TEST_DAEMON").unwrap(),
                 &socket,
                 directory.path().join("data"),
                 None,
@@ -1501,7 +1501,7 @@ fn observed_workspace_fixture() -> (Connection, SpawnedDaemon, WorkspaceKey, tem
 fn registered_workspace_fixture(
     prepare: impl FnOnce(&std::path::Path),
 ) -> (Connection, SpawnedDaemon, WorkspaceKey, tempfile::TempDir) {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("worker-")
@@ -2294,7 +2294,7 @@ fn warm_workspace_switch_restores_readings_after_observation() {
 fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
     use octarium_ui_settings::preferences::{Preferences, Update};
 
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("attach-tree-")

@@ -1,6 +1,6 @@
 //! Opt-in, content-free capacity diagnostics, not a heap profiler.
 //!
-//! `OCTARIUM_TERMINAL_MEMORY=1` is captured once. Disabled observers do not scan
+//! `MORINO_TERMINAL_MEMORY=1` is captured once. Disabled observers do not scan
 //! cells or collect samples. Enabled controller samples are at most once per
 //! five seconds; [`snapshot`] never acquires an emulator lock. See the terminal
 //! memory measurement plan for exclusions and source/version evidence.
@@ -14,7 +14,7 @@ use octarium_sync::PoisonExt;
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("OCTARIUM_TERMINAL_MEMORY").is_some_and(|v| v == "1"))
+    *ENABLED.get_or_init(|| std::env::var_os("MORINO_TERMINAL_MEMORY").is_some_and(|v| v == "1"))
 }
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -354,9 +354,9 @@ fn submodule_saved_state_preserves_commit_tracked_and_untracked_dimensions() {
 fn inherited_git_environment_cannot_retarget_a_bound_workspace() {
     // Run this public-seam control as a separate test process: never mutate
     // global environment in the shared test runner.
-    const CHILD: &str = "OCTARIUM_GIT_ENV_CHILD";
+    const CHILD: &str = "MORINO_GIT_ENV_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let root = std::env::var_os("OCTARIUM_GIT_ENV_ROOT").unwrap();
+        let root = std::env::var_os("MORINO_GIT_ENV_ROOT").unwrap();
         let observation = controller(Path::new(&root))
             .status(&GitCancellation::default())
             .unwrap();
@@ -373,7 +373,7 @@ fn inherited_git_environment_cannot_retarget_a_bound_workspace() {
             "--test-threads=1",
         ])
         .env(CHILD, "1")
-        .env("OCTARIUM_GIT_ENV_ROOT", &repo.root)
+        .env("MORINO_GIT_ENV_ROOT", &repo.root)
         .env("GIT_DIR", foreign.root.join(".git"))
         .env("GIT_WORK_TREE", &foreign.root)
         .env("GIT_INDEX_FILE", foreign.root.join(".git/index"))

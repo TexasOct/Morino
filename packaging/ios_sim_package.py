@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package and launch the Octarium client on an iOS Simulator for UI checks.
 
-The mobile client is client-only: `Octarium.app` links the app crate and NSH's
+The mobile client is client-only: `Morino.app` links the app crate and NSH's
 UIKit runtime, never `octarium-daemon-manager`, the daemon or the supervisor.
 It starts into the style preview (shell, sidebar, pages, composer) with no
 endpoint configured; a daemon can be attached later.
@@ -9,7 +9,7 @@ endpoint configured; a daemon can be attached later.
 Usage:
 
     python3 packaging/ios_sim_package.py                # build, sign, boot, install, launch
-    python3 packaging/ios_sim_package.py --no-launch    # only build and sign Octarium.app
+    python3 packaging/ios_sim_package.py --no-launch    # only build and sign Morino.app
     python3 packaging/ios_sim_package.py --release      # optimized runner
 """
 
@@ -25,18 +25,25 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "target/distribution/octarium-client-ios-sim"
-APP = OUT / "Octarium.app"
+OUT = ROOT / "target/distribution/morino-client-ios-sim"
+APP = OUT / "Morino.app"
 PACKAGE = "octarium-client"
-BIN = "octarium"
+BIN = "morino"
 TRIPLE = "aarch64-apple-ios-sim"
-BUNDLE_ID = "com.octarium.client"
-EXECUTABLE = "Octarium"
+BUNDLE_ID = "app.morino.client"
+EXECUTABLE = "Morino"
+IOS_ICON_DIR = ROOT / "assets/icons/morino/plan-a/platforms/ios-icons"
+IOS_ICON_FILES = (
+    "AppIcon60x60@2x.png",
+    "AppIcon60x60@3x.png",
+    "AppIcon76x76@2x~ipad.png",
+    "AppIcon83.5x83.5@2x~ipad.png",
+)
 # The style and safe-area target the client is inspected on.
 DEVICE_NAME = "iPhone 18 Pro"
 DEVICE_UDID = "F354D35A-FCF1-458B-BBBA-AA63D32622FE"
-SCREENSHOT = Path("/tmp/octarium-ios-sim.png")
-DRAFT_SCREENSHOT = Path("/tmp/octarium-ios-sim-draft.png")
+SCREENSHOT = Path("/tmp/morino-ios-sim.png")
+DRAFT_SCREENSHOT = Path("/tmp/morino-ios-sim-draft.png")
 # The workspace version, without a TOML parser: `tomllib` needs Python 3.11 and
 # the system interpreter on macOS is older.
 VERSION = re.search(
@@ -95,11 +102,23 @@ def info_plist():
     sdk = sdk_version()
     return {
         "CFBundleDevelopmentRegion": "en",
-        "CFBundleDisplayName": "Octarium",
+        "CFBundleDisplayName": "Morino",
         "CFBundleExecutable": EXECUTABLE,
+        "CFBundleIcons": {
+            "CFBundlePrimaryIcon": {
+                "CFBundleIconFiles": ["AppIcon60x60"],
+                "CFBundleIconName": "AppIcon",
+            }
+        },
+        "CFBundleIcons~ipad": {
+            "CFBundlePrimaryIcon": {
+                "CFBundleIconFiles": ["AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"],
+                "CFBundleIconName": "AppIcon",
+            }
+        },
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleName": "Octarium",
+        "CFBundleName": "Morino",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": "1",
@@ -131,12 +150,14 @@ def assemble(binary):
     if APP.exists():
         shutil.rmtree(APP)
     # NSH's runner looks for the app's resources beside the executable
-    # (`Octarium.app/nsh/assets`); the Rust app draws its own views and ships
+    # (`Morino.app/nsh/assets`); the Rust app draws its own views and ships
     # none yet, so the directory exists and stays empty.
     (APP / "nsh/assets").mkdir(parents=True)
     staged = APP / EXECUTABLE
     shutil.copy2(binary, staged)
     staged.chmod(0o755)
+    for icon_name in IOS_ICON_FILES:
+        shutil.copy2(IOS_ICON_DIR / icon_name, APP / icon_name)
     (APP / "PkgInfo").write_text("APPL????")
     with (APP / "Info.plist").open("wb") as f:
         plistlib.dump(info_plist(), f, sort_keys=True)
@@ -276,7 +297,7 @@ def main():
     screenshot(udid)
     # The composer is one action away in the shell; the preview flag opens the
     # draft directly so the style pass can see it (and its keyboard) at once.
-    pid = launch(udid, {"OCTARIUM_IOS_PREVIEW_DRAFT": "1"})
+    pid = launch(udid, {"MORINO_IOS_PREVIEW_DRAFT": "1"})
     time.sleep(args.wait)
     if not running(udid):
         raise SystemExit(f"{BUNDLE_ID} stopped while opening the draft composer")

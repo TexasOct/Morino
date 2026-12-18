@@ -100,14 +100,14 @@ def credential_dir():
     attempt = required("GITHUB_RUN_ATTEMPT")
     if not run_id.isdecimal() or not attempt.isdecimal():
         raise RuntimeError("Invalid run identifier")
-    path = Path(required("RUNNER_TEMP")) / f"octarium-signing-{run_id}-{attempt}"
+    path = Path(required("RUNNER_TEMP")) / f"morino-signing-{run_id}-{attempt}"
     if path.is_symlink():
         raise RuntimeError("Credential directory must not be a symlink")
     return path
 
 
 def self_signed_credentials():
-    fingerprint = required("OCTARIUM_SELF_SIGNED_FINGERPRINT")
+    fingerprint = required("MORINO_SELF_SIGNED_FINGERPRINT")
     if not re.fullmatch(r"[A-F0-9]{40}", fingerprint):
         raise RuntimeError("Invalid private Nightly signing certificate fingerprint")
     path = credential_dir()
@@ -119,12 +119,12 @@ def self_signed_credentials():
     search = shlex.split(run("security", "list-keychains", "-d", "user"))
     (path / "search-list.json").write_text(json.dumps(search))
     bundle = path / "certificate.p12"
-    bundle.write_bytes(base64.b64decode(required("OCTARIUM_SELF_SIGNED_P12_BASE64"), validate=True))
+    bundle.write_bytes(base64.b64decode(required("MORINO_SELF_SIGNED_P12_BASE64"), validate=True))
     run("security", "create-keychain", "-p", password, keychain)
     run("security", "set-keychain-settings", "-lut", "7200", keychain)
     run("security", "unlock-keychain", "-p", password, keychain)
     run("security", "import", str(bundle), "-k", keychain,
-        "-P", required("OCTARIUM_SELF_SIGNED_PASSWORD"), "-T", "/usr/bin/codesign")
+        "-P", required("MORINO_SELF_SIGNED_PASSWORD"), "-T", "/usr/bin/codesign")
     run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
         "-s", "-k", password, keychain)
     bundle.unlink()
@@ -139,32 +139,32 @@ def self_signed_credentials():
     run("codesign", "--force", "--timestamp=none", "--keychain", keychain, "--sign", fingerprint, str(probe))
     run("codesign", "--verify", "--strict", "-R", f'=certificate leaf = H"{fingerprint}"', str(probe))
     with open(required("GITHUB_ENV"), "a") as output:
-        output.write(f"OCTARIUM_SELF_SIGNED_KEYCHAIN={keychain}\n")
+        output.write(f"MORINO_SELF_SIGNED_KEYCHAIN={keychain}\n")
 
 
 def credentials():
     names = (
-        "OCTARIUM_CERTIFICATE_P12_BASE64",
-        "OCTARIUM_CERTIFICATE_PASSWORD",
-        "OCTARIUM_NOTARY_KEY_P8_BASE64",
-        "OCTARIUM_NOTARY_KEY_ID",
-        "OCTARIUM_NOTARY_ISSUER_ID",
-        "OCTARIUM_SIGN_IDENTITY",
-        "OCTARIUM_EXPECTED_TEAM_ID",
-        "OCTARIUM_BUNDLE_ID",
-        "OCTARIUM_NOTARY_PROFILE",
+        "MORINO_CERTIFICATE_P12_BASE64",
+        "MORINO_CERTIFICATE_PASSWORD",
+        "MORINO_NOTARY_KEY_P8_BASE64",
+        "MORINO_NOTARY_KEY_ID",
+        "MORINO_NOTARY_ISSUER_ID",
+        "MORINO_SIGN_IDENTITY",
+        "MORINO_EXPECTED_TEAM_ID",
+        "MORINO_BUNDLE_ID",
+        "MORINO_NOTARY_PROFILE",
     )
     values = {name: required(name) for name in names}
-    values["OCTARIUM_CERTIFICATE_PASSWORD"] = os.environ["OCTARIUM_CERTIFICATE_PASSWORD"]
-    team = values["OCTARIUM_EXPECTED_TEAM_ID"]
-    identity = values["OCTARIUM_SIGN_IDENTITY"]
+    values["MORINO_CERTIFICATE_PASSWORD"] = os.environ["MORINO_CERTIFICATE_PASSWORD"]
+    team = values["MORINO_EXPECTED_TEAM_ID"]
+    identity = values["MORINO_SIGN_IDENTITY"]
     if not re.fullmatch(r"[A-Z0-9]{10}", team) or not (
         identity.startswith("Developer ID Application: ")
         and identity.endswith(f" ({team})")
     ):
         raise RuntimeError("Expected Developer ID Application and Team ID are required")
     if not re.fullmatch(
-        r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", values["OCTARIUM_BUNDLE_ID"]
+        r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", values["MORINO_BUNDLE_ID"]
     ):
         raise RuntimeError("A confirmed reverse-DNS bundle ID is required")
     path = credential_dir()
@@ -175,10 +175,10 @@ def credentials():
     search = shlex.split(run("security", "list-keychains", "-d", "user"))
     (path / "search-list.json").write_text(json.dumps(search))
     (path / "certificate.p12").write_bytes(
-        base64.b64decode(values["OCTARIUM_CERTIFICATE_P12_BASE64"], validate=True)
+        base64.b64decode(values["MORINO_CERTIFICATE_P12_BASE64"], validate=True)
     )
     (path / "notary.p8").write_bytes(
-        base64.b64decode(values["OCTARIUM_NOTARY_KEY_P8_BASE64"], validate=True)
+        base64.b64decode(values["MORINO_NOTARY_KEY_P8_BASE64"], validate=True)
     )
     run("security", "create-keychain", "-p", password, keychain)
     run("security", "set-keychain-settings", "-lut", "7200", keychain)
@@ -190,7 +190,7 @@ def credentials():
         "-k",
         keychain,
         "-P",
-        values["OCTARIUM_CERTIFICATE_PASSWORD"],
+        values["MORINO_CERTIFICATE_PASSWORD"],
         "-T",
         "/usr/bin/codesign",
         "-T",
@@ -216,13 +216,13 @@ def credentials():
         "xcrun",
         "notarytool",
         "store-credentials",
-        values["OCTARIUM_NOTARY_PROFILE"],
+        values["MORINO_NOTARY_PROFILE"],
         "--key",
         str(path / "notary.p8"),
         "--key-id",
-        values["OCTARIUM_NOTARY_KEY_ID"],
+        values["MORINO_NOTARY_KEY_ID"],
         "--issuer",
-        values["OCTARIUM_NOTARY_ISSUER_ID"],
+        values["MORINO_NOTARY_ISSUER_ID"],
         "--keychain",
         keychain,
         "--validate",
@@ -264,7 +264,7 @@ def candidate():
     host = provenance.get("client_host")
     if host not in CLIENT_HOSTS:
         raise RuntimeError("Formal candidate names no packaged NSH client host")
-    dmg = f"Octarium-{required('RELEASE_VERSION')}-macos-arm64-{host}-signed.dmg"
+    dmg = f"Morino-{required('RELEASE_VERSION')}-macos-arm64-{host}-signed.dmg"
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
     archive = dmg.removesuffix(".dmg") + ".zip"
     zip_digest = hashlib.sha256((path / archive).read_bytes()).hexdigest()
@@ -290,7 +290,7 @@ def candidate():
         dmg,
         archive,
         "SHA256SUMS",
-        "Octarium.app-SHA256SUMS",
+        "Morino.app-SHA256SUMS",
         "build-provenance.json",
         "notary-submit.json",
         "notary-log.json",

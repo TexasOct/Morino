@@ -82,7 +82,7 @@ impl Fixture {
 }
 
 fn fixture() -> Fixture {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let temp = tempfile::Builder::new()
         .prefix("files-stream-")

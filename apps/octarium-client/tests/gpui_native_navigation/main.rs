@@ -39,7 +39,7 @@ fn main() {
         return;
     }
     coverage::run();
-    if std::env::var("OCTARIUM_TEST_REAL_GPUI_WINDOWS").as_deref() == Ok("1") {
+    if std::env::var("MORINO_TEST_REAL_GPUI_WINDOWS").as_deref() == Ok("1") {
         fixture::run();
         terminal::run();
     }

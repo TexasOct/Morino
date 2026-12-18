@@ -206,7 +206,7 @@ impl Storage {
         }
         if let Some(text) = &mut self.text {
             let header = format!(
-                "# Octarium log schema=1 run={} segment={} timestamps=UTC\n",
+                "# Morino log schema=1 run={} segment={} timestamps=UTC\n",
                 self.directory
                     .file_name()
                     .unwrap_or_default()

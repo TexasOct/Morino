@@ -15,13 +15,13 @@ ARCHIVE_NAME = f"{ARCHIVE_STEM}.tar.bz2"
 ARCHIVE_URL = f"https://cef-builds.spotifycdn.com/{ARCHIVE_NAME}"
 ARCHIVE_SHA256 = "53f687e1a662820c352ceb884e342ddcf5ff1610bc166c4ae09f1e0cbb278d9d"
 FRAMEWORK = "Chromium Embedded Framework.framework"
-HELPER_BINARY = "octarium-cef-helper"
+HELPER_BINARY = "morino-cef-helper"
 HELPERS = {
-    "octarium Helper": "helper",
-    "octarium Helper (Alerts)": "helper.alerts",
-    "octarium Helper (GPU)": "helper.gpu",
-    "octarium Helper (Plugin)": "helper.plugin",
-    "octarium Helper (Renderer)": "helper.renderer",
+    "morino Helper": "helper",
+    "morino Helper (Alerts)": "helper.alerts",
+    "morino Helper (GPU)": "helper.gpu",
+    "morino Helper (Plugin)": "helper.plugin",
+    "morino Helper (Renderer)": "helper.renderer",
 }
 
 

@@ -115,7 +115,7 @@ test("public registration loads independent child extension; exact public commit
     const encoded = Buffer.from(JSON.stringify({ requestId: "inspect", target })).toString("base64url");
     await parent.commands.get("octarium-subagents-inspect").handler(encoded, parent.ctx);
     assert.ok(parent.widgets.some(w => w.key === "octarium-subagents-inspect" && w.lines?.[0].includes("latest assistant")));
-    const wired = JSON.parse(parent.widgets.find(w => w.key === "octarium-subagents-inspect").lines[0].slice("OCTARIUM_SUBAGENTS_INSPECT_JSON:".length));
+    const wired = JSON.parse(parent.widgets.find(w => w.key === "octarium-subagents-inspect").lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
     assert.equal(wired.producer, "capture", "a captured reply names its producer");
     await child.emit("session_shutdown");
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
@@ -199,7 +199,7 @@ test("child runtime metadata survives capture and bridge before history, updates
     assert.deepEqual(observer.inspect({ requestId: "metadata", target }).stream.metadata, changed);
     const encoded = Buffer.from(JSON.stringify({ requestId: "metadata", target })).toString("base64url");
     await parent.commands.get("octarium-subagents-inspect").handler(encoded, parent.ctx);
-    const wire = JSON.parse(parent.widgets.find(w => w.key === "octarium-subagents-inspect").lines[0].slice("OCTARIUM_SUBAGENTS_INSPECT_JSON:".length));
+    const wire = JSON.parse(parent.widgets.find(w => w.key === "octarium-subagents-inspect").lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length));
     assert.deepEqual(wire.stream.metadata, changed);
     await child.emit("session_shutdown");
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");

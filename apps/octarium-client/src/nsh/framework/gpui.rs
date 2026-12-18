@@ -111,7 +111,7 @@ pub(crate) fn run() -> ExitCode {
     let code = nsh_platform_gpui::run_app(
         AppSource::Rust(root),
         AppOptions {
-            title: "Octarium".into(),
+            title: "Morino".into(),
             // NSH uses these bounds for its invisible runner window. The
             // visible window gets its saved placement or default size.
             size: (1, 1),

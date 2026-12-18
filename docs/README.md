@@ -1,6 +1,6 @@
-# Octarium 文档
+# Morino 文档
 
-Octarium 是一个 macOS 桌面客户端，通过本地 IPC（可选 QUIC 远程）驱动一个独立的后端
+Morino 是一个 macOS 桌面客户端，通过本地 IPC（可选 QUIC 远程）驱动一个独立的后端
 daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，客户端只负责呈现与
 用户意图。本文档集描述这套系统的**架构**、**业务设计**和**工程约定**。
 

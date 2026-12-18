@@ -192,7 +192,7 @@ mod tests {
             process::{Command, Stdio},
         };
         let mut child =
-            Command::new(std::env::var_os("OCTARIUM_NODE_PATH").unwrap_or_else(|| "node".into()))
+            Command::new(std::env::var_os("MORINO_NODE_PATH").unwrap_or_else(|| "node".into()))
                 .arg("--test")
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),

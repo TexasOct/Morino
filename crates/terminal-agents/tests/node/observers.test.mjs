@@ -19,7 +19,7 @@ async function transport(t, prefix, { listen = true } = {}) {
   const frames = [];
   let server;
   const clients = new Set();
-  const names = [`OCTARIUM_${prefix}_OBSERVER_SOCKET`, `OCTARIUM_${prefix}_OBSERVER_TOKEN`];
+  const names = [`MORINO_${prefix}_OBSERVER_SOCKET`, `MORINO_${prefix}_OBSERVER_TOKEN`];
   const previous = names.map((name) => process.env[name]);
   process.env[names[0]] = socket;
   process.env[names[1]] = token;
@@ -455,11 +455,11 @@ test("Pi retries a lost initial state and adopts a new session without inheritin
 
 test("OpenCode restore selects only an existing session and never supplies a create ID", async (t) => {
   const wire = await transport(t, "OPENCODE");
-  const previous = process.env.OCTARIUM_OPENCODE_RESUME_SESSION;
-  process.env.OCTARIUM_OPENCODE_RESUME_SESSION = "root";
+  const previous = process.env.MORINO_OPENCODE_RESUME_SESSION;
+  process.env.MORINO_OPENCODE_RESUME_SESSION = "root";
   t.after(() => {
-    if (previous === undefined) delete process.env.OCTARIUM_OPENCODE_RESUME_SESSION;
-    else process.env.OCTARIUM_OPENCODE_RESUME_SESSION = previous;
+    if (previous === undefined) delete process.env.MORINO_OPENCODE_RESUME_SESSION;
+    else process.env.MORINO_OPENCODE_RESUME_SESSION = previous;
   });
   const native = openCodeApi();
   const dispose = (await load("opencode/tui.mjs")).setup(native.api);
@@ -467,7 +467,7 @@ test("OpenCode restore selects only an existing session and never supplies a cre
   assert.deepEqual(native.api.ui.router.current(), { type: "session", sessionID: "root" });
   dispose();
   const mark = wire.frames.length;
-  process.env.OCTARIUM_OPENCODE_RESUME_SESSION = "missing";
+  process.env.MORINO_OPENCODE_RESUME_SESSION = "missing";
   const missing = openCodeApi();
   let navigations = 0;
   missing.api.ui.router.navigate = () => { navigations += 1; };
@@ -482,11 +482,11 @@ test("OpenCode restore selects only an existing session and never supplies a cre
 
 test("Pi rejects a missing-file replacement session instead of accepting prompt input", async (t) => {
   const wire = await transport(t, "PI");
-  const previous = process.env.OCTARIUM_RESUME_SESSION_ID;
-  process.env.OCTARIUM_RESUME_SESSION_ID = "expected-session";
+  const previous = process.env.MORINO_RESUME_SESSION_ID;
+  process.env.MORINO_RESUME_SESSION_ID = "expected-session";
   t.after(() => {
-    if (previous === undefined) delete process.env.OCTARIUM_RESUME_SESSION_ID;
-    else process.env.OCTARIUM_RESUME_SESSION_ID = previous;
+    if (previous === undefined) delete process.env.MORINO_RESUME_SESSION_ID;
+    else process.env.MORINO_RESUME_SESSION_ID = previous;
   });
   const native = piApi();
   (await load("pi/extension.mjs"))(native.api);

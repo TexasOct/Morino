@@ -20,8 +20,8 @@ permission_replies = set()
 permission_count = 0
 prompt_count = 0
 probe_client = False
-if os.environ.get("OCTARIUM_ACP_FIXTURE_PID_FILE"):
-    with open(os.environ["OCTARIUM_ACP_FIXTURE_PID_FILE"], "w") as file:
+if os.environ.get("MORINO_ACP_FIXTURE_PID_FILE"):
+    with open(os.environ["MORINO_ACP_FIXTURE_PID_FILE"], "w") as file:
         file.write(str(os.getpid()))
 
 
@@ -87,8 +87,8 @@ for line in sys.stdin:
     client = (frame.get("params") or {}).get("clientInfo") or {}
     if client.get("name") == "octarium-settings-probe":
         probe_client = True
-    if not probe_client and os.environ.get("OCTARIUM_ACP_FIXTURE_METHOD_LOG"):
-        with open(os.environ["OCTARIUM_ACP_FIXTURE_METHOD_LOG"], "a") as log:
+    if not probe_client and os.environ.get("MORINO_ACP_FIXTURE_METHOD_LOG"):
+        with open(os.environ["MORINO_ACP_FIXTURE_METHOD_LOG"], "a") as log:
             log.write(json.dumps({"pid": os.getpid(), "method": method, "params": frame.get("params")}) + "\n")
     if method == "initialize":
         if mode == "startup-hang":

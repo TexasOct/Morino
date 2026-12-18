@@ -1,12 +1,12 @@
 # 持久化与身份
 
-Octarium 的持久状态都在 `$HOME/.octarium` 下，由 daemon 或客户端各自写入，没有共享
+Morino 的持久状态都在 `$HOME/.morino` 下，由 daemon 或客户端各自写入，没有共享
 数据库。本页说明目录布局、文档版本、身份语义和恢复路径。
 
 ## 目录布局
 
 ```
-$HOME/.octarium/
+$HOME/.morino/
   ui-metadata.json          v3 合并文档（只读迁移输入，保留为回滚快照）
   drafts-v1/                v1 草稿（只读迁移输入）
   activation-v1.json        当前生效的 generation
@@ -24,8 +24,8 @@ $HOME/.octarium/
   logs/                     成对的文本/JSONL 日志段
 ```
 
-路径只由 `octarium-paths` 计算：`OCTARIUM_UI_DATA_DIR`、`OCTARIUM_SESSION_DIR`、
-`OCTARIUM_CLIENT_DATA_DIR` 保留原语义，未设置时全部落在 `~/.octarium` 之下。
+路径只由 `octarium-paths` 计算：`MORINO_UI_DATA_DIR`、`MORINO_SESSION_DIR`、
+`MORINO_CLIENT_DATA_DIR` 保留原语义，未设置时全部落在 `~/.morino` 之下。
 
 管理目录与文件的判定只写在 `octarium-paths`，各进程不各写一套：目录必须是绝对路径且
 不含 `..`，每一级祖先只能是本人或 root 拥有、且不能被组/他人写（root 的 sticky 临时
@@ -57,7 +57,7 @@ $HOME/.octarium/
 | `client-state` | 客户端 | 外观、字体、语言、快捷键、语法主题、Dock 快照、导航 |
 | `client-drafts` | 客户端 | 每个工作区一份草稿命名空间，SHA-256 摘要分目录 |
 | `client/shell/storage.json` | 客户端 | 主窗口位置、大小与模式，左侧抽屉宽度、会话分区高度与显隐 |
-| `sessions/` | agent 产品（经 adapter） | 原生会话历史；Octarium 只读或按契约写入 |
+| `sessions/` | agent 产品（经 adapter） | 原生会话历史；Morino 只读或按契约写入 |
 | `logs/` | 各进程自己的 logger | 成对文本/JSONL 段，见 [日志](#日志) |
 | `run/` | daemon + supervisor | socket、token、部署状态；不持久业务数据 |
 

@@ -21,7 +21,7 @@ impl Record {
         workspace: &octarium_api::WorkspaceKey,
         terminal: &str,
     ) -> Option<Self> {
-        let enabled = std::env::var("OCTARIUM_OSC7577_WORKSPACES").ok()?;
+        let enabled = std::env::var("MORINO_OSC7577_WORKSPACES").ok()?;
         if unsafe { libc::geteuid() } == 0
             || !enabled
                 .split(',')

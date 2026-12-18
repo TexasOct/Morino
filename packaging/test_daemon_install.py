@@ -32,10 +32,10 @@ TARGETS = {
 
 def fixture_archive(identity, target):
     with tempfile.TemporaryDirectory() as work:
-        root = Path(work) / f"octarium-daemon-{VERSION}-{target}"
+        root = Path(work) / f"morino-daemon-{VERSION}-{target}"
         (root / "bin").mkdir(parents=True)
         (root / "config").mkdir()
-        binary = root / "bin" / "octarium-daemon"
+        binary = root / "bin" / "morino-daemon"
         binary.write_text(
             "#!/bin/sh\n"
             f"# fixture {identity} {target}\n"
@@ -47,9 +47,9 @@ def fixture_archive(identity, target):
         )
         binary.chmod(0o755)
         configs = (
-            ("octarium-daemon.service", "daemon.env.example")
+            ("morino-daemon.service", "daemon.env.example")
             if target.startswith("linux-")
-            else ("dev.octarium.daemon.plist",)
+            else ("app.morino.daemon.plist",)
         )
         for name in configs:
             shutil.copy2(TEMPLATES / name, root / "config" / name)
@@ -80,7 +80,7 @@ class ReleaseFixture:
             sums = []
             assets = []
             for target in TARGETS:
-                name = f"octarium-daemon-{identity}-{target}.tar.gz"
+                name = f"morino-daemon-{identity}-{target}.tar.gz"
                 data = fixture_archive(identity, target)
                 digest = hashlib.sha256(data).hexdigest()
                 self.assets[(tag, name)] = data
@@ -90,7 +90,7 @@ class ReleaseFixture:
             self.sums[tag] = "\n".join(sums) + "\n"
             self.releases[tag] = {
                 "tag_name": tag,
-                "name": f"Octarium {identity}",
+                "name": f"Morino {identity}",
                 "draft": False,
                 "prerelease": tag.startswith("nightly-"),
                 "assets": [*assets, {"name": "install-daemon.sh"}],
@@ -223,10 +223,10 @@ class DaemonInstallerTests(unittest.TestCase):
             {
                 "HOME": str(self.home),
                 "PATH": f"{self.fake_bin}:{environment['PATH']}",
-                "OCTARIUM_INSTALL_API_URL": f"{self.base_url}/repos/TexasOct/Octarium",
-                "OCTARIUM_INSTALL_DOWNLOAD_BASE": f"{self.base_url}/releases/download",
-                "OCTARIUM_INSTALL_HEALTH_ATTEMPTS": "1",
-                "OCTARIUM_INSTALL_HEALTH_DELAY": "0",
+                "MORINO_INSTALL_API_URL": f"{self.base_url}/repos/TexasOct/Octarium",
+                "MORINO_INSTALL_DOWNLOAD_BASE": f"{self.base_url}/releases/download",
+                "MORINO_INSTALL_HEALTH_ATTEMPTS": "1",
+                "MORINO_INSTALL_HEALTH_DELAY": "0",
                 "FAKE_SERVICE_LOG": str(self.service_log),
             }
         )
@@ -254,7 +254,7 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertIn("service: systemd user service", result.stdout)
         self.assertFalse((self.home / ".local").exists())
         self.assertFalse((self.home / ".config").exists())
-        self.assertFalse((self.home / ".octarium-standalone").exists())
+        self.assertFalse((self.home / ".morino-standalone").exists())
 
         result = self.run_installer("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -282,7 +282,7 @@ class DaemonInstallerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"tag: {tag}", result.stdout)
                 self.assertIn(
-                    f"asset: octarium-daemon-{identity}-linux-amd64.tar.gz",
+                    f"asset: morino-daemon-{identity}-linux-amd64.tar.gz",
                     result.stdout,
                 )
         result = self.run_installer("--version", "banana", "--dry-run")
@@ -317,12 +317,12 @@ class DaemonInstallerTests(unittest.TestCase):
     def test_no_service_installs_and_upgrades_only_the_binary(self):
         result = self.run_installer("--channel", "nightly", "--no-service")
         self.assertEqual(result.returncode, 0, result.stderr)
-        binary = self.home / ".local/bin/octarium-daemon"
+        binary = self.home / ".local/bin/morino-daemon"
         self.assertTrue(binary.is_file())
         self.assertTrue(os.access(binary, os.X_OK))
         self.assertIn(f"fixture {NIGHTLY_IDENTITY} linux-amd64", binary.read_text())
         self.assertFalse((self.home / ".config").exists())
-        self.assertFalse((self.home / ".octarium-standalone").exists())
+        self.assertFalse((self.home / ".morino-standalone").exists())
         self.assertIn("service not configured", result.stdout)
 
         result = self.run_installer("--version", "0.1.0", "--no-service")
@@ -334,33 +334,33 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer(
             "--version=0.1.0",
             "--no-service",
-            extra_env={"OCTARIUM_INSTALL_DOWNLOADER": "wget"},
+            extra_env={"MORINO_INSTALL_DOWNLOADER": "wget"},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        binary = self.home / ".local/bin/octarium-daemon"
+        binary = self.home / ".local/bin/morino-daemon"
         self.assertIn(f"fixture {STABLE_IDENTITY} linux-amd64", binary.read_text())
 
     def test_systemd_install_preserves_existing_env(self):
-        env_path = self.home / ".config/octarium-daemon/daemon.env"
+        env_path = self.home / ".config/morino-daemon/daemon.env"
         env_path.parent.mkdir(parents=True)
-        env_path.write_text("# custom\nOCTARIUM_PI_PATH=/opt/pi\n")
+        env_path.write_text("# custom\nMORINO_PI_PATH=/opt/pi\n")
         env_path.chmod(0o600)
         result = self.run_installer("--channel", "nightly")
         self.assertEqual(result.returncode, 0, result.stderr)
 
-        binary = self.home / ".local/bin/octarium-daemon"
+        binary = self.home / ".local/bin/morino-daemon"
         self.assertIn(f"fixture {NIGHTLY_IDENTITY} linux-amd64", binary.read_text())
-        unit = self.home / ".config/systemd/user/octarium-daemon.service"
+        unit = self.home / ".config/systemd/user/morino-daemon.service"
         self.assertEqual(unit.stat().st_mode & 0o777, 0o644)
         self.assertIn(
-            "ExecStart=%h/.local/bin/octarium-daemon --unix-only --listen %t/octarium-daemon/daemon.sock",
+            "ExecStart=%h/.local/bin/morino-daemon --unix-only --listen %t/morino-daemon/daemon.sock",
             unit.read_text(),
         )
-        self.assertEqual(env_path.read_text(), "# custom\nOCTARIUM_PI_PATH=/opt/pi\n")
+        self.assertEqual(env_path.read_text(), "# custom\nMORINO_PI_PATH=/opt/pi\n")
         self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
         calls = self.service_calls()
         self.assertIn("systemctl --user daemon-reload", calls)
-        self.assertIn("systemctl --user enable --now octarium-daemon.service", calls)
+        self.assertIn("systemctl --user enable --now morino-daemon.service", calls)
         self.assertIn("health: ok", result.stdout)
 
     def test_launchd_install_renders_plist_for_home_with_ampersand(self):
@@ -370,24 +370,24 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer("--channel", "nightly")
         self.assertEqual(result.returncode, 0, result.stderr)
 
-        plist = self.home / "Library/LaunchAgents/dev.octarium.daemon.plist"
+        plist = self.home / "Library/LaunchAgents/app.morino.daemon.plist"
         self.assertEqual(plist.stat().st_mode & 0o777, 0o644)
         parsed = plistlib.loads(plist.read_bytes())
-        self.assertEqual(parsed["Label"], "dev.octarium.daemon")
+        self.assertEqual(parsed["Label"], "app.morino.daemon")
         arguments = parsed["ProgramArguments"]
-        self.assertEqual(arguments[0], str(self.home / ".local/bin/octarium-daemon"))
+        self.assertEqual(arguments[0], str(self.home / ".local/bin/morino-daemon"))
         self.assertIn("--unix-only", arguments)
         self.assertEqual(
-            parsed["EnvironmentVariables"]["OCTARIUM_UI_DATA_DIR"],
-            str(self.home / ".octarium-standalone/data"),
+            parsed["EnvironmentVariables"]["MORINO_UI_DATA_DIR"],
+            str(self.home / ".morino-standalone/data"),
         )
         self.assertNotIn("/Users/REPLACE_ME", plist.read_text())
         calls = self.service_calls()
         self.assertIn(f"launchctl bootstrap gui/{os.getuid()} {plist}", calls)
-        self.assertIn(f"launchctl bootout gui/{os.getuid()}/dev.octarium.daemon", calls)
+        self.assertIn(f"launchctl bootout gui/{os.getuid()}/app.morino.daemon", calls)
 
     def test_checksum_pin_and_tampered_archive_leave_existing_binary(self):
-        binary = self.home / ".local/bin/octarium-daemon"
+        binary = self.home / ".local/bin/morino-daemon"
         binary.parent.mkdir(parents=True)
         binary.write_text("old binary\n")
         binary.chmod(0o755)
@@ -418,16 +418,16 @@ class DaemonInstallerTests(unittest.TestCase):
             "--channel", "nightly", "--listen-remote", "127.0.0.1:7878"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        unit = self.home / ".config/systemd/user/octarium-daemon.service"
+        unit = self.home / ".config/systemd/user/morino-daemon.service"
         exec_lines = [line for line in unit.read_text().splitlines() if line.startswith("ExecStart=")]
         self.assertEqual(
             exec_lines,
             [
-                "ExecStart=%h/.local/bin/octarium-daemon --listen %t/octarium-daemon/daemon.sock "
+                "ExecStart=%h/.local/bin/morino-daemon --listen %t/morino-daemon/daemon.sock "
                 "--listen-remote 127.0.0.1:7878"
             ],
         )
-        env_path = self.home / ".config/octarium-daemon/daemon.env"
+        env_path = self.home / ".config/morino-daemon/daemon.env"
         self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(env_path.read_text(), (TEMPLATES / "daemon.env.example").read_text())
         self.assertIn("remote listener: 127.0.0.1:7878", result.stdout)
@@ -474,7 +474,7 @@ class DaemonInstallerTests(unittest.TestCase):
             "--channel", "nightly", "--listen-remote", "tcp://[::1]:7878"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        plist = launchd_home / "Library/LaunchAgents/dev.octarium.daemon.plist"
+        plist = launchd_home / "Library/LaunchAgents/app.morino.daemon.plist"
         arguments = plistlib.loads(plist.read_bytes())["ProgramArguments"]
         self.assertNotIn("--unix-only", arguments)
         self.assertIn("--listen-remote", arguments)
@@ -483,9 +483,9 @@ class DaemonInstallerTests(unittest.TestCase):
     def test_failed_health_check_rolls_back_previous_and_fresh_installs(self):
         result = self.run_installer("--channel", "nightly")
         self.assertEqual(result.returncode, 0, result.stderr)
-        binary = self.home / ".local/bin/octarium-daemon"
-        unit = self.home / ".config/systemd/user/octarium-daemon.service"
-        env_file = self.home / ".config/octarium-daemon/daemon.env"
+        binary = self.home / ".local/bin/morino-daemon"
+        unit = self.home / ".config/systemd/user/morino-daemon.service"
+        env_file = self.home / ".config/morino-daemon/daemon.env"
         previous_binary = binary.read_text()
         unit.write_text(unit.read_text() + "# previous unit\n")
         env_file.write_text("# previous env\n")
@@ -499,7 +499,7 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertIn("# previous unit", unit.read_text())
         self.assertEqual(env_file.read_text(), "# previous env\n")
         self.assertGreaterEqual(
-            self.service_calls().count("systemctl --user enable --now octarium-daemon.service"),
+            self.service_calls().count("systemctl --user enable --now morino-daemon.service"),
             2,
         )
 
@@ -510,21 +510,21 @@ class DaemonInstallerTests(unittest.TestCase):
             "--channel", "nightly", extra_env={"FAKE_DAEMON_UNHEALTHY": "1"}
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((fresh_home / ".local/bin/octarium-daemon").exists())
-        self.assertFalse((fresh_home / ".config/systemd/user/octarium-daemon.service").exists())
-        self.assertFalse((fresh_home / ".config/octarium-daemon/daemon.env").exists())
+        self.assertFalse((fresh_home / ".local/bin/morino-daemon").exists())
+        self.assertFalse((fresh_home / ".config/systemd/user/morino-daemon.service").exists())
+        self.assertFalse((fresh_home / ".config/morino-daemon/daemon.env").exists())
         self.assertIn(
-            "systemctl --user disable --now octarium-daemon.service",
+            "systemctl --user disable --now morino-daemon.service",
             self.service_calls(),
         )
 
     def test_uninstall_keeps_data_and_purge_requires_confirmation(self):
         result = self.run_installer("--channel", "nightly")
         self.assertEqual(result.returncode, 0, result.stderr)
-        binary = self.home / ".local/bin/octarium-daemon"
-        unit = self.home / ".config/systemd/user/octarium-daemon.service"
-        env_file = self.home / ".config/octarium-daemon/daemon.env"
-        data_file = self.home / ".octarium-standalone/data/state"
+        binary = self.home / ".local/bin/morino-daemon"
+        unit = self.home / ".config/systemd/user/morino-daemon.service"
+        env_file = self.home / ".config/morino-daemon/daemon.env"
+        data_file = self.home / ".morino-standalone/data/state"
         data_file.parent.mkdir(parents=True)
         data_file.write_text("state\n")
 
@@ -535,7 +535,7 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertTrue(data_file.exists())
         self.assertTrue(env_file.exists())
         self.assertIn(
-            "systemctl --user disable --now octarium-daemon.service",
+            "systemctl --user disable --now morino-daemon.service",
             self.service_calls(),
         )
 
@@ -552,14 +552,14 @@ class DaemonInstallerTests(unittest.TestCase):
 
         result = self.run_installer("--purge", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((self.home / ".octarium-standalone").exists())
-        self.assertFalse((self.home / ".config/octarium-daemon").exists())
+        self.assertFalse((self.home / ".morino-standalone").exists())
+        self.assertFalse((self.home / ".config/morino-daemon").exists())
 
     def test_purge_refuses_symlinked_data_directory(self):
         target = self.tmp / "actual-data"
         target.mkdir()
         (target / "keep").write_text("keep\n")
-        link = self.home / ".octarium-standalone"
+        link = self.home / ".morino-standalone"
         link.symlink_to(target, target_is_directory=True)
         result = self.run_installer("--purge", "--yes")
         self.assertNotEqual(result.returncode, 0)

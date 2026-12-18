@@ -11,7 +11,7 @@ use octarium_service_tests::process::SpawnedDaemon;
 
 #[test]
 fn a_real_daemon_echoes_the_probe_and_monitor_does_not_keep_its_owner_alive() {
-    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
         .prefix("heartbeat-")

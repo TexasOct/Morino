@@ -128,7 +128,7 @@ class ReleaseGates(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         path = Path("release-candidate")
         path.mkdir()
-        dmg = "Octarium-0.1.0-macos-arm64-gpui-signed.dmg"
+        dmg = "Morino-0.1.0-macos-arm64-gpui-signed.dmg"
         (path / dmg).write_bytes(b"fixture")
         digest = hashlib.sha256(b"fixture").hexdigest()
         archive = dmg.removesuffix(".dmg") + ".zip"
@@ -146,7 +146,7 @@ class ReleaseGates(unittest.TestCase):
         }
         (path / "build-provenance.json").write_text(json.dumps(provenance))
         (path / "SHA256SUMS").write_text(f"{digest}  {dmg}\n{zip_digest}  {archive}\n")
-        (path / "Octarium.app-SHA256SUMS").write_text("fixture")
+        (path / "Morino.app-SHA256SUMS").write_text("fixture")
         (path / "notary-submit.json").write_text('{"status":"Accepted","id":"id"}')
         (path / "notary-log.json").write_text("{}")
         (path / "notary-app-submit.json").write_text('{"status":"Accepted","id":"app"}')

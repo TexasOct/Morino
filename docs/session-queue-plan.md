@@ -49,7 +49,7 @@ cargo nextest run -p octarium-api --lib
 cargo nextest run -p octarium-i18n --lib
 cargo nextest run -p octarium-wire --lib
 cargo nextest run -p octarium-ui-sessions --lib
-cargo nextest run -p octarium-daemon --bin octarium-daemon follow_up
+cargo nextest run -p octarium-daemon --bin morino-daemon follow_up
 cargo nextest run -p octarium-acp --lib
 python3 scripts/agent_text_audit.py check
 ```

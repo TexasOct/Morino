@@ -10,16 +10,16 @@ import { createHash, randomBytes } from "node:crypto";
 import { cleanup } from "../../support/ownership.mjs";
 
 const installed = process.env.PI_SUBAGENTS_CURRENT_ROOT ?? join(homedir(), ".pi/agent/npm/node_modules/pi-subagents");
-const sdk = process.env.OCTARIUM_PI_SDK_PATH ?? join(homedir(), ".pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent");
+const sdk = process.env.MORINO_PI_SDK_PATH ?? join(homedir(), ".pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent");
 const prerequisites = [join(installed, "package.json"), join(installed, "bundle/index.js"), join(sdk, "dist/index.js")];
 const missing = prerequisites.filter(path => !fs.existsSync(path));
 const reason = process.platform !== "darwin" ? "identity-checked process cleanup currently requires macOS"
   : missing.length ? `installed public observer prerequisites unavailable: ${missing.join(", ")}` : undefined;
-if (process.env.OCTARIUM_REQUIRE_PUBLIC_OBSERVER === "1") assert.equal(reason, undefined, reason);
+if (process.env.MORINO_REQUIRE_PUBLIC_OBSERVER === "1") assert.equal(reason, undefined, reason);
 const digest = path => createHash("sha256").update(fs.readFileSync(path)).digest("hex");
 function inventory(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    if (entry.name === "node_modules" || entry.name.startsWith(".octarium-")) return [];
+    if (entry.name === "node_modules" || entry.name.startsWith(".morino-")) return [];
     const path = join(directory, entry.name);
     return entry.isDirectory() ? inventory(path) : entry.isFile() ? [[path, digest(path)]] : [];
   });
@@ -72,14 +72,14 @@ for (const scenario of ["foreground", "detached", "nested"]) {
     try {
       result = await runFixture(runner, { cwd: root, stdio: ["ignore", "pipe", "pipe"],
         env: { PATH: process.env.PATH, HOME: root, TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
-          PI_CODING_AGENT_DIR: root, OCTARIUM_PI_SDK_PATH: sdk, PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT: sdk,
-          OCTARIUM_OBSERVER_FIXTURE_CONFIG: configPath, OCTARIUM_FIXTURE_ROOT: root, OCTARIUM_OWNERSHIP_DIR: processes,
-          OCTARIUM_OWNERSHIP_SECRET: secret, OCTARIUM_CAPTURE_DEADLINE: String(cleanupDeadline),
+          PI_CODING_AGENT_DIR: root, MORINO_PI_SDK_PATH: sdk, PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT: sdk,
+          MORINO_OBSERVER_FIXTURE_CONFIG: configPath, MORINO_FIXTURE_ROOT: root, MORINO_OWNERSHIP_DIR: processes,
+          MORINO_OWNERSHIP_SECRET: secret, MORINO_CAPTURE_DEADLINE: String(cleanupDeadline),
           NODE_OPTIONS: `--import=${support("network-guard.mjs")}` } }, deadline,
           rootPid => cleanup({ directory: processes, secret, rootPid, deadline: cleanupDeadline, receipt: join(root, "timeout-cleanup.json") }));
       assert.equal(result.error, undefined, `${result.error}\n${result.stderr}`);
       assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}\n${result.stdout}`);
-      assert.match(result.stdout, new RegExp(`OCTARIUM_PUBLIC_OBSERVER:${scenario}:ok`));
+      assert.match(result.stdout, new RegExp(`MORINO_PUBLIC_OBSERVER:${scenario}:ok`));
       assert.equal(JSON.parse(fs.readFileSync(report)).passed, true);
     } catch (error) { failure = error; }
     // Independent bounded cleanup, including timeout/failure. Authenticated

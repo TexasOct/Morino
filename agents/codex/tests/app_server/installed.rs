@@ -30,7 +30,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
     let launcher = root.path().join("codex-local-provider");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("MORINO_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(
         &launcher,

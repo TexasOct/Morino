@@ -361,7 +361,7 @@ impl LoggingOptions {
 
     pub(crate) fn from_lookup(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut options = Self::default();
-        if let Some(value) = get("OCTARIUM_LOG_PROFILE") {
+        if let Some(value) = get("MORINO_LOG_PROFILE") {
             if let Some(profile) = value
                 .to_str()
                 .filter(|value| value.len() <= MAX_PROFILE_NAME_BYTES)
@@ -375,7 +375,7 @@ impl LoggingOptions {
                 options.invalid_options += 1;
             }
         }
-        if let Some(value) = get("OCTARIUM_LOG") {
+        if let Some(value) = get("MORINO_LOG") {
             if let Some(value) = value
                 .to_str()
                 .filter(|value| value.len() <= MAX_FILTER_BYTES)
@@ -387,7 +387,7 @@ impl LoggingOptions {
                 options.invalid_options += 1;
             }
         }
-        if let Some(value) = get("OCTARIUM_LOG_DIR") {
+        if let Some(value) = get("MORINO_LOG_DIR") {
             let directory = PathBuf::from(value);
             if directory.is_absolute() {
                 options.directory = Some(directory);
@@ -395,14 +395,14 @@ impl LoggingOptions {
                 options.invalid_options += 1;
             }
         }
-        if let Some(value) = get("OCTARIUM_LOG_STDERR") {
+        if let Some(value) = get("MORINO_LOG_STDERR") {
             match value.to_str() {
                 Some("on") => {}
                 Some("off") => options.stderr = false,
                 _ => options.invalid_options += 1,
             }
         }
-        if let Some(value) = get("OCTARIUM_LOG_DIAGNOSTIC") {
+        if let Some(value) = get("MORINO_LOG_DIAGNOSTIC") {
             let parsed = (|| {
                 let value = value.to_str().filter(|value| value.len() <= 128)?;
                 let mut scopes = Vec::new();
@@ -415,11 +415,11 @@ impl LoggingOptions {
                     );
                 }
                 let mut diagnostic = DiagnosticOptions::new(&scopes).ok()?;
-                if let Some(level) = get("OCTARIUM_LOG_DIAGNOSTIC_LEVEL") {
+                if let Some(level) = get("MORINO_LOG_DIAGNOSTIC_LEVEL") {
                     let level = level.to_str().filter(|value| value.len() <= 5)?;
                     diagnostic = diagnostic.with_level(Level::parse(level)??).ok()?;
                 }
-                if let Some(seconds) = get("OCTARIUM_LOG_DIAGNOSTIC_SECONDS") {
+                if let Some(seconds) = get("MORINO_LOG_DIAGNOSTIC_SECONDS") {
                     let text = seconds.to_str().filter(|value| value.len() <= 4)?;
                     diagnostic = diagnostic
                         .with_duration(Duration::from_secs(text.parse().ok()?))
@@ -464,10 +464,10 @@ mod tests {
     #[test]
     fn profile_is_explicit_and_invalid_environment_is_not_echoed() {
         let env: HashMap<_, _> = [
-            ("OCTARIUM_LOG_PROFILE", "development"),
-            ("OCTARIUM_LOG", "SECRET=[raw]"),
-            ("OCTARIUM_LOG_DIR", "relative/SECRET"),
-            ("OCTARIUM_LOG_STDERR", "SECRET"),
+            ("MORINO_LOG_PROFILE", "development"),
+            ("MORINO_LOG", "SECRET=[raw]"),
+            ("MORINO_LOG_DIR", "relative/SECRET"),
+            ("MORINO_LOG_STDERR", "SECRET"),
         ]
         .into_iter()
         .collect();
@@ -501,9 +501,9 @@ mod tests {
     #[test]
     fn environment_trace_is_timed_and_scope_values_are_finite() {
         let env: HashMap<_, _> = [
-            ("OCTARIUM_LOG_DIAGNOSTIC", "wire"),
-            ("OCTARIUM_LOG_DIAGNOSTIC_LEVEL", "trace"),
-            ("OCTARIUM_LOG_DIAGNOSTIC_SECONDS", "120"),
+            ("MORINO_LOG_DIAGNOSTIC", "wire"),
+            ("MORINO_LOG_DIAGNOSTIC_LEVEL", "trace"),
+            ("MORINO_LOG_DIAGNOSTIC_SECONDS", "120"),
         ]
         .into_iter()
         .collect();
@@ -534,7 +534,7 @@ mod tests {
         ];
         for (input, scope, json) in scopes {
             let options = LoggingOptions::from_lookup(|key| {
-                (key == "OCTARIUM_LOG_DIAGNOSTIC").then(|| OsString::from(input))
+                (key == "MORINO_LOG_DIAGNOSTIC").then(|| OsString::from(input))
             });
             assert_eq!(options.diagnostic.unwrap().scopes, vec![scope]);
             assert_eq!(serde_json::to_value(scope).unwrap(), json);
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(Level::parse("INFO"), None);
         for invalid in ["SECRET", "files_and_terminal", "wire\ntrace"] {
             let options = LoggingOptions::from_lookup(|key| {
-                (key == "OCTARIUM_LOG_DIAGNOSTIC").then(|| OsString::from(invalid))
+                (key == "MORINO_LOG_DIAGNOSTIC").then(|| OsString::from(invalid))
             });
             assert!(options.diagnostic.is_none());
             assert_eq!(options.invalid_options, 1);

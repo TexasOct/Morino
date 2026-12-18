@@ -3,20 +3,20 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>dev.octarium.daemon</string>
+    <string>app.morino.daemon</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/REPLACE_ME/.local/bin/octarium-daemon</string>
+        <string>/Users/REPLACE_ME/.local/bin/morino-daemon</string>
         <string>--unix-only</string>
         <string>--listen</string>
-        <string>/Users/REPLACE_ME/.octarium-standalone/run/daemon.sock</string>
+        <string>/Users/REPLACE_ME/.morino-standalone/run/daemon.sock</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
-        <key>OCTARIUM_UI_DATA_DIR</key>
-        <string>/Users/REPLACE_ME/.octarium-standalone/data</string>
-        <key>OCTARIUM_LOG_DIR</key>
-        <string>/Users/REPLACE_ME/.octarium-standalone/logs</string>
+        <key>MORINO_UI_DATA_DIR</key>
+        <string>/Users/REPLACE_ME/.morino-standalone/data</string>
+        <key>MORINO_LOG_DIR</key>
+        <string>/Users/REPLACE_ME/.morino-standalone/logs</string>
         <key>PATH</key>
         <string>/Users/REPLACE_ME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     </dict>

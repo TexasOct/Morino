@@ -1,4 +1,4 @@
-//! One default home for Octarium-owned data, independent of UI and adapters.
+//! One default home for Morino-owned data, independent of UI and adapters.
 
 pub mod private;
 use std::{
@@ -28,14 +28,14 @@ impl UserPaths {
             .or_else(|| get("USERPROFILE").filter(|value| !value.is_empty()))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let root = home.join(".octarium");
-        let data = get("OCTARIUM_UI_DATA_DIR")
+        let root = home.join(".morino");
+        let data = get("MORINO_UI_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.clone());
-        let sessions = get("OCTARIUM_SESSION_DIR")
+        let sessions = get("MORINO_SESSION_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| data.join("sessions"));
-        let client = get("OCTARIUM_CLIENT_DATA_DIR")
+        let client = get("MORINO_CLIENT_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| data.join("client"));
         Self {
@@ -121,18 +121,18 @@ mod tests {
             "XDG_DATA_HOME" | "XDG_RUNTIME_DIR" | "XDG_STATE_HOME" => Some("/elsewhere".into()),
             _ => None,
         });
-        assert_eq!(paths.root(), Path::new("/users/example/.octarium"));
+        assert_eq!(paths.root(), Path::new("/users/example/.morino"));
         assert_eq!(
             paths.metadata(),
-            Path::new("/users/example/.octarium/ui-metadata.json")
+            Path::new("/users/example/.morino/ui-metadata.json")
         );
         assert_eq!(
             paths.sessions(),
-            Path::new("/users/example/.octarium/sessions")
+            Path::new("/users/example/.morino/sessions")
         );
-        assert_eq!(paths.client(), Path::new("/users/example/.octarium/client"));
-        assert_eq!(paths.runtime(), Path::new("/users/example/.octarium/run"));
-        assert_eq!(paths.logs(), Path::new("/users/example/.octarium/logs"));
+        assert_eq!(paths.client(), Path::new("/users/example/.morino/client"));
+        assert_eq!(paths.runtime(), Path::new("/users/example/.morino/run"));
+        assert_eq!(paths.logs(), Path::new("/users/example/.morino/logs"));
     }
 
     #[test]
@@ -156,8 +156,8 @@ mod tests {
     fn explicit_client_root_overrides_data_client() {
         let paths = UserPaths::from_environment(|name| match name {
             "HOME" => Some("/users/example".into()),
-            "OCTARIUM_UI_DATA_DIR" => Some("/isolated/data".into()),
-            "OCTARIUM_CLIENT_DATA_DIR" => Some("/isolated/client".into()),
+            "MORINO_UI_DATA_DIR" => Some("/isolated/data".into()),
+            "MORINO_CLIENT_DATA_DIR" => Some("/isolated/client".into()),
             _ => None,
         });
         assert_eq!(paths.data(), Path::new("/isolated/data"));
@@ -171,15 +171,15 @@ mod tests {
             "USERPROFILE" => Some("/users/windows".into()),
             _ => None,
         });
-        assert_eq!(paths.root(), Path::new("/users/windows/.octarium"));
+        assert_eq!(paths.root(), Path::new("/users/windows/.morino"));
     }
 
     #[test]
     fn explicit_data_and_session_roots_remain_authoritative() {
         let paths = UserPaths::from_environment(|name| match name {
             "HOME" => Some("/users/example".into()),
-            "OCTARIUM_UI_DATA_DIR" => Some("/isolated/data".into()),
-            "OCTARIUM_SESSION_DIR" => Some("/isolated/history".into()),
+            "MORINO_UI_DATA_DIR" => Some("/isolated/data".into()),
+            "MORINO_SESSION_DIR" => Some("/isolated/history".into()),
             _ => None,
         });
         assert_eq!(
@@ -195,7 +195,7 @@ mod tests {
         });
         assert_eq!(
             paths.sessions(),
-            Path::new("/users/windows/.octarium/sessions")
+            Path::new("/users/windows/.morino/sessions")
         );
     }
 }

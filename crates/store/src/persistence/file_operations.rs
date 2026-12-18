@@ -817,9 +817,9 @@ mod tests {
                     "persistence::file_operations::tests::child_executor",
                     "--nocapture",
                 ])
-                .env("OCTARIUM_FILE_JOURNAL_CHILD", root.path())
+                .env("MORINO_FILE_JOURNAL_CHILD", root.path())
                 .env(
-                    "OCTARIUM_FILE_JOURNAL_EFFECT",
+                    "MORINO_FILE_JOURNAL_EFFECT",
                     if effect { "yes" } else { "no" },
                 )
                 .stdout(std::process::Stdio::null())
@@ -858,14 +858,14 @@ mod tests {
 
     #[test]
     fn child_executor() {
-        let Some(root) = std::env::var_os("OCTARIUM_FILE_JOURNAL_CHILD") else {
+        let Some(root) = std::env::var_os("MORINO_FILE_JOURNAL_CHILD") else {
             return;
         };
         let root = PathBuf::from(root);
         let store = journal(&root);
         let mut lease = store.prepare(intent()).unwrap();
         lease.begin().unwrap();
-        if std::env::var("OCTARIUM_FILE_JOURNAL_EFFECT").unwrap() == "yes" {
+        if std::env::var("MORINO_FILE_JOURNAL_EFFECT").unwrap() == "yes" {
             let effect = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

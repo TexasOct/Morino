@@ -8,7 +8,7 @@ use crate::{
     },
 };
 
-pub const SOURCE: &str = "// Syntax theme preview\nfn main() {\n    let message = \"Hello, Octarium\";\n    let count = 42;\n    println!(\"{message}: {count}\");\n}\n";
+pub const SOURCE: &str = "// Syntax theme preview\nfn main() {\n    let message = \"Hello, Morino\";\n    let count = 42;\n    println!(\"{message}: {count}\");\n}\n";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {

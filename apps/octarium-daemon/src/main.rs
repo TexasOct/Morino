@@ -516,9 +516,9 @@ struct ListenConfig {
 fn parse_remote_listen_target(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     let addr = if let Some((scheme, rest)) = trimmed.split_once("://") {
-        if !matches!(scheme, "tcp" | "octarium") {
+        if !matches!(scheme, "tcp" | "morino") {
             bail!(
-                "unsupported remote listen scheme `{scheme}`; expected tcp://host:port or octarium://host:port"
+                "unsupported remote listen scheme `{scheme}`; expected tcp://host:port or morino://host:port"
             );
         }
         rest.trim_end_matches('/')
@@ -543,10 +543,10 @@ fn listen_config() -> Result<ListenConfig> {
         match arguments[index].as_str() {
             "--help" | "-h" => {
                 println!(
-                    "usage: octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <tcp://host:port | host:port>] [--unix-only]\n\
-                     \x20      octarium-daemon health --socket <absolute path>\n\
+                    "usage: morino-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <tcp://host:port | host:port>] [--unix-only]\n\
+                     \x20      morino-daemon health --socket <absolute path>\n\
                      \n\
-                     --unix-only ignores OCTARIUM_LISTEN_REMOTE and disables all TCP listeners.\n\
+                     --unix-only ignores MORINO_LISTEN_REMOTE and disables all TCP listeners.\n\
                      The default socket lives in the private per-user runtime directory."
                 );
                 std::process::exit(0);
@@ -556,7 +556,7 @@ fn listen_config() -> Result<ListenConfig> {
                     .get(index + 1)
                     .ok_or_else(|| anyhow!("--listen needs a socket path or URL"))?;
                 explicit_listen = true;
-                if value.starts_with("tcp://") || value.starts_with("octarium://") {
+                if value.starts_with("tcp://") || value.starts_with("morino://") {
                     remote = Some(parse_remote_listen_target(value)?);
                 } else if let Some(path) = value.strip_prefix("unix://") {
                     unix = Some(PathBuf::from(path));
@@ -587,7 +587,7 @@ fn listen_config() -> Result<ListenConfig> {
     }
     if !unix_only
         && remote.is_none()
-        && let Ok(env_remote) = std::env::var("OCTARIUM_LISTEN_REMOTE")
+        && let Ok(env_remote) = std::env::var("MORINO_LISTEN_REMOTE")
         && !env_remote.trim().is_empty()
     {
         remote = Some(parse_remote_listen_target(&env_remote)?);

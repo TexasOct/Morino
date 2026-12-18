@@ -271,7 +271,7 @@ impl AgentCatalog for CodexCatalog {
         _: &NativeSessionRef,
         _: &[u8],
     ) -> Result<octarium_agent_protocol::CapturedHistory, AgentCatalogError> {
-        // Opaque native threads have no Octarium-owned file to capture.
+        // Opaque native threads have no Morino-owned file to capture.
         Err(AgentCatalogError::Unsupported)
     }
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {

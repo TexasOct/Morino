@@ -46,7 +46,7 @@ pub struct ClaudeConfig {
 impl Default for ClaudeConfig {
     fn default() -> Self {
         Self {
-            executable: std::env::var_os("OCTARIUM_CLAUDE_PATH")
+            executable: std::env::var_os("MORINO_CLAUDE_PATH")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::path::PathBuf::from("claude")),
             startup_timeout: std::time::Duration::from_secs(60),

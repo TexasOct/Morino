@@ -23,7 +23,7 @@ Project 是磁盘上的一个根目录加上元数据：
 | `UpdateProject { metadata }` | 改展示元数据 |
 | `RenameProject { backend, project, expected_generation, expected_revision, name }` | 用 generation + revision 双重栅栏防冲突 |
 | `SetProjectAgent { project, agent }` | 改默认 agent；已存在会话不受影响 |
-| `RemoveProject { project }` | 移除无 Workspace 的注册；磁盘内容不由 Octarium 删除 |
+| `RemoveProject { project }` | 移除无 Workspace 的注册；磁盘内容不由 Morino 删除 |
 | 侧栏「删除项目」 | daemon 核对项目版本并释放工作区后，一次移除项目和全部 Workspace 注册，含已归档项；重新添加目录不会恢复它们，磁盘文件保留 |
 
 ## Workspace 生命周期

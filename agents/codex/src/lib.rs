@@ -62,7 +62,7 @@ pub struct CodexConfig {
 impl Default for CodexConfig {
     fn default() -> Self {
         Self {
-            executable: std::env::var_os("OCTARIUM_CODEX_PATH")
+            executable: std::env::var_os("MORINO_CODEX_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("codex")),
             startup_timeout: Duration::from_secs(15),

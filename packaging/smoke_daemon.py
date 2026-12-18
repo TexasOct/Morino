@@ -10,14 +10,14 @@ from pathlib import Path
 
 
 def main(binary):
-    with tempfile.TemporaryDirectory(prefix="octarium-smoke-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="morino-smoke-", dir="/tmp") as tmp:
         root = Path(tmp)
         socket = root / "run/daemon.sock"
         env = os.environ | {
-            "OCTARIUM_UI_DATA_DIR": str(root / "data"),
-            "OCTARIUM_SESSION_DIR": str(root / "data/sessions"),
-            "OCTARIUM_LOG_DIR": str(root / "logs"),
-            "OCTARIUM_LISTEN_REMOTE": "invalid-if-read",
+            "MORINO_UI_DATA_DIR": str(root / "data"),
+            "MORINO_SESSION_DIR": str(root / "data/sessions"),
+            "MORINO_LOG_DIR": str(root / "logs"),
+            "MORINO_LISTEN_REMOTE": "invalid-if-read",
         }
         with subprocess.Popen([binary, "--unix-only", "--listen", socket], env=env) as daemon:
             try:

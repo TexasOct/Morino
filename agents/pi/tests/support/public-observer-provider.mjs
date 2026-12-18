@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const config = JSON.parse(readFileSync(process.env.OCTARIUM_OBSERVER_FIXTURE_CONFIG, "utf8"));
+const config = JSON.parse(readFileSync(process.env.MORINO_OBSERVER_FIXTURE_CONFIG, "utf8"));
 const { createAssistantMessageEventStream } = await import(pathToFileURL(join(config.sdk, "../pi-ai/dist/index.js")).href);
 
 async function gate(name, signal) {

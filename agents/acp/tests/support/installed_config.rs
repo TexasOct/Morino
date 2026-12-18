@@ -3,7 +3,7 @@ use agent_client_protocol::AcpAgentConfig;
 
 pub fn codex_config() -> AcpAgentConfig {
     AcpAgentConfig::new(
-        std::env::var_os("OCTARIUM_CODEX_ACP_PATH")
+        std::env::var_os("MORINO_CODEX_ACP_PATH")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "codex-acp".into()),
     )

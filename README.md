@@ -1,6 +1,6 @@
-# Octarium
+# Morino
 
-A macOS desktop UI for local coding-agent sessions. The app is a client: a separate
+A macOS desktop UI for local coding-agent sessions (`morino.app`). The app is a client: a separate
 daemon owns sessions, agent processes, workspace files, Git and PTYs, and a supervisor
 owns the daemon's process lifetime.
 
@@ -8,12 +8,12 @@ owns the daemon's process lifetime.
 
 ```sh
 cargo build --locked -p octarium-client -p octarium-daemon -p octarium-supervisor \
-  --bin octarium --bin octarium-daemon --bin octarium-supervisor
-cargo run --locked --bin octarium
+  --bin morino --bin morino-daemon --bin morino-supervisor
+cargo run --locked --bin morino
 ```
 
 The default workspace is `apps/octarium-client`. Startup registers a local daemon
-profile, starts `octarium-supervisor` on demand, then attaches to the daemon socket.
+profile, starts `morino-supervisor` on demand, then attaches to the daemon socket.
 `--socket PATH` attaches without starting anything.
 
 To register another daemon, open the host selector at the top of the left sidebar
@@ -65,8 +65,8 @@ python3 packaging/distribute.py     # internal macOS arm64 .app / .dmg
 ```
 
 `cargo rel` is an optimized local/QA build with limited debug information; `cargo ship`
-uses the size-focused `dist` profile. The macOS app contains `octarium` with adjacent
-`octarium-daemon` and `octarium-supervisor`, all built from the current checkout. The
+uses the size-focused `dist` profile. The macOS app contains `morino` with adjacent
+`morino-daemon` and `morino-supervisor`, all built from the current checkout. The
 packager defaults to AppKit on macOS. Pass `--client-host gpui` to package the
 GPUI Fast host. Run GPUI Fast locally with:
 
@@ -76,9 +76,9 @@ cargo run --locked -p octarium-client --no-default-features --features gpui
 
 Use `--output-dir target/distribution/<new-name>` for another internal build.
 
-Drag `Octarium.app` into Applications and open it. The menu-bar item is available
+Drag `Morino.app` into Applications and open it. The menu-bar item is available
 while the app connects to the local service. Close the main window to choose between
-hiding it, quitting the client, or canceling. Open Octarium from the menu bar to
+hiding it, quitting the client, or canceling. Open Morino from the menu bar to
 restore the same window. Quitting the client does not stop the local service.
 
 Users supply compatible Node, a Pi agent newer than 1.2.0, and plugins. See

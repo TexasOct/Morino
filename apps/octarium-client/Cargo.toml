@@ -1,5 +1,5 @@
 [package]
-default-run       = "octarium"
+default-run       = "morino"
 edition.workspace = true
 name              = "octarium-client"
 version.workspace = true
@@ -19,11 +19,11 @@ ota-preview = []
 service-tests = []
 
 [[bin]]
-name = "octarium"
+name = "morino"
 path = "src/main.rs"
 
 [[bin]]
-name = "octarium-cef-helper"
+name = "morino-cef-helper"
 path = "src/bin/cef_helper.rs"
 required-features = ["cef-browser"]
 

@@ -1,7 +1,6 @@
 # Formal macOS release handoff
 
-Internal and formal macOS packaging default to AppKit. Pass `--client-host gpui`
-to package GPUI Fast. On native macOS arm64, `python3 packaging/distribute.py --formal-release` requires all of:
+Internal and formal macOS packaging builds AppKit via `nsh package` (`--client-host appkit` only). On native macOS arm64, `python3 packaging/distribute.py --formal-release` requires all of:
 
 - `MORINO_SIGN_IDENTITY`: exact available `Developer ID Application: Publisher (TEAMID)` name.
 - `MORINO_EXPECTED_TEAM_ID`: explicitly confirmed nonempty 10-character Apple Team ID.
@@ -47,11 +46,12 @@ error are preserved for diagnosis. Transport errors without a submission ID cann
 retrieve a service log and still fail closed. A timed-out submission is not resumed
 automatically and never qualifies as an accepted release.
 
-The DMG is the first-install package. For OTA, CI submits the signed app as a ZIP,
-staples the accepted ticket to the app, then creates the final ZIP and DMG. CI
-extracts the final ZIP and verifies the app signature, stapled ticket, and
-Gatekeeper assessment. The DMG also carries its own ticket. The signed manifest
-retains the DMG asset and advertises the ZIP separately. The quarantined Finder
+The DMG is the first-install package. For in-app updates via `nsh-updater`, CI notarizes `Morino.app`,
+staples the accepted ticket to the app, packs `Morino-<version>-macos-aarch64.tar.gz` with
+`COPYFILE_DISABLE=1 tar -pczf`, and creates the signed DMG. CI extracts the final `.tar.gz`
+and verifies the app signature, stapled ticket, and Gatekeeper assessment. The DMG also carries
+its own ticket. Release publication generates `latest.json` + `latest.json.sig` via `nsh update-manifest`
+and updates the rolling `nightly` prerelease pointer when publishing nightly builds.
 installation, drag-copy, and launch test,
 confirmed publisher/artwork and supported-OS acceptance remain release-owner work.
 A `signed` filename by itself proves neither notarization nor Gatekeeper success.

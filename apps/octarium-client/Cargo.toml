@@ -14,7 +14,6 @@ cef-browser = ["dep:cef"]
 default     = ["appkit"]
 gpui        = ["dep:nsh-platform-gpui"]
 gpui-probes = ["gpui", "dep:gpui_platform"]
-ota-preview = []
 # Exposes the headless control surface the service-level suites drive.
 service-tests = []
 
@@ -37,7 +36,6 @@ getrandom.workspace               = true
 libc.workspace                    = true
 nsh-base.workspace                = true
 nsh-core.workspace                = true
-ring                              = "0.17"
 semver                            = "1"
 serde.workspace                   = true
 serde_json.workspace              = true
@@ -85,6 +83,8 @@ nsh-platform-ios      = { workspace = true, features = ["editor", "term", "highl
 alacritty_terminal = { workspace = true }
 block2             = "0.6.2"
 nsh-platform-macos = { workspace = true, optional = true }
+nsh-updater.workspace = true
+ureq.workspace     = true
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
 nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
 # Direct platform factory for the composition probes.

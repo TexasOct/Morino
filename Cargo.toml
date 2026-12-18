@@ -62,7 +62,7 @@ base64 = "=0.23.1"
 errno = "0.3"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
-getrandom = "=0.4.3"
+getrandom = "=0.4.4"
 hmac = "=0.13.0"
 image = { version = "=0.25.10", default-features = false, features = [
     "bmp",
@@ -77,12 +77,13 @@ libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.32", features = ["fs", "user"] }
 notify = "=9.0.0"
-nsh-base = { version = "0.10.0", default-features = false, features = ["editor"] }
-nsh-core = { version = "0.10.0" }
-nsh-ios-app = { version = "0.10.0", default-features = false }
-nsh-platform-gpui = { version = "0.10.0", default-features = false }
-nsh-platform-ios = { version = "0.10.0", default-features = false }
-nsh-platform-macos = { version = "0.10.0", default-features = false }
+nsh-base = { version = "0.10.1", default-features = false, features = ["editor"] }
+nsh-core = { version = "0.10.1" }
+nsh-ios-app = { version = "0.10.1", default-features = false }
+nsh-platform-gpui = { version = "0.10.1", default-features = false }
+nsh-platform-ios = { version = "0.10.1", default-features = false }
+nsh-platform-macos = { version = "0.10.1", default-features = false }
+nsh-updater = "0.10.1"
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
     "rustls-ring",
@@ -112,6 +113,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
     "std",
 ] }
 unic-langid = "=0.9.6"
+ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip"] }
 url = "2.5"
 vte = "=0.15.0"
 x509-parser = "=0.18.1"

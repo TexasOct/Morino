@@ -1,7 +1,18 @@
 {
   "name": "Morino",
   "id": "app.morino.client",
+  "version": "0.1.0",
+  "nsh": ">=0.10.1",
+  "icon": "../../assets/icons/brand/morino.svg",
   "appearance": "system",
+  "dataDir": "${homeDir}/.morino/client/shell",
+  "window": {
+    "defaultSize": { "width": 1180, "height": 780 },
+    "restoreBounds": true
+  },
+  "updater": {
+    "github": "TexasOct/Octarium"
+  },
   "rust": ".",
   "root": "App"
 }

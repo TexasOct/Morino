@@ -1,4 +1,4 @@
-"""Build and publish private, client-only macOS Nightlies from CI."""
+"""Build and verify macOS Nightlies using nsh-updater manifests from CI."""
 
 import base64
 import hashlib
@@ -12,7 +12,6 @@ import tempfile
 
 
 REPO = "TexasOct/Octarium"
-POINTER = "ota-macos-direct-nightly"
 STAGE = Path("target/distribution/morino-only/darwin-arm64")
 CONTEXT = b"nsh-updater-manifest\0"
 PUBLIC_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -47,10 +46,15 @@ def download(tag, name, root):
 
 
 def signed_keys():
-    keys = [base64.b64decode(key.strip(), validate=True)
-            for key in os.environ["MORINO_OTA_PUBLIC_KEYS"].split(",")]
-    require(1 <= len(keys) <= 2 and all(len(key) == 32 for key in keys),
-            "Set MORINO_INTERNAL_OTA_PUBLIC_KEYS to the pinned Ed25519 public key(s)")
+    keys = [
+        base64.b64decode(key.strip(), validate=True)
+        for key in os.environ["MORINO_OTA_PUBLIC_KEYS"].split(",")
+        if key.strip()
+    ]
+    require(
+        1 <= len(keys) <= 2 and all(len(key) == 32 for key in keys),
+        "Set MORINO_OTA_PUBLIC_KEYS to the pinned Ed25519 public key(s)",
+    )
     return keys
 
 
@@ -68,11 +72,30 @@ def verify_manifest(root, raw, signature):
     public = root / "public.der"
     for key in signed_keys():
         public.write_bytes(PUBLIC_DER_PREFIX + key)
-        if subprocess.run([openssl(), "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
-                           "-inkey", public, "-rawin", "-in", framed, "-sigfile", detached],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        if (
+            subprocess.run(
+                [
+                    openssl(),
+                    "pkeyutl",
+                    "-verify",
+                    "-pubin",
+                    "-keyform",
+                    "DER",
+                    "-inkey",
+                    public,
+                    "-rawin",
+                    "-in",
+                    framed,
+                    "-sigfile",
+                    detached,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            == 0
+        ):
             return json.loads(raw)
-    raise SystemExit("Nightly manifest signature is not pinned in installer builds")
+    raise SystemExit("Manifest signature is not pinned in installer builds")
 
 
 def newest_package():
@@ -81,74 +104,54 @@ def newest_package():
         match = NIGHTLY_TAG.fullmatch(release["tag_name"])
         if release["draft"] or not release["prerelease"] or not match:
             continue
-        if any(asset["name"] in ("latest.json", "latest.json.sig") for asset in release["assets"]):
+        names = {asset["name"] for asset in release["assets"]}
+        if {"latest.json", "latest.json.sig"}.issubset(names):
             stamp, commit, build = match.groups()
             releases.append(((stamp, int(build or "0"), commit), release["tag_name"]))
     return max(releases)[1] if releases else None
 
-def require_earlier(sequence):
-    require(type(sequence) is int and 0 < sequence < int(os.environ["MORINO_OTA_NIGHTLY_BUILD"]),
-            "The current Nightly must precede this CI run")
-
-def predecessor(root):
-    package_tag = newest_package()
-    if package_tag:
-        sequence = None
-        tag = package_tag
-    else:
-        sequence = json.loads(download(POINTER, "channel.json", root).read_bytes())["sequence"]
-        require_earlier(sequence)
-        tag = f"ota-macos-nightly-{sequence}"
-    raw = download(tag, "latest.json", root).read_bytes()
-    detached = download(tag, "latest.json.sig", root).read_bytes()
-    manifest = verify_manifest(root, raw, detached)
-    meta = manifest["octarium"]
-    require_earlier(meta["sequence"])
-    require(meta["channel"] == "macos-direct/nightly", "The signed manifest has the wrong channel")
-    if package_tag:
-        require(previous_tag(manifest) == package_tag, "The signed manifest identifies a different release")
-    else:
-        require(meta["sequence"] == sequence, "The signed manifest does not match the Nightly pointer")
-    require(not meta.get("withdrawn", False), "The current Nightly has been withdrawn")
-    return manifest
-
 
 def previous_tag(manifest):
-    url = manifest["octarium"]["manual_url"]
-    prefix = f"https://github.com/{REPO}/releases/tag/"
-    tag = url.removeprefix(prefix)
-    require(url.startswith(prefix) and re.fullmatch(r"nightly-[A-Za-z0-9-]+", tag),
-            "Invalid predecessor release URL")
+    url = manifest["platforms"]["macos-aarch64"]["url"]
+    prefix = f"https://github.com/{REPO}/releases/download/"
+    require(url.startswith(prefix), "Invalid predecessor download URL")
+    tag = url.removeprefix(prefix).split("/", 1)[0]
+    require(
+        NIGHTLY_TAG.fullmatch(tag) is not None,
+        "Invalid predecessor Nightly release tag",
+    )
     return tag
 
 
-def release_file(tag, asset_id):
-    release = api(f"releases/tags/{tag}")
-    assets = [a for a in release["assets"] if a["id"] == asset_id]
-    require(not release["draft"] and len(assets) == 1, "Predecessor DMG asset is unavailable")
-    return assets[0]["name"]
-
-
-def predecessor_artifact(manifest):
-    artifact = manifest["platforms"]["macos-aarch64"]
-    prefix = f"https://api.github.com/repos/{REPO}/releases/assets/"
-    url = artifact["url"]
-    asset_id = url.removeprefix(prefix)
-    require(url.startswith(prefix) and re.fullmatch(r"[1-9][0-9]*", asset_id),
-            "Invalid predecessor asset URL")
-    return artifact, release_file(previous_tag(manifest), int(asset_id))
+def predecessor(root):
+    package_tag = newest_package()
+    require(package_tag is not None, "No published Nightly package exists")
+    raw = download(package_tag, "latest.json", root).read_bytes()
+    detached = download(package_tag, "latest.json.sig", root).read_bytes()
+    manifest = verify_manifest(root, raw, detached)
+    require(
+        previous_tag(manifest) == package_tag,
+        "The signed manifest identifies a different release",
+    )
+    return manifest
 
 
 def is_internal_build(manifest):
-    _, name = predecessor_artifact(manifest)
-    return re.fullmatch(r"(?:Morino|Octarium)-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg", name) is not None
+    tag = previous_tag(manifest)
+    release = api(f"releases/tags/{tag}")
+    require(not release["draft"], "Predecessor release must not be a draft")
+    return any(
+        re.fullmatch(
+            r"(?:Morino|Octarium)-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg",
+            asset["name"],
+        )
+        is not None
+        for asset in release["assets"]
+    )
 
 
 def select():
-    if not newest_package() and not any(
-        release["tag_name"] == POINTER and not release["draft"]
-        for release in api("releases?per_page=30")
-    ):
+    if not newest_package():
         return
     with tempfile.TemporaryDirectory() as work:
         manifest = predecessor(Path(work))
@@ -157,7 +160,13 @@ def select():
 
 
 def build():
-    command = [sys.executable, "packaging/distribute.py", "--formal-release", "--client-host", "appkit"]
+    command = [
+        sys.executable,
+        "packaging/distribute.py",
+        "--formal-release",
+        "--client-host",
+        "appkit",
+    ]
     tag = os.environ["MORINO_OTA_PREDECESSOR"]
     if not tag:
         subprocess.run(command, check=True)
@@ -166,13 +175,21 @@ def build():
         root = Path(work)
         manifest = predecessor(root)
         require(previous_tag(manifest) == tag, "The predecessor changed before packaging")
-        require(manifest["id"] == os.environ["MORINO_BUNDLE_ID"], "Predecessor bundle identifier changed")
-        artifact, name = predecessor_artifact(manifest)
-        require(re.fullmatch(r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg", name),
-                "The predecessor must be a formal AppKit build")
-        image = download(tag, name, root)
-        require(image.stat().st_size == artifact["size"] and sha(image) == artifact["sha256"],
-                "Predecessor DMG hash differs from the signed manifest")
+        require(
+            manifest["id"] == os.environ["MORINO_BUNDLE_ID"],
+            "Predecessor bundle identifier changed",
+        )
+        release = api(f"releases/tags/{tag}")
+        dmg_assets = [
+            a
+            for a in release["assets"]
+            if re.fullmatch(
+                r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg",
+                a["name"],
+            )
+        ]
+        require(len(dmg_assets) == 1, "The predecessor must include a formal AppKit DMG")
+        image = download(tag, dmg_assets[0]["name"], root)
         mount = root / "mounted"
         mount.mkdir()
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)
@@ -188,15 +205,11 @@ def verify_draft(tag, files):
     assets = {asset["name"]: asset for asset in release["assets"]}
     for path in files:
         item = assets[path.name]
-        require(item["size"] == path.stat().st_size and item["digest"] == f"sha256:{sha(path)}",
-                f"Uploaded asset differs from {path.name}")
-
-def draft_asset_id(tag, name):
-    drafts = [item for item in api("releases?per_page=30") if item["tag_name"] == tag and item["draft"]]
-    require(len(drafts) == 1, "Expected exactly one draft for the Nightly tag")
-    assets = [asset["id"] for asset in drafts[0]["assets"] if asset["name"] == name]
-    require(len(assets) == 1, "Expected exactly one DMG in the Nightly draft")
-    return assets[0]
+        require(
+            item["size"] == path.stat().st_size
+            and item["digest"] == f"sha256:{sha(path)}",
+            f"Uploaded asset differs from {path.name}",
+        )
 
 
 if __name__ == "__main__":

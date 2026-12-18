@@ -64,7 +64,17 @@ pub fn app_components(components: &nsh_platform_ios::Components) {
 /// calls.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[nsh_core::prelude::native_module("octarium-client/native")]
-pub fn native(_registry: &mut nsh_core::element::Registry) {}
+pub fn native(_registry: &mut nsh_core::element::Registry) {
+    #[cfg(all(target_os = "macos", feature = "appkit", not(feature = "gpui")))]
+    if let Some(code) = nsh::framework::appkit::init_for_runner() {
+        let status = if code == std::process::ExitCode::SUCCESS {
+            0
+        } else {
+            1
+        };
+        std::process::exit(status);
+    }
+}
 
 // The legacy GPUI client shell and its reference sources have been removed;
 // Git history retains them. Earlier `nsh-neutral-surfaces` snapshot provenance

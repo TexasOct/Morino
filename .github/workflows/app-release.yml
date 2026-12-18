@@ -108,6 +108,7 @@ jobs:
           path: |
             target/distribution/morino-only/linux-x64/*.deb
             target/distribution/morino-only/linux-x64/*.AppImage
+            target/distribution/morino-only/linux-x64/*.tar.gz
             target/distribution/morino-only/linux-x64/*SHA256SUMS
             target/distribution/morino-only/linux-x64/build-provenance.json
             target/distribution/morino-only/linux-x64/ldd.txt
@@ -155,6 +156,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Install nsh CLI 0.10.1
+        run: cargo install nsh-cli --version 0.10.1 --locked
       - name: Regressions before credential provisioning
         run: |
           python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v
@@ -208,7 +211,7 @@ jobs:
           retention-days: 14
           path: |
             target/distribution/morino-only/darwin-arm64/*.dmg
-            target/distribution/morino-only/darwin-arm64/*.zip
+            target/distribution/morino-only/darwin-arm64/*.tar.gz
             target/distribution/morino-only/darwin-arm64/SHA256SUMS
             target/distribution/morino-only/darwin-arm64/Morino.app-SHA256SUMS
             target/distribution/morino-only/darwin-arm64/build-provenance.json

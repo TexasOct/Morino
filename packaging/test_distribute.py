@@ -4,8 +4,8 @@ import json
 import os
 import platform
 import plistlib
-import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -112,14 +112,13 @@ class LayoutTests(unittest.TestCase):
         binary.write_text("#!/bin/sh\nexit 0\n")
         binary.chmod(0o755)
 
-    def plist(self, app, executable="morino"):
-        import plistlib
+    def plist(self, app, executable="Morino"):
         with (app / "Contents/Info.plist").open("wb") as f:
             plistlib.dump({"CFBundleExecutable": executable}, f)
 
     def test_macos_layout_with_spaces(self):
         app = self.root / "Morino.app"
-        self.binary("Morino.app/Contents/MacOS/morino")
+        self.binary("Morino.app/Contents/MacOS/Morino")
         self.binary("Morino.app/Contents/MacOS/morino-daemon")
         self.binary("Morino.app/Contents/MacOS/morino-supervisor")
         self.plist(app)
@@ -131,8 +130,8 @@ class LayoutTests(unittest.TestCase):
             self.binary(f"Morino.app/Contents/MacOS/{name}")
         with (app / "Contents/Info.plist").open("wb") as stream:
             plistlib.dump({
-                "CFBundleExecutable": "morino",
-                "CFBundleIdentifier": "app.morino.ui",
+                "CFBundleExecutable": "Morino",
+                "CFBundleIdentifier": "app.morino.client",
                 "CFBundleVersion": "0.1.0",
             }, stream)
         payload = self.root / "cef"
@@ -207,13 +206,13 @@ class LayoutTests(unittest.TestCase):
 
     def test_missing_companion_is_rejected(self):
         app = self.root / "Morino.app"
-        self.binary("Morino.app/Contents/MacOS/morino")
+        self.binary("Morino.app/Contents/MacOS/Morino")
         self.plist(app)
         with self.assertRaisesRegex(RuntimeError, "morino-daemon"):
             distribute.verify_layout(app)
 
     def test_missing_or_nonexecutable_supervisor_is_rejected(self):
-        self.binary("Morino.app/Contents/MacOS/morino")
+        self.binary("Morino.app/Contents/MacOS/Morino")
         self.binary("Morino.app/Contents/MacOS/morino-daemon")
         app = self.root / "Morino.app"
         self.plist(app)
@@ -282,7 +281,7 @@ class LayoutTests(unittest.TestCase):
             patch.object(distribute, "run", side_effect=command),
             patch.object(distribute, "download", return_value=tool),
         ):
-            distribute.linux(stage, binary, binary, binary)
+            artifacts = distribute.linux(stage, binary, binary, binary)
         self.assertEqual(
             {args[1].name for args in calls if args[0] == "ldd"},
             {"morino-ui", "morino-daemon", "morino-supervisor"},
@@ -296,6 +295,13 @@ class LayoutTests(unittest.TestCase):
         )
         self.assertIn('"$@"', (stage / "Morino.AppDir/AppRun").read_text())
         subprocess.run(["sh", "-n", str(stage / "Morino.AppDir/AppRun")], check=True)
+        tar_path = stage / f"Morino-{distribute.VERSION}-linux-x86_64.tar.gz"
+        self.assertIn(tar_path, artifacts)
+        with tarfile.open(tar_path, "r:gz") as tar:
+            names = set(tar.getnames())
+            self.assertIn("Morino/morino-ui", names)
+            self.assertIn("Morino/morino-daemon", names)
+            self.assertIn("Morino/morino-supervisor", names)
 
 
 class FormalReleaseTests(unittest.TestCase):
@@ -329,7 +335,6 @@ class FormalReleaseTests(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Darwin", "requires native codesign")
     def test_native_codesign_literal_accepts_anchor_and_rejects_wrong_publisher(self):
-        # Apple-signed system code needs no release credentials for this CLI check.
         distribute.run(
             "codesign",
             "--verify",
@@ -399,10 +404,39 @@ class FormalReleaseTests(unittest.TestCase):
         stage = root / "stage"
         stage.mkdir()
         (stage / "licenses").mkdir()
-        binary = root / "binary"
-        binary.write_text("fixture")
-        binary.chmod(0o755)
-        return stage, binary
+        daemon = root / "morino-daemon"
+        supervisor = root / "morino-supervisor"
+        for p in (daemon, supervisor):
+            p.write_text("service fixture")
+            p.chmod(0o755)
+        return stage, daemon, supervisor
+
+    def write_nsh_bundle(self, nsh_out, bundle_id, version):
+        app = Path(nsh_out) / "Morino.app"
+        contents = app / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        (contents / "Resources/nsh/assets").mkdir(parents=True)
+        exe = contents / "MacOS/Morino"
+        exe.write_bytes(b"main fixture")
+        exe.chmod(0o755)
+        (contents / "Resources/AppIcon.icns").write_bytes(b"icns")
+        (contents / "Resources/nsh/app.json").write_text(
+            json.dumps({"id": bundle_id, "name": "Morino"})
+        )
+        with (contents / "Info.plist").open("wb") as stream:
+            plistlib.dump({
+                "CFBundleDisplayName": "Morino",
+                "CFBundleExecutable": "Morino",
+                "CFBundleIconFile": "AppIcon",
+                "CFBundleIdentifier": bundle_id,
+                "CFBundleName": "Morino",
+                "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": version,
+                "CFBundleVersion": version,
+            }, stream)
+        (Path(nsh_out) / "Morino.entitlements").write_text(
+            "<plist version=\"1.0\"><dict/></plist>\n"
+        )
 
     def fake_tools(self, calls, failure=None, status="Accepted"):
         def command(*args, **kwargs):
@@ -414,15 +448,27 @@ class FormalReleaseTests(unittest.TestCase):
                     "reason": "compiler-artifact",
                     "target": {"name": name, "kind": ["bin"]},
                     "executable": str(Path(__file__).resolve()),
-                }) for name in ("morino", "morino-daemon", "morino-supervisor"))
+                }) for name in ("morino-daemon", "morino-supervisor"))
+            if len(args) >= 3 and args[1:3] == ("package", "--target"):
+                out_dir = args[args.index("--out") + 1]
+                bundle_id = args[args.index("--id") + 1]
+                ver = args[args.index("--app-version") + 1]
+                self.write_nsh_bundle(out_dir, bundle_id, ver)
+                return ""
             if args[0] == "file":
-                return "Mach-O executable" if args[-1].name in {"morino", "morino-daemon", "morino-supervisor"} else "text"
+                return "Mach-O executable" if args[-1].name in {"Morino", "morino-daemon", "morino-supervisor"} else "text"
             if args[:2] == ("hdiutil", "create"):
                 args[-1].write_bytes(b"image")
             if args[:3] == ("ditto", "-c", "-k"):
                 args[-1].write_bytes(b"app archive")
-            elif args[0] == "/usr/bin/tar":
-                distribute.shutil.copytree(args[-3].parent / "Morino.app", args[-1] / "Morino.app")
+            elif args[0] == "/usr/bin/tar" and "-c" in args:
+                f_idx = args.index("-f")
+                Path(args[f_idx + 1]).write_bytes(b"tar.gz archive")
+            elif args[0] == "/usr/bin/tar" and "-x" in args:
+                f_idx = args.index("-f")
+                c_idx = args.index("-C")
+                src_app = Path(args[f_idx + 1]).parent / "Morino.app"
+                distribute.shutil.copytree(src_app, Path(args[c_idx + 1]) / "Morino.app")
             elif args[0] == "ditto":
                 distribute.shutil.copytree(args[-2], args[-1])
             if args[:2] == ("hdiutil", "attach"):
@@ -445,7 +491,9 @@ class FormalReleaseTests(unittest.TestCase):
             calls = []
             out = root / "out"
             with (
+                patch.dict(os.environ, {"MORINO_OTA_PUBLIC_KEYS": "keyA,keyB"}),
                 patch.object(distribute, "OUT", out),
+                patch.object(distribute, "find_nsh", return_value="nsh"),
                 patch.object(distribute, "release_config", return_value=self.config),
                 patch.object(distribute.platform, "system", return_value="Darwin"),
                 patch.object(distribute.platform, "machine", return_value="arm64"),
@@ -455,14 +503,6 @@ class FormalReleaseTests(unittest.TestCase):
                     side_effect=lambda s, n: (s / "licenses").mkdir(),
                 ),
                 patch.object(distribute, "run", side_effect=self.fake_tools(calls)),
-                patch.object(
-                    distribute.shutil,
-                    "copy2",
-                    side_effect=lambda src, dst: (
-                        Path(dst).write_text("fixture"),
-                        Path(dst).chmod(0o755),
-                    ),
-                ),
                 patch("sys.argv", ["distribute.py", "--formal-release"]),
             ):
                 distribute.main()
@@ -470,14 +510,15 @@ class FormalReleaseTests(unittest.TestCase):
             app = stage / "Morino.app"
             with (app / "Contents/Info.plist").open("rb") as info_stream:
                 info = plistlib.load(info_stream)
-            self.assertEqual(info["CFBundleExecutable"], "morino")
-            self.assertEqual(info["CFBundleName"], "Morino")
-            self.assertEqual(info["CFBundleDisplayName"], "Morino")
-            self.assertEqual(info["CFBundleIconFile"], "AppIcon")
-            icon = app / "Contents/Resources/AppIcon.icns"
-            self.assertTrue(icon.is_file())
-            self.assertFalse(os.access(icon, os.X_OK))
-            self.assertEqual(icon.read_bytes(), distribute.APP_ICON_ICNS.read_bytes())
+            self.assertEqual(info["CFBundleExecutable"], "Morino")
+            self.assertEqual(info["CFBundleIdentifier"], self.config["MORINO_BUNDLE_ID"])
+            updater_cfg = json.loads(
+                (app / "Contents/Resources/nsh/assets/nsh-updater.json").read_text()
+            )
+            self.assertEqual(updater_cfg["publicKey"], "keyA")
+            self.assertEqual(updater_cfg["github"], distribute.GITHUB_REPO)
+            self.assertIn("nightly", updater_cfg["channels"])
+
             dmg = next(stage.glob("*.dmg"))
             self.assertEqual(dmg.name, f"Morino-{distribute.VERSION}-macos-arm64-appkit-signed.dmg")
             self.assertEqual(
@@ -485,7 +526,8 @@ class FormalReleaseTests(unittest.TestCase):
                 "appkit",
             )
             self.assertEqual(dmg.read_bytes(), b"final stapled image")
-            archive = dmg.with_suffix(".zip")
+            archive = stage / f"Morino-{distribute.VERSION}-macos-aarch64.tar.gz"
+            self.assertTrue(archive.is_file())
             self.assertIn(distribute.sha(archive), (stage / "SHA256SUMS").read_text())
             self.assertIn(distribute.sha(dmg), (stage / "SHA256SUMS").read_text())
             self.assertIn(
@@ -507,8 +549,9 @@ class FormalReleaseTests(unittest.TestCase):
                 a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
             ]
             self.assertEqual(len(app_signs), 4)
-            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"morino", "morino-daemon", "morino-supervisor"})
+            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"Morino", "morino-daemon", "morino-supervisor"})
             self.assertEqual(app_signs[3][-1].name, "Morino.app")
+            self.assertIn("--entitlements", app_signs[3])
             for args in app_signs:
                 self.assertIn("--timestamp", args)
                 self.assertIn("runtime", args)
@@ -522,16 +565,16 @@ class FormalReleaseTests(unittest.TestCase):
                 any(a[0] == "codesign" and "-R" in a for a in calls[:image])
             )
             app_staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple") and a[-1].name == "Morino.app")
-            final_zip = index(lambda a: a[:3] == ("ditto", "-c", "-k") and a[-1] == archive)
-            self.assertLess(app_staple, final_zip)
-            self.assertLess(final_zip, image)
+            final_tar = index(lambda a: a[0] == "/usr/bin/tar" and "-c" in a and archive in a)
+            self.assertLess(app_staple, final_tar)
+            self.assertLess(final_tar, image)
 
     def predecessor(self, root):
         app = root / "previous" / "Morino.app"
         bin_dir = app / "Contents/MacOS"
         bin_dir.mkdir(parents=True)
         with (app / "Contents/Info.plist").open("wb") as info:
-            plistlib.dump({"CFBundleExecutable": "morino"}, info)
+            plistlib.dump({"CFBundleExecutable": "Morino"}, info)
         for name in distribute.BINARIES:
             executable = bin_dir / name
             executable.write_bytes(f"previous signed {name}".encode())
@@ -541,7 +584,7 @@ class FormalReleaseTests(unittest.TestCase):
     def test_client_only_release_preserves_signed_service_executables(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            stage, binary = self.fixture(root)
+            stage, daemon, supervisor = self.fixture(root)
             predecessor = self.predecessor(root)
             bin_dir = predecessor / "Contents/MacOS"
             calls = []
@@ -550,28 +593,29 @@ class FormalReleaseTests(unittest.TestCase):
             def inspect_mounted_image(*args, **kwargs):
                 result = tools(*args, **kwargs)
                 if args[:2] == ("hdiutil", "attach"):
-                    for name in distribute.BINARIES[1:]:
+                    for name in distribute.SERVICE_BINARIES:
                         shipped = args[-2] / "Morino.app/Contents/MacOS" / name
                         self.assertEqual(shipped.read_bytes(), (bin_dir / name).read_bytes())
                 return result
 
-            with patch.object(distribute, "run", side_effect=inspect_mounted_image):
+            with patch.object(distribute, "find_nsh", return_value="nsh"), \
+                    patch.object(distribute, "run", side_effect=inspect_mounted_image):
                 distribute.macos(
-                    stage, binary, binary, binary, self.config, client_only_from=predecessor
+                    stage, daemon, supervisor, self.config, client_only_from=predecessor
                 )
             app_bin = stage / "Morino.app/Contents/MacOS"
-            for name in distribute.BINARIES[1:]:
+            for name in distribute.SERVICE_BINARIES:
                 self.assertEqual((app_bin / name).read_bytes(), (bin_dir / name).read_bytes())
                 self.assertFalse(any(
                     args[0] == "codesign" and "--sign" in args and args[-1] == app_bin / name
                     for args in calls
                 ))
-            self.assertEqual((app_bin / "morino").read_bytes(), binary.read_bytes())
+            self.assertEqual((app_bin / "Morino").read_bytes(), b"main fixture")
 
     def test_client_only_release_rejects_service_mode_change_in_final_dmg(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            stage, binary = self.fixture(root)
+            stage, daemon, supervisor = self.fixture(root)
             predecessor = self.predecessor(root)
             calls = []
             tools = self.fake_tools(calls)
@@ -584,11 +628,12 @@ class FormalReleaseTests(unittest.TestCase):
                 return result
 
             with (
+                patch.object(distribute, "find_nsh", return_value="nsh"),
                 patch.object(distribute, "run", side_effect=alter_mounted_image),
                 self.assertRaisesRegex(RuntimeError, "Final DMG changed the retained service payload"),
             ):
                 distribute.macos(
-                    stage, binary, None, None, self.config, client_only_from=predecessor
+                    stage, None, None, self.config, client_only_from=predecessor
                 )
             self.assertEqual(calls[-1][:2], ("hdiutil", "detach"))
 
@@ -618,26 +663,24 @@ class FormalReleaseTests(unittest.TestCase):
                 self.subTest(forbidden=forbidden),
                 tempfile.TemporaryDirectory() as temp,
             ):
-                stage, binary = self.fixture(Path(temp))
+                stage, daemon, supervisor = self.fixture(Path(temp))
                 calls = []
-                with patch.object(
-                    distribute, "run", side_effect=self.fake_tools(calls, failure)
-                ):
+                with patch.object(distribute, "find_nsh", return_value="nsh"), \
+                        patch.object(distribute, "run", side_effect=self.fake_tools(calls, failure)):
                     with self.assertRaises(subprocess.CalledProcessError):
-                        distribute.macos(stage, binary, binary, binary, self.config)
+                        distribute.macos(stage, daemon, supervisor, self.config)
                 if forbidden:
                     self.assertFalse(any(a[0] == forbidden for a in calls if forbidden != "xcrun" or a[:3] == ("xcrun", "notarytool", "submit") and a[3].suffix == ".dmg"))
                 self.assertFalse((stage / "SHA256SUMS").exists())
 
     def test_rejected_notary_saves_log_and_never_staples(self):
         with tempfile.TemporaryDirectory() as temp:
-            stage, binary = self.fixture(Path(temp))
+            stage, daemon, supervisor = self.fixture(Path(temp))
             calls = []
-            with patch.object(
-                distribute, "run", side_effect=self.fake_tools(calls, status="Invalid")
-            ):
+            with patch.object(distribute, "find_nsh", return_value="nsh"), \
+                    patch.object(distribute, "run", side_effect=self.fake_tools(calls, status="Invalid")):
                 with self.assertRaisesRegex(RuntimeError, "not Accepted"):
-                    distribute.macos(stage, binary, binary, binary, self.config)
+                    distribute.macos(stage, daemon, supervisor, self.config)
             self.assertTrue((stage / "notary-app-log.json").is_file())
             self.assertIn("Invalid", (stage / "notary-app-submit.json").read_text())
             self.assertFalse(any(a[:2] == ("xcrun", "stapler") for a in calls))
@@ -707,65 +750,55 @@ class FormalReleaseTests(unittest.TestCase):
             package.assert_not_called()
 
     def test_cargo_missing_supervisor_artifact_never_packages(self):
-        artifacts = "\n".join(json.dumps({
+        artifacts = json.dumps({
             "reason": "compiler-artifact",
-            "target": {"name": name, "kind": ["bin"]},
+            "target": {"name": "morino-daemon", "kind": ["bin"]},
             "executable": str(Path(__file__).resolve()),
-        }) for name in ("morino", "morino-daemon"))
+        })
         with (
+            patch.object(distribute.platform, "system", return_value="Darwin"),
             patch.object(distribute, "run", return_value=artifacts),
             self.assertRaisesRegex(RuntimeError, "morino-supervisor"),
         ):
-            distribute.build_binaries("gpui")
+            distribute.build_binaries("appkit")
 
-    def test_each_client_host_builds_its_own_feature_set(self):
-        for host in distribute.CLIENT_HOSTS:
-            calls = []
-
-            def fake(*a, **kw):
-                calls.append(a)
-                return ""
-
-            with (
-                patch.object(distribute.platform, "system", return_value="Darwin"),
-                patch.object(distribute, "run", side_effect=fake),
-                self.assertRaisesRegex(RuntimeError, "current Morino executable"),
-            ):
-                distribute.build_binaries(host)
-            build = next(a for a in calls if a[:2] == ("cargo", "build"))
-            self.assertIn("--no-default-features", build)
-            self.assertIn(f"octarium-client/{host}", build)
+    def test_darwin_build_requests_companion_packages_only(self):
+        with (
+            patch.object(distribute.platform, "system", return_value="Darwin"),
+            patch.object(distribute, "run", side_effect=self.fake_tools([])) as run,
+        ):
+            result = distribute.build_binaries("appkit")
+            self.assertEqual(len(result), 2)
+        command = run.call_args.args
+        self.assertIn("octarium-daemon", command)
+        self.assertIn("octarium-supervisor", command)
+        self.assertNotIn("octarium-client", command)
 
     def test_client_only_build_requests_no_service_packages(self):
         with (
             patch.object(distribute.platform, "system", return_value="Darwin"),
             patch.object(distribute, "run", side_effect=self.fake_tools([])) as run,
         ):
-            self.assertEqual(
-                distribute.build_binaries("gpui", client_only=True),
-                (Path(__file__).resolve(),),
-            )
-        command = run.call_args.args
-        self.assertIn("octarium-client", command)
-        self.assertNotIn("octarium-daemon", command)
-        self.assertNotIn("octarium-supervisor", command)
+            self.assertEqual(distribute.build_binaries("appkit", client_only=True), ())
+            run.assert_not_called()
 
     def test_staple_retries_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:
-            stage, binary = self.fixture(Path(temp))
+            stage, daemon, supervisor = self.fixture(Path(temp))
             calls = []
 
             def failure(a):
                 return a[:3] == ("xcrun", "stapler", "staple")
 
             with (
+                patch.object(distribute, "find_nsh", return_value="nsh"),
                 patch.object(
                     distribute, "run", side_effect=self.fake_tools(calls, failure)
                 ),
                 patch.object(distribute.time, "sleep"),
             ):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    distribute.macos(stage, binary, binary, binary, self.config)
+                    distribute.macos(stage, daemon, supervisor, self.config)
             self.assertEqual(sum(failure(a) for a in calls), 3)
             self.assertFalse(any(a[0] == "spctl" for a in calls))
 

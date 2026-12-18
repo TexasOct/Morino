@@ -1,9 +1,7 @@
 //! Host quit bridge: the app asks, the running host ends the process.
 //!
-//! The NSH AppKit runner owns its event loop, so its own quit is the last call.
-//! The GPUI Fast host runs AppKit's delegate beside GPUI, where the process
-//! exits only after `applicationShouldTerminate:` answers; that bridge hands
-//! the request back to the app so the shutdown can finish first.
+//! The NSH AppKit runner owns its event loop; GPUI runs AppKit's delegate
+//! beside GPUI and answers `applicationShouldTerminate:`.
 
 #[cfg(not(feature = "gpui"))]
 use nsh_core::element::desktop;
@@ -35,38 +33,10 @@ pub(crate) fn cancel(host: Host) {
     }
 }
 
-/// Stops AppKit's event loop on the main thread so a requested install can
-/// finish the client's save barrier. Returns whether the stop was requested; a
-/// stopped application or one showing a modal keeps running.
-#[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
-pub(crate) fn stop_event_loop() -> bool {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
-    use objc2_foundation::NSPoint;
-
-    let Some(main) = MainThreadMarker::new() else {
-        return false;
-    };
-    let app = NSApplication::sharedApplication(main);
-    if !app.isRunning() || app.modalWindow().is_some() {
-        return false;
-    }
-    let Some(wake) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-        NSEventType::ApplicationDefined,
-        NSPoint::new(0.0, 0.0),
-        NSEventModifierFlags::empty(),
-        0.0,
-        0,
-        None,
-        0,
-        0,
-        0,
-    ) else {
-        return false;
-    };
-    app.stop(None);
-    app.postEvent_atStart(&wake, true);
-    true
+/// Restarts the app after an update has been swapped in on disk.
+#[cfg(not(feature = "gpui"))]
+pub(crate) fn restart_appkit() {
+    desktop::restart();
 }
 
 /// Ends the app through the running host.

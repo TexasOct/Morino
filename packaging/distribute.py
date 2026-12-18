@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Morino-only artifacts; Node, Pi and plugins remain user-managed."""
+"""Native Morino-only artifacts via nsh package; Node, Pi and plugins remain user-managed."""
 
 import argparse
 from datetime import datetime, timezone
@@ -12,6 +12,8 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -23,13 +25,16 @@ import chromium
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-only"
-BINARIES = ("morino", "morino-daemon", "morino-supervisor")
-PACKAGES = ("octarium-client", "octarium-daemon", "octarium-supervisor")
-APP_ICON_ICNS = ROOT / "assets/icons/brand/AppIcon.icns"
-# The macOS NSH client hosts: `gpui` (GPUI Fast) and `appkit`. They differ only
-# in the client binary; the daemon and supervisor are the same.
-CLIENT_HOSTS = ("appkit", "gpui")
+BINARIES = ("Morino", "morino-daemon", "morino-supervisor")
+SERVICE_BINARIES = ("morino-daemon", "morino-supervisor")
+LINUX_BINARIES = ("morino-ui", "morino-daemon", "morino-supervisor")
+GITHUB_REPO = "TexasOct/Octarium"
+NIGHTLY_MANIFEST_URL = (
+    f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
+)
+CLIENT_HOSTS = ("appkit",)
 DEFAULT_CLIENT_HOST = "appkit"
+DEFAULT_BUNDLE_ID = "app.morino.client"
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
 ]
@@ -45,6 +50,19 @@ def sha(p):
 
 def js(p, obj):
     p.write_text(json.dumps(obj, indent=2) + "\n")
+
+
+def find_nsh():
+    for candidate in (
+        os.environ.get("NSH_BIN"),
+        shutil.which("nsh"),
+        str(Path.home() / ".local/bin/nsh"),
+    ):
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise RuntimeError(
+        "Could not find `nsh` CLI executable; install `nsh-cli` or set NSH_BIN"
+    )
 
 
 def download(url, digest, name):
@@ -258,7 +276,7 @@ def service_payload(app, release):
     if any(not stat.S_ISDIR(path.lstat().st_mode) for path in directories):
         raise RuntimeError("Expected real directories for the macOS service payload")
     payload = {}
-    for name in BINARIES[1:]:
+    for name in SERVICE_BINARIES:
         path = directories[-1] / name
         mode = path.lstat().st_mode
         if not stat.S_ISREG(mode) or not mode & 0o111:
@@ -282,8 +300,32 @@ def create_dmg(source, destination):
             time.sleep(2 ** attempt)
 
 
-def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
-          client_only_from=None, cef_payload=None, cef_helper=None):
+def updater_config_payload(bundle_id, version, public_key):
+    return {
+        "id": bundle_id,
+        "version": version,
+        "name": "Morino",
+        "github": GITHUB_REPO,
+        "channels": {"nightly": NIGHTLY_MANIFEST_URL},
+        "publicKey": public_key,
+    }
+
+
+def write_updater_config(app, bundle_id, updater_version):
+    raw_keys = os.environ.get("MORINO_OTA_PUBLIC_KEYS", "")
+    keys = [key.strip() for key in raw_keys.split(",") if key.strip()]
+    if not keys:
+        return None
+    target = app / "Contents/Resources/nsh/assets/nsh-updater.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    js(target, updater_config_payload(bundle_id, updater_version, keys[0]))
+    return target
+
+
+def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
+          client_only_from=None, cef_payload=None, cef_helper=None, identity=None):
+    if host not in CLIENT_HOSTS:
+        raise RuntimeError(f"Unsupported macOS packaging client host: {host}")
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Morino.app":
@@ -292,39 +334,63 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         verify_layout(client_only_from, allow_cef=predecessor_cef)
         retained = service_payload(client_only_from, release)
         verify_publisher(client_only_from, release, release["MORINO_BUNDLE_ID"])
-        daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in BINARIES[1:])
+        daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in SERVICE_BINARIES)
+
+    bundle_id = (
+        release["MORINO_BUNDLE_ID"]
+        if release
+        else os.environ.get("MORINO_BUNDLE_ID", "").strip() or DEFAULT_BUNDLE_ID
+    )
+    updater_version = identity or os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or VERSION
 
     app = stage / "Morino.app"
+    nsh_stage = stage / "nsh-stage"
+    nsh_stage.mkdir()
+    nsh_env = os.environ.copy()
+    if cef_payload is not None:
+        nsh_env["CEF_PATH"] = str(cef_payload)
+    run(
+        find_nsh(),
+        "package",
+        "--target",
+        "macos",
+        ROOT / "apps/octarium-client",
+        "--out",
+        nsh_stage,
+        "--id",
+        bundle_id,
+        "--app-version",
+        VERSION,
+        env=nsh_env,
+    )
+    built_app = nsh_stage / "Morino.app"
+    if not built_app.is_dir():
+        raise RuntimeError("nsh package did not produce Morino.app")
+    shutil.move(str(built_app), str(app))
+    entitlements = nsh_stage / "Morino.entitlements"
+    entitlements_path = None
+    if entitlements.is_file():
+        entitlements_path = stage / "Morino.entitlements"
+        shutil.move(str(entitlements), str(entitlements_path))
+    shutil.rmtree(nsh_stage)
+
     c = app / "Contents"
-    (c / "MacOS").mkdir(parents=True)
-    (c / "Resources").mkdir()
-    shutil.copytree(stage / "licenses", c / "Resources/licenses")
-    shutil.copyfile(APP_ICON_ICNS, c / "Resources/AppIcon.icns")
-    shutil.copy2(binary, c / "MacOS" / BINARIES[0])
-    shutil.copy2(daemon, c / "MacOS" / BINARIES[1])
-    shutil.copy2(supervisor, c / "MacOS" / BINARIES[2])
-    with (c / "Info.plist").open("wb") as f:
-        plistlib.dump(
-            {
-                "CFBundleDisplayName": "Morino",
-                "CFBundleExecutable": BINARIES[0],
-                "CFBundleIconFile": "AppIcon",
-                "CFBundleIdentifier": release["MORINO_BUNDLE_ID"]
-                if release
-                else "app.morino.ui",
-                "CFBundleName": "Morino",
-                "CFBundlePackageType": "APPL",
-                "CFBundleShortVersionString": VERSION,
-                "CFBundleVersion": VERSION,
-                "LSMinimumSystemVersion": "13.0",
-                "NSHighResolutionCapable": True,
-            },
-            f,
-        )
+    licenses_dest = c / "Resources/licenses"
+    if not licenses_dest.exists():
+        shutil.copytree(stage / "licenses", licenses_dest)
+    shutil.copy2(daemon, c / "MacOS" / SERVICE_BINARIES[0])
+    shutil.copy2(supervisor, c / "MacOS" / SERVICE_BINARIES[1])
+    for name in BINARIES:
+        executable = c / "MacOS" / name
+        if executable.exists():
+            executable.chmod(0o755)
+    write_updater_config(app, bundle_id, updater_version)
+
     if cef_payload is not None:
         chromium.install(app, cef_payload, cef_helper)
     verify_layout(app, allow_cef=cef_payload is not None)
-    identity = (
+
+    signing_identity = (
         release["MORINO_SIGN_IDENTITY"]
         if release
         else os.environ.get("MORINO_SIGN_IDENTITY")
@@ -342,11 +408,12 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             )
             if result.returncode:
                 raise RuntimeError("Could not unlock the private Nightly keychain")
-        identity = fingerprint
+        signing_identity = fingerprint
         sign_args = ["--timestamp=none", "--keychain", keychain]
     else:
         sign_args = ["--timestamp", "--options", "runtime"]
-    if identity:
+
+    if signing_identity:
         retained_paths = {c / "MacOS" / name for name in retained or ()}
         if cef_payload is not None:
             framework, helpers = chromium.validate(c / "Frameworks")
@@ -358,61 +425,68 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             if p in retained_paths or (framework_binary is not None and p.resolve() == framework_binary):
                 continue
             if p.is_file() and not p.is_symlink() and "Mach-O" in run("file", "-b", p):
-                args = [
+                run(
                     "codesign",
                     "--force",
                     *sign_args,
                     "--sign",
-                    identity,
-                ]
-                run(*args, p)
+                    signing_identity,
+                    p,
+                )
         if cef_payload is not None:
-            chromium.sign(framework, helpers, identity, run, keychain=keychain)
-        run(
-            "codesign",
-            "--force",
-            *sign_args,
-            "--sign",
-            identity,
-            app,
-        )
+            chromium.sign(framework, helpers, signing_identity, run, keychain=keychain)
+        outer_args = ["codesign", "--force", *sign_args]
+        if entitlements_path is not None and entitlements_path.is_file():
+            outer_args.extend(["--entitlements", entitlements_path])
+        outer_args.extend(["--sign", signing_identity, app])
+        run(*outer_args)
     else:
-        run("codesign", "--force", "--deep", "--sign", "-", app)
+        adhoc_args = ["codesign", "--force", "--deep"]
+        if entitlements_path is not None and entitlements_path.is_file():
+            adhoc_args.extend(["--entitlements", entitlements_path])
+        adhoc_args.extend(["--sign", "-", app])
+        run(*adhoc_args)
+    if entitlements_path is not None:
+        entitlements_path.unlink(missing_ok=True)
+
     run("codesign", "--verify", "--deep", "--strict", app)
     if release:
         verify_publisher(app, release, release["MORINO_BUNDLE_ID"])
     if retained is not None and service_payload(app, release) != retained:
         raise RuntimeError("Client-only signing changed the installed service payload")
+
     variant = "-chromium-preview" if cef_payload is not None else ""
-    ota_zip = None
+    ota_archive = stage / f"Morino-{VERSION}-macos-aarch64{variant}.tar.gz"
+    tar_env = dict(os.environ, COPYFILE_DISABLE="1")
     if release:
-        ota_zip = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}-signed.zip"
         with tempfile.TemporaryDirectory(prefix="app-notary-", dir=stage) as work:
             directory = Path(work)
             submission = directory / "app-submission.zip"
-            zip_args = ("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app)
-            run(*zip_args, submission)
+            run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, submission)
             notarize(submission, stage, release["MORINO_NOTARY_PROFILE"],
                      staple=app, evidence="notary-app")
-            run(*zip_args, ota_zip)
+            run("/usr/bin/tar", "-p", "-c", "-z", "-f", ota_archive, "-C", stage, app.name, env=tar_env)
             extracted = directory / "extracted"
             extracted.mkdir()
-            run("/usr/bin/tar", "-x", "-p", "--mac-metadata", "-f", ota_zip, "-C", extracted)
+            run("/usr/bin/tar", "-x", "-p", "-f", ota_archive, "-C", extracted)
             packaged_app = extracted / app.name
             if list(extracted.iterdir()) != [packaged_app] or packaged_app.is_symlink():
-                raise RuntimeError("Final ZIP must contain one Morino.app bundle")
+                raise RuntimeError("Final tar.gz must contain one Morino.app bundle")
             verify_layout(packaged_app, allow_cef=cef_payload is not None)
             verify_publisher(packaged_app, release, release["MORINO_BUNDLE_ID"])
             run("xcrun", "stapler", "validate", packaged_app)
             run("spctl", "--assess", "--type", "execute", "--verbose=2", packaged_app)
             if retained is not None and service_payload(packaged_app, release) != retained:
-                raise RuntimeError("Final ZIP changed the retained service payload")
+                raise RuntimeError("Final tar.gz changed the retained service payload")
+    else:
+        run("/usr/bin/tar", "-p", "-c", "-z", "-f", ota_archive, "-C", stage, app.name, env=tar_env)
+
     sums(app)
     image = stage / "dmg-root"
     image.mkdir()
     run("ditto", app, image / app.name)
     (image / "Applications").symlink_to("/Applications")
-    label = "self-signed" if fingerprint else "signed" if identity else "unsigned"
+    label = "self-signed" if fingerprint else "signed" if signing_identity else "unsigned"
     dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}{variant}-{label}.dmg"
     create_dmg(image, dmg)
     profile = os.environ.get("MORINO_NOTARY_PROFILE")
@@ -431,7 +505,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         finally:
             run("hdiutil", "detach", mount)
     elif release:
-        run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
+        run("codesign", "--force", "--timestamp", "--sign", signing_identity, dmg)
         verify_publisher(dmg, release)
         notarize(dmg, stage, release["MORINO_NOTARY_PROFILE"])
         verify_publisher(dmg, release)
@@ -458,7 +532,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         finally:
             run("hdiutil", "detach", mount)
     elif profile:
-        if not identity:
+        if not signing_identity:
             raise RuntimeError("Notarization requires MORINO_SIGN_IDENTITY")
         run(
             "xcrun",
@@ -470,7 +544,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             "--wait",
         )
         run("xcrun", "stapler", "staple", dmg)
-    return [dmg, ota_zip] if ota_zip else [dmg]
+    return [dmg, ota_archive]
 
 
 def linux(stage, binary, daemon, supervisor):
@@ -480,6 +554,8 @@ def linux(stage, binary, daemon, supervisor):
     shutil.copy2(binary, lib / "morino-ui")
     shutil.copy2(daemon, lib / "morino-daemon")
     shutil.copy2(supervisor, lib / "morino-supervisor")
+    for name in LINUX_BINARIES:
+        (lib / name).chmod(0o755)
     shutil.copytree(stage / "licenses", app / "usr/share/doc/morino-ui/licenses")
     (app / "usr/bin").mkdir()
     (app / "usr/bin/morino-ui").symlink_to("../lib/morino-ui/morino-ui")
@@ -502,7 +578,20 @@ def linux(stage, binary, daemon, supervisor):
     )
     (app / "AppRun").chmod(0o755)
     sums(app)
-    linked = "\n".join(run("ldd", lib / name) for name in ("morino-ui", "morino-daemon", "morino-supervisor"))
+
+    tar_archive = stage / f"Morino-{VERSION}-linux-x86_64.tar.gz"
+    with tempfile.TemporaryDirectory(prefix="linux-tar-", dir=stage) as tmp:
+        root_dir = Path(tmp) / "Morino"
+        root_dir.mkdir()
+        for name in LINUX_BINARIES:
+            dst = root_dir / name
+            shutil.copy2(lib / name, dst)
+            dst.chmod(0o755)
+        shutil.copytree(stage / "licenses", root_dir / "licenses")
+        with tarfile.open(tar_archive, "w:gz") as archive:
+            archive.add(root_dir, arcname="Morino")
+
+    linked = "\n".join(run("ldd", lib / name) for name in LINUX_BINARIES)
     (stage / "ldd.txt").write_text(linked)
     if "not found" in linked:
         raise RuntimeError("Missing shared libraries; inspect ldd.txt")
@@ -518,7 +607,7 @@ def linux(stage, binary, daemon, supervisor):
     deps = run(
         "dpkg-shlibdeps",
         "-O",
-        *(f"-e{deb_lib / name}" for name in ("morino-ui", "morino-daemon", "morino-supervisor")),
+        *(f"-e{deb_lib / name}" for name in LINUX_BINARIES),
         cwd=context,
     )
     if "shlibs:Depends=" not in deps:
@@ -557,7 +646,7 @@ def linux(stage, binary, daemon, supervisor):
         image,
         env=dict(os.environ, ARCH="x86_64"),
     )
-    return [deb, image]
+    return [deb, image, tar_archive]
 
 
 def verify_layout(root, *, allow_cef=False):
@@ -595,7 +684,7 @@ def verify_layout(root, *, allow_cef=False):
         names = BINARIES
     else:
         executables = root / "usr/lib/morino-ui"
-        names = ("morino-ui", *BINARIES[1:])
+        names = LINUX_BINARIES
     for name in names:
         binary = executables / name
         if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -603,23 +692,34 @@ def verify_layout(root, *, allow_cef=False):
     print(f"Morino-only layout passed: {root}", flush=True)
 
 
-def build_binaries(host, *, client_only=False, cef_payload=None):
-    """Use Cargo artifact paths for selected binaries, including target-dir overrides.
-
-    `host` picks the macOS NSH client host: `gpui` (GPUI Fast) or `appkit`.
-    """
-    names = BINARIES[:1] if client_only else BINARIES
-    packages = PACKAGES[:len(names)]
-    features = f"octarium-client/{host}"
+def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False, cef_payload=None):
+    """Build Cargo executables not produced by `nsh package` (or Linux client + companions)."""
+    if host not in CLIENT_HOSTS:
+        raise RuntimeError(f"Unsupported packaging client host: {host}")
     env = os.environ.copy()
-    if cef_payload is not None:
-        names += (chromium.HELPER_BINARY,)
-        features += ",octarium-client/cef-browser"
-        env["CEF_PATH"] = str(cef_payload)
+    is_darwin = platform.system() == "Darwin"
+    if is_darwin:
+        packages = [] if client_only else ["octarium-daemon", "octarium-supervisor"]
+        names = [] if client_only else list(SERVICE_BINARIES)
+        if cef_payload is not None:
+            packages.append("octarium-client")
+            names.append(chromium.HELPER_BINARY)
+            env["CEF_PATH"] = str(cef_payload)
+        if not packages:
+            return ()
+        extra_flags = (
+            ["--no-default-features", "--features", f"octarium-client/{host},octarium-client/cef-browser"]
+            if cef_payload is not None
+            else []
+        )
+    else:
+        packages = ["octarium-client", "octarium-daemon", "octarium-supervisor"]
+        names = ["morino", "morino-daemon", "morino-supervisor"]
+        extra_flags = []
+
     messages = run(
         "cargo", "build", "--profile", "dist", "--locked",
-        *(["--no-default-features", "--features", features]
-          if platform.system() == "Darwin" else []),
+        *extra_flags,
         *(arg for package in packages for arg in ("-p", package)),
         *(arg for name in names for arg in ("--bin", name)),
         "--message-format=json",
@@ -719,12 +819,22 @@ def package(args, release, native, host, stage, cef_payload):
     if identity:
         os.environ["MORINO_OTA_NIGHTLY_IDENTITY"] = identity
     stage.mkdir(parents=True, exist_ok=False)
-    if args.client_only_from:
-        binary, *helpers = build_binaries(host, client_only=True, cef_payload=cef_payload)
-        daemon = supervisor = None  # macos() takes both from the verified predecessor.
+    if native == "darwin-arm64":
+        built = build_binaries(
+            host,
+            client_only=bool(args.client_only_from),
+            cef_payload=cef_payload,
+        )
+        if args.client_only_from:
+            daemon = supervisor = None
+            cef_helper = built[0] if built else None
+        else:
+            daemon, supervisor, *helpers = built
+            cef_helper = helpers[0] if helpers else None
     else:
-        binary, daemon, supervisor, *helpers = build_binaries(host, cef_payload=cef_payload)
-    cef_helper = helpers[0] if helpers else None
+        binary, daemon, supervisor = build_binaries(host)
+        cef_helper = None
+
     provenance = {
         "source_commit": commit,
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
@@ -751,8 +861,17 @@ def package(args, release, native, host, stage, cef_payload):
         })
     collect_notices(stage, native)
     artifacts = (
-        macos(stage, binary, daemon, supervisor, release, host,
-              client_only_from=args.client_only_from, cef_payload=cef_payload, cef_helper=cef_helper)
+        macos(
+            stage,
+            daemon,
+            supervisor,
+            release,
+            host,
+            client_only_from=args.client_only_from,
+            cef_payload=cef_payload,
+            cef_helper=cef_helper,
+            identity=identity,
+        )
         if native == "darwin-arm64"
         else linux(stage, binary, daemon, supervisor)
     )

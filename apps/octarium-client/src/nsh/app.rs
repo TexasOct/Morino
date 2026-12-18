@@ -396,7 +396,6 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
         crate::logging::ui_feedback,
     ));
     let installed = super::preferences::install(ready.clone(), notifications);
-    super::updates::attach(&installed.settings, &updates);
     let copy = installed.copy;
     let host = AppHost::new(installed.settings.clone());
     installed.register_services(&host);
@@ -424,24 +423,26 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     #[cfg(target_os = "macos")]
     {
         let desktop = super::shell::desktop::Desktop::install(&state, copy);
+        let install_action: Option<Rc<dyn Fn(crate::updates::ReleaseId)>> = {
+            let desktop = desktop.clone();
+            let updates = updates.clone();
+            Some(Rc::new(move |id| {
+                desktop.stage_install(updates.clone(), id);
+            }))
+        };
+        super::updates::attach(&installed.settings, &updates, install_action.clone());
         main_window(desktop.open, move || {
             desktop.bind_window();
             provide_context(updates.clone());
-            #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
-            {
-                let desktop = desktop.clone();
-                let updates = updates.clone();
-                provide_context(crate::nsh::install_exit::InstallAction(std::rc::Rc::new(
-                    move |id| {
-                        desktop.stage_install(updates.clone(), id);
-                    },
-                )));
+            if let Some(action) = &install_action {
+                provide_context(crate::nsh::install_exit::InstallAction(action.clone()));
             }
             surface_shell(state.clone(), copy).child(desktop.close_choice())
         })
     }
     #[cfg(not(target_os = "macos"))]
     {
+        super::updates::attach(&installed.settings, &updates, None);
         let open = signal(true);
         desktop::on_reopen(move || open.set(true));
         main_window(open, move || {

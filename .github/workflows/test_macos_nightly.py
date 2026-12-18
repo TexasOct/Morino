@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,7 @@ class ReleaseTagTests(unittest.TestCase):
         provenance = {"ota_private_github": False, "ota_read_token_embedded": True}
         with patch.dict(os.environ, env), \
                 patch.object(publish_release, "newest_package", return_value=None), \
-                patch.object(publish_release, "collect", return_value=(None, provenance, [])), \
+                patch.object(publish_release, "collect", return_value=(None, [], provenance, [])), \
                 patch.object(publish_release, "gh") as gh:
             with self.assertRaisesRegex(SystemExit, "built for anonymous updates"):
                 publish_release.publish()
@@ -61,7 +62,7 @@ class ReleaseTagTests(unittest.TestCase):
         git("tag", "--no-sign", "-a", "v0.0.9", "-m", "Previous stable")
         git("commit", "--quiet", "--allow-empty", "-m", "Fix startup after an upgrade")
         commit = git("rev-parse", "HEAD")
-        git("tag", "--no-sign", "v0.0.10")  # This tag has no published release.
+        git("tag", "--no-sign", "v0.0.10")
         earlier_nightly = f"nightly-202410011200-{commit[:12]}"
         git("tag", "--no-sign", earlier_nightly)
         git("commit", "--quiet", "--allow-empty", "-m", "Work after the source commit")
@@ -85,8 +86,12 @@ class ReleaseTagTests(unittest.TestCase):
                    "RELEASE_MANUAL_NIGHTLY": str(manual).lower(),
                    "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
             dmg = Path("Morino.dmg")
+            tar_gz = Path("Morino.tar.gz")
             manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
-            provenance = {"ota_transport": "public-github", "nightly_build": 12 if channel == "nightly" else None}
+            provenance = {
+                "ota_transport": "public-github",
+                "bundle_id": "app.morino.client",
+            }
             notes = []
 
             def gh_response(*args):
@@ -96,10 +101,11 @@ class ReleaseTagTests(unittest.TestCase):
 
             with patch.dict(os.environ, env), \
                     patch.object(nightly, "api", return_value=nightly_releases), \
-                    patch.object(publish_release, "collect", return_value=(dmg, provenance, [dmg])), \
-                    patch.object(publish_release, "signer"), \
+                    patch.object(publish_release, "collect", return_value=(dmg, [tar_gz], provenance, [dmg, tar_gz])), \
+                    patch.object(publish_release, "signer_secret", return_value=(Path("manifest.secret"), "pubB64")), \
                     patch.object(publish_release, "metadata", return_value=manifest_pair), \
                     patch.object(publish_release, "verify_draft") as verify, \
+                    patch.object(publish_release, "update_rolling_nightly") as rolling, \
                     patch.object(publish_release, "gh", side_effect=gh_response) as gh:
                 publish_release.publish()
 
@@ -110,7 +116,11 @@ class ReleaseTagTests(unittest.TestCase):
             self.assertIn("--draft", calls[0])
             self.assertEqual(calls[1][3:5], tuple(manifest_pair))
             self.assertIn("--latest=false" if channel == "nightly" else "--latest=true", calls[2])
-            self.assertEqual(verify.call_args.args, (tag, [dmg, *manifest_pair]))
+            self.assertEqual(verify.call_args.args, (tag, [dmg, tar_gz, *manifest_pair]))
+            if channel == "nightly":
+                rolling.assert_called_once_with(tag, commit, *manifest_pair)
+            else:
+                rolling.assert_not_called()
             body, = notes
             self.assertIn(f"Source: `{commit}`", body)
             self.assertIn("## Changelog", body)
@@ -123,13 +133,39 @@ class ReleaseTagTests(unittest.TestCase):
                 self.assertIn("No new commits in this release.", body)
 
 
+class SignerSecretTests(unittest.TestCase):
+    def test_signer_secret_extracts_32_byte_seed_when_public_key_matches(self):
+        seed = bytes(range(1, 33))
+        pin = bytes(range(33, 65))
+        pkcs8 = publish_release.PRIVATE_PKCS8_PREFIX + seed
+        spki = publish_release.PUBLIC_DER_PREFIX + pin
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.dict(os.environ, {
+                "MORINO_NIGHTLY_MANIFEST_KEY": "PEM",
+                "MORINO_OTA_PUBLIC_KEYS": base64.b64encode(pin).decode(),
+            }), patch.object(publish_release, "run", side_effect=[spki, pkcs8]):
+                secret, pub_b64 = publish_release.signer_secret(root)
+            self.assertEqual(secret.read_bytes().strip(), base64.b64encode(seed))
+            self.assertEqual(pub_b64, base64.b64encode(pin).decode())
+            self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+            self.assertFalse((root / "key.pem").exists())
+
+
 class NightlyPredecessorTests(unittest.TestCase):
     def test_predecessor_uses_metadata_on_the_package_release(self):
         tag = "nightly-202612041920-0200169523b6"
-        manifest = {"octarium": {
-            "sequence": 11, "channel": "macos-direct/nightly",
-            "manual_url": f"https://github.com/{nightly.REPO}/releases/tag/{tag}",
-        }}
+        manifest = {
+            "id": "app.morino.client",
+            "version": "0.1.0-nightly.202612041920+0200169523b6",
+            "platforms": {
+                "macos-aarch64": {
+                    "url": f"https://github.com/{nightly.REPO}/releases/download/{tag}/Morino.tar.gz",
+                    "sha256": "ab",
+                    "size": 10,
+                }
+            },
+        }
         release = {"tag_name": tag, "draft": False, "prerelease": True,
                    "assets": [{"name": "latest.json"}, {"name": "latest.json.sig"}]}
         with tempfile.TemporaryDirectory() as work:
@@ -138,52 +174,41 @@ class NightlyPredecessorTests(unittest.TestCase):
             raw.write_text("manifest")
             sig = root / "latest.json.sig"
             sig.write_text("signature")
-            with patch.dict(os.environ, {"MORINO_OTA_NIGHTLY_BUILD": "12"}), \
-                    patch.object(nightly, "api", return_value=[release]), \
+            with patch.object(nightly, "api", return_value=[release]), \
                     patch.object(nightly, "download", side_effect=[raw, sig]) as download, \
                     patch.object(nightly, "verify_manifest", return_value=manifest):
                 self.assertEqual(nightly.predecessor(root), manifest)
                 self.assertEqual([call.args for call in download.call_args_list],
                                  [(tag, "latest.json", root), (tag, "latest.json.sig", root)])
 
-    def test_pointer_cannot_select_a_future_or_replayed_build(self):
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            pointer = root / "channel.json"
-            pointer.write_text('{"sequence": 9}')
-            with patch.dict(os.environ, {"MORINO_OTA_NIGHTLY_BUILD": "9"}), \
-                    patch.object(nightly, "api", return_value=[]), \
-                    patch.object(nightly, "download", return_value=pointer) as download:
-                with self.assertRaisesRegex(SystemExit, "must precede"):
-                    nightly.predecessor(root)
-                download.assert_called_once_with(nightly.POINTER, "channel.json", root)
-
-    def test_internal_build_accepts_legacy_and_current_brand_dmg_names(self):
-        tag = "nightly-example"
+    def test_internal_build_detects_unsigned_and_self_signed_dmgs(self):
+        tag = "nightly-202612180828-361241c0667f"
         manifest = {
-            "octarium": {"manual_url": f"https://github.com/{nightly.REPO}/releases/tag/{tag}"},
             "platforms": {"macos-aarch64": {
-                "url": f"https://api.github.com/repos/{nightly.REPO}/releases/assets/7"}},
+                "url": f"https://github.com/{nightly.REPO}/releases/download/{tag}/Morino.tar.gz"
+            }},
         }
         for name in (
             "Octarium-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg",
             "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-self-signed.dmg",
             "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-unsigned.dmg",
         ):
-            release = {"tag_name": tag, "draft": False, "assets": [{"id": 7, "name": name}]}
+            release = {"tag_name": tag, "draft": False, "assets": [{"name": name}]}
             with patch.object(nightly, "api", return_value=release):
                 self.assertTrue(nightly.is_internal_build(manifest), name)
-        signed = {"tag_name": tag, "draft": False, "assets": [{"id": 7,
-                  "name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-signed.dmg"}]}
+        signed = {"tag_name": tag, "draft": False, "assets": [{
+            "name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-signed.dmg"
+        }]}
         with patch.object(nightly, "api", return_value=signed):
             self.assertFalse(nightly.is_internal_build(manifest))
 
     def test_signed_release_must_belong_to_configured_repository(self):
-        manifest = {"octarium": {"manual_url":
-            "https://github.com/TexasOct/Octarium/releases/tag/nightly-example"}}
-        self.assertEqual(nightly.previous_tag(manifest), "nightly-example")
-        manifest["octarium"]["manual_url"] = (
-            "https://github.com/TexasOct/Morino-mirror/releases/tag/nightly-example"
+        manifest = {"platforms": {"macos-aarch64": {
+            "url": "https://github.com/TexasOct/Octarium/releases/download/nightly-202612180828-361241c0667f/Morino.tar.gz"
+        }}}
+        self.assertEqual(nightly.previous_tag(manifest), "nightly-202612180828-361241c0667f")
+        manifest["platforms"]["macos-aarch64"]["url"] = (
+            "https://github.com/TexasOct/Morino-mirror/releases/download/nightly-202612180828-361241c0667f/Morino.tar.gz"
         )
         with self.assertRaisesRegex(SystemExit, "Invalid predecessor"):
             nightly.previous_tag(manifest)
@@ -206,6 +231,8 @@ class InstallerReleaseTests(unittest.TestCase):
         mac.mkdir()
         dmg = mac / f"Morino-{version}-macos-arm64-appkit-self-signed.dmg"
         dmg.write_bytes(b"dmg fixture")
+        tar = mac / f"Morino-{version}-macos-aarch64.tar.gz"
+        tar.write_bytes(b"tar fixture")
         (mac / "Morino.app-SHA256SUMS").write_text("fixture\n")
         (mac / "build-provenance.json").write_text(json.dumps({
             "source_commit": commit,
@@ -216,13 +243,17 @@ class InstallerReleaseTests(unittest.TestCase):
             "nightly_identity": identity,
             "self_signed_fingerprint": fingerprint,
         }))
-        (mac / "SHA256SUMS").write_text(f"{publish_release.sha(dmg)}  {dmg.name}\n")
+        (mac / "SHA256SUMS").write_text(
+            f"{publish_release.sha(dmg)}  {dmg.name}\n"
+            f"{publish_release.sha(tar)}  {tar.name}\n"
+        )
 
         linux = root / "release-artifacts" / "linux-app"
         linux.mkdir(parents=True)
         linux_files = [
             linux / f"Morino-{version}-linux-x86_64.deb",
             linux / f"Morino-{version}-linux-x86_64.AppImage",
+            linux / f"Morino-{version}-linux-x86_64.tar.gz",
         ]
         for path in linux_files:
             path.write_bytes(path.name.encode())
@@ -249,17 +280,21 @@ class InstallerReleaseTests(unittest.TestCase):
         output.mkdir()
         env = {
             "RELEASE_MANUAL_NIGHTLY": "true",
-            "MORINO_BUNDLE_ID": "app.morino.ui",
+            "MORINO_BUNDLE_ID": "app.morino.client",
             "MORINO_SELF_SIGNED_FINGERPRINT": fingerprint,
         }
         with patch.dict(os.environ, env):
-            selected_dmg, provenance, files = publish_release.collect(
+            selected_dmg, archives, provenance, files = publish_release.collect(
                 output, version, identity, commit
             )
 
         installer = output / "install-daemon.sh"
         self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64-appkit-self-signed.dmg")
-        self.assertEqual(provenance["bundle_id"], "app.morino.ui")
+        self.assertEqual(
+            [p.name for p in archives],
+            [f"Morino-{identity}-macos-aarch64.tar.gz", f"Morino-{identity}-linux-x86_64.tar.gz"],
+        )
+        self.assertEqual(provenance["bundle_id"], "app.morino.client")
         self.assertTrue(installer.is_file())
         self.assertIn(installer, files)
         self.assertNotEqual(installer.stat().st_mode & 0o111, 0)

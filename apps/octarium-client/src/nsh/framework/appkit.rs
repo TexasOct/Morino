@@ -1,7 +1,7 @@
 //! AppKit host: NSH's own app loop, plus the retained native views Octarium
 //! registers for it.
 
-use std::{process::ExitCode, rc::Rc};
+use std::{process::ExitCode, rc::Rc, sync::Once};
 
 use nsh_platform_macos as platform;
 use objc2::rc::Retained;
@@ -14,24 +14,40 @@ use super::native::{NativeView, composer, terminal};
 use super::{Host, startup};
 
 const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+static NATIVE_INIT: Once = Once::new();
+
+/// Initializes shared desktop resources for `nsh-macos-app::run_rust` (called from
+/// `octarium_client::native()` before `run_rust` enters AppKit). Also invoked by
+/// [`run`] for direct `cargo run` launches.
+pub(crate) fn init_for_runner() -> Option<ExitCode> {
+    let mut early_exit = None;
+    NATIVE_INIT.call_once(|| {
+        match startup::prepare(Host::AppKit) {
+            Ok(session) => startup::retain(session),
+            Err(code) => {
+                early_exit = Some(code);
+                return;
+            }
+        }
+        #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+        if let Some(main) = objc2::MainThreadMarker::new()
+            && let Err(error) = crate::nsh::chromium::prepare(main, false)
+        {
+            eprintln!("Chromium unavailable: {error}");
+        }
+        let image_budget = nsh_core::image::budget();
+        image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
+    });
+    early_exit
+}
 
 /// Runs the app on NSH's AppKit host until its event loop returns.
 pub(crate) fn run() -> ExitCode {
     use std::process::Termination;
 
-    let session = match startup::prepare(Host::AppKit) {
-        Ok(session) => session,
-        Err(code) => return code,
-    };
-    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
-    if let Err(error) = crate::nsh::chromium::prepare(
-        objc2::MainThreadMarker::new().expect("AppKit main thread"),
-        false,
-    ) {
-        eprintln!("Chromium unavailable: {error}");
+    if let Some(code) = init_for_runner() {
+        return code;
     }
-    let image_budget = nsh_core::image::budget();
-    image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
     platform::set_components(register_components);
     let code = platform::run_app(
         platform::AppSource::Rust(
@@ -47,7 +63,10 @@ pub(crate) fn run() -> ExitCode {
         },
     )
     .report();
-    startup::finish(session, code)
+    super::tray::clear();
+    let _ = crate::nsh::process::finish_preferences(false);
+    startup::release_desktop_resources();
+    code
 }
 
 pub(crate) fn register_components(components: &Components) {

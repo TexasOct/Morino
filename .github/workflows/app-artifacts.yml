@@ -52,6 +52,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Install nsh CLI 0.10.1
+        run: cargo install nsh-cli --version 0.10.1 --locked
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
           node --test agents/pi/tests/node/*.test.mjs
@@ -82,6 +84,7 @@ jobs:
           path: |
             target/distribution/morino-only/linux-x64/*.deb
             target/distribution/morino-only/linux-x64/*.AppImage
+            target/distribution/morino-only/linux-x64/*.tar.gz
             target/distribution/morino-only/linux-x64/*SHA256SUMS
             target/distribution/morino-only/linux-x64/build-provenance.json
             target/distribution/morino-only/linux-x64/ldd.txt
@@ -109,6 +112,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Install nsh CLI 0.10.1
+        run: cargo install nsh-cli --version 0.10.1 --locked
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
           node --test agents/pi/tests/node/*.test.mjs
@@ -128,6 +133,7 @@ jobs:
           name: Morino-internal-darwin-arm64
           path: |
             target/distribution/morino-only/darwin-arm64/*.dmg
+            target/distribution/morino-only/darwin-arm64/*.tar.gz
             target/distribution/morino-only/darwin-arm64/*SHA256SUMS
             target/distribution/morino-only/darwin-arm64/build-provenance.json
           if-no-files-found: warn

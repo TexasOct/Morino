@@ -2,6 +2,7 @@
 /.isolated-target
 /.verified-target
 /.candidate-target
+.nsh/
 
 # Local agent settings and session artifacts
 /.agents/*

@@ -153,14 +153,6 @@ impl Desktop {
         *self.window.borrow_mut() = Some(window.clone());
         let this = self.clone();
         window.on_close_press(move |_| this.ask_close());
-        #[cfg(feature = "ota-preview")]
-        if crate::nsh::install_exit::take_preview_request() {
-            let desktop = self.clone();
-            spawn(async move {
-                nsh_core::element::next_frame().await;
-                desktop.request_install_exit();
-            });
-        }
     }
 
     fn update_tray(&self) -> Option<Vec<TrayEntry>> {
@@ -288,12 +280,6 @@ impl Desktop {
         }
     }
 
-    #[cfg(feature = "ota-preview")]
-    fn request_install_exit(&self) {
-        self.confirm_install_exit(None);
-    }
-
-    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
     pub(in crate::nsh) fn stage_install(
         &self,
         updates: crate::updates::Updates,
@@ -302,25 +288,17 @@ impl Desktop {
         if self.quit.get_untracked() != Quit::Idle {
             return;
         }
-        let socket = crate::nsh::process::profile().socket().to_owned();
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
-            match blocking(move || updates.prepare_install(id, socket)).await {
-                Ok(Ok(install)) => desktop.confirm_install_exit(Some(install)),
+            match blocking(move || updates.stage_for_install(id)).await {
+                Ok(Ok(staged)) => desktop.confirm_install_exit(staged),
                 Ok(Err(error)) => eprintln!("OTA staging: {error}"),
                 Err(error) => eprintln!("OTA staging worker: {error:?}"),
             }
         });
     }
 
-    #[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
-    fn confirm_install_exit(
-        &self,
-        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))] install: Option<
-            crate::updates::install::Installation,
-        >,
-        #[cfg(feature = "ota-preview")] _install: Option<()>,
-    ) {
+    fn confirm_install_exit(&self, staged: nsh_updater::install::Staged) {
         if self.quit.get_untracked() != Quit::Idle || self.state.has_pending_window_close() {
             return;
         }
@@ -328,31 +306,23 @@ impl Desktop {
         self.quit.set(Quit::Confirming);
         let desktop = self.clone();
         let cancelled = self.clone();
-        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
-        let install = std::cell::RefCell::new(install);
+        let staged = std::cell::RefCell::new(Some(staged));
         self.state.request_window_close(
             WindowClosePrompt::QuitClient,
             Rc::new(move || {
-                desktop.finish_install_exit(
-                    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
-                    install.borrow_mut().take(),
-                )
+                if let Some(staged) = staged.borrow_mut().take() {
+                    desktop.finish_install_exit(staged);
+                }
             }),
             Rc::new(move || cancelled.cancel_quit()),
         );
     }
 
-    #[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
-    fn finish_install_exit(
-        &self,
-        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))] install: Option<
-            crate::updates::install::Installation,
-        >,
-    ) {
-        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
-        let Some(install) = install else { return };
+    fn finish_install_exit(&self, staged: nsh_updater::install::Staged) {
+        crate::nsh::install_exit::begin_install();
         if let Err(error) = self.state.checkpoint_for_install() {
             eprintln!("OTA client exit: {error}");
+            crate::nsh::install_exit::reset_install_state();
             self.cancel_quit();
             return;
         }
@@ -361,16 +331,32 @@ impl Desktop {
         spawn_quit_task(&self.app_owner, async move {
             #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
             if !crate::nsh::chromium::shutdown().await {
+                crate::nsh::install_exit::reset_install_state();
                 desktop.cancel_quit();
                 return;
             }
-            #[cfg(feature = "ota-preview")]
-            let stop = crate::nsh::install_exit::stop_native_loop;
-            #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
-            let stop = move || crate::nsh::install_exit::stop_for_install(install);
-            if !matches!(run_on_main_thread(stop).await, Ok(true)) {
-                eprintln!("OTA client exit: native application loop could not stop");
-                desktop.cancel_quit();
+            match blocking(move || crate::nsh::install_exit::commit_staged_update(staged)).await {
+                Ok(Ok(())) => {
+                    let _ = run_on_main_thread(|| {
+                        framework::tray::clear();
+                        framework::startup::release_desktop_resources();
+                        #[cfg(not(feature = "gpui"))]
+                        framework::quit::restart_appkit();
+                    })
+                    .await;
+                    #[cfg(feature = "gpui")]
+                    framework::quit::end(desktop.host).await;
+                }
+                Ok(Err(error)) => {
+                    eprintln!("OTA client exit: {error}");
+                    crate::nsh::install_exit::reset_install_state();
+                    desktop.cancel_quit();
+                }
+                Err(error) => {
+                    eprintln!("OTA client exit worker: {error:?}");
+                    crate::nsh::install_exit::reset_install_state();
+                    desktop.cancel_quit();
+                }
             }
         });
     }
@@ -409,6 +395,7 @@ impl Desktop {
     }
 
     fn cancel_quit(&self) {
+        crate::nsh::install_exit::reset_install_state();
         framework::quit::cancel(self.host);
         batch(|| {
             self.restore_presentation(self.quit_origin.get());
@@ -462,11 +449,18 @@ impl Desktop {
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
             #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
-            if crate::nsh::chromium::shutdown().await {
+            let can_quit = crate::nsh::chromium::shutdown().await;
+            #[cfg(not(all(target_arch = "aarch64", feature = "cef-browser")))]
+            let can_quit = true;
+            if can_quit {
+                let _ = blocking(|| crate::nsh::process::finish_preferences(false)).await;
+                let _ = run_on_main_thread(|| {
+                    framework::tray::clear();
+                    framework::startup::release_desktop_resources();
+                })
+                .await;
                 framework::quit::end(desktop.host).await;
             }
-            #[cfg(not(all(target_arch = "aarch64", feature = "cef-browser")))]
-            framework::quit::end(desktop.host).await;
             framework::quit::cancel(desktop.host);
             desktop.quit.set(Quit::FinishFailed);
         });

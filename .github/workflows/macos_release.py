@@ -15,7 +15,7 @@ from pathlib import Path
 
 # The macOS NSH client hosts `packaging/distribute.py` can package. A formal
 # candidate names the one it was built with in its own artifact name.
-CLIENT_HOSTS = ("gpui", "appkit")
+CLIENT_HOSTS = ("appkit",)
 
 
 def run(*args):
@@ -264,20 +264,21 @@ def candidate():
     host = provenance.get("client_host")
     if host not in CLIENT_HOSTS:
         raise RuntimeError("Formal candidate names no packaged NSH client host")
-    dmg = f"Morino-{required('RELEASE_VERSION')}-macos-arm64-{host}-signed.dmg"
+    version = required("RELEASE_VERSION")
+    dmg = f"Morino-{version}-macos-arm64-{host}-signed.dmg"
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
-    archive = dmg.removesuffix(".dmg") + ".zip"
-    zip_digest = hashlib.sha256((path / archive).read_bytes()).hexdigest()
+    archive = f"Morino-{version}-macos-aarch64.tar.gz"
+    tar_digest = hashlib.sha256((path / archive).read_bytes()).hexdigest()
     expected = {
         "source_commit": required("RELEASE_COMMIT"),
         "source_dirty": False,
         "target": "darwin-arm64",
         "mode": "formal-release",
-        "artifacts": {dmg: digest, archive: zip_digest},
+        "artifacts": {dmg: digest, archive: tar_digest},
     }
     if any(provenance.get(k) != v for k, v in expected.items()):
         raise RuntimeError("Formal candidate provenance mismatch")
-    if (path / "SHA256SUMS").read_text() != f"{digest}  {dmg}\n{zip_digest}  {archive}\n":
+    if (path / "SHA256SUMS").read_text() != f"{digest}  {dmg}\n{tar_digest}  {archive}\n":
         raise RuntimeError("Final macOS package hash mismatch")
     if not provenance.get("team_id") or not provenance.get("bundle_id"):
         raise RuntimeError("Publisher provenance missing")

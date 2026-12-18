@@ -8,14 +8,7 @@ use octarium_ui_settings::view::{
     updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView},
 };
 
-#[cfg(any(
-    test,
-    all(
-        target_os = "macos",
-        target_arch = "aarch64",
-        not(feature = "ota-preview")
-    )
-))]
+#[cfg(target_os = "macos")]
 use crate::updates::CheckError;
 use crate::updates::{Candidate, ReleaseId, Snapshot, Status, Updates};
 
@@ -31,9 +24,17 @@ pub(super) fn install() -> Updates {
     updates
 }
 
-pub(super) fn attach(settings: &SettingsPanel, updates: &Updates) {
+pub(super) fn attach(
+    settings: &SettingsPanel,
+    updates: &Updates,
+    on_install: Option<Rc<dyn Fn(ReleaseId)>>,
+) {
     let mut changes = updates.subscribe();
-    settings.set_updates(view(updates, changes.borrow_and_update().clone()));
+    settings.set_updates(view(
+        updates,
+        changes.borrow_and_update().clone(),
+        on_install.as_ref(),
+    ));
     if matches!(updates.snapshot().status, Status::Disabled) {
         return;
     }
@@ -41,12 +42,20 @@ pub(super) fn attach(settings: &SettingsPanel, updates: &Updates) {
     let updates = updates.clone();
     spawn(async move {
         while changes.changed().await.is_ok() {
-            settings.set_updates(view(&updates, changes.borrow_and_update().clone()));
+            settings.set_updates(view(
+                &updates,
+                changes.borrow_and_update().clone(),
+                on_install.as_ref(),
+            ));
         }
     });
 }
 
-fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
+fn view(
+    updates: &Updates,
+    snapshot: Snapshot,
+    on_install: Option<&Rc<dyn Fn(ReleaseId)>>,
+) -> UpdateView {
     let enabled = !matches!(&snapshot.status, Status::Disabled);
     let mut model = UpdateView {
         automatic: snapshot.automatic,
@@ -75,32 +84,47 @@ fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
         Status::Idle => UpdateStatus::Idle,
         Status::Checking => UpdateStatus::Checking,
         Status::UpToDate => UpdateStatus::Current,
-        #[cfg(any(
-            test,
-            all(
-                target_os = "macos",
-                target_arch = "aarch64",
-                not(feature = "ota-preview")
-            )
-        ))]
+        #[cfg(target_os = "macos")]
         Status::Error(CheckError::Offline) => UpdateStatus::Offline,
         Status::Error(error) => {
             let _ = error;
             UpdateStatus::Failed
         }
-        Status::Available(candidate) => {
-            release(updates, &mut model, candidate, ReleasePhase::Available)
-        }
-        Status::Downloading(candidate) => {
-            release(updates, &mut model, candidate, ReleasePhase::Downloading)
-        }
-        Status::Ready(candidate) => release(updates, &mut model, candidate, ReleasePhase::Ready),
-        Status::Opening(candidate) => {
-            release(updates, &mut model, candidate, ReleasePhase::Opening)
-        }
-        Status::DownloadFailed(candidate) => {
-            release(updates, &mut model, candidate, ReleasePhase::DownloadFailed)
-        }
+        Status::Available(candidate) => release(
+            updates,
+            &mut model,
+            candidate,
+            ReleasePhase::Available,
+            on_install,
+        ),
+        Status::Downloading(candidate) => release(
+            updates,
+            &mut model,
+            candidate,
+            ReleasePhase::Downloading,
+            on_install,
+        ),
+        Status::Ready(candidate) => release(
+            updates,
+            &mut model,
+            candidate,
+            ReleasePhase::Ready,
+            on_install,
+        ),
+        Status::Opening(candidate) => release(
+            updates,
+            &mut model,
+            candidate,
+            ReleasePhase::Opening,
+            on_install,
+        ),
+        Status::DownloadFailed(candidate) => release(
+            updates,
+            &mut model,
+            candidate,
+            ReleasePhase::DownloadFailed,
+            on_install,
+        ),
     };
     model
 }
@@ -110,6 +134,7 @@ fn release(
     model: &mut UpdateView,
     candidate: Candidate,
     phase: ReleasePhase,
+    on_install: Option<&Rc<dyn Fn(ReleaseId)>>,
 ) -> UpdateStatus {
     let id = candidate.id;
     let action = |label, run: fn(&Updates, ReleaseId)| {
@@ -132,11 +157,15 @@ fn release(
             T::SettingsUpdatesCancelDownload,
             Updates::cancel_download,
         )),
-        ReleasePhase::Ready if candidate.has_dmg() => {
-            Some(action(T::SettingsUpdatesOpenDmg, |service, id| {
-                service.open_dmg(id);
-            }))
-        }
+        ReleasePhase::Ready if updates.can_install() => on_install
+            .map(|install| {
+                let install = install.clone();
+                UpdateAction {
+                    label: T::SettingsUpdatesInstallRestart,
+                    run: Rc::new(move || install(id)),
+                }
+            })
+            .or(page),
         ReleasePhase::Ready => page,
         ReleasePhase::Opening => None,
         ReleasePhase::Available | ReleasePhase::DownloadFailed
@@ -146,14 +175,13 @@ fn release(
                 model.download_page = page;
             }
             Some(action(T::SettingsUpdatesDownload, |service, id| {
-                service.download_dmg(id);
+                service.download(id);
             }))
         }
         ReleasePhase::Available | ReleasePhase::DownloadFailed => page,
     };
-    let mut version = candidate.version.to_string();
-    if let Some(build) = candidate.build {
-        version = format!("{version} ({build})");
+    UpdateStatus::Release {
+        version: candidate.version.to_string(),
+        phase,
     }
-    UpdateStatus::Release { version, phase }
 }

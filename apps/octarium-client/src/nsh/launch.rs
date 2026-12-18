@@ -24,9 +24,25 @@ pub(super) fn registered_profile(
         .map_err(|e| e.to_string())
 }
 
+fn is_psn_arg(argument: &OsString) -> bool {
+    argument
+        .to_str()
+        .is_some_and(|text| text.starts_with("-psn_"))
+}
+
 // Parsing only returns a launch plan: no profile, environment policy or native setup.
 pub(super) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Launch, String> {
     let mut arguments = arguments.into_iter().peekable();
+    while let Some(argument) = arguments.peek() {
+        if is_psn_arg(argument) || argument == "--fps" {
+            arguments.next();
+        } else if argument == "-ApplePersistenceIgnoreState" {
+            arguments.next();
+            let _ = arguments.next();
+        } else {
+            break;
+        }
+    }
     if arguments
         .peek()
         .is_some_and(|argument| argument == "daemons")
@@ -37,7 +53,11 @@ pub(super) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Lau
     let mut socket = None;
     let mut registered = None;
     while let Some(argument) = arguments.next() {
-        if argument == "--help" || argument == "-h" {
+        if is_psn_arg(&argument) || argument == "--fps" {
+            continue;
+        } else if argument == "-ApplePersistenceIgnoreState" {
+            let _ = arguments.next();
+        } else if argument == "--help" || argument == "-h" {
             return Ok(Launch::Help);
         } else if argument == "--daemon" {
             if registered.is_some() {

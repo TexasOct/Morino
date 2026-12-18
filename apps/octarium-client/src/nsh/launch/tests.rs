@@ -94,6 +94,33 @@ fn help_is_safe_for_both_flag_spellings() {
 }
 
 #[test]
+fn macos_and_nsh_runner_flags_are_ignored() {
+    assert_eq!(
+        plan(&["-psn_0_12345"]),
+        Ok(Launch::Normal { socket: None })
+    );
+    assert_eq!(
+        plan(&["-ApplePersistenceIgnoreState", "YES", "--fps"]),
+        Ok(Launch::Normal { socket: None })
+    );
+    assert_eq!(
+        plan(&[
+            "-ApplePersistenceIgnoreState",
+            "YES",
+            "--socket",
+            "/tmp/test.sock"
+        ]),
+        Ok(Launch::Normal {
+            socket: Some(PathBuf::from("/tmp/test.sock")),
+        })
+    );
+    assert!(matches!(
+        plan(&["-ApplePersistenceIgnoreState", "YES", "daemons", "list"]),
+        Ok(Launch::Daemons(_))
+    ));
+}
+
+#[test]
 fn argument_validation_precedes_profile_and_native_startup() {
     // Source wiring guard, without touching the environment or the global profile.
     let source = include_str!("../framework/startup.rs");

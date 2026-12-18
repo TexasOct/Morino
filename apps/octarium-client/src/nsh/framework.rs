@@ -14,7 +14,7 @@ pub(crate) mod platform;
 #[cfg(target_os = "macos")]
 pub(crate) mod quit;
 #[cfg(target_os = "macos")]
-mod startup;
+pub(crate) mod startup;
 #[cfg(target_os = "macos")]
 pub(crate) mod tray;
 

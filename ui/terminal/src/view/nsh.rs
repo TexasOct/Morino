@@ -898,6 +898,9 @@ impl Grid {
                 })
             },
             cursor_style: Prop::new(nsh_core::element::Style::default()),
+            cursor_blink: Prop::new(false),
+            read_only: Prop::new(false),
+            palette: Prop::new(None),
             // Committed text only: the desktop input methods compose characters,
             // so sending their letters as they change would send and erase them.
             send_composing: Prop::new(false),

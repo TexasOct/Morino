@@ -15,11 +15,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         return view().into_element();
     };
     let initial = service.snapshot();
-    #[cfg(all(
-        target_os = "macos",
-        target_arch = "aarch64",
-        not(feature = "ota-preview")
-    ))]
+    #[cfg(target_os = "macos")]
     let install = use_context::<crate::nsh::install_exit::InstallAction>();
     if matches!(initial.status, Status::Disabled) {
         return view().into_element();
@@ -46,17 +42,9 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         };
         let id = candidate.id;
         let phase = status.get_untracked();
-        let build = candidate.build;
-        let mut version = candidate.version.to_string();
-        if let Some(build) = build {
-            version = format!("{version} ({build})");
-        }
+        let version = candidate.version.to_string();
         let service = service.clone();
-        #[cfg(all(
-            target_os = "macos",
-            target_arch = "aarch64",
-            not(feature = "ota-preview")
-        ))]
+        #[cfg(target_os = "macos")]
         let install = install
             .clone()
             .filter(|_| matches!(phase, Status::Ready(_)) && service.can_install());
@@ -64,28 +52,11 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
             Status::Downloading(_) => {
                 Some((T::SettingsUpdatesCancelDownload, "x", ButtonTone::Secondary))
             }
-            #[cfg(all(
-                target_os = "macos",
-                target_arch = "aarch64",
-                not(feature = "ota-preview")
-            ))]
-            Status::Opening(_) if service.can_cancel_install(id) => {
-                Some((T::SettingsUpdatesCancelInstall, "x", ButtonTone::Secondary))
-            }
             Status::Opening(_) => None,
-            #[cfg(all(
-                target_os = "macos",
-                target_arch = "aarch64",
-                not(feature = "ota-preview")
-            ))]
+            #[cfg(target_os = "macos")]
             Status::Ready(_) if install.is_some() => Some((
                 T::SettingsUpdatesInstallRestart,
                 "download",
-                ButtonTone::Primary,
-            )),
-            Status::Ready(_) if candidate.has_dmg() => Some((
-                T::SettingsUpdatesOpenDmg,
-                "external-link",
                 ButtonTone::Primary,
             )),
             Status::Ready(_) if candidate.can_open_page() => {
@@ -102,37 +73,19 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         };
         let dismiss = service.clone();
         let closable = !matches!(phase, Status::Opening(_) | Status::Downloading(_));
-        #[cfg(all(
-            target_os = "macos",
-            target_arch = "aarch64",
-            not(feature = "ota-preview")
-        ))]
-        let manual_image = install.is_some().then(|| {
+        let manual_page = (matches!(phase, Status::Ready(_))
+            && cfg!(target_os = "macos")
+            && candidate.can_open_page())
+        .then(|| {
             let service = service.clone();
-            let has_dmg = candidate.has_dmg();
-            let label = if has_dmg {
-                T::SettingsUpdatesOpenDmg
-            } else {
-                T::SettingsUpdatesOpen
-            };
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "external-link")
-                .accessibility_label(move || Some(tr(copy, label).into()))
+                .accessibility_label(move || Some(tr(copy, T::SettingsUpdatesOpen).into()))
                 .on_press(move || {
-                    if has_dmg {
-                        service.open_dmg(id);
-                    } else {
-                        service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
-                    }
+                    service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
                 })
-                .child(text(move || tr(copy, label)))
+                .child(text(move || tr(copy, T::SettingsUpdatesOpen)))
                 .into_element()
         });
-        #[cfg(not(all(
-            target_os = "macos",
-            target_arch = "aarch64",
-            not(feature = "ota-preview")
-        )))]
-        let manual_image = None::<AnyElement>;
         let fallback = (matches!(phase, Status::DownloadFailed(_))
             && service.can_download(&candidate))
         .then(|| {
@@ -148,7 +101,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         if let Some(button) = fallback {
             secondary.push(button.into_element());
         }
-        if let Some(button) = manual_image {
+        if let Some(button) = manual_page {
             secondary.push(button);
         }
         view()
@@ -198,28 +151,15 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
                 labeled_button(tone, ButtonSize::Compact, icon)
                     .accessibility_label(move || Some(tr(copy, label).into()))
                     .on_press(move || match label {
-                        #[cfg(all(
-                            target_os = "macos",
-                            target_arch = "aarch64",
-                            not(feature = "ota-preview")
-                        ))]
-                        T::SettingsUpdatesCancelInstall => service.cancel_install(id),
-                        #[cfg(all(
-                            target_os = "macos",
-                            target_arch = "aarch64",
-                            not(feature = "ota-preview")
-                        ))]
+                        #[cfg(target_os = "macos")]
                         T::SettingsUpdatesInstallRestart => {
                             if let Some(install) = &install {
                                 (install.0)(id);
                             }
                         }
                         T::SettingsUpdatesCancelDownload => service.cancel_download(id),
-                        T::SettingsUpdatesOpenDmg => {
-                            service.open_dmg(id);
-                        }
                         T::SettingsUpdatesDownload => {
-                            service.download_dmg(id);
+                            service.download(id);
                         }
                         _ => {
                             service
@@ -229,15 +169,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
                     .w_full()
                     .child(text(move || tr(copy, label)).truncate())
             }))
-            .child((!secondary.is_empty()).then(|| {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(space::XS))
-                    .children(secondary)
-                    .into_element()
-            }))
+            .children(secondary)
             .into_element()
     })
-    .into_element()
 }

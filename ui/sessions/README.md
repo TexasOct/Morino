@@ -17,7 +17,7 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `surface.rs` | Primary Session panel, Subagents drawer, visible reading demand and IME guards |
 | `surface/worker.rs` | Shared UI state, worker startup, scoped publication and edit receipts |
 | `surface/conversation.rs` | Retained transcript, composer and send feedback |
-| `surface/draft.rs`, `surface/draft/` | Selected-workspace first prompt, project settings, attachment intake and delivery handoff |
+| `surface/draft.rs`, `surface/draft/` | Selected-workspace initial prompt, project settings and attachment intake |
 | `surface/launcher.rs`, `surface/closing.rs` | Workspace session selection, creation and close admission |
 | `plugin/request_gate.rs` | `SessionsStopGate` (`RequestGate` closing the session mailbox on stop) |
 | `plugin/handle.rs` | `SessionsHandle` non-blocking UI command and demand ingress |
@@ -28,8 +28,8 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `reading/transcript/scroll.rs` | single-stream `ScrollController`: follow intent feedback, user gesture/programmatic fencing, tail pinning, reading anchors across splices, disclosure hold/reveal, and reader-side message-window demand latch. Page chain/parked custody stays in `controller/history.rs` |
 | `window/` | `SessionsWindowState`, composer hosts, placement, close helpers, `agent_selection`, `draft`, and `first_prompt` |
 | `window/tab/` | session tab presentation, host selection/restore/drag identity, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
-| `window/first_prompt/` | first-prompt handoff authority, creation follow, and reading readiness |
-| `window/draft.rs` | pre-workspace draft target, model and thinking rules |
+| `window/first_prompt.rs` | first-prompt handoff and reading readiness |
+| `window/draft.rs` | workspace draft target, model and thinking rules |
 | `window/agent_selection.rs` | agent-change receipt correlation with the selected session |
 | `composer/` | composer protocol between UI thread and controller; the retained AppKit editor is client platform code in `apps/octarium-client/src/nsh/framework/native/composer.rs` |
 | `subagents/` | observed child inventory (`model`), child ancestry replay (`stream`, `reading`), bounded `evidence`, `view_model`, and drawer views |

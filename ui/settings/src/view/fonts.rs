@@ -177,7 +177,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .search_style(|s| {
                                             s.modern_search_field()
                                                 .bg(style::color(ColorRole::Inset))
-                                                .border_color(style::color(ColorRole::InputBorder))
+                                                .border_color(style::line_border())
                                         })
                                         .search_class("focus:!border-[var(--ring)]")
                                         .empty(

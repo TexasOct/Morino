@@ -12,7 +12,7 @@ use octarium_ui_kit::{
     style::{self, ColorRole, ModernStyled, space, typography, weight},
 };
 
-use super::super::{changed_file_icon, changes, read_button, status, tr};
+use super::super::{changed_file_icon_for, changes, folder_icon_for, read_button, status, tr};
 use super::{TileContext, icon_action};
 use crate::{
     pane::{GitChangeSide, GitWorktreeFile},
@@ -173,25 +173,17 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                             .style_when(
                                                 move || is_selected.get(),
                                                 |s| {
-                                                    s.bg(style::color(ColorRole::SelectedRow))
+                                                    s.bg(style::color(ColorRole::Selection))
                                                         .text_color(style::color(ColorRole::Text))
                                                         .font_weight(style::weight::SELECTED_ROW)
-                                                        .shadow(style::selected_row_shadows())
-                                                        .style_when(dark, |s| {
-                                                            s.shadow(
-                                                                style::selected_row_shadows_for(
-                                                                    true,
-                                                                ),
-                                                            )
-                                                        })
                                                 },
                                             )
                                             .hover(move |s| {
                                                 s.bg(move || {
                                                     if is_selected.get() {
-                                                        style::color(ColorRole::SelectedRow).into()
+                                                        style::color(ColorRole::Selection).into()
                                                     } else {
-                                                        style::hover_surface()
+                                                        style::wash_surface()
                                                     }
                                                 })
                                             })
@@ -275,39 +267,38 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                                 )),
                                             )
                                             .child(when(is_directory, move || {
-                                                nsh_core::element::svg(move || {
-                                                    nsh_core::element::ImageSrc::svg_markup(
-                                                        octarium_ui_kit::icons::markup(
-                                                            if expanded() {
-                                                                "folder-open"
-                                                            } else {
-                                                                "folder"
-                                                            },
-                                                        )
-                                                        .unwrap_or_default(),
-                                                    )
-                                                })
-                                                .size(px(dimension::FILE_TREE_ICON))
-                                                .flex_none()
-                                                .text_color(style::color(ColorRole::Link))
+                                                folder_icon_for(move || row().name, expanded)
                                             }))
-                                            .child(when(move || !is_directory(), changed_file_icon))
+                                            .child(when(
+                                                move || !is_directory(),
+                                                move || changed_file_icon_for(move || row().name),
+                                            ))
                                             .child(
                                                 text(move || row().name)
-                                                    .text_color(move || {
-                                                        let row = row();
-                                                        style::color(
-                                                            row.change.map_or(
-                                                                ColorRole::Text,
-                                                                status::tone,
-                                                            ),
-                                                        )
-                                                    })
+                                                    .text_color(style::color(ColorRole::Text))
                                                     .flex_1()
                                                     .min_w(px(0.0))
                                                     .truncate(),
                                             )
-                                            .child(reactive_lines(move || row().lines)),
+                                            .child(reactive_lines(move || row().lines))
+                                            .child(when(
+                                                move || !is_directory() && row().change.is_some(),
+                                                move || {
+                                                    let change_now = move || {
+                                                        row().change.unwrap_or(GitChange::Modified)
+                                                    };
+                                                    text(move || status::code(change_now()))
+                                                        .font_family("monospace")
+                                                        .modern_type(typography::SECONDARY)
+                                                        .font_weight(weight::EMPHASIS)
+                                                        .w(px(16.0))
+                                                        .flex_none()
+                                                        .text_right()
+                                                        .text_color(move || {
+                                                            style::color(status::tone(change_now()))
+                                                        })
+                                                },
+                                            )),
                                     )
                             },
                         )),
@@ -459,6 +450,10 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         .py(px(space::XS))
         .border_b(px(dimension::BORDER))
         .border_color(style::line_border())
+        .child(when(
+            move || selected_label.get().is_some(),
+            move || changed_file_icon_for(move || selected_label.get().unwrap_or_default()),
+        ))
         .child(
             text(move || selected_label.get().unwrap_or_default())
                 .modern_type(typography::TAB)
@@ -487,13 +482,13 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
             },
         ))
         .child(
-            icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
+            icon_action("space", copy, MessageId::GitDiffIgnoreWhitespace)
                 .selected(move || ignore.get())
                 .disabled(move || !has_patch.get() || loading.get())
                 .on_press(move || ignore.update(|value| *value = !*value)),
         )
         .child(
-            icon_action("list", copy, MessageId::GitDiffWrap)
+            icon_action("wrap-text", copy, MessageId::GitDiffWrap)
                 .selected(move || wrap.get())
                 .on_press(move || wrap.update(|value| *value = !*value)),
         )

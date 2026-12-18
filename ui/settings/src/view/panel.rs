@@ -691,8 +691,8 @@ impl SettingsPanel {
             .rounded(px(shape::CONTROL))
             .modern_type(style::typography::SETTINGS_ROW)
             .hover(|s| {
-                s.bg(style::hover_surface())
-                    .border_color(style::color(ColorRole::Muted))
+                s.bg(style::wash_surface())
+                    .border_color(style::line_border())
             })
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || composing.get())

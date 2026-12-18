@@ -15,7 +15,6 @@ use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion};
 use octarium_ui_surface::plugin::{HostBridge, HostCommand};
 
 use super::super::worker::SessionBinding;
-use super::local;
 use crate::{
     composer::{
         protocol::AttachmentPaste,
@@ -36,8 +35,7 @@ pub(super) struct Actions {
 pub(super) fn actions(
     state: Rc<SessionBinding>,
     host: &HostBridge,
-    key: Option<WorkspaceKey>,
-    local: Option<Rc<local::LocalDraft>>,
+    key: WorkspaceKey,
     original: Vec<DraftAttachment>,
     body: Signal<String>,
 ) -> Actions {
@@ -51,10 +49,7 @@ pub(super) fn actions(
     );
     let entries = signal(original);
     let importing = signal(false);
-    let busy = local
-        .as_ref()
-        .map(|d| d.sending)
-        .unwrap_or(state.drafts.busy);
+    let busy = state.drafts.busy;
     let scope = state.scope;
     let occlusion = use_context::<Occlusion>();
     let target = key.clone();
@@ -62,15 +57,9 @@ pub(super) fn actions(
         importing.get()
             || busy.get()
             || occlusion.is_some_and(Occlusion::blocked)
-            || (target.is_some() && scope.with(|s| s.workspace != target))
+            || scope.with(|s| s.workspace.as_ref() != Some(&target))
     });
     let publish = Rc::new(move |items: Vec<DraftAttachment>| {
-        if let Some(local) = &local {
-            local.attachments(&items);
-            entries.set(items);
-            return;
-        }
-        let Some(key) = &key else { return };
         let mut docs = state.drafts.documents.borrow_mut();
         let doc = docs.entry(key.clone()).or_default();
         doc.entries = items.clone();

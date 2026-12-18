@@ -75,11 +75,11 @@ pub fn search_field_frame(focused: Option<impl Fn() -> bool + 'static>, child: I
         .items_center()
         .gap(px(space::SM))
         .modern_search_field()
-        .bg(style::surface_tint())
-        .border_color(style::color(ColorRole::SoftBorder))
-        .focus_within(|s| s.border_color(style::selection_border()));
+        .bg(style::wash_surface())
+        .border_color(style::line_border())
+        .focus_within(|s| s.border_color(style::color(ColorRole::Focus)));
     let frame = if let Some(focused) = focused {
-        frame.style_when(focused, |s| s.border_color(style::selection_border()))
+        frame.style_when(focused, |s| s.border_color(style::color(ColorRole::Focus)))
     } else {
         frame
     };
@@ -106,13 +106,13 @@ pub fn select_trigger(
         .gap(px(space::SM))
         .w_full()
         .modern_value_field()
-        .bg(style::color(ColorRole::Pane))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .hover(|s| s.border_color(style::color(ColorRole::Muted)))
+        .bg(style::wash_surface())
+        .border_color(style::line_border())
+        .hover(|s| s.bg(style::tile_surface()))
         .active(|s| s.bg(style::color(ColorRole::Inset)))
         .style_when(expanded, |s| {
-            s.bg(style::color(ColorRole::Selection))
-                .border_color(style::color(ColorRole::Accent))
+            s.bg(style::selection_surface())
+                .border_color(style::selection_border())
         })
         .child(
             style::icon(icon_name)

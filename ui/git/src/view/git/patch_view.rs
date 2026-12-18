@@ -2,9 +2,14 @@
 use nsh_core::prelude::*;
 use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    design::dimension,
+    style::{self, ColorRole, ModernStyled, space, typography},
+};
 
-use super::{GitCopy, Submit, presentation, read_button, tiled::icon_action, tr};
+use super::{
+    GitCopy, Submit, changed_file_icon_for, presentation, read_button, tiled::icon_action, tr,
+};
 use crate::{
     patch::{self, Kind, Patch, Row},
     reader::{GitAction, GitIntent, GitView},
@@ -151,6 +156,18 @@ pub(super) fn patch_parts(
                     .on_press(move || show_files.update(|v| *v = !*v))
             },
         ))
+        .child(when(
+            move || input.with(|d| d.is_some()),
+            move || {
+                changed_file_icon_for(move || {
+                    input.with(|d| {
+                        d.as_ref()
+                            .map(|d| String::from_utf8_lossy(d.file.path.as_bytes()).into_owned())
+                            .unwrap_or_default()
+                    })
+                })
+            },
+        ))
         .child(
             text(move || {
                 input.with(|d| {
@@ -202,7 +219,7 @@ pub(super) fn patch_parts(
                     },
                 ))
                 .child(
-                    icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
+                    icon_action("space", copy, MessageId::GitDiffIgnoreWhitespace)
                         .selected(move || ignore.get())
                         .disabled(move || !has_patch.get() || model.with(|m| m.loading))
                         .on_press(move || {
@@ -230,7 +247,7 @@ pub(super) fn patch_parts(
                         }),
                 )
                 .child(
-                    icon_action("list", copy, MessageId::GitDiffWrap)
+                    icon_action("wrap-text", copy, MessageId::GitDiffWrap)
                         .selected(move || wrap.get())
                         .on_press(move || wrap.update(|v| *v = !*v)),
                 )

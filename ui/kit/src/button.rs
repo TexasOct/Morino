@@ -146,7 +146,7 @@ fn tone_bg(tone: ButtonTone, hover: bool) -> AdaptiveColor {
         ButtonTone::Ghost => AdaptiveColor::TRANSPARENT,
         ButtonTone::Glass if hover => style::neutral(surface::ACTION_HOVER),
         ButtonTone::Glass => style::neutral(surface::GLASS_FILL),
-        ButtonTone::ElevatedRound if hover => style::color(ColorRole::Chrome).into(),
+        ButtonTone::ElevatedRound if hover => style::wash_surface(),
         ButtonTone::ElevatedRound => AdaptiveColor::TRANSPARENT,
     }
 }
@@ -282,7 +282,7 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
             })
             .active(|s| s.bg(style::neutral(surface::GLASS_ACTIVE))),
         ButtonTone::ElevatedRound => base
-            .hover(|s| s.bg(style::color(ColorRole::Chrome)))
+            .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::color(ColorRole::Raised))),
         _ => base
             .hover(move |s| {
@@ -503,9 +503,9 @@ pub fn tile_button(size: f32) -> ButtonElement {
         .rounded(px(shape::MEDIA))
         .bg(style::color(ColorRole::Inset))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(style::line_border())
         .overflow_hidden()
-        .hover(|s| s.bg(style::color(ColorRole::Hover)))
+        .hover(|s| s.bg(style::wash_surface()))
         .active(|s| s.bg(style::color(ColorRole::Raised)))
         .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
 }

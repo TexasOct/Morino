@@ -239,15 +239,6 @@ impl ShellState {
         shell
     }
 
-    pub(in crate::nsh) fn register_service<T: 'static>(&self, service: Rc<T>) {
-        self.frame
-            .borrow()
-            .state()
-            .services()
-            .services
-            .register(service);
-    }
-
     pub(in crate::nsh) fn service<T: 'static>(&self) -> Option<Rc<T>> {
         self.frame.borrow().state().services().services.service::<T>()
     }

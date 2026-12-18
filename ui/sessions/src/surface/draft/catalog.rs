@@ -20,9 +20,7 @@ use choices::{
     thinking_choices,
 };
 
-mod checkout;
 mod choices;
-pub use checkout::{BranchQuery, DraftBranch};
 
 /// A single request. Polling consumes only its original receipt.
 pub struct SettingsQuery {
@@ -33,7 +31,6 @@ pub use octarium_ui_core::runtime::draft::DraftOrigin;
 pub type Discover = dyn Fn(DraftOrigin, Option<String>) -> Result<SettingsQuery, String>;
 /// The workspace owner supplies project identity and the registry transport.
 pub struct DraftCatalog {
-    pub branches: Rc<dyn Fn(DraftOrigin) -> Result<BranchQuery, String>>,
     pub origin: Memo<Option<DraftOrigin>>,
     pub discover: Rc<Discover>,
 }
@@ -98,13 +95,6 @@ impl Controls {
             }
         });
         Self::discover(host, origin, target)
-    }
-    pub(super) fn reset(self) {
-        self.target.set(None);
-    }
-    pub fn worktree_base(self) -> Option<String> {
-        self.target
-            .with_untracked(|t| t.as_ref().and_then(|t| t.worktree_base.clone()))
     }
 
     #[cfg(test)]

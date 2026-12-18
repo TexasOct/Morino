@@ -24,10 +24,6 @@ serde.workspace                   = true
 serde_json.workspace              = true
 tokio.workspace                   = true
 
-[build-dependencies]
-serde.workspace      = true
-serde_json.workspace = true
-
 [dev-dependencies]
 octarium-store.workspace     = true
 octarium-transport.workspace = true

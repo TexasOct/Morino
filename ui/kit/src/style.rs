@@ -516,9 +516,9 @@ pub trait ModernStyled: Styled + Sized {
             .p(px(dimension::SETTINGS_SEARCH_INSET))
             .modern_type(typography::SETTINGS_SEARCH)
             .text_color(color(ColorRole::Body))
-            .bg(color(ColorRole::Chrome))
+            .bg(color(ColorRole::Inset))
             .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
+            .border_color(line_border())
             .rounded(px(shape::CONTROL))
     }
 
@@ -531,9 +531,9 @@ pub trait ModernStyled: Styled + Sized {
             .py(px(dimension::SETTINGS_FONT_SELECT_INSET_Y))
             .modern_type(typography::SETTINGS_ROW)
             .text_color(color(ColorRole::Body))
-            .bg(color(ColorRole::Chrome))
+            .bg(color(ColorRole::Inset))
             .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
+            .border_color(line_border())
             .rounded(px(shape::CONTROL))
     }
 
@@ -955,10 +955,8 @@ pub fn toolbar_icon_action(
         .hover(|style| style.bg(wash_surface()).text_color(color(ColorRole::Text)))
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::SelectedRow))
+                .bg(selection_surface())
                 .text_color(color(ColorRole::Link))
-                .shadow(selected_row_shadows())
-                .style_when(dark, |s| s.shadow(selected_row_shadows_for(true)))
         })
         .child(
             view()
@@ -972,6 +970,34 @@ pub fn toolbar_icon_action(
                     350.0,
                 ))
                 .child(icon(name).size(px(icon_size))),
+        )
+}
+
+/// Borderless inline filter dropdown trigger for pane toolbars (`label` + trailing `chevron-down`).
+pub fn toolbar_filter_trigger(
+    label: impl Fn() -> String + 'static,
+    active: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    control_feedback(view())
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(px(dimension::GIT_FIELD_HEIGHT))
+        .px(px(space::SM))
+        .gap(px(space::XS))
+        .rounded(px(shape::CONTROL))
+        .border(px(0.0))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .text_color(move || color(if active() { ColorRole::Link } else { ColorRole::Muted }))
+        .style_when(active, |style| style.bg(selection_surface()))
+        .hover(|style| style.bg(wash_surface()).text_color(color(ColorRole::Text)))
+        .active(|style| style.bg(raised_surface()))
+        .child(text(label).modern_type(typography::TAB).truncate())
+        .child(
+            icon("chevron-down")
+                .size(px(dimension::COMPACT_ICON))
+                .flex_none()
+                .accessibility_elements_hidden(true),
         )
 }
 fn icon_action_base() -> nsh_base::ButtonElement {

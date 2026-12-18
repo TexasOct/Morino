@@ -5,7 +5,7 @@
 //! The palette is the shared Git lane family, so branch marks read as part of
 //! the same product rather than a separate colour system.
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, typography};
 
 /// FNV-1a over the full ref: identity, never the row position in the graph.
 pub fn branch_role(reference: &str) -> ColorRole {
@@ -17,19 +17,21 @@ pub fn branch_role(reference: &str) -> ColorRole {
     style::git_lane(hash as usize)
 }
 
-/// Branch chip: identity dot, tinted surface and the branch name.
+/// Borderless semantic ref pill (`git-branch`, `cloud`, `tag`) tinted by identity role.
+pub fn ref_pill(
+    icon: &'static str,
+    label: impl Fn() -> String + 'static,
+    role: impl Fn() -> ColorRole + Copy + 'static,
+) -> View {
+    octarium_ui_kit::badge::ref_pill(icon, label, role)
+}
+
+/// Branch chip: semantic branch icon, tinted surface and the branch name.
 pub fn branch_chip(
     label: impl Fn() -> String + 'static,
     role: impl Fn() -> ColorRole + Copy + 'static,
 ) -> View {
-    octarium_ui_kit::badge::lane_chip(role)
-        .child(octarium_ui_kit::badge::dot(role))
-        .child(
-            text(label)
-                .modern_type(typography::SECONDARY)
-                .tabular_nums()
-                .truncate(),
-        )
+    ref_pill("git-branch", label, role)
 }
 
 /// Status chip for a derivation state; the tone carries the meaning.
@@ -39,37 +41,4 @@ pub fn status_chip(
 ) -> View {
     octarium_ui_kit::badge::chip(tone)
         .child(text(label).modern_type(typography::SECONDARY).truncate())
-}
-
-/// Pressable branch filter chip for the graph header.
-pub fn branch_filter_chip(
-    label: impl Fn() -> String + 'static,
-    role: impl Fn() -> ColorRole + Copy + 'static,
-    selected: impl Fn() -> bool + Copy + 'static,
-) -> nsh_base::ButtonElement {
-    octarium_ui_kit::button::button(
-        octarium_ui_kit::button::ButtonTone::Ghost,
-        octarium_ui_kit::button::ButtonSize::Compact,
-    )
-    .flex_none()
-    .gap(px(space::XS))
-    .px(px(space::SM))
-    .rounded_full()
-    .bg(move || style::tint(role(), if selected() { 0.20 } else { 0.10 }))
-    .border(px(style::dimension::BORDER))
-    .border_color(move || {
-        if selected() {
-            style::color(role())
-        } else {
-            style::tint(role(), 0.30)
-        }
-    })
-    .text_color(move || style::color(role()))
-    .child(octarium_ui_kit::badge::dot(role))
-    .child(
-        text(label)
-            .modern_type(typography::SECONDARY)
-            .tabular_nums()
-            .truncate(),
-    )
 }

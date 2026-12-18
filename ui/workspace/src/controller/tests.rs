@@ -1,19 +1,14 @@
 use std::path::Path;
 
-use crate::provisioning::{WorkspaceNativeAcceptance, WorkspaceReservation};
 use octarium_api::{
     BackendId, RequestId, ServiceId, WorkspaceKey,
     snapshots::RegistryVersion,
-    workspace::{drafts::*, provisioning::WorkspaceReservationState},
+    workspace::drafts::ClientWindowId,
 };
-use octarium_domain::{
-    SessionId,
-    workspace::{ProjectId, WorkspaceId},
-};
+use octarium_domain::workspace::{ProjectId, WorkspaceId};
 
 use super::{
     ProjectScope, Refusal, WorkspaceController,
-    creation::{FirstSend, FirstSendEffect},
     layout::{BusinessResult, LayoutEffect, LayoutFence, LayoutIntent, LayoutPlan},
     lifecycle::{RegistryAction, RegistryChange, RegistryEffect, RegistryState},
     order::{Grouping, MoveWithinProject, OrderView},
@@ -344,137 +339,4 @@ fn archive_preserves_edits_then_invalidates_all_local_tabs_and_restore_does_not_
         Err(Refusal::Stale)
     );
     assert_eq!(owner.close_local("preview").0, "preview");
-}
-
-fn frozen(
-    draft: &super::creation::BeginDraft,
-) -> (WorkspaceDraftProvisioningOriginal, WorkspaceReservation) {
-    let original = WorkspaceDraftProvisioningOriginal {
-        intent: WorkspaceDraftIntent {
-            draft: draft.draft.clone(),
-            operation: WorkspaceProvisioningId::parse("d".repeat(48)).unwrap(),
-            source_revision: 1,
-            target: WorkspaceDraftTarget {
-                worktree_base: None,
-                backend: draft.project.backend.clone(),
-                project: draft.project.project.clone(),
-                agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
-                settings: WorkspaceDraftSettings::default(),
-            },
-            payload: WorkspaceDraftPayload {
-                text: "first message".into(),
-                attachments: vec![],
-            },
-        },
-        workspace: workspace("a").workspace,
-        session: SessionId("first".into()),
-    };
-    let reply = WorkspaceReservation {
-        intent: original.intent.clone(),
-        workspace: original.workspace.clone(),
-        session: original.session.clone(),
-        state: WorkspaceReservationState::Reserved,
-        revision: 2,
-        membership_epoch: 2,
-        destination: octarium_api::SessionKey {
-            workspace: workspace("a"),
-            session: original.session.clone(),
-        },
-        effective_agent: "pi".into(),
-        effective_settings: WorkspaceDraftSettings::default(),
-    };
-    (original, reply)
-}
-
-#[test]
-fn first_send_separates_creation_and_delivery_and_consumes_one_live_reservation() {
-    let draft = WorkspaceController::default()
-        .begin(window("a"), project("/one"))
-        .unwrap();
-    let (original, reply) = frozen(&draft);
-    let (mut send, reserve) = FirstSend::start(draft, original.clone()).unwrap();
-    assert_eq!(
-        reserve,
-        FirstSendEffect::Reserve(Box::new(original.clone()))
-    );
-    assert!(send.receipt().is_none());
-    let mut foreign = reply.clone();
-    foreign.intent.payload.text.push('!');
-    assert_eq!(send.reserved(foreign), Err(Refusal::Stale));
-    assert_eq!(
-        send.reserved(reply.clone()),
-        Ok(FirstSendEffect::Prepare(Box::new(reply.clone())))
-    );
-    assert_eq!(send.reserved(reply.clone()), Err(Refusal::Stale));
-    assert_eq!(
-        send.receipt().unwrap().reservation.destination,
-        reply.destination
-    );
-    assert!(send.receipt().unwrap().delivered.is_none());
-    let execution = WorkspaceDraftExecution {
-        backend: reply.destination.workspace.backend.clone(),
-        service_epoch: 1,
-        sequence: 5,
-    };
-    send.execution_retained(execution.clone()).unwrap();
-    assert_eq!(
-        send.execution_retained(execution.clone()),
-        Err(Refusal::Stale)
-    );
-    let acceptance = WorkspaceNativeAcceptance {
-        service: request(1).service,
-        generation: 1,
-        opening_incarnation: 1,
-        request_id: "native-request".into(),
-        dispatch_revision: 3,
-    };
-    let mut wrong_execution = execution.clone();
-    wrong_execution.sequence += 1;
-    assert_eq!(
-        send.delivered(&reply, &wrong_execution, acceptance.clone()),
-        Err(Refusal::Stale)
-    );
-    assert_eq!(send.inspect(), FirstSendEffect::Inspect(Box::new(original)));
-    send.delivered(&reply, &execution, acceptance.clone())
-        .unwrap();
-    assert_eq!(send.receipt().unwrap().delivered, Some(acceptance));
-}
-
-#[test]
-fn lost_reserve_and_rehydration_only_inspect_the_original() {
-    let draft = WorkspaceController::default()
-        .begin(window("a"), project("/one"))
-        .unwrap();
-    let (original, reply) = frozen(&draft);
-    let (mut lost, _) = FirstSend::start(draft, original.clone()).unwrap();
-    let mut recovered = FirstSend::recover(original.clone()).unwrap();
-    for send in [&mut lost, &mut recovered] {
-        assert_eq!(
-            send.inspect(),
-            FirstSendEffect::Inspect(Box::new(original.clone()))
-        );
-        assert_eq!(send.reserved(reply.clone()), Err(Refusal::Stale));
-        send.inspected(&reply).unwrap();
-        assert!(send.receipt().unwrap().delivered.is_none());
-        assert_eq!(
-            send.inspect(),
-            FirstSendEffect::Inspect(Box::new(original.clone()))
-        );
-    }
-}
-
-#[test]
-fn explicit_create_accepts_only_its_original_request() {
-    let draft = WorkspaceController::default()
-        .begin(window("a"), project("/one"))
-        .unwrap();
-    let create = draft.create(request(10), "Untitled".into()).unwrap();
-    assert_eq!(
-        create.created(&request(9), workspace("a")),
-        Err(Refusal::Stale)
-    );
-    assert_eq!(
-        create.created(&request(10), workspace("a")),
-        Ok(workspace("a"))
-    );
 }

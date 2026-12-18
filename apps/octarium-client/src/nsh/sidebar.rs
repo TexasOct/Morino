@@ -64,13 +64,6 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .cloned()
         })
     });
-    let draft_page = state.clone();
-    let in_draft = computed(move || {
-        draft_page.read(|s| {
-            s.main_page()
-                .is_some_and(|k| k.resource.kind == octarium_ui_sessions::surface::LOCAL_DRAFT_KIND)
-        })
-    });
 
     let mode = signal(Mode::Projects);
     let nav_naming = use_context::<naming::NamingState>().expect("naming state");
@@ -491,7 +484,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     })
                                     .active(|s| s.bg(style::line_border()))
                                     .disabled_style(|s| s.opacity(1.0))
-                                    .selected(move || !in_draft.get() && row.get().selected)
+                                    .selected(move || row.get().selected)
                                     .selected_style(|s| {
                                         s.bg(style::color(ColorRole::SelectedRow))
                                             .border_color(style::line_border())
@@ -499,11 +492,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             .font_weight(weight::SELECTED_ROW)
                                     })
                                     .style_when(
-                                        move || !in_draft.get() && row.get().selected,
+                                        move || row.get().selected,
                                         |s| s.shadow(style::selected_row_shadows()),
                                     )
                                     .style_when(
-                                        move || !in_draft.get() && row.get().selected && dark(),
+                                        move || row.get().selected && dark(),
                                         |s| s.shadow(style::selected_row_shadows_for(true)),
                                     )
                                     .style_when(

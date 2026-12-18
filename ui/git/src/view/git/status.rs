@@ -70,6 +70,19 @@ pub(super) fn change_label(change: GitChange) -> MessageId {
     }
 }
 
+pub(super) fn code(change: GitChange) -> &'static str {
+    match change {
+        GitChange::Added => "A",
+        GitChange::Deleted => "D",
+        GitChange::Renamed => "R",
+        GitChange::Copied => "C",
+        GitChange::TypeChanged => "T",
+        GitChange::Unmerged => "U",
+        GitChange::Untracked => "?",
+        GitChange::Unchanged | GitChange::Modified => "M",
+    }
+}
+
 /// Role that tints a changed file's name. Colour carries the status on the row
 /// itself; the accessible label still states it in words. Git keeps its own
 /// tints so a tree of changes never reads as a wall of status warnings.
@@ -89,18 +102,19 @@ pub(super) fn tone(change: GitChange) -> octarium_ui_kit::style::ColorRole {
 fn file_name_tone_uses_the_git_change_roles() {
     use octarium_ui_kit::style::ColorRole;
 
-    for (change, role) in [
-        (GitChange::Added, ColorRole::GitAdded),
-        (GitChange::Untracked, ColorRole::GitAdded),
-        (GitChange::Modified, ColorRole::GitModified),
-        (GitChange::Renamed, ColorRole::GitRenamed),
-        (GitChange::Copied, ColorRole::GitRenamed),
-        (GitChange::TypeChanged, ColorRole::GitModified),
-        (GitChange::Deleted, ColorRole::GitDeleted),
-        (GitChange::Unmerged, ColorRole::GitConflict),
-        (GitChange::Unchanged, ColorRole::Body),
+    for (change, role, letter) in [
+        (GitChange::Added, ColorRole::GitAdded, "A"),
+        (GitChange::Untracked, ColorRole::GitAdded, "?"),
+        (GitChange::Modified, ColorRole::GitModified, "M"),
+        (GitChange::Renamed, ColorRole::GitRenamed, "R"),
+        (GitChange::Copied, ColorRole::GitRenamed, "C"),
+        (GitChange::TypeChanged, ColorRole::GitModified, "T"),
+        (GitChange::Deleted, ColorRole::GitDeleted, "D"),
+        (GitChange::Unmerged, ColorRole::GitConflict, "U"),
+        (GitChange::Unchanged, ColorRole::Body, "M"),
     ] {
         assert_eq!(tone(change), role, "{change:?}");
+        assert_eq!(code(change), letter, "{change:?}");
     }
 }
 

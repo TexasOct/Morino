@@ -842,7 +842,7 @@ fn tiled_graph_row_click_selects_commit_and_reads_changes_in_the_same_pane() {
         install_tile(scope, None);
     });
     ui.commit();
-    assert!(ui.has("Commit & refs"));
+    assert!(ui.has("Commit"));
     assert!(!ui.has("No commits yet"));
     let query = INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
@@ -898,7 +898,7 @@ fn tiled_graph_row_click_selects_commit_and_reads_changes_in_the_same_pane() {
         assert!(matches!(&intents[0].action, GitAction::Changes(_)));
         intents.clear();
     });
-    let header = ui.text_bounds("Commit & refs");
+    let header = ui.exact_text_bounds("Commit");
     let row_subject = ui.text_bounds(subject);
     assert!(header.page.y.0 < row_subject.page.y.0);
     let row_label = format!("{subject} · {}", head::short_oid(&clicked));
@@ -980,21 +980,22 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
         ui.core
             .set_viewport(Size::new(Points(width), Points(700.0)));
         ui.commit();
-        let heading = ui.text_bounds("Commit & refs");
-        // Each ref is now its own chip: a dot plus insets sit between the
+        let heading = ui.exact_text_bounds("Commit");
+        // Each ref is now its own icon pill: icon plus insets sit between the
         // column edge and the first glyph.
-        let head_ref = ui.text_bounds("HEAD → main");
-        let origin_ref = ui.text_bounds("origin/main");
+        let head_ref = ui.exact_text_bounds_below("main", heading.page.y.0);
+        let origin_ref = ui.exact_text_bounds_below("origin/main", heading.page.y.0);
         let title = ui.text_bounds(subject);
-        let author_heading = ui.text_bounds("Author");
-        let author = ui.text_bounds("Ada Lovelace");
+        let author_heading = ui.exact_text_bounds("Author");
+        let author = ui.exact_text_bounds_below("Ada Lovelace", heading.page.y.0);
         assert!((head_ref.page.x.0 - heading.page.x.0).abs() <= 26.0);
         assert!(origin_ref.page.x.0 > head_ref.page.x.0);
-        assert!((author.page.x.0 - author_heading.page.x.0).abs() <= 1.0);
-        assert!(title.page.x.0 + title.frame.size.width.0 <= author.page.x.0);
-        // Ref chips carry their own dot and insets, so the subject keeps a
-        // little less room than the previous single joined label.
-        assert!(title.frame.size.width.0 >= 140.0, "{title:?} at {width}");
+        assert!(author.page.x.0 >= author_heading.page.x.0);
+        assert!(author.page.x.0 - author_heading.page.x.0 <= 28.0);
+        assert!(title.page.x.0 + title.frame.size.width.0 <= author_heading.page.x.0);
+        // Ref chips carry their own icon and insets, so the subject keeps a
+        // little less room than a single joined label.
+        assert!(title.frame.size.width.0 >= 120.0, "{title:?} at {width}");
     }
     ui.core
         .set_viewport(Size::new(Points(619.0), Points(700.0)));
@@ -1012,9 +1013,9 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
             })
         })
     });
-    assert!(ui.text_bounds("HEAD").frame.size.width.0 > 0.0);
-    assert!(ui.text_bounds("main").frame.size.width.0 > 0.0);
-    assert!(ui.text_bounds("origin/main").frame.size.width.0 > 0.0);
+    assert!(ui.exact_text_bounds("HEAD").frame.size.width.0 > 0.0);
+    assert!(ui.exact_text_bounds("main").frame.size.width.0 > 0.0);
+    assert!(ui.exact_text_bounds("origin/main").frame.size.width.0 > 0.0);
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
 }
 
@@ -1619,6 +1620,26 @@ impl Mounted {
             .filter_map(|(id, _)| self.core.measure(*id))
             .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
             .unwrap_or_else(|| panic!("missing laid-out text {text}"))
+    }
+    fn exact_text_bounds(&self, text: &str) -> nsh_core::Measurement {
+        self.texts
+            .iter()
+            .filter(|(_, value)| value.as_str() == text)
+            .filter_map(|(id, _)| self.core.measure(*id))
+            .find(|bounds| bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0)
+            .unwrap_or_else(|| panic!("missing exact laid-out text {text}"))
+    }
+    fn exact_text_bounds_below(&self, text: &str, min_y: f32) -> nsh_core::Measurement {
+        self.texts
+            .iter()
+            .filter(|(_, value)| value.as_str() == text)
+            .filter_map(|(id, _)| self.core.measure(*id))
+            .find(|bounds| {
+                bounds.frame.size.width.0 > 0.0
+                    && bounds.frame.size.height.0 > 0.0
+                    && bounds.page.y.0 > min_y
+            })
+            .unwrap_or_else(|| panic!("missing exact laid-out text {text} below {min_y}"))
     }
 }
 #[test]

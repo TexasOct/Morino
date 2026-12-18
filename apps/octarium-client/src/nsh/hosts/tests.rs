@@ -4,9 +4,8 @@ use std::{
 };
 
 use nsh_core::{element::Root, prelude::*};
-use octarium_api::{BackendId, ServiceId};
+use octarium_api::BackendId;
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_sessions::surface::{DraftCatalog, DraftHost, DraftOrigin, LocalDraft};
 use octarium_ui_workspace::snapshot::Snapshot;
 
 use crate::{
@@ -22,7 +21,6 @@ use crate::{
 
 thread_local! {
     static TEST_CONNECTION: std::cell::RefCell<Option<Rc<Connection>>> = const { std::cell::RefCell::new(None) };
-    static TEST_DRAFT_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 fn test_copy() -> Locale {
@@ -87,74 +85,6 @@ fn ConnectedHostShell() -> impl IntoElement {
     surface_shell(state, copy)
 }
 
-#[component]
-fn DraftHostShell() -> impl IntoElement {
-    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
-    let copy = test_copy();
-    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
-    let root = TEST_DRAFT_ROOT.with(|slot| slot.borrow_mut().take().unwrap());
-    let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
-    let state = ShellState::new(
-        copy,
-        WindowNotifications::new(),
-        AppHost::new(settings),
-        |host, _| {
-            let mut snap = Snapshot::connecting(1);
-            snap.connected = true;
-            snap.status = octarium_ui_workspace::snapshot::Status::SelectWorkspace;
-            let model = signal(snap);
-            let hosts = computed(|| {
-                let registry = ServiceId {
-                    backend: BackendId::parse("local").unwrap(),
-                    epoch: 1,
-                };
-                let project = octarium_domain::workspace::ProjectId::from_persisted_path(
-                    std::path::Path::new("/project"),
-                )
-                .unwrap();
-                vec![DraftHost {
-                    registration: None,
-                    label: "Local".into(),
-                    registry: registry.clone(),
-                    projects: vec![(
-                        "Project".into(),
-                        DraftOrigin {
-                            workspace: None,
-                            request: 1,
-                            registry,
-                            project,
-                        },
-                    )],
-                }]
-            });
-            let local = LocalDraft::open(root, hosts);
-            host.register_service(local);
-            host.register_service(Rc::new(DraftCatalog {
-                origin: computed(|| None),
-                discover: Rc::new(|_, _| Err("offline".into())),
-                branches: Rc::new(|_| Err("offline".into())),
-            }));
-            (
-                ClientLink {
-                    model,
-                    connection: Some(connection),
-                },
-                None,
-            )
-        },
-    );
-    let view = surface_shell(state.clone(), copy);
-    state.read(|s| s.command_sink())(octarium_ui_surface::plugin::HostCommand::OpenPanel {
-        slot: octarium_ui_surface::plugin::SurfaceSlot::MainPage,
-        resource: octarium_ui_surface::plugin::ResourceKey::new(
-            octarium_ui_sessions::surface::LOCAL_DRAFT_KIND,
-            "main",
-        ),
-        placement: octarium_ui_surface::plugin::PlacementHint::ReuseOrActive,
-    });
-    view
-}
-
 fn wait_for(clock: &nsh_core::time::Clock, app: &mut Harness, ready: impl Fn(&Harness) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ready(app) {
@@ -194,6 +124,7 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
+    let baseline_inputs = app.inputs.len();
     let store = ProfileStore::new(storage).unwrap();
 
     app.press("Show hosts");
@@ -205,8 +136,9 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
 
     app.press("View host");
     assert!(app.labels.contains_key("Secure listener"));
-    assert!(
-        app.inputs.is_empty(),
+    assert_eq!(
+        app.inputs.len(),
+        baseline_inputs,
         "opening local details asks for no TLS configuration"
     );
     app.press("Back");
@@ -216,7 +148,7 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     app.change_text("Address", "tcp://127.0.0.1:32123");
     app.press("Save");
     wait_for(&clock, &mut app, |app| {
-        app.inputs.is_empty() && app.labels.contains_key("Edit host")
+        app.inputs.len() == baseline_inputs && app.labels.contains_key("Edit host")
     });
     assert_eq!(
         store.load().unwrap().profiles[0].configuration.label,
@@ -227,7 +159,7 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     app.change_text("Display name", "Renamed node");
     app.press("Save");
     wait_for(&clock, &mut app, |app| {
-        app.inputs.is_empty() && app.labels.contains_key("Remove host")
+        app.inputs.len() == baseline_inputs && app.labels.contains_key("Remove host")
     });
     assert_eq!(
         store.load().unwrap().profiles[0].configuration.label,
@@ -276,6 +208,7 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _guard = clock.enter();
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
+    let baseline_inputs = app.inputs.len();
 
     app.press("Show hosts");
     app.press("Manage hosts");
@@ -291,7 +224,7 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
     app.change_text("Display name", "Pinned Renamed");
     app.press("Save");
     wait_for(&clock, &mut app, |app| {
-        app.inputs.is_empty()
+        app.inputs.len() == baseline_inputs
             && store.load().unwrap().profiles[0].configuration.label == "Pinned Renamed"
     });
     let updated = store.load().unwrap();
@@ -305,32 +238,5 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
             url: "tcp://127.0.0.1:32125".into()
         }
     );
-    connection.stop();
-}
-
-#[tokio::test]
-async fn draft_add_host_action_opens_host_manager_add_page() {
-    let dir = tempfile::Builder::new()
-        .prefix("hosts-draft-")
-        .tempdir_in("/tmp")
-        .unwrap();
-    let storage = dir.path().join("client");
-    let connection = Rc::new(
-        Connection::start_isolated(dir.path().join("offline.sock"), storage.clone()).unwrap(),
-    );
-    TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
-    TEST_DRAFT_ROOT.with(|slot| slot.replace(Some(storage)));
-    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-    let _guard = clock.enter();
-    let mut app = Harness::without_motion(&Root::new::<DraftHostShell>(|| ()), 1180.0, 780.0);
-    wait_for(&clock, &mut app, |app| app.labels.contains_key("Host"));
-    app.press("Host");
-    app.press("Add host");
-    assert!(app.has_test_id("host-manager"));
-    wait_for(&clock, &mut app, |app| {
-        app.labels.contains_key("Display name") && app.labels.contains_key("Address")
-    });
-    app.escape();
-    assert!(!app.has_test_id("host-manager"));
     connection.stop();
 }

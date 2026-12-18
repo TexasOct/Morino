@@ -7,6 +7,7 @@ pub mod button;
 pub mod control;
 pub mod design;
 pub mod dialog;
+pub mod file_icons;
 pub mod file_links;
 pub mod fonts;
 pub mod icons;

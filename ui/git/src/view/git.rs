@@ -42,7 +42,10 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
             .tr(id, &[("count", UiValue::Unsigned(value as u64))])
     })
 }
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    file_icons,
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
 
 fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
     style::equal_segment(icon)
@@ -58,6 +61,23 @@ fn changed_file_icon() -> Svg {
         .size(px(dimension::FILE_TREE_ICON))
         .flex_none()
         .text_color(style::color(ColorRole::Quiet))
+        .pointer_events(nsh_core::PointerEvents::None)
+}
+
+fn changed_file_icon_for(name: impl Fn() -> String + 'static) -> Svg {
+    nsh_core::element::svg(move || file_icons::file_source(&name()))
+        .size(px(dimension::FILE_TREE_ICON))
+        .flex_none()
+        .pointer_events(nsh_core::PointerEvents::None)
+}
+
+fn folder_icon_for(
+    name: impl Fn() -> String + 'static,
+    expanded: impl Fn() -> bool + 'static,
+) -> Svg {
+    nsh_core::element::svg(move || file_icons::folder_source(&name(), expanded()))
+        .size(px(dimension::FILE_TREE_ICON))
+        .flex_none()
         .pointer_events(nsh_core::PointerEvents::None)
 }
 
@@ -1660,21 +1680,17 @@ fn commit_detail(
                                 .style_when(
                                     move || is_selected.get(),
                                     |s| {
-                                        s.bg(style::color(ColorRole::SelectedRow))
+                                        s.bg(style::color(ColorRole::Selection))
                                             .text_color(style::color(ColorRole::Text))
                                             .font_weight(style::weight::SELECTED_ROW)
-                                            .shadow(style::selected_row_shadows())
-                                            .style_when(dark, |s| {
-                                                s.shadow(style::selected_row_shadows_for(true))
-                                            })
                                     },
                                 )
                                 .hover(move |s| {
                                     s.bg(move || {
                                         if is_selected.get() {
-                                            style::color(ColorRole::SelectedRow).into()
+                                            style::color(ColorRole::Selection).into()
                                         } else {
-                                            style::hover_surface()
+                                            style::wash_surface()
                                         }
                                     })
                                 })
@@ -1769,36 +1785,23 @@ fn commit_detail(
                                 .child(when(
                                     move || row.with(|entry| entry.3.directory),
                                     move || {
-                                        nsh_core::element::svg(move || {
-                                            nsh_core::element::ImageSrc::svg_markup(
-                                                octarium_ui_kit::icons::markup(if expanded() {
-                                                    "folder-open"
-                                                } else {
-                                                    "folder"
-                                                })
-                                                .unwrap_or_default(),
-                                            )
-                                        })
-                                        .size(px(dimension::FILE_TREE_ICON))
-                                        .flex_none()
-                                        .text_color(style::color(ColorRole::Link))
+                                        folder_icon_for(
+                                            move || row.with(|entry| entry.3.name.clone()),
+                                            expanded,
+                                        )
                                     },
                                 ))
                                 .child(when(
                                     move || row.with(|entry| !entry.3.directory),
-                                    changed_file_icon,
+                                    move || {
+                                        changed_file_icon_for(move || {
+                                            row.with(|entry| entry.3.name.clone())
+                                        })
+                                    },
                                 ))
                                 .child(
                                     text(move || row.with(|entry| entry.3.name.clone()))
-                                        .text_color(move || {
-                                            let entry = row.get();
-                                            style::color(
-                                                entry
-                                                    .3
-                                                    .change
-                                                    .map_or(style::ColorRole::Text, status::tone),
-                                            )
-                                        })
+                                        .text_color(style::color(ColorRole::Text))
                                         .flex_1()
                                         .min_w(px(0.0))
                                         .truncate(),

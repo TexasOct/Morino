@@ -8,11 +8,7 @@ mod sidebar;
 mod worker;
 
 use crate::window::{identity, tab::SessionTab};
-pub use draft::catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery};
-pub use draft::local::{
-    DraftHost, DraftHostChoice, DraftHostManage, DraftRegistration, DraftSubmission,
-    DraftWorkspaceCreation, DraftWorkspaceCreator, LocalDraft, RegistrationHost,
-};
+pub use draft::catalog::{DraftCatalog, DraftOrigin, SettingsQuery};
 use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::SessionTabLabel;
@@ -40,7 +36,7 @@ use std::{
 };
 use worker::{SessionBinding, SharedState, shared_state};
 
-pub use crate::panel_kind::{LOCAL_DRAFT_KIND, SESSION_KIND, SUBAGENTS_DRAWER_KIND};
+pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
 
 /// Observed agent brand marks for the active workspace, published to the shell sidebar.
 pub struct WorkspaceAgents(
@@ -66,7 +62,7 @@ impl WorkspaceInitialSession {
     }
 }
 
-/// Installs the Session panel and workspace draft page.
+/// Installs the Session panel.
 #[derive(Default)]
 pub struct SessionsPlugin {
     state: SharedState,
@@ -89,26 +85,9 @@ impl OctariumPlugin for SessionsPlugin {
                 state: self.state.clone(),
             }))
             .expect("the session kind is registered once");
-        registry
-            .register_provider(Rc::new(DraftProvider(self.state.clone())))
-            .expect("the local draft page is registered once");
     }
 }
 
-struct DraftProvider(SharedState);
-
-impl PanelProvider for DraftProvider {
-    fn descriptor(&self) -> PanelDescriptor {
-        PanelDescriptor::new(LOCAL_DRAFT_KIND, SurfaceSlot::MainPage, MountMode::Inline)
-            .persisted(false)
-    }
-    fn instantiate(&self, _: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
-        Box::new(DraftPage {
-            state: shared_state(&self.0),
-            host,
-        })
-    }
-}
 fn provide_composer_preferences(host: &HostBridge) {
     if let Some(prefs) = host.service::<octarium_ui_surface::plugin::ClientPreferencesService>() {
         nsh_core::prelude::provide_context(crate::composer::view::ComposerFont(
@@ -117,17 +96,6 @@ fn provide_composer_preferences(host: &HostBridge) {
         nsh_core::prelude::provide_context(crate::composer::view::ComposerShortcuts(
             prefs.shortcuts,
         ));
-    }
-}
-
-struct DraftPage {
-    state: Rc<SessionBinding>,
-    host: HostBridge,
-}
-impl PanelInstance for DraftPage {
-    fn mount(&self) -> AnyElement {
-        provide_composer_preferences(&self.host);
-        draft::page(self.state.clone(), self.host.clone(), None)
     }
 }
 
@@ -172,7 +140,7 @@ impl PanelProvider for SessionProvider {
 
     fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
         provide_composer_preferences(&host);
-        Some(draft::page(shared_state(&self.state), host, Some(leaf)))
+        Some(draft::page(shared_state(&self.state), host, leaf))
     }
 
     fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {

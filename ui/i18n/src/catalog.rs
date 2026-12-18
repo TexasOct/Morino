@@ -398,6 +398,7 @@ mod tests {
                 "workspace" => Some(UiValue::Text("workspace".into())),
                 "backend" => Some(UiValue::Text("backend".into())),
                 "host" => Some(UiValue::Text("mini-texas.local".into())),
+                "remote" => Some(UiValue::Text("origin".into())),
                 "panel" => Some(UiValue::Text("panel".into())),
                 "coverage" => Some(UiValue::Text("coverage".into())),
                 "turn" => Some(UiValue::Text("turn".into())),

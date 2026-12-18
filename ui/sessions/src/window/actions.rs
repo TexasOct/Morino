@@ -13,8 +13,6 @@ use crate::{
     runtime::SessionsHandle,
 };
 
-use super::{FollowCreation, SessionsWindowState};
-
 fn navigation_intent(namespace: u64, action: Navigation) -> NavigationIntent {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NavigationIntent {
@@ -100,31 +98,6 @@ pub fn create_session(
         first_admitted(&receipt, submission);
     }
     Ok(())
-}
-
-impl SessionsWindowState {
-    pub fn follow_created_session(
-        &self,
-        awaiting: Signal<Option<u64>>,
-        observation: FollowCreation<'_, '_>,
-        admit: impl FnOnce(&SessionKey) -> bool,
-        followed: impl FnOnce(u64, &SessionRow),
-        abandon: impl FnOnce(),
-    ) {
-        use crate::window::first_prompt::CreationFollow;
-        let submission = observation.submission;
-        match self.follow_creation(observation) {
-            CreationFollow::Ready(row) => {
-                awaiting.set(None);
-                if admit(&row.key) {
-                    followed(submission, row);
-                }
-            }
-            CreationFollow::Abandon => abandon(),
-            CreationFollow::Settled => awaiting.set(None),
-            CreationFollow::Waiting => {}
-        }
-    }
 }
 
 pub fn reconcile_selection(

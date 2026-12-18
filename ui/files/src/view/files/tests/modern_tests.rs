@@ -470,7 +470,7 @@ fn empty_root_renders_empty_state_and_selected_row_uses_selected_surface() {
     let dir_id = labels["Toggle directory src"];
     assert!(core.component_event(dir_id, EventKind::Press, &EventPayload::None));
     collect(&mut core, &mut labels, &mut texts, &mut styles);
-    let selected_pair = octarium_ui_kit::design::color(style::ColorRole::SelectedRow);
+    let selected_pair = octarium_ui_kit::design::color(style::ColorRole::Selection);
     assert_eq!(
         styles[&dir_id].background_color,
         nsh_core::color::rgb(selected_pair.light).into(),

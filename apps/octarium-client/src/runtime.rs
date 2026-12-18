@@ -46,7 +46,6 @@ mod failure;
 mod lifecycle;
 use failure::Failure;
 mod projection;
-mod provisioning;
 use octarium_ui_core::runtime::tasks::TaskRunner;
 
 #[cfg(test)]

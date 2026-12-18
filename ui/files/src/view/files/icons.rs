@@ -1,16 +1,10 @@
-//! Embedded Catppuccin file and folder art; Tabler for link and status rows.
+//! Embedded Catppuccin file and folder art (shared via `ui/kit`); Tabler for link and status rows.
 use nsh_core::element::{ImageSrc, dark};
-use octarium_ui_kit::{icons, style::ColorRole};
+use octarium_ui_kit::{file_icons, icons, style::ColorRole};
 
 use crate::navigator::projection::TreeProjectionKind;
 
-#[derive(Clone, Copy)]
-struct Flavors {
-    latte: &'static str,
-    mocha: &'static str,
-}
-
-include!(concat!(env!("OUT_DIR"), "/catppuccin.rs"));
+const DEFAULT_FILE: usize = file_icons::DEFAULT_FILE_ID;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Artwork {
@@ -18,29 +12,12 @@ enum Artwork {
     Tabler(&'static str),
 }
 
-fn lookup<T: Copy>(entries: &[(&str, T)], key: &str) -> Option<T> {
-    entries
-        .binary_search_by_key(&key, |&(name, _)| name)
-        .ok()
-        .map(|index| entries[index].1)
-}
-
-/// Full name first (Cargo.toml, .gitignore), then suffixes longest first
-/// (d.ts before ts), then the leading stem (Dockerfile.prod).
 fn file_icon(name: &str) -> Artwork {
-    let matched = std::iter::once(name)
-        .chain(name.match_indices('.').map(|(dot, _)| &name[dot + 1..]))
-        .find_map(|key| lookup(FILES, key))
-        .or_else(|| {
-            name.split_once('.')
-                .and_then(|(stem, _)| lookup(FILES, stem))
-        });
-    Artwork::Catppuccin(matched.unwrap_or(DEFAULT_FILE))
+    Artwork::Catppuccin(file_icons::file_id(name))
 }
 
 fn folder_icon(name: &str, expanded: bool) -> Artwork {
-    let (closed, open) = lookup(FOLDERS, name).unwrap_or(DEFAULT_FOLDER);
-    Artwork::Catppuccin(if expanded { open } else { closed })
+    Artwork::Catppuccin(file_icons::folder_id(name, expanded))
 }
 
 fn tree_icon(kind: &TreeProjectionKind, name: &str, expanded: bool, symlink: bool) -> Artwork {
@@ -68,10 +45,7 @@ pub(super) fn color_role(kind: &TreeProjectionKind) -> ColorRole {
 impl Artwork {
     fn markup(self, dark_appearance: bool) -> &'static str {
         match self {
-            Self::Catppuccin(id) => {
-                let Flavors { latte, mocha } = DRAWINGS[id];
-                if dark_appearance { mocha } else { latte }
-            }
+            Self::Catppuccin(id) => file_icons::markup_by_id(id, dark_appearance),
             Self::Tabler(key) => icons::markup(key).expect("Files status icon must be registered"),
         }
     }
@@ -92,7 +66,7 @@ pub(crate) fn source(
 
 /// The dock tab and tree use the same drawing for a regular file.
 pub fn file_source(name: &str) -> ImageSrc {
-    file_icon(name).image()
+    file_icons::file_source(name)
 }
 
 #[cfg(test)]

@@ -512,26 +512,22 @@ fn tree_row(
                 })
                 .bg(move || {
                     if selected.get() {
-                        style::color(ColorRole::SelectedRow).into()
+                        style::color(ColorRole::Selection).into()
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }
                 })
                 .style_when(
                     move || selected.get(),
-                    |s| {
-                        s.shadow(style::selected_row_shadows())
-                            .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
-                            .font_weight(style::weight::SELECTED_ROW)
-                    },
+                    |s| s.font_weight(style::weight::SELECTED_ROW),
                 )
-                .selected(|style| style.bg(style::color(ColorRole::SelectedRow)))
+                .selected(|style| style.bg(style::color(ColorRole::Selection)))
                 .hover(move |style| {
                     style.bg(move || {
                         if selected.get() {
-                            style::color(ColorRole::SelectedRow).into()
+                            style::color(ColorRole::Selection).into()
                         } else {
-                            style::hover_surface()
+                            style::wash_surface()
                         }
                     })
                 })

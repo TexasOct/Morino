@@ -28,7 +28,7 @@ use octarium_ui_surface::{
 
 use crate::nsh::{app::Locale, shell::ShellState};
 
-pub(in crate::nsh) use manager::{HostManager, offline_choices};
+pub(in crate::nsh) use manager::HostManager;
 pub(in crate::nsh) use selector::host_menu_pill;
 
 pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement {

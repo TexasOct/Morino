@@ -87,15 +87,9 @@ struct ShellModals {
 }
 
 impl ShellModals {
-    fn install(state: &ShellState, copy: Locale) -> Self {
+    fn install(state: &ShellState, _copy: Locale) -> Self {
         let hosts = hosts::HostManager::new(state.notifications);
         hosts.bind_guards(state.guards().clone());
-        let offline_model = state.link.model;
-        let offline = computed(move || offline_model.with(|m| hosts::offline_choices(m, copy)));
-        state.register_service(Rc::new(octarium_ui_sessions::surface::DraftHostManage {
-            add: Rc::new(move || hosts.add()),
-            offline,
-        }));
         let archive = archive::ArchiveState::new();
         let naming = naming::NamingState::new();
         let removal = project_actions::Removal::new();

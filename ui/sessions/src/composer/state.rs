@@ -3215,11 +3215,11 @@ mod tests {
                 },
                 marked: false,
             });
-            assert!(composer.completion_rows().is_empty());
         });
 
         let p4 = p;
         run_in(&mut core, button_id, move |composer| {
+            assert!(composer.completion_rows().is_empty());
             composer.editor_event(&EditorEvent {
                 kind: EventKind::Changed,
                 request_id: Some(p4.request.request_id),

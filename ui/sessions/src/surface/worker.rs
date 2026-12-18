@@ -442,7 +442,6 @@ impl SessionBinding {
                     .with_untracked(|store| self.window.collect_retired_composers(&store.rows));
                 self.window.observe_composers(marks);
             }
-            let _ = self.drafts.poll_workspace_creation(scope, handle.mailbox());
             self.drafts.poll(scope, self.window.store);
             self.poll_initial_session(scope, handle.mailbox());
             let next_agents = scope.workspace.as_ref().and_then(|workspace| {

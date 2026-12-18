@@ -1,15 +1,14 @@
-//! Window-scoped session host projection, lifecycle custody, close admission, and first-send state.
+//! Window-scoped session host projection, lifecycle custody, and close admission.
 
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 use nsh_core::{
     element::reactive::Owner,
-    prelude::{Signal, SignalEquals, cleanup, signal, signal_with},
+    prelude::{Signal, cleanup, signal},
 };
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 
@@ -18,8 +17,6 @@ pub mod agent_selection;
 mod dock;
 pub mod draft;
 pub mod first_prompt;
-mod first_send;
-mod first_workspace;
 mod hosts;
 pub mod identity;
 mod reclaim;
@@ -30,8 +27,6 @@ pub use actions::{
     reconcile_selection, request_history,
 };
 pub use dock::retained_composers;
-pub use first_send::{FollowCreation, ReleasedCreation};
-pub use first_workspace::{FirstWorkspaceApi, WorkspaceOpening};
 pub use hosts::ComposerHostContext;
 use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
@@ -42,14 +37,11 @@ use crate::{
         port::SessionPort,
         state::{Composer, ComposerModel, ComposerSequencer},
     },
-    controller::creation::FirstPromptReceipt,
     reading::row::SessionRow,
     runtime::SessionsHandle,
-    window::first_prompt::{Handoff, workspace::Creation as WorkspaceCreation},
 };
 
 pub const HOST_SOFT_LIMIT: usize = 8;
-pub const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
 
 /// Window-scoped Sessions state owned by the Sessions plugin.
 ///
@@ -69,8 +61,6 @@ pub struct SessionsWindowState {
     /// Composer-to-transcript send feedback. Window-owned so every retained
     /// reading row observes the same signal across commits.
     pub send_flight: SendFlightHost,
-    pub workspace_creation: Signal<Option<WorkspaceCreation>>,
-    pub first_send: Signal<Option<FirstSend>>,
     pub sequencer: ComposerSequencer,
     visible_sessions: Rc<RefCell<HashMap<SessionKey, usize>>>,
 }
@@ -102,8 +92,6 @@ impl SessionsWindowState {
             send_flight: SendFlightHost {
                 expecting_fresh_user: signal(false),
             },
-            workspace_creation: signal_with(None, SignalEquals::Never),
-            first_send: signal_with(None, SignalEquals::Never),
             sequencer: ComposerSequencer::default(),
             visible_sessions: Rc::default(),
         }
@@ -302,32 +290,6 @@ impl SessionComposerHost {
     pub fn dispose(&self) {
         self.alive.set(false);
         self.owner.dispose();
-    }
-}
-
-#[derive(Clone)]
-pub struct FirstSend {
-    pub prompt: Handoff,
-    pub dock_started_at: Option<Instant>,
-    pub dock_progress: f32,
-}
-
-impl FirstSend {
-    pub fn new(receipt: FirstPromptReceipt, animate_dock: bool, now: Instant) -> Self {
-        Self {
-            prompt: Handoff::new(receipt),
-            dock_started_at: animate_dock.then_some(now),
-            dock_progress: if animate_dock { 0.0 } else { 1.0 },
-        }
-    }
-
-    pub fn dock_progress_for(dock_started_at: Option<Instant>, now: Instant) -> (f32, bool) {
-        let progress = dock_started_at.map_or(1.0, |at| {
-            let linear = now.saturating_duration_since(at).as_secs_f32()
-                / FIRST_SEND_DOCK_TIME.as_secs_f32();
-            1.0 - (1.0 - linear.clamp(0.0, 1.0)).powi(3)
-        });
-        (progress, progress == 1.0)
     }
 }
 

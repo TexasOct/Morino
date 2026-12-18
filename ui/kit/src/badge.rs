@@ -1,6 +1,8 @@
 //! Unified badges, pills, chips, status dots, and host identity dots.
 
-use crate::style::{self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, typography};
+use crate::style::{
+    self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, typography, weight,
+};
 use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,14 +60,13 @@ pub fn chip(tone: BadgeTone) -> View {
         .text_color(tone_ink(tone))
 }
 
-/// One-line workspace context chip placed on a pane header (for example a
-/// branch name or linked worktree). Shared by features so the 22 pt chrome
-/// keeps one recipe across Sessions, Terminal and Git.
-pub fn context_chip(
+fn context_chip_with_tone(
     icon_name: &str,
     test_id: &'static str,
     label: impl Fn() -> String + 'static,
     title: impl Fn() -> String + 'static,
+    tone: ColorRole,
+    accent: bool,
 ) -> View {
     view()
         .test_id(test_id)
@@ -76,14 +77,26 @@ pub fn context_chip(
         .px(px(6.0))
         .gap(px(space::XXS))
         .rounded(px(shape::TAB_CLOSE))
-        .bg(style::wash_surface())
+        .bg(move || -> AdaptiveColor {
+            if accent {
+                style::selection_surface().into()
+            } else {
+                style::wash_surface()
+            }
+        })
         .border(px(dimension::BORDER))
-        .border_color(style::line_border())
+        .border_color(move || -> AdaptiveColor {
+            if accent {
+                style::selection_border().into()
+            } else {
+                style::line_border()
+            }
+        })
         .label(move || SharedString::from(title()))
         .child(
             style::icon(icon_name)
                 .size(px(12.0))
-                .text_color(style::color(ColorRole::Muted))
+                .text_color(style::color(tone))
                 .flex_none(),
         )
         .child(
@@ -91,7 +104,108 @@ pub fn context_chip(
                 .truncate()
                 .min_w(px(0.0))
                 .modern_type(typography::WORKSPACE_METADATA)
-                .text_color(style::color(ColorRole::Muted)),
+                .text_color(style::color(tone)),
+        )
+}
+
+/// One-line workspace context chip placed on a pane header (for example a
+/// branch name or linked worktree). Shared by features so the 22 pt chrome
+/// keeps one recipe across Sessions, Terminal and Git.
+pub fn context_chip(
+    icon_name: &str,
+    test_id: &'static str,
+    label: impl Fn() -> String + 'static,
+    title: impl Fn() -> String + 'static,
+) -> View {
+    context_chip_with_tone(icon_name, test_id, label, title, ColorRole::Muted, false)
+}
+
+/// Accent-tinted variant of [`context_chip`] for linked worktrees or active workspace context.
+pub fn context_chip_accent(
+    icon_name: &str,
+    test_id: &'static str,
+    label: impl Fn() -> String + 'static,
+    title: impl Fn() -> String + 'static,
+) -> View {
+    context_chip_with_tone(icon_name, test_id, label, title, ColorRole::Link, true)
+}
+
+/// Borderless tinted reference badge with leading semantic icon (`git-branch`, `cloud`, `tag`).
+pub fn ref_pill(
+    icon_name: &'static str,
+    label: impl Fn() -> String + 'static,
+    role: impl Fn() -> ColorRole + Copy + 'static,
+) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(px(20.0))
+        .px(px(6.0))
+        .gap(px(4.0))
+        .rounded(px(shape::CODE))
+        .bg(move || style::tint(role(), 0.16))
+        .text_color(move || style::color(role()))
+        .child(
+            style::icon(icon_name)
+                .size(px(12.0))
+                .flex_none()
+                .text_color(move || style::color(role()))
+                .accessibility_elements_hidden(true),
+        )
+        .child(
+            text(label)
+                .modern_type(typography::SECONDARY)
+                .font_weight(weight::STRONG)
+                .tabular_nums()
+                .truncate(),
+        )
+}
+
+fn author_initials(name: &str) -> String {
+    let mut out = String::new();
+    for word in name.split_whitespace().take(2) {
+        if let Some(ch) = word.chars().next() {
+            for upper in ch.to_uppercase() {
+                out.push(upper);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push('?');
+    }
+    out
+}
+
+fn author_role(name: &str) -> ColorRole {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in name.trim().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    style::git_lane(hash as usize)
+}
+
+/// Compact circular initials avatar tinted deterministically by author name.
+pub fn initials_avatar(name: impl Fn() -> String + Copy + 'static, size: f32) -> View {
+    let role = move || author_role(&name());
+    let font_size = (size * 0.46).max(9.0);
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .w(px(size))
+        .h(px(size))
+        .rounded_full()
+        .bg(move || style::tint(role(), 0.22))
+        .child(
+            text(move || author_initials(&name()))
+                .text_size(px(font_size))
+                .line_height(px(size))
+                .font_weight(weight::STRONG)
+                .text_color(move || style::color(role()))
+                .accessibility_elements_hidden(true),
         )
 }
 

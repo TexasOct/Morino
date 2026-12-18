@@ -6,25 +6,21 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::navigation_blocked,
     plugin::{GuardArbitrator, GuardKind, GuardLease},
 };
-use octarium_ui_workspace::{runtime::HostReply, snapshot::Snapshot};
+use octarium_ui_workspace::runtime::HostReply;
 
 use super::{
     details::{HostScope, HostTarget},
-    editor::localize,
     secure_listener,
 };
 use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileRecord},
-    nsh::{
-        app::Locale,
-        shell::{ShellState, notifications::WindowNotifications},
-    },
+    nsh::shell::{ShellState, notifications::WindowNotifications},
     runtime::ProfileChange,
 };
 
@@ -86,10 +82,6 @@ impl HostManager {
 
     pub(in crate::nsh) fn bind_guards(self, guards: GuardArbitrator) {
         self.guards.with(|slot| *slot.borrow_mut() = Some(guards));
-    }
-
-    pub(in crate::nsh) fn add(self) {
-        self.open_page(Page::Add);
     }
 
     pub(in crate::nsh) fn open(self) {
@@ -289,35 +281,4 @@ pub(super) fn endpoint_text(endpoint: &ProfileEndpoint) -> String {
         }
         ProfileEndpoint::Remote { host, port, .. } => format!("tcp://{host}:{port}"),
     }
-}
-
-pub(in crate::nsh) fn offline_choices(
-    m: &Snapshot,
-    copy: Locale,
-) -> Vec<octarium_ui_core::runtime::draft::DraftHostChoice> {
-    use octarium_ui_workspace::hosts::{OfflineEndpoint, offline_hosts};
-
-    offline_hosts(m)
-        .into_iter()
-        .map(|row| {
-            let status = localize(
-                copy,
-                if row.connecting {
-                    MessageId::NavigatorHostConnecting
-                } else {
-                    MessageId::NavigatorHostOffline
-                },
-            );
-            let endpoint = match row.endpoint {
-                OfflineEndpoint::Local => localize(copy, MessageId::NavigatorHostLocal),
-                OfflineEndpoint::Remote { host, port } => format!("{host}:{port}"),
-            };
-            octarium_ui_core::runtime::draft::DraftHostChoice {
-                key: row.key,
-                label: row.label,
-                description: Some(format!("{status} · {endpoint}")),
-                backend: row.backend,
-            }
-        })
-        .collect()
 }

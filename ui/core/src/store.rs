@@ -4,8 +4,6 @@ mod document;
 mod file_view;
 mod layout;
 pub mod private;
-mod workspace_draft;
-pub use workspace_draft::WorkspaceDraftStore;
 mod writer;
 
 pub use document::{

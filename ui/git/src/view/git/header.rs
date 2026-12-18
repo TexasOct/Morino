@@ -234,7 +234,7 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
             })
             .selected(move || selected.get())
             .style_when(move || selected.get(), |s| s.font_weight(weight::EMPHASIS))
-            .selected_style(|s| s.bg(style::color(ColorRole::Hover)))
+            .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
             .hover(|s| {
                 s.bg(style::wash_surface())
                     .text_color(style::color(ColorRole::Text))
@@ -278,7 +278,7 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
                         .rounded(px(5.0))
                         .style_when(
                             move || selected.get(),
-                            |s| s.bg(style::color(ColorRole::SelectedRow)),
+                            |s| s.bg(style::selection_surface()),
                         )
                         .style_when(move || !selected.get(), |s| s.bg(style::wash_surface()))
                         .child(
@@ -553,7 +553,7 @@ pub(crate) fn badge(header: GitHeader) -> AnyElement {
         .child(when(
             move || !hidden.get() && worktree_label.get().is_some() && !hide_worktree.get(),
             move || {
-                badge::context_chip(
+                badge::context_chip_accent(
                     "worktree",
                     "git-header-worktree",
                     move || worktree_label.get().unwrap_or_default(),

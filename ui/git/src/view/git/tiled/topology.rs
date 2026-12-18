@@ -410,20 +410,11 @@ pub(super) fn panel(
                     .p(px(space::SM))
                     .bg(move || {
                         if chosen.get() {
-                            style::color(ColorRole::SelectedRow).into()
+                            style::color(ColorRole::Selection).into()
                         } else {
                             style::wash_surface()
                         }
                     })
-                    .style_when(
-                        move || chosen.get(),
-                        |s| {
-                            s.shadow(style::selected_row_shadows())
-                                .style_when(dark, |s| {
-                                    s.shadow(style::selected_row_shadows_for(true))
-                                })
-                        },
-                    )
                     .border_color(move || -> AdaptiveColor {
                         if chosen.get() {
                             style::tint(role, 0.58).into()

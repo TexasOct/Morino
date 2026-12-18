@@ -38,7 +38,7 @@ fn tool() -> nsh_core::element::View {
                 .text_color(style::color(ColorRole::Text))
         })
         .selected(|s| {
-            s.bg(style::color(ColorRole::SelectedRow))
+            s.bg(style::selection_surface())
                 .text_color(style::color(ColorRole::Link))
         })
         .text_color(style::color(ColorRole::Muted))
@@ -312,12 +312,8 @@ pub(super) fn toolbar(
                                 move || preferences().show_hidden,
                                 |s| {
                                     s.rounded(px(style::shape::CONTROL))
-                                        .bg(style::color(ColorRole::SelectedRow))
+                                        .bg(style::selection_surface())
                                         .text_color(style::color(ColorRole::Link))
-                                        .shadow(style::selected_row_shadows())
-                                        .style_when(dark, |s| {
-                                            s.shadow(style::selected_row_shadows_for(true))
-                                        })
                                 },
                             )
                             .disabled_style(move |s| {

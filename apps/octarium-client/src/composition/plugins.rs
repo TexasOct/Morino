@@ -74,7 +74,6 @@ mod tests {
             octarium_ui_git::surface::GIT_DRAWER_KIND,
             octarium_ui_browser::surface::BROWSER_KIND,
             octarium_ui_sessions::surface::SESSION_KIND,
-            octarium_ui_sessions::surface::LOCAL_DRAFT_KIND,
             octarium_ui_settings::surface::SETTINGS_KIND,
         ] {
             assert!(

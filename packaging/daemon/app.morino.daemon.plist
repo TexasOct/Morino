@@ -6,7 +6,15 @@
     <string>app.morino.daemon</string>
     <key>ProgramArguments</key>
     <array>
+        <string>/Users/REPLACE_ME/.local/bin/morino-supervisor</string>
+        <string>--state-dir</string>
+        <string>/Users/REPLACE_ME/.morino-standalone/sup</string>
+        <string>--endpoint</string>
+        <string>/Users/REPLACE_ME/.morino-standalone/run/daemon.sock</string>
+        <string>--worker</string>
         <string>/Users/REPLACE_ME/.local/bin/morino-daemon</string>
+        <string>--autostart</string>
+        <string>--</string>
         <string>--unix-only</string>
         <string>--listen</string>
         <string>/Users/REPLACE_ME/.morino-standalone/run/daemon.sock</string>

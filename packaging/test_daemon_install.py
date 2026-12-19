@@ -46,6 +46,21 @@ def fixture_archive(identity, target):
             "esac\n"
         )
         binary.chmod(0o755)
+        supervisor = root / "bin" / "morino-supervisor"
+        supervisor.write_text(
+            "#!/bin/sh\n"
+            f"# fixture supervisor {identity} {target}\n"
+            'case "${1:-}" in\n'
+            "  --help) exit 0 ;;\n"
+            "  reload)\n"
+            '    if [ -n "${FAKE_SERVICE_LOG:-}" ]; then\n'
+            '      printf "morino-supervisor %s\\n" "$*" >> "$FAKE_SERVICE_LOG"\n'
+            "    fi\n"
+            "    exit 0 ;;\n"
+            "  *) exit 0 ;;\n"
+            "esac\n"
+        )
+        supervisor.chmod(0o755)
         configs = (
             ("morino-daemon.service", "daemon.env.example")
             if target.startswith("linux-")
@@ -59,6 +74,7 @@ def fixture_archive(identity, target):
             "commit": "58c9572deba62fd5972363f8edc05f0ee7ba19c6",
             "lock_sha256": "0" * 64,
             "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+            "supervisor_sha256": hashlib.sha256(supervisor.read_bytes()).hexdigest(),
             "rustc": "rustc fixture",
         }
         (root / "build.json").write_text(json.dumps(build, indent=2) + "\n")
@@ -354,7 +370,7 @@ class DaemonInstallerTests(unittest.TestCase):
         unit = self.home / ".config/systemd/user/morino-daemon.service"
         self.assertEqual(unit.stat().st_mode & 0o777, 0o644)
         self.assertIn(
-            "ExecStart=%h/.local/bin/morino-daemon --unix-only --listen %t/morino-daemon/daemon.sock",
+            "ExecStart=%h/.local/bin/morino-supervisor --state-dir %t/morino-daemon/sup --endpoint %t/morino-daemon/daemon.sock --worker %h/.local/bin/morino-daemon --autostart -- --unix-only --listen %t/morino-daemon/daemon.sock",
             unit.read_text(),
         )
         self.assertEqual(env_path.read_text(), "# custom\nMORINO_PI_PATH=/opt/pi\n")
@@ -376,7 +392,8 @@ class DaemonInstallerTests(unittest.TestCase):
         parsed = plistlib.loads(plist.read_bytes())
         self.assertEqual(parsed["Label"], "app.morino.daemon")
         arguments = parsed["ProgramArguments"]
-        self.assertEqual(arguments[0], str(self.home / ".local/bin/morino-daemon"))
+        self.assertEqual(arguments[0], str(self.home / ".local/bin/morino-supervisor"))
+        self.assertIn(str(self.home / ".local/bin/morino-daemon"), arguments)
         self.assertIn("--unix-only", arguments)
         self.assertEqual(
             parsed["EnvironmentVariables"]["MORINO_UI_DATA_DIR"],
@@ -424,8 +441,9 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertEqual(
             exec_lines,
             [
-                "ExecStart=%h/.local/bin/morino-daemon --listen %t/morino-daemon/daemon.sock "
-                "--listen-remote 127.0.0.1:7878"
+                "ExecStart=%h/.local/bin/morino-supervisor --state-dir %t/morino-daemon/sup "
+                "--endpoint %t/morino-daemon/daemon.sock --worker %h/.local/bin/morino-daemon "
+                "--autostart -- --listen %t/morino-daemon/daemon.sock --listen-remote 127.0.0.1:7878"
             ],
         )
         env_path = self.home / ".config/morino-daemon/daemon.env"
@@ -583,6 +601,75 @@ class DaemonInstallerTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
         self.assertFalse((self.home / ".local").exists())
+
+    def test_hot_upgrade_reloads_supervisor_without_stopping_service(self):
+        runtime_dir = self.tmp / "run"
+        sup_dir = runtime_dir / "morino-daemon" / "sup"
+        result = self.run_installer(
+            "--channel",
+            "nightly",
+            extra_env={"XDG_RUNTIME_DIR": str(runtime_dir)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sup_dir.mkdir(parents=True, exist_ok=True)
+        import socket
+
+        control_sock = sup_dir / "control.sock"
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(srv.close)
+        srv.bind(str(control_sock))
+        self.service_log.write_text("")
+
+        result = self.run_installer(
+            "--version",
+            "0.1.0",
+            extra_env={"XDG_RUNTIME_DIR": str(runtime_dir)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.service_calls()
+        self.assertIn(f"morino-supervisor reload --state-dir {sup_dir}", calls)
+        self.assertNotIn("systemctl --user stop morino-daemon.service", calls)
+        self.assertIn("hot-reloaded via morino-supervisor", result.stdout)
+        binary = self.home / ".local/bin/morino-daemon"
+        self.assertIn(f"fixture {STABLE_IDENTITY} linux-amd64", binary.read_text())
+
+    def test_hot_upgrade_rollback_restores_daemon_without_stopping_service(self):
+        runtime_dir = self.tmp / "run"
+        sup_dir = runtime_dir / "morino-daemon" / "sup"
+        result = self.run_installer(
+            "--channel",
+            "nightly",
+            extra_env={"XDG_RUNTIME_DIR": str(runtime_dir)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binary = self.home / ".local/bin/morino-daemon"
+        previous_binary = binary.read_text()
+        sup_dir.mkdir(parents=True, exist_ok=True)
+        import socket
+
+        control_sock = sup_dir / "control.sock"
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(srv.close)
+        srv.bind(str(control_sock))
+        self.service_log.write_text("")
+
+        result = self.run_installer(
+            "--version",
+            "0.1.0",
+            extra_env={
+                "XDG_RUNTIME_DIR": str(runtime_dir),
+                "FAKE_DAEMON_UNHEALTHY": "1",
+            },
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("previous installation restored", result.stderr)
+        self.assertEqual(binary.read_text(), previous_binary)
+        calls = self.service_calls()
+        self.assertEqual(
+            calls.count(f"morino-supervisor reload --state-dir {sup_dir}"),
+            2,
+        )
+        self.assertNotIn("systemctl --user stop morino-daemon.service", calls)
 
 
 if __name__ == "__main__":

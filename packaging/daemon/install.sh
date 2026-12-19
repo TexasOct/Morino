@@ -33,12 +33,16 @@ ENV_DIR=
 ENV_PATH=
 SOCKET_PATH=
 BIN=
+SUPERVISOR_BIN=
+SUPERVISOR_DIR=
 tmp=
 KEEP_TMP=0
 TRANSACTION=0
 HAD_BIN=0
+HAD_SUPERVISOR=0
 HAD_SERVICE=0
 CREATED_ENV=0
+HOT_UPGRADE=0
 
 info() {
     printf '%s\n' "$*"
@@ -59,6 +63,9 @@ cleanup() {
     fi
     if [ -n "$BIN" ]; then
         rm -f "$BIN.new.$$" "$BIN.rollback.$$" 2>/dev/null || true
+    fi
+    if [ -n "$SUPERVISOR_BIN" ]; then
+        rm -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN.rollback.$$" 2>/dev/null || true
     fi
     if [ -n "$SERVICE_PATH" ]; then
         rm -f "$SERVICE_PATH.new.$$" "$SERVICE_PATH.rollback.$$" 2>/dev/null || true
@@ -296,6 +303,7 @@ detect_platform() {
 
 set_layout() {
     BIN="$HOME/.local/bin/morino-daemon"
+    SUPERVISOR_BIN="$HOME/.local/bin/morino-supervisor"
     if [ "$ACTION" = uninstall ]; then
         case "$OS" in
             Linux)
@@ -331,13 +339,16 @@ set_layout() {
             ENV_PATH="$ENV_DIR/daemon.env"
             runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
             SOCKET_PATH="$runtime_dir/morino-daemon/daemon.sock"
+            SUPERVISOR_DIR="$runtime_dir/morino-daemon/sup"
             ;;
         launchd)
             SERVICE_PATH="$HOME/Library/LaunchAgents/app.morino.daemon.plist"
             SOCKET_PATH="$HOME/.morino-standalone/run/daemon.sock"
+            SUPERVISOR_DIR="$HOME/.morino-standalone/sup"
             ;;
         none)
             SOCKET_PATH="$HOME/.morino-standalone/run/daemon.sock"
+            SUPERVISOR_DIR="$HOME/.morino-standalone/sup"
             ;;
     esac
 }
@@ -449,7 +460,7 @@ print_plan() {
     fi
 }
 
-rollback() {
+rollback_cold() {
     failed=0
     if [ "$SERVICE_MANAGER" = systemd ]; then
         systemctl --user stop morino-daemon.service >/dev/null 2>&1 || true
@@ -466,6 +477,17 @@ rollback() {
             fi
         else
             rm -f "$BIN" || failed=1
+        fi
+        if [ "$HAD_SUPERVISOR" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-supervisor" "$SUPERVISOR_BIN.rollback.$$" &&
+                chmod 755 "$SUPERVISOR_BIN.rollback.$$" &&
+                mv -f "$SUPERVISOR_BIN.rollback.$$" "$SUPERVISOR_BIN"; then
+                :
+            else
+                failed=1
+            fi
+        else
+            rm -f "$SUPERVISOR_BIN" || failed=1
         fi
         if [ "$HAD_SERVICE" -eq 1 ]; then
             if cp -p "$tmp/backup/morino-daemon.service" "$SERVICE_PATH.rollback.$$" &&
@@ -499,6 +521,17 @@ rollback() {
         else
             rm -f "$BIN" || failed=1
         fi
+        if [ "$HAD_SUPERVISOR" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-supervisor" "$SUPERVISOR_BIN.rollback.$$" &&
+                chmod 755 "$SUPERVISOR_BIN.rollback.$$" &&
+                mv -f "$SUPERVISOR_BIN.rollback.$$" "$SUPERVISOR_BIN"; then
+                :
+            else
+                failed=1
+            fi
+        else
+            rm -f "$SUPERVISOR_BIN" || failed=1
+        fi
         if [ "$HAD_SERVICE" -eq 1 ]; then
             if cp -p "$tmp/backup/app.morino.daemon.plist" \
                 "$SERVICE_PATH.rollback.$$" &&
@@ -511,6 +544,43 @@ rollback() {
                 failed=1
         else
             rm -f "$SERVICE_PATH" || failed=1
+        fi
+    fi
+    return "$failed"
+}
+
+rollback() {
+    failed=0
+    if [ "$HOT_UPGRADE" -eq 1 ]; then
+        if [ "$HAD_BIN" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-daemon" "$BIN.rollback.$$" &&
+                chmod 755 "$BIN.rollback.$$" &&
+                mv -f "$BIN.rollback.$$" "$BIN"; then
+                :
+            else
+                failed=1
+            fi
+        fi
+        if [ "$HAD_SUPERVISOR" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-supervisor" "$SUPERVISOR_BIN.rollback.$$" &&
+                chmod 755 "$SUPERVISOR_BIN.rollback.$$" &&
+                mv -f "$SUPERVISOR_BIN.rollback.$$" "$SUPERVISOR_BIN"; then
+                :
+            else
+                failed=1
+            fi
+        fi
+        if [ "$failed" -eq 0 ] && "$SUPERVISOR_BIN" reload --state-dir "$SUPERVISOR_DIR" >/dev/null 2>&1; then
+            TRANSACTION=0
+            return 0
+        fi
+        HOT_UPGRADE=0
+        if ! rollback_cold; then
+            failed=1
+        fi
+    else
+        if ! rollback_cold; then
+            failed=1
         fi
     fi
     TRANSACTION=0
@@ -573,6 +643,9 @@ install_daemon() {
             ;;
     esac
     root=${binaries%/bin/morino-daemon}
+    supervisor_bin="$root/bin/morino-supervisor"
+    [ -f "$supervisor_bin" ] || die "archive $ASSET is missing bin/morino-supervisor"
+    [ -x "$supervisor_bin" ] || die "archive $ASSET supervisor binary is not executable"
     [ -f "$root/build.json" ] || die "archive $ASSET is missing build.json"
     [ -x "$binaries" ] || die "archive $ASSET daemon binary is not executable"
 
@@ -582,6 +655,13 @@ install_daemon() {
     [ -n "$recorded_sha" ] || die "archive build.json does not record binary_sha256"
     [ "$binary_sha" = "$recorded_sha" ] ||
         die "daemon binary checksum does not match build.json"
+
+    supervisor_sha=$(sha256_of "$supervisor_bin")
+    recorded_supervisor_sha=$(grep -oE '"supervisor_sha256": *"[0-9a-f]{64}"' "$root/build.json" |
+        sed -E 's/.*"supervisor_sha256": *"//; s/"$//' || true)
+    [ -n "$recorded_supervisor_sha" ] || die "archive build.json does not record supervisor_sha256"
+    [ "$supervisor_sha" = "$recorded_supervisor_sha" ] ||
+        die "supervisor binary checksum does not match build.json"
 
     case "$TARGET" in
         linux-amd64)
@@ -600,15 +680,23 @@ install_daemon() {
     "$binaries" --help >/dev/null 2>&1 || {
         die "downloaded daemon binary cannot run on this host; check --target"
     }
+    "$supervisor_bin" --help >/dev/null 2>&1 || {
+        die "downloaded supervisor binary cannot run on this host; check --target"
+    }
 
     mkdir -p "$HOME/.local/bin"
     [ ! -d "$BIN" ] || die "$BIN is a directory"
+    [ ! -d "$SUPERVISOR_BIN" ] || die "$SUPERVISOR_BIN is a directory"
 
     if [ "$SERVICE_MANAGER" = none ]; then
         cp "$binaries" "$BIN.new.$$"
         chmod 755 "$BIN.new.$$"
         mv -f "$BIN.new.$$" "$BIN"
+        cp "$supervisor_bin" "$SUPERVISOR_BIN.new.$$"
+        chmod 755 "$SUPERVISOR_BIN.new.$$"
+        mv -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN"
         info "installed morino-daemon $TAG ($TARGET) to $BIN"
+        info "installed morino-supervisor $TAG ($TARGET) to $SUPERVISOR_BIN"
         info "service not configured (--no-service)"
         return 0
     fi
@@ -617,6 +705,10 @@ install_daemon() {
     if [ -e "$BIN" ] || [ -L "$BIN" ]; then
         cp -p "$BIN" "$tmp/backup/morino-daemon"
         HAD_BIN=1
+    fi
+    if [ -e "$SUPERVISOR_BIN" ] || [ -L "$SUPERVISOR_BIN" ]; then
+        cp -p "$SUPERVISOR_BIN" "$tmp/backup/morino-supervisor"
+        HAD_SUPERVISOR=1
     fi
     if [ -e "$SERVICE_PATH" ] || [ -L "$SERVICE_PATH" ]; then
         [ ! -d "$SERVICE_PATH" ] || die "$SERVICE_PATH is a directory"
@@ -629,7 +721,8 @@ install_daemon() {
         if [ -n "$REMOTE_LISTEN" ]; then
             awk -v addr="$REMOTE_LISTEN" '
                 /^ExecStart=/ {
-                    print "ExecStart=%h/.local/bin/morino-daemon --listen %t/morino-daemon/daemon.sock --listen-remote " addr
+                    sub(/--unix-only --listen %t\/morino-daemon\/daemon\.sock/, "--listen %t/morino-daemon/daemon.sock --listen-remote " addr)
+                    print
                     next
                 }
                 { print }
@@ -639,6 +732,7 @@ install_daemon() {
         else
             cp "$root/config/morino-daemon.service" "$tmp/morino-daemon.service"
         fi
+        rendered_service="$tmp/morino-daemon.service"
     else
         mkdir -p "$(dirname "$SERVICE_PATH")"
         xml_home=$(printf '%s' "$HOME" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
@@ -661,25 +755,41 @@ install_daemon() {
             grep -q '<string>--listen-remote</string>' "$tmp/app.morino.daemon.plist" ||
                 die "could not render the LaunchAgent plist from the daemon archive"
         fi
+        rendered_service="$tmp/app.morino.daemon.plist"
+    fi
+
+    HOT_UPGRADE=0
+    if [ "$HAD_SERVICE" -eq 1 ] && [ -S "$SUPERVISOR_DIR/control.sock" ] && cmp -s "$SERVICE_PATH" "$rendered_service"; then
+        HOT_UPGRADE=1
     fi
 
     TRANSACTION=1
-    if [ "$SERVICE_MANAGER" = systemd ]; then
-        systemctl --user stop morino-daemon.service >/dev/null 2>&1 || true
-    else
-        launchctl bootout "gui/$(id -u)/app.morino.daemon" >/dev/null 2>&1 || true
+    if [ "$HOT_UPGRADE" -eq 0 ]; then
+        if [ "$SERVICE_MANAGER" = systemd ]; then
+            systemctl --user stop morino-daemon.service >/dev/null 2>&1 || true
+        else
+            launchctl bootout "gui/$(id -u)/app.morino.daemon" >/dev/null 2>&1 || true
+        fi
     fi
 
     if ! {
         cp "$binaries" "$BIN.new.$$" &&
         chmod 755 "$BIN.new.$$" &&
-        mv -f "$BIN.new.$$" "$BIN"
+        mv -f "$BIN.new.$$" "$BIN" &&
+        cp "$supervisor_bin" "$SUPERVISOR_BIN.new.$$" &&
+        chmod 755 "$SUPERVISOR_BIN.new.$$" &&
+        mv -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN"
     }; then
         rollback || true
-        die "could not install the daemon binary"
+        die "could not install the daemon binaries"
     fi
 
-    if [ "$SERVICE_MANAGER" = systemd ]; then
+    if [ "$HOT_UPGRADE" -eq 1 ]; then
+        if ! "$SUPERVISOR_BIN" reload --state-dir "$SUPERVISOR_DIR" >/dev/null 2>&1; then
+            rollback || true
+            die "supervisor reload failed at $SUPERVISOR_DIR; previous installation restored"
+        fi
+    elif [ "$SERVICE_MANAGER" = systemd ]; then
         if [ ! -e "$ENV_PATH" ] && [ ! -L "$ENV_PATH" ]; then
             cp "$root/config/daemon.env.example" "$ENV_PATH.new.$$" &&
                 chmod 600 "$ENV_PATH.new.$$" &&
@@ -727,6 +837,9 @@ install_daemon() {
     fi
     TRANSACTION=0
     info "installed morino-daemon $TAG ($TARGET) to $BIN"
+    if [ "$HOT_UPGRADE" -eq 1 ]; then
+        info "upgrade: hot-reloaded via morino-supervisor"
+    fi
     case "$SERVICE_MANAGER" in
         systemd)
             info "service: systemd user unit ($SERVICE_PATH)"
@@ -787,8 +900,8 @@ uninstall_daemon() {
     if [ -n "$SERVICE_PATH" ]; then
         rm -f "$SERVICE_PATH"
     fi
-    rm -f "$BIN"
-    info "removed standalone daemon service and binary"
+    rm -f "$BIN" "$SUPERVISOR_BIN"
+    info "removed standalone daemon service and binaries"
     if [ "$PURGE" -eq 1 ]; then
         rm -rf "$HOME/.morino-standalone" "$HOME/.config/morino-daemon"
         info "purged $HOME/.morino-standalone and $HOME/.config/morino-daemon"

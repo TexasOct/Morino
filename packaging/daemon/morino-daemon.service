@@ -10,7 +10,8 @@ Environment=MORINO_UI_DATA_DIR=%h/.morino-standalone/data
 Environment=MORINO_LOG_DIR=%h/.morino-standalone/logs
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 EnvironmentFile=-%h/.config/morino-daemon/daemon.env
-ExecStart=%h/.local/bin/morino-daemon --unix-only --listen %t/morino-daemon/daemon.sock
+ExecStart=%h/.local/bin/morino-supervisor --state-dir %t/morino-daemon/sup --endpoint %t/morino-daemon/daemon.sock --worker %h/.local/bin/morino-daemon --autostart -- --unix-only --listen %t/morino-daemon/daemon.sock
+ExecReload=%h/.local/bin/morino-supervisor reload --state-dir %t/morino-daemon/sup
 Restart=on-failure
 RestartSec=3s
 KillMode=mixed

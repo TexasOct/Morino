@@ -67,7 +67,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   按 Dia 模型统一染色外窗外壳/天空渐变、圆角容器层级（`Pane` / `Canvas` / `Card` / `Popover` / `Modal` / `SelectedRow` / `UserMessage`）、边框与强调色，浅深色与 Solid / Vibrancy 模式协同变化，同时保持文字对比度及语义状态/Git 色彩不变。
 - 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。强度改变外壳底色覆盖率，不改变系统模糊半径。AppKit 原生背板保留系统染色，因此全窗外壳在低档和中档使用更低的覆盖率；两宿主满档都为实色，中央画布的对比度单独维持。
 - Dia 表面层级：浅色以当前主题预设的微暖/通透基调穿过标题栏与侧栏，深色为对应低饱和深灰基调；`Blue` 预设对应冰蓝基调原型；面板圆角 12 带轻微边缘阴影，停靠抽屉与正文面板同高同材质；非活动分栏弱化标题但保持正文可读对比度；Composer 以亮色输入面与柔和浮影抬高输入层，聚焦时边缘清晰。
-- 区域边界分隔线（侧栏会话分区/页脚顶部、抽屉标题栏底部与默认平铺面板标题栏底部）使用 `ui/kit/src/style.rs` 的 `divider()`：中点保留 1px `--line` 发丝线，两端各在 `dimension::DIVIDER_TAPER` 内渐隐到透明；不再用通栏 `border_t` / `border_b` 画区域分隔线，卡片外框仍保留实线描边。平铺插件可通过 `PanelInstance::header_divider()`（`PaneHeaderDivider`）自定义标题栏底部分界；会话与终端面板使用 `PaneHeaderDivider::None` 并配合 `style::reading_edge_fades()`（`dimension::READING_FADE_TOP` / `dimension::READING_FADE_BOTTOM`，画布匹配的双端非交互渐变遮罩覆盖层，保持原生滚动容器无遮罩且零滚动开销），让滚动消息与终端内容在标题栏与底边边界柔和渐隐过渡。
+- 区域边界分隔线（侧栏会话分区/页脚顶部、抽屉标题栏底部与默认平铺面板标题栏底部）使用 `ui/kit/src/style.rs` 的 `divider()`：中点保留 1px `--line` 发丝线，两端各在 `dimension::DIVIDER_TAPER` 内渐隐到透明；不再用通栏 `border_t` / `border_b` 画区域分隔线，卡片外框仍保留实线描边。平铺插件可通过 `PanelInstance::header_divider()`（`PaneHeaderDivider`）自定义标题栏底部分界；会话与终端面板使用 `PaneHeaderDivider::None` 并配合 `style::reading_edge_fades()` / `reading_edge_fades_inset()`（`dimension::READING_FADE_TOP` / `dimension::READING_FADE_BOTTOM`，画布匹配的双端非交互渐变遮罩覆盖层，保持原生滚动容器无遮罩且零滚动开销），让滚动消息与终端内容在标题栏与底边边界柔和渐隐过渡；终端按网格内边距把遮罩锚定到内容视口边缘。
 
 ## 4. 间距、圆角、文字与尺寸
 

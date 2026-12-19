@@ -581,7 +581,9 @@ pub fn terminal_body(
                 .min_h(px(0.0))
                 .style_when(move || !show_grid.get(), |s| s.hidden())
                 .child(grid)
-                .children(octarium_ui_kit::style::reading_edge_fades()),
+                .children(octarium_ui_kit::style::reading_edge_fades_inset(
+                    super::super::presentation::GRID_INSET,
+                )),
         )
         .child(notice)
 }

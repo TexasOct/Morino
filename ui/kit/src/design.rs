@@ -1150,7 +1150,7 @@ pub mod dimension {
     pub const TOP_TAB_HEIGHT: f32 = 31.0;
     pub const TOP_TAB_MAX: f32 = 176.0;
     pub const TOP_SPLIT_GROUP_HEIGHT: f32 = 32.0;
-    pub const TOP_SPLIT_SEG_HEIGHT: f32 = 26.0;
+    pub const TOP_SPLIT_SEG_HEIGHT: f32 = 30.0;
     pub const TOP_SPLIT_SEG_MAX: f32 = 156.0;
     pub const TOP_SPLIT_SEP_HEIGHT: f32 = 14.0;
     pub const TOP_TAB_ICON: f32 = 15.0;

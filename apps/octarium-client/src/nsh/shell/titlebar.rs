@@ -189,16 +189,10 @@ pub(in crate::nsh) fn titlebar(
                             .flex_none()
                             .style_when(move || showing_page.get(), |s| s.hidden())
                             .child(
-                                style::glass_icon("panel-right-open")
+                                style::disclosure_action("panel-right-open")
                                     .element_ref(&drawer_trigger)
-                                    .rounded(px(shape::TAB_CLOSE))
-                                    .selected(move || drawer_visible.get())
-                                    .selected_style(|s| {
-                                        s.bg(style::color(ColorRole::SelectedRow))
-                                            .border_color(style::line_border())
-                                            .text_color(style::color(ColorRole::Text))
-                                    })
-                                    .accessibility_label(move || {
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .optional_label(move || {
                                         Some(
                                             tr(
                                                 copy,

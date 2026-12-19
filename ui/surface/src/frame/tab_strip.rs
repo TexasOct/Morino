@@ -1070,11 +1070,11 @@ fn split_group_stage(
         .flex_shrink(0.0)
         .items_center()
         .h(px(dimension::TOP_SPLIT_GROUP_HEIGHT))
-        .p(px(2.0))
-        .gap(px(2.0))
+        .gap(px(space::XXS))
         .rounded(px(shape::TAB))
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
+        .overflow_hidden()
         .bg(move || {
             if is_active_stage.get() {
                 style::tile_surface()
@@ -1189,6 +1189,7 @@ fn split_segment(
         .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
         .gap(px(space::XS))
         .selected(is_focused)
+        .rounded(px(0.0))
         .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
         .text_color(move || {
             style::color(if is_focused() {
@@ -1253,9 +1254,8 @@ fn split_segment(
         .items_center()
         .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
         .max_w(px(dimension::TOP_SPLIT_SEG_MAX))
-        .px(px(space::SM))
         .gap(px(space::XS))
-        .rounded(px(shape::TAB_CLOSE))
+        .rounded(px(0.0))
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
@@ -1399,7 +1399,7 @@ fn split_group_menu(
                 .test_id("top-tab-split-menu")
                 .w(px(24.0))
                 .h(px(dimension::TOP_SPLIT_SEG_HEIGHT))
-                .rounded(px(shape::TAB_CLOSE))
+                .rounded(px(0.0))
                 .text_color(move || {
                     style::color(if is_active_stage.get() {
                         ColorRole::Accent

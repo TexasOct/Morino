@@ -47,6 +47,7 @@ struct GraphColumns {
     step: f32,
     author: f32,
     time: f32,
+    hash: bool,
 }
 
 impl GraphColumns {
@@ -64,6 +65,7 @@ impl GraphColumns {
             step: ((rail - LANES_INSET) / lanes).min(LANE_STEP),
             author: 108.0 + 18.0 * roomy,
             time: 78.0 + 16.0 * roomy,
+            hash: width >= 820.,
         }
     }
 }
@@ -165,10 +167,7 @@ fn head_branch_of(model: &GitView) -> Option<String> {
 }
 
 fn preset_bounds(preset: DatePreset) -> Option<(i64, i64)> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_secs() as i64;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     let today_str = local_day_text(now);
     let (_, today_end) = local_day_bounds(&today_str)?;
     let days_back = match preset {
@@ -181,8 +180,18 @@ fn preset_bounds(preset: DatePreset) -> Option<(i64, i64)> {
     Some((since, today_end))
 }
 
-pub(super) fn graph_view(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) -> AnyElement {
+pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) -> AnyElement {
+    use super::layout::{self, Edge};
     let pane = ctx.pane.clone();
+    let copy = ctx.copy;
+    let model = ctx.model;
+    let tab = computed({
+        let pane = pane.clone();
+        move || pane.view()
+    });
+    let work = computed(move || tab.get() == GitPaneView::Worktree);
+    let topology = computed(move || tab.get() == GitPaneView::Topology);
+    let graph = computed(move || tab.get() == GitPaneView::Graph);
     let rail_overlay = signal(false);
     let rail_shown = computed({
         let pane = pane.clone();
@@ -215,23 +224,42 @@ pub(super) fn graph_view(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>)
         let pane = pane.clone();
         move || pane.state().preview_maximized
     });
-    let narrow_inspector = computed(move || {
-        narrow.get() && inspector_open.get() && has_selection.get() && !preview_open.get()
+    let work_preview = computed({
+        let pane = pane.clone();
+        move || pane.state().files.worktree.is_some() && !pane.state().worktree_closed
     });
-    let inspector_wide =
-        computed(move || !narrow.get() && has_selection.get() && !inspector_collapsed.get());
+    let narrow_inspector = computed(move || {
+        narrow.get()
+            && if work.get() {
+                !work_preview.get()
+            } else {
+                graph.get() && inspector_open.get() && has_selection.get() && !preview_open.get()
+            }
+    });
+    let inspector_wide = computed(move || {
+        !narrow.get() && (work.get() || has_selection.get()) && !inspector_collapsed.get()
+    });
     let show_inspector = computed(move || narrow_inspector.get() || inspector_wide.get());
-    let center_hidden = computed(move || narrow_inspector.get());
     let log_hidden = computed(move || {
         narrow_inspector.get()
             || narrow_diff.get()
             || (preview_open.get() && preview_maximized.get())
     });
+    let size = layout::measure();
+    let (right_width, right_grip) = layout::divider(&ctx, size, Edge::Files, inspector_wide, None);
+    let docked = computed(move || wide.get() && rail_shown.get());
+    let (left_width, left_grip) =
+        layout::divider(&ctx, size, Edge::Branches, docked, Some(right_width));
+    let center = layout::measure();
+    let diff_split = computed(move || graph.get() && preview_open.get() && !log_hidden.get());
+    let (diff_height, diff_grip) = layout::divider(&ctx, center, Edge::Diff, diff_split, None);
 
     let close_overlay: Rc<dyn Fn()> = { Rc::new(move || rail_overlay.set(false)) };
     let rail = branch_rail(ctx.clone(), close_overlay);
 
     let rail_wrapper = view()
+        .test_id("git-branches")
+        .overflow_hidden()
         .flex_col()
         .min_h(px(0.0))
         .min_w(px(0.0))
@@ -240,7 +268,7 @@ pub(super) fn graph_view(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>)
             move || wide.get(),
             |s| {
                 s.flex_none()
-                    .w(px(RAIL_WIDTH))
+                    .w(move || px(left_width.get()))
                     .border_r(px(dimension::BORDER))
                     .border_color(style::line_border())
             },
@@ -265,53 +293,162 @@ pub(super) fn graph_view(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>)
         .child(rail);
 
     let log_column = log_column(ctx.clone(), narrow, wide, rail_overlay, rail_shown);
-    let preview = super::diff::preview(ctx.clone(), narrow);
-    let inspector = super::inspector::panel(ctx, narrow);
+    let preview = when(move || graph.get(), {
+        let ctx = ctx.clone();
+        move || super::diff::preview(ctx.clone(), narrow, diff_height)
+    });
+    let inspector = super::inspector::panel(ctx.clone(), narrow);
+    let (work_content, work_files) = super::worktree::panel(ctx.clone(), narrow);
 
-    view()
-        .relative()
+    let stage = || {
+        view()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_hidden()
+    };
+    let left_toggle = pane.clone();
+    let right_toggle = pane.clone();
+    let footer = view()
         .flex_row()
-        .flex_1()
-        .min_h(px(0.0))
-        .min_w(px(0.0))
-        .style_when(move || narrow.get(), |s| s.flex_col())
-        .child(rail_wrapper)
+        .items_center()
+        .flex_none()
+        .h(px(30.))
+        .px(px(space::SM))
+        .gap(px(space::SM))
+        .border_t(px(dimension::BORDER))
+        .border_color(style::line_border())
+        .bg(style::wash_surface())
+        .child(
+            text(move || model.with(|m| head_branch_of(m).unwrap_or_default()))
+                .modern_secondary()
+                .truncate(),
+        )
         .child(
             view()
-                .flex_col()
+                .flex_none()
+                .w(px(dimension::BORDER))
+                .h(px(12.))
+                .bg(style::line_border()),
+        )
+        .child(
+            text(move || {
+                model.with(|m| {
+                    let (id, count) = if work.get() {
+                        (
+                            MessageId::GitLocalCount,
+                            m.displayed_status().map_or(0, |s| s.paths.len()),
+                        )
+                    } else if topology.get() {
+                        (
+                            MessageId::GitHistoryCount,
+                            m.timeline.as_ref().map_or(0, |p| p.value.commits.len()),
+                        )
+                    } else {
+                        (
+                            MessageId::GitHistoryCount,
+                            m.graph.as_ref().map_or(0, |p| p.value.commits.len()),
+                        )
+                    };
+                    super::super::count(copy, id, count)
+                })
+            })
+            .modern_secondary()
+            .truncate()
+            .flex_1(),
+        )
+        .child(when(
+            move || graph.get() && !narrow.get(),
+            move || {
+                text(move || tr(copy, MessageId::GitHistoryKeys))
+                    .modern_secondary()
+                    .truncate()
+            },
+        ))
+        .child(
+            icon_action("panel-left", copy, MessageId::GitBranches).on_press(move || {
+                if wide.get_untracked() {
+                    left_toggle.update(|p| p.branch_rail_collapsed = !p.branch_rail_collapsed)
+                } else {
+                    rail_overlay.update(|open| *open = !*open)
+                }
+            }),
+        )
+        .child(
+            icon_action("panel-right", copy, MessageId::GitToggleInspector)
+                .style_when(move || narrow.get(), |s| s.hidden())
+                .on_press(move || {
+                    right_toggle.update(|p| p.inspector_collapsed = !p.inspector_collapsed)
+                }),
+        );
+    stage()
+        .child(
+            view()
+                .relative()
+                .flex_row()
                 .flex_1()
-                .min_h(px(0.0))
-                .min_w(px(0.0))
-                .style_when(move || center_hidden.get(), |s| s.hidden())
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .on_layout(layout::record(size))
+                .child(rail_wrapper)
+                .child(
+                    stage()
+                        .style_when(move || narrow_inspector.get(), |s| s.hidden())
+                        .child(
+                            stage()
+                                .relative()
+                                .on_layout(layout::record(center))
+                                .style_when(move || work.get(), |s| s.hidden())
+                                .child(
+                                    stage()
+                                        .style_when(
+                                            move || graph.get() && log_hidden.get(),
+                                            |s| s.hidden(),
+                                        )
+                                        .child(log_column),
+                                )
+                                .child(preview)
+                                .child(diff_grip),
+                        )
+                        .child(
+                            stage()
+                                .style_when(move || !work.get(), |s| s.hidden())
+                                .child(work_content),
+                        ),
+                )
                 .child(
                     view()
                         .flex_col()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .min_w(px(0.0))
-                        .style_when(move || log_hidden.get(), |s| s.hidden())
-                        .child(log_column),
+                        .min_h(px(0.))
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .style_when(move || !show_inspector.get(), |s| s.hidden())
+                        .style_when(move || narrow.get(), |s| s.flex_1())
+                        .style_when(
+                            move || !narrow.get(),
+                            |s| {
+                                s.flex_none()
+                                    .w(move || px(right_width.get()))
+                                    .border_l(px(dimension::BORDER))
+                                    .border_color(style::line_border())
+                            },
+                        )
+                        .child(
+                            stage()
+                                .style_when(move || work.get(), |s| s.hidden())
+                                .child(inspector),
+                        )
+                        .child(
+                            stage()
+                                .style_when(move || !work.get(), |s| s.hidden())
+                                .child(work_files),
+                        ),
                 )
-                .child(preview),
+                .child(left_grip)
+                .child(right_grip),
         )
-        .child(
-            view()
-                .flex_col()
-                .min_h(px(0.0))
-                .min_w(px(0.0))
-                .style_when(move || !show_inspector.get(), |s| s.hidden())
-                .style_when(move || narrow.get(), |s| s.flex_1())
-                .style_when(
-                    move || !narrow.get(),
-                    |s| {
-                        s.flex_none()
-                            .w(px(320.0))
-                            .border_l(px(dimension::BORDER))
-                            .border_color(style::line_border())
-                    },
-                )
-                .child(inspector),
-        )
+        .child(footer)
         .into_element()
 }
 
@@ -448,37 +585,42 @@ fn log_column(
         })
     });
 
-    let can_page = computed(move || {
-        !model.with(|m| m.loading)
-            && model.with(|m| {
-                m.graph.as_ref().is_some_and(|page| {
-                    page.value.next.is_some()
-                        && m.graph_filter.as_ref() == Some(&desired_filter.get())
-                })
-            })
+    // The graph cursor only travels toward older commits. Newer rows remain
+    // addressable by stable keys when the virtual list scrolls back up.
+    let cursor = computed(move || {
+        model.with(|m| {
+            let page = m.graph.as_ref()?;
+            (m.graph_filter.as_ref() == Some(&desired_filter.get()))
+                .then_some((page.revision, page.value.next.clone()?))
+        })
     });
+    let pending = signal(None::<(u64, GitGraphCursor)>);
     let asked = signal(None::<(u64, GitGraphCursor)>);
-    let load_older = {
+    let failed =
+        computed(move || cursor.get().is_some() && model.with(|m| m.graph_error.is_some()));
+    let loading_page = computed(move || model.with(|m| m.loading));
+    {
         let read = read.clone();
-        move |automatic: bool| {
-            if !can_page.get_untracked()
-                || (automatic && model.with_untracked(|m| m.graph_error.is_some()))
-            {
+        effect(move || {
+            let next = cursor.get();
+            if asked.get_untracked() != next {
+                asked.set(None);
+            }
+            let Some(request) = pending.get() else { return };
+            if Some(&request) != next.as_ref() || !in_graph_view.get() || failed.get() {
+                pending.set(None);
                 return;
             }
-            if let Some((revision, cursor)) = model.with_untracked(|m| {
-                let page = m.graph.as_ref()?;
-                Some((page.revision, page.value.next.clone()?))
-            }) && (!automatic
-                || asked.get_untracked().as_ref() != Some(&(revision, cursor.clone())))
-            {
-                asked.set(Some((revision, cursor.clone())));
-                read(graph_query(desired_filter.get_untracked(), Some(cursor)));
+            if loading_page.get() {
+                return;
             }
-        }
-    };
-    let load_more_button = load_older.clone();
-    let scroll_older = load_older.clone();
+            pending.set(None);
+            if asked.get_untracked().as_ref() != Some(&request) {
+                asked.set(Some(request.clone()));
+                read(graph_query(desired_filter.get_untracked(), Some(request.1)));
+            }
+        });
+    }
 
     let selected_oid = computed({
         let pane = pane.clone();
@@ -672,7 +814,21 @@ fn log_column(
                                                 move || selected_row.get(),
                                                 |s| s.text_color(style::color(ColorRole::Text)),
                                             ),
-                                        ),
+                                        )
+                                        .child(when(
+                                            move || columns_now.get().hash,
+                                            move || {
+                                                graph_cell(
+                                                    move || {
+                                                        head::short_oid(
+                                                            &entry.get().target.commit.oid,
+                                                        )
+                                                    },
+                                                    || 72.,
+                                                )
+                                                .text_right()
+                                            },
+                                        )),
                                 )
                                 .child(
                                     view()
@@ -770,7 +926,7 @@ fn log_column(
     .estimated_item_size(px(ROW))
     .load_more_threshold(0.5)
     .on_load_more(move || {
-        scroll_older(true);
+        pending.set(cursor.get_untracked());
     })
     .keys(move || {
         rows.with(|rows| {
@@ -867,32 +1023,26 @@ fn log_column(
                         .min_h(px(0.0))
                         .style_when(move || loading_empty.get(), |s| s.hidden())
                         .child(commit_list)
-                        .child(when(
-                            move || can_page.get(),
+                        .child(when(move || failed.get(), {
+                            let read = read.clone();
                             move || {
-                                let load_more = load_more_button.clone();
-                                view()
-                                    .flex_row()
-                                    .justify_center()
-                                    .flex_none()
-                                    .py(px(space::XXS))
-                                    .border_t(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .child(
-                                        button(ButtonTone::Ghost, ButtonSize::Compact)
-                                            .h(px(24.0))
-                                            .px(px(space::SM))
-                                            .accessibility_label(move || {
-                                                Some(tr(copy, MessageId::GitGraphMore).into())
-                                            })
-                                            .on_press(move || load_more(false))
-                                            .child(
-                                                text(move || tr(copy, MessageId::GitGraphMore))
-                                                    .modern_secondary(),
-                                            ),
-                                    )
-                            },
-                        )),
+                                let read = read.clone();
+                                button(ButtonTone::Ghost, ButtonSize::Compact)
+                                    .disabled(move || loading_page.get())
+                                    .accessibility_label(move || {
+                                        Some(tr(copy, MessageId::GitRetryPage).into())
+                                    })
+                                    .on_press(move || {
+                                        if let Some((_, next)) = cursor.get_untracked() {
+                                            read(graph_query(
+                                                desired_filter.get_untracked(),
+                                                Some(next),
+                                            ));
+                                        }
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitRetryPage)))
+                            }
+                        })),
                 ),
         )
         .child(when(
@@ -932,8 +1082,24 @@ fn log_column(
                 width.set(next);
             }
         })
-        .child(header)
-        .child(list_area)
+        .child(
+            view()
+                .style_when(move || !in_graph_view.get(), |s| s.hidden())
+                .child(header),
+        )
+        .child(list_area.style_when(move || !in_graph_view.get(), |s| s.hidden()))
+        .child(super::topology::panel(
+            model,
+            ctx.composing,
+            ctx.scoped,
+            computed(move || pane.view() == GitPaneView::Topology),
+            wide,
+            ctx.controls,
+            ctx.pane,
+            ctx.read,
+            copy,
+            ctx.reload,
+        ))
         .into_element()
 }
 
@@ -1258,11 +1424,8 @@ fn single_row_toolbar(
             }
         })
         .trigger(
-            style::toolbar_filter_trigger(
-                move || date_label.get(),
-                move || date_active.get(),
-            )
-            .max_w(px(120.0)),
+            style::toolbar_filter_trigger(move || date_label.get(), move || date_active.get())
+                .max_w(px(120.0)),
         )
         .child(
             view()
@@ -1366,28 +1529,25 @@ fn single_row_toolbar(
                     )
                     .w_full(),
                 )
-                .child(when(
-                    move || filter.get().path.is_some(),
-                    {
+                .child(when(move || filter.get().path.is_some(), {
+                    let pane = pane.clone();
+                    move || {
                         let pane = pane.clone();
-                        move || {
-                            let pane = pane.clone();
-                            button(ButtonTone::Ghost, ButtonSize::Compact)
-                                .w_full()
-                                .justify_start()
-                                .h(px(26.0))
-                                .on_press(move || {
-                                    path_text.set(String::new());
-                                    pane.update(|pane| {
-                                        pane.graph_filter.path = None;
-                                        pane.graph_filter.path_directory = false;
-                                    });
-                                    path_open.set(false);
-                                })
-                                .child(text(move || tr(copy, MessageId::GitFilterClear)))
-                        }
-                    },
-                )),
+                        button(ButtonTone::Ghost, ButtonSize::Compact)
+                            .w_full()
+                            .justify_start()
+                            .h(px(26.0))
+                            .on_press(move || {
+                                path_text.set(String::new());
+                                pane.update(|pane| {
+                                    pane.graph_filter.path = None;
+                                    pane.graph_filter.path_directory = false;
+                                });
+                                path_open.set(false);
+                            })
+                            .child(text(move || tr(copy, MessageId::GitFilterClear)))
+                    }
+                })),
         );
 
     let clear = when(move || has_clearable_filters.get(), {
@@ -1437,7 +1597,9 @@ fn single_row_toolbar(
             let pane = pane.clone();
             move || {
                 if !blocked.get_untracked() {
-                    pane.update(|pane| pane.graph_filter.first_parent = !pane.graph_filter.first_parent);
+                    pane.update(|pane| {
+                        pane.graph_filter.first_parent = !pane.graph_filter.first_parent
+                    });
                 }
             }
         });
@@ -1618,6 +1780,10 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> im
                 .text_right()
                 .pr(px(space::SM)),
         )
+        .child(when(
+            move || columns.get().hash,
+            move || graph_cell(label(MessageId::GitGraphHash), || 72.).text_right(),
+        ))
 }
 
 fn graph_subject(
@@ -1885,10 +2051,7 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                 }
             }
         }
-        let matching_tags = all_tags
-            .into_iter()
-            .filter(matches_tag)
-            .collect::<Vec<_>>();
+        let matching_tags = all_tags.into_iter().filter(matches_tag).collect::<Vec<_>>();
         if !matching_tags.is_empty() {
             let key = "tags".to_owned();
             let open = !collapsed_now.contains(&key);
@@ -1935,12 +2098,8 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                         }
                     )
                 };
-                let is_current = move || {
-                    matches!(
-                        entry.get(),
-                        RailRow::Branch { current: true, .. }
-                    )
-                };
+                let is_current =
+                    move || matches!(entry.get(), RailRow::Branch { current: true, .. });
                 let is_disabled = move || {
                     matches!(
                         entry.get(),
@@ -1989,40 +2148,38 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                 let pressed = {
                     let pane = pane.clone();
                     let close_overlay = close_overlay.clone();
-                    move || {
-                        if pane.state().view != GitPaneView::Graph {
-                            return;
+                    move || match entry.get_untracked() {
+                        RailRow::All { .. } => {
+                            pane.update(|pane| {
+                                pane.view = GitPaneView::Graph;
+                                pane.graph_filter.branch = None;
+                                pane.graph_filter.tag = None;
+                            });
+                            close_overlay();
                         }
-                        match entry.get_untracked() {
-                            RailRow::All { .. } => {
-                                pane.update(|pane| {
-                                    pane.graph_filter.branch = None;
-                                    pane.graph_filter.tag = None;
-                                });
-                                close_overlay();
-                            }
-                            RailRow::Header { key, .. } => {
-                                collapsed.update(|set| {
-                                    if !set.remove(&key) {
-                                        set.insert(key);
-                                    }
-                                });
-                            }
-                            RailRow::Branch { branch, .. } => {
-                                pane.update(|pane| {
-                                    pane.graph_filter.branch = Some(branch.reference);
-                                    pane.graph_filter.tag = None;
-                                });
-                                close_overlay();
-                            }
-                            RailRow::Tag { tag, .. } => {
-                                if tag.target.is_some() {
-                                    pane.update(|pane| {
-                                        pane.graph_filter.tag = Some(tag.reference);
-                                        pane.graph_filter.branch = None;
-                                    });
-                                    close_overlay();
+                        RailRow::Header { key, .. } => {
+                            collapsed.update(|set| {
+                                if !set.remove(&key) {
+                                    set.insert(key);
                                 }
+                            });
+                        }
+                        RailRow::Branch { branch, .. } => {
+                            pane.update(|pane| {
+                                pane.view = GitPaneView::Graph;
+                                pane.graph_filter.branch = Some(branch.reference);
+                                pane.graph_filter.tag = None;
+                            });
+                            close_overlay();
+                        }
+                        RailRow::Tag { tag, .. } => {
+                            if tag.target.is_some() {
+                                pane.update(|pane| {
+                                    pane.view = GitPaneView::Graph;
+                                    pane.graph_filter.tag = Some(tag.reference);
+                                    pane.graph_filter.branch = None;
+                                });
+                                close_overlay();
                             }
                         }
                     }
@@ -2045,7 +2202,13 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                     .w_full()
                     .min_w(px(0.0))
                     .h(px(30.0))
-                    .pl(move || px(if is_branch() || is_tag() { space::LG } else { space::XS }))
+                    .pl(move || {
+                        px(if is_branch() || is_tag() {
+                            space::LG
+                        } else {
+                            space::XS
+                        })
+                    })
                     .pr(px(space::XS))
                     .gap(px(space::XS))
                     .rounded(px(6.0))
@@ -2109,9 +2272,10 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                                 s.modern_type(typography::SECONDARY)
                                     .font_weight(weight::STRONG)
                             })
-                            .style_when(move || selected() || is_current(), |s| {
-                                s.font_weight(weight::EMPHASIS)
-                            })
+                            .style_when(
+                                move || selected() || is_current(),
+                                |s| s.font_weight(weight::EMPHASIS),
+                            )
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
@@ -2186,40 +2350,51 @@ fn branch_rail(ctx: TileContext, close_overlay: Rc<dyn Fn()>) -> AnyElement {
                 .child(when(
                     move || !all_collapsed.get(),
                     move || {
-                        icon_action("fold", copy, MessageId::GitCollapseGroups).on_press(move || {
-                            let keys = group_keys.get_untracked();
-                            collapsed.update(|set| {
-                                for key in keys {
-                                    set.insert(key);
-                                }
-                            });
-                        })
+                        icon_action("fold", copy, MessageId::GitCollapseGroups).on_press(
+                            move || {
+                                let keys = group_keys.get_untracked();
+                                collapsed.update(|set| {
+                                    for key in keys {
+                                        set.insert(key);
+                                    }
+                                });
+                            },
+                        )
                     },
                 ))
                 .child(when(
                     move || all_collapsed.get(),
                     move || {
-                        icon_action("unfold", copy, MessageId::GitExpandGroups).on_press(move || {
-                            collapsed.update(|set| set.clear());
-                        })
+                        icon_action("unfold", copy, MessageId::GitExpandGroups).on_press(
+                            move || {
+                                collapsed.update(|set| set.clear());
+                            },
+                        )
                     },
                 )),
         )
         .child(style::divider())
-        .child(when(move || search_open.get(), move || {
-            view().px(px(space::SM)).pt(px(space::XS)).pb(px(space::XS)).child(
-                git_search_field(
-                    nsh_base::input()
-                        .label(move || tr(copy, MessageId::GitBranches))
-                        .placeholder(move || tr(copy, MessageId::GitFilterBranches))
-                        .value(move || query.get())
-                        .on_change(move |value: &str| {
-                            query.set(value[..value.floor_char_boundary(128)].to_owned());
-                        }),
-                )
-                .w_full(),
-            )
-        }))
+        .child(when(
+            move || search_open.get(),
+            move || {
+                view()
+                    .px(px(space::SM))
+                    .pt(px(space::XS))
+                    .pb(px(space::XS))
+                    .child(
+                        git_search_field(
+                            nsh_base::input()
+                                .label(move || tr(copy, MessageId::GitBranches))
+                                .placeholder(move || tr(copy, MessageId::GitFilterBranches))
+                                .value(move || query.get())
+                                .on_change(move |value: &str| {
+                                    query.set(value[..value.floor_char_boundary(128)].to_owned());
+                                }),
+                        )
+                        .w_full(),
+                    )
+            },
+        ))
         .child(
             style::quiet_scroll()
                 .flex_col()

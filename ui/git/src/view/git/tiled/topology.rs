@@ -220,6 +220,7 @@ pub(super) fn panel(
     blocked: Memo<bool>,
     tile: Memo<Option<GitTile>>,
     visible: Memo<bool>,
+    wide: Memo<bool>,
     controls: TileControls,
     pane: GitPaneBinding,
     read: Rc<dyn Fn(GitAction)>,
@@ -234,6 +235,17 @@ pub(super) fn panel(
             pane.state()
                 .topology_branch
                 .filter(|name| obs.value.nodes.iter().any(|n| &n.branch.reference == name))
+                .or_else(|| {
+                    wide.get()
+                        .then(|| {
+                            obs.value
+                                .nodes
+                                .iter()
+                                .find(|node| node.branch.current)
+                                .map(|node| node.branch.reference.clone())
+                        })
+                        .flatten()
+                })
                 .or_else(|| obs.value.baseline.clone())
         })
     };
@@ -249,20 +261,30 @@ pub(super) fn panel(
         let pane = pane.clone();
         computed(move || {
             let size = rail_size.get();
-            let seam = if size.width.0 > 0.0 {
-                dimension::RESIZE_HANDLE.min(size.width.0)
+            let vertical = wide.get();
+            let total = if vertical {
+                size.height.0
             } else {
-                0.0
+                size.width.0
             };
-            let available = (size.width.0 - seam).max(0.0);
+            let seam = dimension::BORDER.min(total);
+            let available = (total - seam).max(0.);
             let min = RAIL_MIN.min(available * 0.5);
-            let default = (RAIL_DEFAULT / available.max(1.0)).clamp(0.25, 0.75);
+            let default = if vertical {
+                0.28
+            } else {
+                (RAIL_DEFAULT / available.max(1.)).clamp(0.25, 0.75)
+            };
             let rail = (available * pane.state().topology_rail_ratio.unwrap_or(default))
                 .clamp(min, available - min);
             octarium_ui_surface::frame::SplitterLayout {
-                bounds: [rail, 0.0, seam, size.height.0],
+                bounds: if vertical {
+                    [0., rail, size.width.0, seam]
+                } else {
+                    [rail, 0., seam, size.height.0]
+                },
                 available,
-                ratio: rail / available.max(1.0),
+                ratio: rail / available.max(1.),
             }
         })
     };
@@ -329,9 +351,57 @@ pub(super) fn panel(
             .map(|(items, _, _)| items)
             .unwrap_or_default()
     });
+    {
+        let pane = pane.clone();
+        effect(move || {
+            if visible.get() && wide.get() {
+                let selection = pane.state().selected;
+                if let Some(first) = timeline_rows.with(|rows| {
+                    (!rows.iter().any(|r| Some(&r.target) == selection.as_ref()))
+                        .then(|| rows.first().map(|row| row.target.clone()))
+                        .flatten()
+                }) {
+                    pane.select_commit(first);
+                }
+            }
+        });
+    }
     let timeline_next = computed(move || timeline_view.get().and_then(|(_, next, _)| next));
     let timeline_loaded =
         computed(move || timeline_view.get().is_some_and(|(_, _, loaded)| loaded));
+    // Wait for the branch page to settle before admitting a detail read.
+    // Both operations share the same single-flight reader.
+    {
+        let requested = signal(None);
+        let read = read.clone();
+        let pane = pane.clone();
+        effect(move || {
+            if !visible.get() || !wide.get() || !timeline_loaded.get() {
+                requested.set(None);
+                return;
+            }
+            let Some(target) = pane.state().selected else {
+                return;
+            };
+            if !timeline_rows.with(|rows| rows.iter().any(|row| row.target == target)) {
+                return;
+            }
+            if model.with(|m| {
+                m.loading
+                    || (m.target.as_ref() == Some(&target)
+                        && m.changes.as_ref().is_some_and(|c| {
+                            c.commit == target.commit && c.base == target.comparison_base()
+                        }))
+            }) {
+                return;
+            }
+            let identity = (target.clone(), reload.get());
+            if requested.get_untracked().as_ref() != Some(&identity) {
+                requested.set(Some(identity));
+                read(GitAction::Changes(target));
+            }
+        });
+    }
     let asked = signal(None::<(u64, GitGraphCursor)>);
     let load_older = {
         let read = read.clone();
@@ -382,6 +452,13 @@ pub(super) fn panel(
                     move || tr(copy, MessageId::GitTopologyTitle),
                     move || tr(copy, MessageId::GitTopologyDescription),
                 ));
+            }
+            if wide.get() {
+                if rows.iter().any(|node| !node.branch.remote) {
+                    rows.retain(|node| !node.branch.remote);
+                    rows.sort_by_key(|node| !node.branch.current);
+                }
+                return Some(branch_map(&rows, pane.clone(), active_branch));
             }
             let mut tree = view()
                 .flex_col()
@@ -973,7 +1050,16 @@ pub(super) fn panel(
                         )),
                 );
             }
-            let navigate_row = navigate.clone();
+            let navigate_row = if wide.get() {
+                let pane = pane.clone();
+                Rc::new(move |target| pane.select_commit(target)) as Rc<dyn Fn(GitCommitTarget)>
+            } else {
+                navigate.clone()
+            };
+            let selected = computed({
+                let pane = pane.clone();
+                move || pane.state().selected.map(|t| t.commit.oid)
+            });
             let on_load = scroll_older.clone();
             let timeline_list = list(
                 move || timeline_rows.with(Vec::len),
@@ -982,21 +1068,29 @@ pub(super) fn panel(
                     let row = computed(move || {
                         timeline_rows.with(|rows| rows.get(position.index()).cloned())
                     });
-                    view().w_full().min_w(px(0.0)).child(dynamic(move || {
-                        let Some(item) = row.get() else {
-                            return view().into_element();
-                        };
-                        timeline_row(
-                            item.target,
-                            navigate.clone(),
-                            copy,
-                            role,
-                            item.mark,
-                            item.first,
-                            item.last,
+                    view()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .style_when(
+                            move || {
+                                wide.get()
+                                    && row.with(|item| {
+                                        item.as_ref().is_some_and(|item| {
+                                            selected.with(|oid| {
+                                                oid.as_ref() == Some(&item.target.commit.oid)
+                                            })
+                                        })
+                                    })
+                            },
+                            |s| s.bg(style::color(ColorRole::Selection)),
                         )
-                        .into_element()
-                    }))
+                        .child(dynamic(move || {
+                            let Some(item) = row.get() else {
+                                return view().into_element();
+                            };
+                            timeline_row(item, navigate.clone(), copy, role, wide.get())
+                                .into_element()
+                        }))
                 },
             )
             .viewport(ListViewport::Parent)
@@ -1075,6 +1169,46 @@ pub(super) fn panel(
                     },
                 ))
                 .child(timeline_list);
+            if wide.get() {
+                let jump = navigate.clone();
+                let tip = target(&obs, node.tip.clone(), None);
+                let selection = pane.clone();
+                return Some(
+                    view()
+                        .flex_col()
+                        .min_w(px(0.))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .h(px(42.))
+                                .px(px(space::MD))
+                                .border_b(px(dimension::BORDER))
+                                .border_color(style::line_border())
+                                .child(
+                                    text(branch_name(&node.branch.reference))
+                                        .truncate()
+                                        .flex_1(),
+                                )
+                                .child(
+                                    text(move || tr(copy, MessageId::GitTileLinear))
+                                        .modern_secondary(),
+                                )
+                                .child(
+                                    icon_action("chevron-right", copy, MessageId::GitViewLog)
+                                        .on_press(move || {
+                                            jump(
+                                                selection
+                                                    .state()
+                                                    .selected
+                                                    .unwrap_or_else(|| tip.clone()),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .child(timeline_body),
+                );
+            }
             detail = detail.child(section(copy, MessageId::GitTopologyTimeline, timeline_body));
             if let Some(base) = &node.base
                 && !merged
@@ -1135,12 +1269,51 @@ pub(super) fn panel(
                         .absolute()
                         .left(px(0.0))
                         .top(px(0.0))
-                        .bottom(px(0.0))
-                        .w(move || px(split.get().bounds[0]))
+                        .style_when(
+                            move || !wide.get(),
+                            |s| {
+                                s.border_r(px(dimension::BORDER))
+                                    .border_color(style::line_border())
+                                    .bottom(px(0.))
+                                    .w(move || px(split.get().bounds[0]))
+                            },
+                        )
+                        .style_when(
+                            move || wide.get(),
+                            |s| {
+                                s.border_b(px(dimension::BORDER))
+                                    .border_color(style::line_border())
+                                    .right(px(0.))
+                                    .h(move || px(split.get().bounds[1]))
+                            },
+                        )
                         .overflow_hidden()
                         .flex_col()
                         .bg(style::color(ColorRole::Pane))
-                        .child(rail_heading(copy, refreshing, visible, reload))
+                        .child(when(
+                            move || !wide.get(),
+                            move || rail_heading(copy, refreshing, visible, reload),
+                        ))
+                        .child(when(
+                            move || wide.get(),
+                            move || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .flex_none()
+                                    .h(px(44.))
+                                    .px(px(space::MD))
+                                    .child(
+                                        text(move || tr(copy, MessageId::GitLocalBranches))
+                                            .modern_type(style::typography::TAB)
+                                            .flex_1(),
+                                    )
+                                    .child(
+                                        text(move || tr(copy, MessageId::GitTimelineDirection))
+                                            .modern_secondary(),
+                                    )
+                            },
+                        ))
                         .child(when(
                             move || limited.get(),
                             move || {
@@ -1170,11 +1343,22 @@ pub(super) fn panel(
                     view()
                         .absolute()
                         .left(move || {
-                            let layout = split.get();
-                            px(layout.bounds[0] + layout.bounds[2])
+                            px(if wide.get() {
+                                0.
+                            } else {
+                                let b = split.get().bounds;
+                                b[0] + b[2]
+                            })
                         })
-                        .right(px(0.0))
-                        .top(px(0.0))
+                        .right(px(0.))
+                        .top(move || {
+                            px(if wide.get() {
+                                let b = split.get().bounds;
+                                b[1] + b[3]
+                            } else {
+                                0.
+                            })
+                        })
                         .bottom(px(0.0))
                         .overflow_hidden()
                         .child(
@@ -1193,22 +1377,179 @@ pub(super) fn panel(
                                 .child(details),
                         ),
                 )
-                .child(octarium_ui_surface::frame::hairline_splitter(
-                    nsh_core::geometry::Axis::Horizontal,
-                    split,
-                    blocked,
-                    move || tr(copy, MessageId::WorkspaceResizePane),
-                    {
-                        let pane = pane.clone();
-                        move || pane.update(|pane| pane.topology_rail_ratio = None)
-                    },
-                    {
-                        let pane = pane.clone();
-                        move |ratio| {
-                            pane.update(|pane| pane.topology_rail_ratio = Some(ratio));
+                .child(dynamic(move || {
+                    let hit = computed(move || {
+                        let mut hit = split.get();
+                        if wide.get() {
+                            hit.bounds[1] -= 1.;
+                            hit.bounds[3] = 3.;
+                        } else {
+                            hit.bounds[0] -= 1.5;
+                            hit.bounds[2] = 4.;
                         }
-                    },
-                )),
+                        hit
+                    });
+                    Some(octarium_ui_surface::frame::hairline_splitter(
+                        if wide.get() {
+                            nsh_core::geometry::Axis::Vertical
+                        } else {
+                            nsh_core::geometry::Axis::Horizontal
+                        },
+                        hit,
+                        blocked,
+                        move || tr(copy, MessageId::WorkspaceResizePane),
+                        {
+                            let pane = pane.clone();
+                            move || pane.update(|pane| pane.topology_rail_ratio = None)
+                        },
+                        {
+                            let pane = pane.clone();
+                            move |ratio| {
+                                pane.update(|pane| pane.topology_rail_ratio = Some(ratio));
+                            }
+                        },
+                    ))
+                })),
+        )
+}
+
+/// Place samples in commit-time order. Only a reported fork connects two lanes.
+fn branch_map(
+    nodes: &[&GitBranchNode],
+    pane: GitPaneBinding,
+    active: Memo<Option<String>>,
+) -> View {
+    use nsh_core::element::{Painter, canvas};
+    const ROW: f32 = 42.;
+    let mut times = nodes
+        .iter()
+        .flat_map(|n| n.commits.iter().chain(&n.base).chain([&n.tip]))
+        .map(|commit| commit.committed_at)
+        .collect::<Vec<_>>();
+    times.sort_unstable();
+    times.dedup();
+    let fraction = |date| {
+        times.partition_point(|&t| t < date) as f32 / times.len().saturating_sub(1).max(1) as f32
+    };
+    let width = signal(0_f32);
+    let mut names = view()
+        .flex_col()
+        .w(relative(0.25))
+        .min_w(px(110.))
+        .flex_none();
+    let mut lanes = Vec::new();
+    for node in nodes {
+        let reference = node.branch.reference.clone();
+        let label = branch_name(&reference);
+        let selected = computed({
+            let reference = reference.clone();
+            move || active.get().as_ref() == Some(&reference)
+        });
+        let select = pane.clone();
+        names = names.child(
+            view().flex_col().justify_center().h(px(ROW)).child(
+                jump_row()
+                    .w_full()
+                    .style_when(
+                        move || selected.get(),
+                        |s| s.bg(style::color(ColorRole::Selection)),
+                    )
+                    .on_press(move || {
+                        select.update(|s| s.topology_branch = Some(reference.clone()))
+                    })
+                    .child(text(label).truncate().flex_1()),
+            ),
+        );
+        let parent = node
+            .parent
+            .as_ref()
+            .and_then(|name| nodes.iter().position(|n| n.branch.reference == *name));
+        let fork = parent
+            .zip(node.base.as_ref())
+            .map(|(p, base)| (p, fraction(base.committed_at)))
+            .or_else(|| {
+                let first = nodes.first()?;
+                if first.branch.reference == node.branch.reference {
+                    return None;
+                }
+                node.commits
+                    .iter()
+                    .filter(|c| first.commits.iter().any(|other| other.oid == c.oid))
+                    .max_by_key(|c| c.committed_at)
+                    .map(|c| (0, fraction(c.committed_at)))
+            });
+        let mut dots = node
+            .commits
+            .iter()
+            .filter(|c| fork.is_none_or(|(_, t)| fraction(c.committed_at) > t))
+            .chain([&node.tip])
+            .map(|c| (fraction(c.committed_at), c.parents.len() > 1))
+            .collect::<Vec<_>>();
+        dots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        dots.dedup();
+        if dots.len() > 10 {
+            let last = dots.len() - 1;
+            dots = (0..10).map(|i| dots[i * last / 9]).collect();
+        }
+        lanes.push((fork, dots, selected));
+    }
+    let height = ROW * lanes.len() as f32;
+    view()
+        .test_id("git-branch-map")
+        .flex_row()
+        .px(px(space::MD))
+        .min_w(px(0.))
+        .child(names)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.))
+                .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+                .child(
+                    canvas(move || {
+                        let w = (width.get() - 24.).max(0.);
+                        let x = |position: f32| 12. + w * position;
+                        let y = |index: usize| ROW * (index as f32 + 0.5);
+                        let mut paint = Painter::new().line_width(2.);
+                        for (i, (fork, dots, selected)) in lanes.iter().enumerate() {
+                            let color: AdaptiveColor = style::color(style::git_lane(i)).into();
+                            let ink = if dark() { color.dark } else { color.light };
+                            let start = x(dots[0].0);
+                            let end = x(dots[dots.len() - 1].0);
+                            paint = paint.stroke_color(ink).fill_color(ink).begin_path();
+                            if let Some((p, t)) = fork {
+                                let mid = (x(*t) + start) * 0.5;
+                                paint = paint.move_to(x(*t), y(*p)).bezier_curve_to(
+                                    Point::new(px(mid), px(y(*p))),
+                                    Point::new(px(mid), px(y(i))),
+                                    Point::new(px(start), px(y(i))),
+                                );
+                            } else {
+                                paint = paint.move_to(start, y(i));
+                            }
+                            paint = paint.line_to(end, y(i)).stroke();
+                            for &(t, merge) in dots {
+                                paint = paint.begin_path().arc(
+                                    x(t),
+                                    y(i),
+                                    4.,
+                                    0.,
+                                    std::f32::consts::TAU,
+                                );
+                                paint = if merge { paint.stroke() } else { paint.fill() };
+                            }
+                            if selected.get() {
+                                paint = paint
+                                    .begin_path()
+                                    .arc(end, y(i), 7., 0., std::f32::consts::TAU)
+                                    .stroke();
+                            }
+                        }
+                        paint
+                    })
+                    .w_full()
+                    .h(px(height)),
+                ),
         )
 }
 
@@ -1448,16 +1789,21 @@ enum TimelineMark {
 }
 
 fn timeline_row(
-    target: GitCommitTarget,
+    item: TimelineItem,
     open: Rc<dyn Fn(GitCommitTarget)>,
     copy: GitCopy,
     role: ColorRole,
-    mark: TimelineMark,
-    first: bool,
-    last: bool,
+    wide: bool,
 ) -> View {
+    let TimelineItem {
+        target,
+        mark,
+        first,
+        last,
+    } = item;
     let title = target.commit.subject.clone();
     let meta = target.commit.clone();
+    let hash = head::short_oid(&meta.oid);
     let fork = mark == TimelineMark::Fork;
     let tip = mark == TimelineMark::Tip;
     let line = style::tint(role, 0.46);
@@ -1559,13 +1905,31 @@ fn timeline_row(
                         )
                         .child(
                             text(move || {
-                                head::commit_meta(copy, &meta.oid, &meta.author, meta.committed_at)
+                                if !wide {
+                                    return head::commit_meta(
+                                        copy,
+                                        &meta.oid,
+                                        &meta.author,
+                                        meta.committed_at,
+                                    );
+                                }
+                                format!(
+                                    "{} · {}",
+                                    meta.author,
+                                    head::commit_time(copy, meta.committed_at)
+                                )
                             })
                             .min_w(px(0.0))
                             .truncate()
                             .modern_secondary()
                             .tabular_nums(),
                         ),
+                )
+                .child(
+                    text(hash)
+                        .modern_secondary()
+                        .tabular_nums()
+                        .style_when(move || !wide, |s| s.hidden()),
                 )
                 .child(when(move || fork, jump_icon)),
         )

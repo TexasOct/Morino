@@ -20,7 +20,6 @@ use super::super::{
 use super::TileContext;
 use crate::{pane::GitHistoryFile, reader::GitAction};
 
-const DETAILS_HEIGHT: f32 = 248.0;
 const META_LABEL_WIDTH: f32 = 52.0;
 const STATUS_CODE_WIDTH: f32 = 16.0;
 
@@ -305,10 +304,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                                 .map(|file| GitHistoryFile { target, file })
                                         });
                                         if let Some(history) = pick {
-                                            pane.update(|pane| {
-                                                pane.files.history = Some(history);
-                                                pane.preview_open = true;
-                                            });
+                                            pane.open_history_file(history.target, history.file);
                                         }
                                     }
                                 })
@@ -336,8 +332,11 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                 .child(when(
                                     move || !is_directory() && row_now().change.is_some(),
                                     move || {
-                                        let change_now =
-                                            move || row_now().change.unwrap_or(octarium_api::git::GitChange::Modified);
+                                        let change_now = move || {
+                                            row_now()
+                                                .change
+                                                .unwrap_or(octarium_api::git::GitChange::Modified)
+                                        };
                                         text(move || status::code(change_now()))
                                             .font_family("monospace")
                                             .modern_type(typography::SECONDARY)
@@ -345,7 +344,9 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                             .w(px(STATUS_CODE_WIDTH))
                                             .flex_none()
                                             .text_right()
-                                            .text_color(move || style::color(status::tone(change_now())))
+                                            .text_color(move || {
+                                                style::color(status::tone(change_now()))
+                                            })
                                     },
                                 )),
                         )
@@ -467,9 +468,9 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                 .child(when(
                     move || files_count.get() == 0,
                     move || {
-                        view()
-                            .p(px(space::SM))
-                            .child(text(move || tr(copy, MessageId::GitNoChangedFiles)).modern_secondary())
+                        view().p(px(space::SM)).child(
+                            text(move || tr(copy, MessageId::GitNoChangedFiles)).modern_secondary(),
+                        )
                     },
                 ))
                 .child(
@@ -704,19 +705,33 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                 let icon = computed(move || ref_icon_for(&reference.get()));
                                 let role = computed(move || labels::branch_role(&reference.get()));
                                 let label = computed(move || short_ref_name(&reference.get()));
-                                labels::ref_pill(icon.get(), move || label.get(), move || role.get())
+                                labels::ref_pill(
+                                    icon.get(),
+                                    move || label.get(),
+                                    move || role.get(),
+                                )
                             },
                         )),
                 )
         },
     );
 
+    let size = super::layout::measure();
+    let details_pane = ctx.pane.clone();
+    let show_details = computed(move || {
+        !narrow.get()
+            && has_changes.get()
+            && details_pane.view() != crate::pane::GitPaneView::Worktree
+    });
+    let (height, grip) =
+        super::layout::divider(&ctx, size, super::layout::Edge::Details, show_details, None);
     let commit_section = view()
+        .test_id("git-commit-details")
         .flex_col()
         .flex_none()
         .min_w(px(0.0))
         .overflow_hidden()
-        .style_when(move || !narrow.get(), |s| s.h(px(DETAILS_HEIGHT)))
+        .style_when(move || !narrow.get(), |s| s.h(move || px(height.get())))
         .style_when(move || !has_changes.get(), |s| s.hidden())
         .border_t(px(dimension::BORDER))
         .border_color(style::line_border())
@@ -829,6 +844,8 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
 
     view()
         .test_id("git-inspector")
+        .relative()
+        .on_layout(super::layout::record(size))
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
@@ -840,6 +857,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         .child(error_state)
         .child(files_section)
         .child(commit_section)
+        .child(grip)
         .into_element()
 }
 

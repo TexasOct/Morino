@@ -5,12 +5,13 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::git::GitChange;
+use octarium_api::git::{GitChange, GitDiffContent, GitWorktreeDiff};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     design::dimension,
     style::{self, ColorRole, ModernStyled, space, typography, weight},
 };
+use std::sync::Arc;
 
 use super::super::{changed_file_icon_for, changes, folder_icon_for, read_button, status, tr};
 use super::{TileContext, icon_action};
@@ -19,7 +20,121 @@ use crate::{
     reader::GitAction,
 };
 
-pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
+#[derive(Clone, Copy)]
+pub(super) struct Preview {
+    files: Memo<Vec<GitWorktreeFile>>,
+    patches: Signal<Vec<Arc<GitWorktreeDiff>>>,
+    height: Signal<f32>,
+}
+
+fn matches_file(diff: &GitWorktreeDiff, file: &GitWorktreeFile, ignore: bool) -> bool {
+    diff.workspace == file.workspace
+        && diff.repository == file.repository
+        && diff.path == file.path
+        && diff.side == super::diff_side(file.side)
+        && diff.status_version == file.status_version
+        && diff.ignore_whitespace == ignore
+}
+
+fn patch_text(diff: &GitWorktreeDiff) -> Option<&str> {
+    match &diff.content {
+        GitDiffContent::Text(patch) | GitDiffContent::Sides { patch, .. } => Some(patch),
+        _ => None,
+    }
+}
+
+impl Preview {
+    pub(super) fn new(model: Prop<crate::reader::GitView>) -> Self {
+        let files = computed(move || {
+            model.with(|m| {
+                let (Some(status), Some(repository), Some(scope)) = (
+                    m.displayed_status(),
+                    m.observed_repository(),
+                    m.scope.as_ref(),
+                ) else {
+                    return Vec::new();
+                };
+                let status_version = status.version();
+                let mut files = Vec::new();
+                for group in status::Group::ALL {
+                    for row in status::rows(&status.paths, group) {
+                        files.push(GitWorktreeFile {
+                            workspace: scope.workspace.clone(),
+                            repository: repository.clone(),
+                            path: row.path,
+                            side: side_for(group, Some(row.change)),
+                            status_version,
+                        });
+                    }
+                }
+                files
+            })
+        });
+        Self {
+            files,
+            patches: signal(Vec::new()),
+            height: signal(0.),
+        }
+    }
+
+    pub(super) fn clear(self) {
+        self.patches.set(Vec::new());
+    }
+
+    // The reader serves one side of one path at a time. Fill the initial
+    // unified viewport in order, keeping large patches in the virtual reader.
+    pub(super) fn demand(
+        self,
+        selected: GitWorktreeFile,
+        live: Option<&Arc<GitWorktreeDiff>>,
+        ignore: bool,
+        unified: bool,
+    ) -> Option<GitWorktreeFile> {
+        let mut patches = self.patches.get_untracked();
+        if !patches
+            .first()
+            .is_some_and(|d| matches_file(d, &selected, ignore))
+        {
+            patches.clear();
+            if let Some(diff) = live.filter(|d| matches_file(d, &selected, ignore)) {
+                patches.push(diff.clone());
+            }
+            self.patches.set(patches.clone());
+        }
+        if patches.is_empty() {
+            return Some(selected);
+        }
+        if !unified || !self.files.with(|files| files.first() == Some(&selected)) {
+            return None;
+        }
+        let height = self.height.get();
+        let mut used = 44.;
+        for diff in &patches {
+            let patch = patch_text(diff)?;
+            if patch.len() > 64 * 1024 {
+                return None;
+            }
+            used += 52. + patch.lines().count() as f32 * dimension::DIFF_ROW_HEIGHT;
+        }
+        if patches.len() >= 8 || used >= height {
+            return None;
+        }
+        let next = self.files.with(|files| files.get(patches.len()).cloned())?;
+        if let Some(diff) = live.filter(|d| matches_file(d, &next, ignore)) {
+            let text = patch_text(diff)?;
+            if text.len() > 64 * 1024 || text.lines().count() > 80 {
+                return None;
+            }
+            self.patches.update(|patches| patches.push(diff.clone()));
+            return self.demand(selected, None, ignore, unified);
+        }
+        Some(next)
+    }
+}
+
+pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyElement) {
+    use super::super::{count, head};
+    use super::layout::{self, Edge};
     let pane = ctx.pane.clone();
     let model = ctx.model;
     let copy = ctx.copy;
@@ -54,8 +169,72 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
     });
     let preview_open = computed({
         let pane = pane.clone();
-        move || pane.state().preview_open
+        move || !pane.state().worktree_closed
     });
+    let stack = ctx.worktree;
+    let files = stack.files;
+    let index = computed(move || {
+        selected
+            .with(|s| files.with(|files| files.iter().position(|file| s.as_ref() == Some(file))))
+    });
+    let nav_pane = pane.clone();
+    let navigate = move |forward: bool| {
+        let pane = nav_pane.clone();
+        let next = computed(move || {
+            let index = index.get()?;
+            let i = if forward {
+                index + 1
+            } else {
+                index.checked_sub(1)?
+            };
+            files.with(|files| files.get(i).cloned())
+        });
+        icon_action(
+            if forward { "arrow-down" } else { "arrow-up" },
+            copy,
+            if forward {
+                MessageId::GitNextFile
+            } else {
+                MessageId::GitPreviousFile
+            },
+        )
+        .disabled(move || next.get().is_none())
+        .on_press(move || {
+            if let Some(file) = next.get_untracked() {
+                pane.select_worktree_file(file);
+            }
+        })
+    };
+    let active = computed({
+        let pane = pane.clone();
+        move || pane.view() == crate::pane::GitPaneView::Worktree
+    });
+    {
+        let pane = pane.clone();
+        effect(move || {
+            if active.get()
+                && !narrow.get()
+                && selected.get().is_none()
+                && let Some(file) = files.with(|files| files.first().cloned())
+            {
+                pane.select_worktree_file(file);
+            }
+        });
+    }
+    let total = computed(move || status_now.with(|s| s.as_ref().map_or(0, |s| s.paths.len())));
+    let totals = computed(move || {
+        let status = status_now.get()?;
+        status
+            .paths
+            .iter()
+            .flat_map(|p| [p.index_lines, p.worktree_lines])
+            .flatten()
+            .reduce(|a, b| octarium_api::git::GitLineStats {
+                added: a.added.saturating_add(b.added),
+                removed: a.removed.saturating_add(b.removed),
+            })
+    });
+    let flat = signal(false);
 
     let groups = view()
         .flex_col()
@@ -81,14 +260,29 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         ))
         .children(status::Group::ALL.map(|group| {
             let pane = pane.clone();
+            // A shared path needs two explicit comparisons only if it has
+            // changes in both the index and the working tree.
+            let grouped = computed(move || files.with(Vec::len) > total.get());
             let rows = computed(move || {
                 let Some(status) = status_now.get() else {
                     return Vec::new();
                 };
-                let entries = status::rows(&status.paths, group);
-                let tree = changes::rows_of(
+                if !grouped.get() && group != status::Group::Unstaged {
+                    return Vec::new();
+                }
+                let entries = status::Group::ALL
+                    .into_iter()
+                    .filter(|g| !grouped.get() || *g == group)
+                    .flat_map(|g| {
+                        status::rows(&status.paths, g)
+                            .into_iter()
+                            .map(move |row| (g, row))
+                    })
+                    .collect::<Vec<_>>();
+                let mut tree = changes::rows_of(
                     entries
-                        .into_iter()
+                        .iter()
+                        .map(|(_, row)| row)
                         .map(|row| {
                             (
                                 String::from_utf8_lossy(row.path.as_bytes()).into_owned(),
@@ -99,37 +293,59 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                         .collect::<Vec<_>>(),
                     &folded.get(),
                 );
-                tree.into_iter().map(|row| (group, row)).collect::<Vec<_>>()
+                if flat.get() {
+                    tree.retain(|row| !row.directory);
+                    for row in &mut tree {
+                        row.name = row.key.clone();
+                        row.depth = 0;
+                    }
+                }
+                tree.into_iter()
+                    .map(|row| (row.file.map_or(group, |i| entries[i].0), row))
+                    .collect::<Vec<_>>()
             });
             let group_key_name = group_key(group);
-            let group_collapsed =
-                computed(move || collapsed_groups.with(|set| set.contains(&group_key_name)));
-            let count = computed(move || rows.with(Vec::len));
+            let group_collapsed = computed(move || {
+                grouped.get() && collapsed_groups.with(|set| set.contains(&group_key_name))
+            });
+            let count = computed(move || {
+                status_now.with(|s| {
+                    s.as_ref()
+                        .map_or(0, |s| status::rows(&s.paths, group).len())
+                })
+            });
             view()
                 .flex_col()
                 .min_w(px(0.0))
                 .style_when(move || rows.with(Vec::is_empty), |s| s.hidden())
-                .child(octarium_ui_kit::row::collapsible_header(
-                    move || !group_collapsed.get(),
+                .child(when(
+                    move || grouped.get(),
                     move || {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut().tr(
-                                group.title(),
-                                &[(
-                                    "count",
-                                    octarium_i18n::message::UiValue::Unsigned(count.get() as u64),
-                                )],
-                            )
-                        })
-                    },
-                    {
-                        move || {
-                            collapsed_groups.update(|set| {
-                                if !set.remove(&group_key_name) {
-                                    set.insert(group_key_name);
+                        octarium_ui_kit::row::collapsible_header(
+                            move || !group_collapsed.get(),
+                            move || {
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut().tr(
+                                        group.title(),
+                                        &[(
+                                            "count",
+                                            octarium_i18n::message::UiValue::Unsigned(
+                                                count.get() as u64
+                                            ),
+                                        )],
+                                    )
+                                })
+                            },
+                            {
+                                move || {
+                                    collapsed_groups.update(|set| {
+                                        if !set.remove(&group_key_name) {
+                                            set.insert(group_key_name);
+                                        }
+                                    });
                                 }
-                            });
-                        }
+                            },
+                        )
                     },
                 ))
                 .child(
@@ -142,6 +358,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                             |(group, row)| (group_key(*group), row.key.clone()),
                             move |entry, _| {
                                 let pane = pane.clone();
+                                let group = entry.get_untracked().0;
                                 let row = move || entry.get().1.clone();
                                 let is_directory = move || row().directory;
                                 let expanded = move || row().expanded;
@@ -375,27 +592,19 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
     }
     let live_diff = computed(move || {
         let file = selected.get()?;
-        let ignore_now = ignore.get();
-        model.with(|m| {
-            let status = m.displayed_status()?;
-            if status.version() != file.status_version {
-                return None;
-            }
-            let repo = m.observed_repository()?;
-            m.worktree_diff
-                .as_ref()
-                .filter(|diff| {
-                    diff.workspace == file.workspace
-                        && &diff.repository == repo
-                        && diff.path == file.path
-                        && diff.side == super::diff_side(file.side)
-                        && diff.status_version == file.status_version
-                        && diff.ignore_whitespace == ignore_now
-                })
-                .map(|diff| diff.content.clone())
+        let ignore = ignore.get();
+        if !active.get() || !preview_open.get() || !files.with(|files| files.contains(&file)) {
+            return None;
+        }
+        stack.patches.with(|patches| {
+            patches
+                .first()
+                .filter(|d| matches_file(d, &file, ignore))
+                .cloned()
         })
     });
-    let content = live_diff;
+    let content = computed(move || live_diff.get().map(|diff| diff.content.clone()));
+
     let has_patch = computed(move || content.get().is_some());
     let error = computed(move || model.with(|m| m.error.clone()));
     let allowed = signal(None::<(Vec<u8>, GitChangeSide, u64)>);
@@ -430,74 +639,76 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         Some(GitChangeSide::Untracked) => tr(copy, MessageId::GitDiffUntrackedRange),
         None => String::new(),
     });
-    let close_preview = {
+    let preview_toolbar = when(move || active.get(), {
         let pane = pane.clone();
         move || {
-            pane.update(|pane| {
-                pane.preview_open = false;
-            });
-        }
-    };
-
-    let preview_toolbar = view()
-        .test_id("git-worktree-patch-toolbar")
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .min_w(px(0.0))
-        .gap(px(space::XS))
-        .px(px(space::SM))
-        .py(px(space::XS))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .child(when(
-            move || selected_label.get().is_some(),
-            move || changed_file_icon_for(move || selected_label.get().unwrap_or_default()),
-        ))
-        .child(
-            text(move || selected_label.get().unwrap_or_default())
-                .modern_type(typography::TAB)
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate(),
-        )
-        .child(
-            text(move || detail.get())
-                .modern_secondary()
+            let pane = pane.clone();
+            view()
+                .test_id("git-worktree-patch-toolbar")
+                .flex_row()
                 .flex_none()
-                .max_w(relative(0.4))
-                .truncate(),
-        )
-        .child(style::toolbar_copy_action(
-            dimension::GIT_TOOLBAR_ICON,
-            move || tr(copy, MessageId::GitDiffCopyPath),
-            move || {
-                let Some(file) = selected.get_untracked() else {
-                    return false;
-                };
-                drop(nsh_core::element::set_clipboard_text(
-                    String::from_utf8_lossy(file.path.as_bytes()).into_owned(),
-                ));
-                true
-            },
-        ))
-        .child(
-            icon_action("space", copy, MessageId::GitDiffIgnoreWhitespace)
-                .selected(move || ignore.get())
-                .disabled(move || !has_patch.get() || loading.get())
-                .on_press(move || ignore.update(|value| *value = !*value)),
-        )
-        .child(
-            icon_action("wrap-text", copy, MessageId::GitDiffWrap)
-                .selected(move || wrap.get())
-                .on_press(move || wrap.update(|value| *value = !*value)),
-        )
-        .child(
-            icon_action("columns-2", copy, MessageId::GitDiffSplit)
-                .selected(move || split.get())
-                .on_press(move || split.update(|value| *value = !*value)),
-        )
-        .child(icon_action("close", copy, MessageId::GitClosePreview).on_press(close_preview));
+                .items_center()
+                .min_w(px(0.0))
+                .gap(px(space::XS))
+                .px(px(space::SM))
+                .h(px(44.))
+                .border_b(px(dimension::BORDER))
+                .border_color(style::line_border())
+                .child(when(
+                    move || selected_label.get().is_some(),
+                    move || changed_file_icon_for(move || selected_label.get().unwrap_or_default()),
+                ))
+                .child(
+                    text(move || selected_label.get().unwrap_or_default())
+                        .modern_type(typography::TAB)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate(),
+                )
+                .child(
+                    text(move || detail.get())
+                        .modern_secondary()
+                        .flex_none()
+                        .max_w(relative(0.4))
+                        .truncate(),
+                )
+                .child(navigate(false))
+                .child(navigate(true))
+                .child(style::toolbar_copy_action(
+                    dimension::GIT_TOOLBAR_ICON,
+                    move || tr(copy, MessageId::GitDiffCopyPath),
+                    move || {
+                        let Some(file) = selected.get_untracked() else {
+                            return false;
+                        };
+                        drop(nsh_core::element::set_clipboard_text(
+                            String::from_utf8_lossy(file.path.as_bytes()).into_owned(),
+                        ));
+                        true
+                    },
+                ))
+                .child(
+                    icon_action("space", copy, MessageId::GitDiffIgnoreWhitespace)
+                        .selected(move || ignore.get())
+                        .disabled(move || !has_patch.get() || loading.get())
+                        .on_press(move || ignore.update(|value| *value = !*value)),
+                )
+                .child(
+                    icon_action("wrap-text", copy, MessageId::GitDiffWrap)
+                        .selected(move || wrap.get())
+                        .on_press(move || wrap.update(|value| *value = !*value)),
+                )
+                .child(
+                    icon_action("columns-2", copy, MessageId::GitDiffSplit)
+                        .selected(move || split.get())
+                        .on_press(move || split.update(|value| *value = !*value)),
+                )
+                .child(
+                    icon_action("close", copy, MessageId::GitClosePreview)
+                        .on_press(move || pane.update(|p| p.worktree_closed = true)),
+                )
+        }
+    });
 
     let waiting = view()
         .flex_col()
@@ -534,7 +745,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
 
     let patch_body = view()
         .flex_col()
-        .flex_1()
+        .flex_none()
         .min_h(px(0.0))
         .min_w(px(0.0))
         .gap(px(space::XS))
@@ -571,8 +782,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                 .into()
                         })
                     })
-                    .soft_wrap(move || wrap.get())
-                    .h(px(dimension::DIFF_PREVIEW_HEIGHT))
+                    .h_full()
                     .test_id("git-worktree-diff-native")
                     .w_full()
             },
@@ -641,20 +851,47 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
             .style_when(move || show_native.get(), |s| s.hidden()),
         );
 
+    let following = dynamic(move || {
+        if narrow.get() || native.get() || live_diff.get().is_none() {
+            return None;
+        }
+        let patches = stack.patches.get();
+        Some(
+            view()
+                .flex_col()
+                .flex_none()
+                .children(patches.iter().skip(1).map(|diff| {
+                    let patch =
+                        crate::patch::parse_hunks(patch_text(diff).unwrap_or_default(), false);
+                    view()
+                        .flex_col()
+                        .flex_none()
+                        .child(file_heading(diff.clone(), copy, false))
+                        .children(
+                            patch
+                                .rows
+                                .iter()
+                                .map(|row| super::super::patch_view::patch_row(row)),
+                        )
+                })),
+        )
+    });
     let preview = view()
+        .on_layout(move |frame: &Bounds<Points>| {
+            if stack.height.get_untracked() != frame.size.height.0 {
+                stack.height.set(frame.size.height.0);
+            }
+        })
         .relative()
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .bg(style::wash_surface())
+        .bg(style::color(ColorRole::Pane))
         .style_when(
             move || !preview_open.get() || selected.get().is_none(),
             |s| s.hidden(),
         )
-        .style_when(move || narrow.get(), |s| s.flex_1())
-        .style_when(move || !narrow.get(), |s| s.flex_none().h(px(280.0)))
+        .flex_1()
         .child(preview_toolbar)
         .child(waiting)
         .child(
@@ -663,33 +900,78 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                 .flex_1()
                 .min_h(px(0.0))
                 .style_when(move || !has_patch.get(), |s| s.hidden())
-                .child(patch_body),
+                .child(dynamic(move || {
+                    live_diff.get().map(|diff| file_heading(diff, copy, true))
+                }))
+                .child(patch_body)
+                .child(following),
         );
 
-    view()
+    let content = view()
         .test_id("git-worktree-view")
         .flex_col()
         .flex_1()
+        .min_h(px(0.))
+        .min_w(px(0.))
+        .bg(style::color(ColorRole::Pane))
+        .child(preview)
+        .child(when(
+            move || !preview_open.get() || selected.get().is_none(),
+            move || {
+                view().flex_1().items_center().justify_center().child(
+                    text(move || {
+                        tr(
+                            copy,
+                            if !displayed_repo.get() {
+                                MessageId::GitNotRepository
+                            } else if clean.get() {
+                                MessageId::GitClean
+                            } else {
+                                MessageId::GitSelectFileHint
+                            },
+                        )
+                    })
+                    .modern_secondary(),
+                )
+            },
+        ));
+    let size = layout::measure();
+    let details = computed(move || active.get() && displayed_repo.get() && !narrow.get());
+    let (height, grip) = layout::divider(&ctx, size, Edge::Details, details, None);
+    let inspector = view()
+        .test_id("git-worktree-files")
+        .relative()
         .flex_col()
-        .min_h(px(0.0))
-        .min_w(px(0.0))
-        .style_when(move || narrow.get(), |s| s.flex_col())
+        .flex_1()
+        .min_w(px(0.))
+        .overflow_hidden()
+        .on_layout(layout::record(size))
+        .bg(style::color(ColorRole::Pane))
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .flex_none()
                 .gap(px(space::XS))
-                .px(px(space::SM))
-                .py(px(space::XS))
+                .px(px(space::MD))
+                .h(px(44.))
                 .border_b(px(dimension::BORDER))
                 .border_color(style::line_border())
                 .child(
-                    text(move || tr(copy, MessageId::GitViewWorktree))
-                        .modern_type(typography::TAB)
-                        .font_weight(weight::EMPHASIS)
-                        .flex_1()
-                        .truncate(),
+                    text(move || {
+                        format!("{} {}", tr(copy, MessageId::GitChangedFiles), total.get())
+                    })
+                    .modern_type(typography::TAB)
+                    .font_weight(weight::EMPHASIS)
+                    .flex_1()
+                    .truncate(),
+                )
+                .child(reactive_lines(move || totals.get()))
+                .child(
+                    icon_action("list", copy, MessageId::GitFlatFiles).on_press(move || {
+                        folded.set(BTreeSet::new());
+                        flat.update(|v| *v = !*v);
+                    }),
                 )
                 .child(when(
                     {
@@ -728,21 +1010,147 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                         .min_h(px(0.0))
                         .child(groups),
                 )
-                .child(preview),
+                .child(when(
+                    move || details.get(),
+                    move || {
+                        style::quiet_scroll()
+                            .test_id("git-worktree-status")
+                            .flex_none()
+                            .h(move || px(height.get()))
+                            .border_t(px(dimension::BORDER))
+                            .border_color(style::line_border())
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .p(px(space::MD))
+                                    .gap(px(space::MD))
+                                    .child(
+                                        text(move || tr(copy, MessageId::GitWorktreeStatus))
+                                            .modern_type(typography::TAB)
+                                            .font_weight(weight::EMPHASIS),
+                                    )
+                                    .child(
+                                        text(move || tr(copy, MessageId::GitLocalChanges))
+                                            .font_weight(weight::EMPHASIS),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            count(copy, MessageId::GitWorktreeSummary, total.get())
+                                        })
+                                        .modern_secondary(),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitBranchLabel))
+                                                    .modern_secondary()
+                                                    .w(px(60.)),
+                                            )
+                                            .child(super::super::labels::branch_chip(
+                                                move || {
+                                                    model.with(|m| {
+                                                        head::head_of(m)
+                                                            .and_then(|h| h.branch.clone())
+                                                            .unwrap_or_default()
+                                                    })
+                                                },
+                                                || style::git_lane(0),
+                                            )),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .child(text("HEAD").modern_secondary().w(px(60.)))
+                                            .child(
+                                                text(move || {
+                                                    model.with(|m| {
+                                                        head::head_of(m)
+                                                            .and_then(|h| h.oid.as_deref())
+                                                            .map_or_else(
+                                                                String::new,
+                                                                head::short_oid,
+                                                            )
+                                                    })
+                                                })
+                                                .modern_secondary()
+                                                .text_color(style::color(ColorRole::Link)),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .child(
+                                                text(move || tr(copy, MessageId::GitStagedLabel))
+                                                    .modern_secondary()
+                                                    .w(px(60.)),
+                                            )
+                                            .child(
+                                                text(move || {
+                                                    count(
+                                                        copy,
+                                                        MessageId::GitFileCount,
+                                                        files.with(|files| {
+                                                            files
+                                                                .iter()
+                                                                .filter(|f| {
+                                                                    f.side == GitChangeSide::Staged
+                                                                })
+                                                                .count()
+                                                        }),
+                                                    )
+                                                })
+                                                .modern_secondary(),
+                                            ),
+                                    ),
+                            )
+                    },
+                )),
         )
-        .child(when(
-            move || !displayed_repo.get() && !loading.get(),
-            move || {
-                view()
-                    .flex_1()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .px(px(space::MD))
-                    .child(text(move || tr(copy, MessageId::GitNotRepository)).modern_secondary())
-            },
-        ))
-        .into_element()
+        .child(grip);
+    (content.into_element(), inspector.into_element())
+}
+
+fn file_heading(diff: Arc<GitWorktreeDiff>, copy: super::GitCopy, selected: bool) -> View {
+    let path = String::from_utf8_lossy(diff.path.as_bytes()).into_owned();
+    let icon_path = path.clone();
+    let range = match diff.side {
+        octarium_api::git::GitDiffSide::Staged => MessageId::GitDiffStagedRange,
+        octarium_api::git::GitDiffSide::Unstaged => MessageId::GitDiffUnstagedRange,
+        octarium_api::git::GitDiffSide::Untracked => MessageId::GitDiffUntrackedRange,
+    };
+    let mut lines = octarium_api::git::GitLineStats {
+        added: 0,
+        removed: 0,
+    };
+    if let Some(text) = patch_text(&diff) {
+        for line in text.lines().skip_while(|line| !line.starts_with("@@")) {
+            if line.starts_with('+') {
+                lines.added += 1;
+            }
+            if line.starts_with('-') {
+                lines.removed += 1;
+            }
+        }
+    }
+    view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .h(px(40.))
+        .gap(px(space::SM))
+        .px(px(space::MD))
+        .style_when(
+            move || selected,
+            |s| s.bg(style::color(ColorRole::Selection)),
+        )
+        .child(changed_file_icon_for(move || icon_path.clone()))
+        .child(text(path).modern_type(typography::TAB).flex_1().truncate())
+        .child(text(move || tr(copy, range)).modern_secondary().truncate())
+        .child(reactive_lines(move || Some(lines)))
 }
 
 fn group_key(group: status::Group) -> &'static str {

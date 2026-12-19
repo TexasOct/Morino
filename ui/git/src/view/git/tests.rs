@@ -790,7 +790,7 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
         intents.clear();
     });
     let list = *ui.load_more_lists.last().expect("graph list");
-    let more = ui.target("Load more commits");
+    assert!(!ui.has("Load more commits"));
     let expect_continuation = || {
         INTENTS.with(|slot| {
         let mut intents = slot.borrow_mut();
@@ -824,7 +824,26 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
         );
     });
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
-    ui.press(more);
+    ui.press(ui.target("Retry loading commits"));
+    expect_continuation();
+
+    // A scroll edge reached during another read is replayed exactly once.
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.loading = true;
+                m.graph_error = None;
+                Arc::make_mut(m.graph.as_mut().unwrap()).revision += 1;
+            })
+        })
+    });
+    for _ in 0..2 {
+        ui.core
+            .component_event(list, EventKind::LoadMore, &EventPayload::None);
+        ui.commit();
+    }
+    assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.loading = false)));
     expect_continuation();
 }
 
@@ -986,7 +1005,8 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
         let head_ref = ui.exact_text_bounds_below("main", heading.page.y.0);
         let origin_ref = ui.exact_text_bounds_below("origin/main", heading.page.y.0);
         let title = ui.text_bounds(subject);
-        let author_heading = ui.exact_text_bounds("Author");
+        // The filter toolbar also has an Author label above the column headers.
+        let author_heading = ui.exact_text_bounds_below("Author", heading.page.y.0 - 1.);
         let author = ui.exact_text_bounds_below("Ada Lovelace", heading.page.y.0);
         assert!((head_ref.page.x.0 - heading.page.x.0).abs() <= 26.0);
         assert!(origin_ref.page.x.0 > head_ref.page.x.0);
@@ -1142,6 +1162,92 @@ fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
 }
 
 #[test]
+fn tiled_worktree_lists_each_path_once_without_empty_groups() {
+    let mut ui = Mounted::mount(true);
+    ui.core
+        .set_viewport(Size::new(Points(1440.0), Points(900.0)));
+    ui.update(|| {
+        let scope = MODEL.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .with_untracked(|m| m.scope.clone().unwrap())
+        });
+        install_tile(scope, None);
+    });
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                if let octarium_api::observe::resources::GitOverview::Repository {
+                    status, ..
+                } = Arc::make_mut(m.overview.as_mut().unwrap())
+                {
+                    status.paths = vec![
+                        path("a.rs", GitChange::Unchanged, GitChange::Modified),
+                        path("b.rs", GitChange::Unchanged, GitChange::Untracked),
+                        path("c.rs", GitChange::Modified, GitChange::Unchanged),
+                    ];
+                }
+            });
+        });
+    });
+    ui.set_view(GitPaneView::Worktree);
+    assert!(ui.has("Changed files 3"));
+    assert!(!ui.has("Unstaged ("));
+    assert!(!ui.has("Staged ("));
+    assert!(ui.has("1 file"));
+}
+
+#[test]
+fn tiled_worktree_fills_unified_viewport_in_order_without_opening_commit_preview() {
+    let mut ui = Mounted::mount(true);
+    ui.core.set_viewport(Size::new(Points(1440.), Points(900.)));
+    ui.update(|| {
+        let scope = MODEL.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .with_untracked(|m| m.scope.clone().unwrap())
+        });
+        install_tile(scope, None);
+    });
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    ui.set_view(GitPaneView::Worktree);
+    for i in 0..2 {
+        let request = INTENTS.with(|slot| {
+            let mut intents = std::mem::take(&mut *slot.borrow_mut());
+            assert_eq!(intents.len(), 1);
+            let GitAction::WorktreeDiff(request) = intents.remove(0).action else {
+                panic!("expected workspace diff")
+            };
+            request
+        });
+        ui.update(move || {
+            MODEL.with(|slot| {
+                slot.borrow().unwrap().update(|m| {
+                    m.worktree_diff = Some(Arc::new(GitWorktreeDiff {
+                        workspace: request.workspace,
+                        repository: request.repository,
+                        path: request.path,
+                        side: request.side,
+                        status_version: request.status_version,
+                        ignore_whitespace: false,
+                        content: GitDiffContent::Text(format!(
+                            "@@ -1 +1 @@\n-old\n+fixture-add-{i}\n"
+                        )),
+                    }));
+                })
+            })
+        });
+    }
+    assert!(ui.has("fixture-add-0"));
+    assert!(ui.has("fixture-add-1"));
+    assert!(!ui.pane_state().preview_open);
+    ui.press(ui.target("Close preview"));
+    assert!(ui.pane_state().worktree_closed);
+    ui.set_view(GitPaneView::Graph);
+    assert!(!ui.pane_state().preview_open);
+}
+
+#[test]
 fn tiled_worktree_view_reads_selected_file_diff_and_persists_preferences() {
     let mut ui = Mounted::mount(true);
     ui.core
@@ -1220,6 +1326,46 @@ fn tiled_worktree_view_reads_selected_file_diff_and_persists_preferences() {
         }
     });
     assert!(ui.marker_opt("git-worktree-patch-toolbar").is_some());
+    let content = ui.core.measure(ui.marker("git-worktree-view")).unwrap();
+    let files = ui.core.measure(ui.marker("git-worktree-files")).unwrap();
+    let status = ui.core.measure(ui.marker("git-worktree-status")).unwrap();
+    let branches = ui.core.measure(ui.marker("git-branches")).unwrap();
+    assert!(branches.frame.size.width.0 >= 182.);
+    assert!(content.page.x.0 >= branches.page.x.0 + branches.frame.size.width.0 - 1.);
+    assert!((files.page.x.0 - content.page.x.0 - content.frame.size.width.0).abs() <= 1.);
+    assert!((files.page.y.0 - content.page.y.0).abs() <= 1.);
+    assert!(files.frame.size.width.0 >= 282. && content.frame.size.height.0 > 600.);
+    assert!(status.page.y.0 > files.page.y.0 + 150.);
+    assert!((status.frame.size.height.0 - files.frame.size.height.0 * 0.38).abs() <= 2.);
+    let grips = ui
+        .labels
+        .iter()
+        .filter(|(_, label)| label.as_str() == "Resize tile")
+        .filter_map(|(id, _)| {
+            ui.core
+                .measure(*id)
+                .filter(|m| m.frame.size.width.0 > 0. && m.frame.size.height.0 > 0.)
+                .map(|m| (*id, m))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(grips.len(), 3);
+    for (grip, before) in grips {
+        assert!(before.frame.size.width.0 >= 8. && before.frame.size.height.0 >= 7.);
+        assert!(ui.core.component_event(
+            grip,
+            EventKind::AccessibilityAction,
+            &EventPayload::Map(vec![(
+                "actionName",
+                nsh_core::PayloadValue::Str("increment".into())
+            )])
+        ));
+        ui.commit();
+        let moved = ui.core.measure(grip).unwrap();
+        assert!(moved.page.x.0 > before.page.x.0 || moved.page.y.0 > before.page.y.0);
+        ui.press_with_clicks(grip, 2);
+        let reset = ui.core.measure(grip).unwrap();
+        assert_eq!(reset.page, before.page);
+    }
     assert!(ui.has("old"));
     assert!(ui.has("new"));
     ui.press(ui.target("Toggle side-by-side diff"));
@@ -1634,11 +1780,12 @@ impl Mounted {
             .iter()
             .filter(|(_, value)| value.as_str() == text)
             .filter_map(|(id, _)| self.core.measure(*id))
-            .find(|bounds| {
+            .filter(|bounds| {
                 bounds.frame.size.width.0 > 0.0
                     && bounds.frame.size.height.0 > 0.0
                     && bounds.page.y.0 > min_y
             })
+            .min_by(|a, b| a.page.y.0.total_cmp(&b.page.y.0))
             .unwrap_or_else(|| panic!("missing exact laid-out text {text} below {min_y}"))
     }
 }
@@ -2485,6 +2632,7 @@ fn tiled_topology_baseline_shows_children_and_linear_history() {
         })
     });
     ui.set_view(GitPaneView::Topology);
+    assert!(!ui.has("Search commits or hash"));
     // Baseline detail lists its derived children instead of a one-node path.
     assert!(ui.has("Derived branches"));
     // Baseline timeline shows the tracked first-parent history, not only the tip.
@@ -2501,6 +2649,29 @@ fn tiled_topology_baseline_shows_children_and_linear_history() {
         "path chip must align with the section: heading {:?}, chip {:?}",
         heading.page,
         chip.page
+    );
+
+    ui.core.set_viewport(Size::new(Points(1440.), Points(900.)));
+    ui.commit();
+    let map = ui.core.measure(ui.marker("git-branch-map")).unwrap();
+    let timeline = ui
+        .core
+        .measure(ui.marker("git-topology-detail-scroll"))
+        .unwrap();
+    assert!(map.frame.size.width.0 > 500.);
+    assert!(timeline.page.y.0 > map.page.y.0);
+    assert!(timeline.frame.size.height.0 > 300.);
+    ui.update_pane(|pane| {
+        pane.topology_branch = None;
+        pane.selected = None;
+    });
+    assert_eq!(
+        ui.pane_state()
+            .selected
+            .expect("wide topology selection")
+            .commit
+            .oid,
+        "d".repeat(40)
     );
 }
 

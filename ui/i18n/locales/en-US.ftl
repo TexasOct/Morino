@@ -1110,6 +1110,7 @@ git-graph-lanes = Commit graph
 git-graph-subject = Commit
 git-graph-author = Author
 git-graph-time = Time
+git-graph-hash = Hash
 git-graph-sha = SHA
 git-graph-close-preview = Close commit preview
 git-tile-linear = Linear history (first parent)
@@ -1209,7 +1210,21 @@ git-commit-selection-expired = This commit is no longer in the current view. Sel
 git-graph-all-branches = All branches
 git-graph-all-parents = Show all commit parents
 git-graph-search = Search commits or hash
-git-graph-more = Load more commits
+git-retry-page = Retry loading commits
+git-worktree-status = Workspace status
+git-local-changes = Local changes
+git-local-count = { $count } local changes
+git-history-count = { $count } commits
+git-branch-label = Branch
+git-staged-label = Staged
+git-file-count = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+git-history-keys = ↑ ↓  Select commit     │     ↵  View diff
+git-timeline-direction = Older    ›    Latest
+git-local-branches = Local branches
+git-worktree-summary = { $count } uncommitted files. Select a file to view its changes.
 git-tile-maximize = Maximize Git pane
 git-tile-restore = Restore Git pane
 git-tile-close = Close Git pane

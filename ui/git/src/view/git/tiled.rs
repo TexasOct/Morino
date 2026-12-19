@@ -28,6 +28,7 @@ fn branch_name(full_ref: &str) -> String {
 
 mod diff;
 mod inspector;
+mod layout;
 mod log;
 mod topology;
 mod worktree;
@@ -84,6 +85,7 @@ pub(super) struct TileContext {
     pub reload: Signal<u64>,
     pub desired_filter: Memo<GitGraphFilter>,
     pub read: Rc<dyn Fn(GitAction)>,
+    worktree: worktree::Preview,
     pub controls: TileControls,
 }
 
@@ -193,8 +195,10 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
         filter
     });
 
+    let worktree = worktree::Preview::new(model);
     let ctx = TileContext {
         model,
+        worktree,
         scoped,
         pane: pane.clone(),
         submit,
@@ -241,12 +245,14 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                 changes_asked.set(None);
                 diff_asked.set(None);
                 worktree_asked.set(None);
+                worktree.clear();
                 return;
             };
             let view = pane_effect.state().view;
             let reload_now = reload.get();
             if last_view.get_untracked() != Some(view) {
                 last_view.set(Some(view));
+                worktree.clear();
                 reload.update(|n| *n = n.wrapping_add(1));
                 return;
             }
@@ -261,16 +267,18 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                         if topology_asked.get_untracked().as_ref() != Some(&identity) {
                             topology_asked.set(Some(identity));
                             read(topology::query());
+                            return;
                         }
                     }
                 } else {
                     topology_asked.set(None);
+                    return;
                 }
                 return;
             }
             if view == GitPaneView::Worktree {
                 let state = pane_effect.state();
-                if !state.preview_open {
+                if state.worktree_closed {
                     return;
                 }
                 let Some(selected) = state.files.worktree.clone() else {
@@ -285,7 +293,7 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                 if selected.workspace != tile.scope.workspace || selected.repository != repo {
                     pane_effect.update(|pane| {
                         pane.files.worktree = None;
-                        pane.preview_open = false;
+                        pane.worktree_closed = false;
                     });
                     return;
                 }
@@ -315,7 +323,7 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                 if !still_listed {
                     pane_effect.update(|pane| {
                         pane.files.worktree = None;
-                        pane.preview_open = false;
+                        pane.worktree_closed = false;
                     });
                     return;
                 }
@@ -328,17 +336,14 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                     return;
                 }
                 let ignore = state.ignore_whitespace;
-                let matches = snapshot.worktree_diff.as_ref().is_some_and(|diff| {
-                    diff.workspace == tile.scope.workspace
-                        && diff.repository == repo
-                        && diff.path == selected.path
-                        && diff.side == diff_side(selected.side)
-                        && diff.status_version == version
-                        && diff.ignore_whitespace == ignore
-                });
-                if matches {
+                let Some(selected) = worktree.demand(
+                    selected,
+                    snapshot.worktree_diff.as_ref(),
+                    ignore,
+                    width.get() >= 760. && !state.diff_wrap && !state.diff_split,
+                ) else {
                     return;
-                }
+                };
                 let side = diff_side(selected.side);
                 let identity = (
                     tile.scope.clone(),
@@ -364,9 +369,7 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
 
             // 1. An explicit or restored commit target reads its changes first.
             let state = pane_effect.state();
-            if state.view != GitPaneView::Graph {
-                return;
-            }
+
             if let Some(target) = state.selected.clone() {
                 let authority =
                     snapshot.knows_commit(&target) || snapshot.target_authority_matches(&target);
@@ -515,12 +518,6 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
         }
     });
 
-    let pane_view = pane.clone();
-    let current_view = computed(move || pane_view.state().view);
-    let topology_visible = computed({
-        let pane = pane.clone();
-        move || pane.state().view == GitPaneView::Topology
-    });
     let narrow = computed(move || {
         let width = width.get();
         width > 0.0 && width < 760.0
@@ -530,9 +527,6 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
         width <= 0.0 || width >= 1020.0
     });
 
-    let worktree_ctx = ctx.clone();
-    // Each view stays mounted; hiding keeps scroll positions, list state and
-    // focusable containers alive when another view is visible.
     view()
         .flex_col()
         .flex_1()
@@ -546,42 +540,5 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                 width_signal.set(next);
             }
         })
-        .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .min_w(px(0.0))
-                .style_when(
-                    move || current_view.get() != GitPaneView::Graph,
-                    |s| s.hidden(),
-                )
-                .child(log::graph_view(ctx.clone(), narrow, wide)),
-        )
-        .child(when(
-            move || current_view.get() == GitPaneView::Worktree,
-            move || worktree::panel(worktree_ctx.clone(), narrow),
-        ))
-        .child(
-            view()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .min_w(px(0.0))
-                .style_when(
-                    move || current_view.get() != GitPaneView::Topology,
-                    |s| s.hidden(),
-                )
-                .child(topology::panel(
-                    ctx.model,
-                    ctx.composing,
-                    ctx.scoped,
-                    topology_visible,
-                    ctx.controls.clone(),
-                    ctx.pane.clone(),
-                    ctx.read.clone(),
-                    ctx.copy,
-                    ctx.reload,
-                )),
-        )
+        .child(log::workspace(ctx, narrow, wide))
 }

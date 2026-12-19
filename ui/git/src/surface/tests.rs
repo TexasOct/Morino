@@ -21,6 +21,7 @@ fn snapshot() -> HostSnapshot {
     )
     .read_only();
     HostSnapshot {
+        keyboard_visible: nsh_core::prelude::computed(|| false),
         compact: computed(|| false),
         single_pane: computed(|| false),
         connected: computed(|| true),

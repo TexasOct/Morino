@@ -80,8 +80,9 @@ pub struct GitPaneState {
     pub graph_filter: GitGraphFilter,
     pub topology_rail_ratio: Option<f32>,
     pub files: GitFileSelection,
-    /// The lower diff preview is open for the selected history or worktree file.
+    /// Commit previews and workspace comparisons have independent visibility.
     pub preview_open: bool,
+    pub worktree_closed: bool,
     /// The diff preview fills the log column until restored.
     pub preview_maximized: bool,
     /// Diff preferences survive view switches and remounts.
@@ -100,6 +101,7 @@ pub struct GitPaneState {
     pub inspector_collapsed: bool,
     pub branch_rail_width: Option<f32>,
     pub inspector_width: Option<f32>,
+    pub details_height: Option<f32>,
 }
 
 #[derive(Clone)]
@@ -182,7 +184,7 @@ impl GitPaneBinding {
     pub fn select_worktree_file(&self, file: GitWorktreeFile) {
         self.update(|pane| {
             pane.files.worktree = Some(file);
-            pane.preview_open = true;
+            pane.worktree_closed = false;
         });
     }
 

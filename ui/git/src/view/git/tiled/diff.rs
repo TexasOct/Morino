@@ -4,8 +4,7 @@
 
 use std::rc::Rc;
 
-use nsh_base::resize_handle;
-use nsh_core::{geometry::Axis, prelude::*};
+use nsh_core::prelude::*;
 use octarium_api::git::GitCommitFile;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
@@ -21,28 +20,7 @@ use super::super::{
 use super::{TileContext, icon_action};
 use crate::pane::GitHistoryFile;
 
-const DEFAULT_HEIGHT: f32 = 260.0;
-const MIN_HEIGHT: f32 = 96.0;
-const MAX_HEIGHT: f32 = 680.0;
-
-fn clamp_height(value: f32) -> f32 {
-    value.clamp(MIN_HEIGHT, MAX_HEIGHT)
-}
-
-pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
-    let active = computed({
-        let pane = ctx.pane.clone();
-        move || pane.state().view == crate::pane::GitPaneView::Graph
-    });
-    view()
-        .child(when(
-            move || active.get(),
-            move || preview_inner(ctx.clone(), narrow),
-        ))
-        .into_element()
-}
-
-fn preview_inner(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
+pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -> AnyElement {
     let pane = ctx.pane.clone();
     let model = ctx.model;
     let copy = ctx.copy;
@@ -52,7 +30,7 @@ fn preview_inner(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
 
     let open = computed({
         let pane = pane.clone();
-        move || pane.state().preview_open
+        move || pane.view() == crate::pane::GitPaneView::Graph && pane.state().preview_open
     });
     let selected = computed({
         let pane = pane.clone();
@@ -319,56 +297,6 @@ fn preview_inner(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         }),
     );
 
-    let height = computed({
-        let pane = pane.clone();
-        move || clamp_height(pane.state().diff_height.unwrap_or(DEFAULT_HEIGHT))
-    });
-    let drag_origin = signal(None::<f32>);
-    let on_height = {
-        let pane = pane.clone();
-        move |offset: f32, finish: bool| {
-            if let Some(origin) = drag_origin.get_untracked() {
-                let next = clamp_height(origin - offset);
-                pane.update(|pane| pane.diff_height = Some(next));
-            }
-            if finish {
-                drag_origin.set(None);
-            }
-        }
-    };
-    let handle = when(move || !narrow.get() && !maximized.get(), {
-        let pane = pane.clone();
-        move || {
-            let pane = pane.clone();
-            view()
-                .absolute()
-                .left(px(0.0))
-                .right(px(0.0))
-                .top(px(-dimension::RESIZE_HANDLE / 2.0))
-                .h(px(dimension::RESIZE_HANDLE))
-                .z_index(4)
-                .child(
-                    resize_handle()
-                        .axis(Axis::Vertical)
-                        .h(px(dimension::RESIZE_HANDLE))
-                        .disabled(move || blocked.get())
-                        .disabled_style(|s| s.opacity(1.0))
-                        .on_drag_start(move || {
-                            drag_origin
-                                .set(Some(pane.state().diff_height.unwrap_or(DEFAULT_HEIGHT)));
-                        })
-                        .on_drag_move({
-                            let on_height = on_height.clone();
-                            move |offset: &Points| on_height(offset.0, false)
-                        })
-                        .on_drag_end({
-                            let on_height = on_height.clone();
-                            move |offset: &Points| on_height(offset.0, true)
-                        }),
-                )
-        }
-    });
-
     let placeholder_header = view()
         .flex_row()
         .items_center()
@@ -522,7 +450,6 @@ fn preview_inner(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
             move || !narrow.get() && !maximized.get(),
             |s| s.flex_none().h(move || px(height.get())),
         )
-        .child(handle)
         .child(
             toolbar
                 .px(px(space::SM))

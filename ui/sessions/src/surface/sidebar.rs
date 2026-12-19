@@ -6,13 +6,17 @@
 
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
+use nsh_core::{
+    overlay::{Align, Placement},
+    prelude::*,
+};
 use octarium_api::SessionKey;
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::toolbar_icon_button,
     design::FeedbackLevel,
-    menu::tooltip,
+    menu::{fit_menu_body, fit_menu_popup_style, tooltip},
+    occlusion::Popup,
     style::{
         self, ColorRole, ModernStyled, StatusLight, dimension, motion, shape, space, typography,
         weight,
@@ -51,7 +55,9 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
     let root_ref = element_ref();
     let drag = SidebarDrag::new(root_ref, host.clone(), blocked);
 
-    let has_workspace = computed(move || scope.get().workspace.is_some());
+    let snapshot_workspace = host.snapshot.workspace_id;
+    let has_workspace =
+        computed(move || scope.get().workspace.is_some() || snapshot_workspace.get().is_some());
     let has_service = computed(move || {
         let current = scope.get();
         host.snapshot.connected.get()
@@ -139,9 +145,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
     }
 
     let open_entries = computed(move || {
-        let Some(workspace) = scope.get().workspace else {
-            return Vec::new();
-        };
+        let workspace = scope.get().workspace;
         let stage_list = stage_placements.get();
         let open_set = placements.get();
         let tucked_set = tucked_resources.get();
@@ -166,10 +170,12 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                     if !ordered_stages.contains(&p.stage_id) {
                         ordered_stages.push(p.stage_id);
                     }
-                    if let Some(row) = s.rows.iter().find(|row| {
-                        row.key.workspace == workspace
-                            && identity::resource(&row.key) == p.resource
-                    }) {
+                    if let Some(workspace) = workspace.as_ref()
+                        && let Some(row) = s.rows.iter().find(|row| {
+                            &row.key.workspace == workspace
+                                && identity::resource(&row.key) == p.resource
+                        })
+                    {
                         handled.insert(row.key.clone());
                         by_stage.entry(p.stage_id).or_default().push((
                             OpenSidebarItem::Session {
@@ -229,7 +235,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             }
 
             for row in &s.rows {
-                if row.key.workspace != workspace || handled.contains(&row.key) {
+                if workspace.as_ref() != Some(&row.key.workspace) || handled.contains(&row.key) {
                     continue;
                 }
                 let res = identity::resource(&row.key);
@@ -270,6 +276,127 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
 
     let create_state = state.clone();
     let create_host = host.clone();
+    let header_action: AnyElement = if let Some(add_menu) =
+        host.service::<octarium_ui_surface::plugin::AddMenuService>()
+    {
+        let add_menu = (*add_menu).clone();
+        let check_entries = add_menu.has_entries.clone();
+        let build_rows = add_menu.build_rows.clone();
+        let host_connected = host.snapshot.connected;
+        let has_entries = computed(move || {
+            let _ = host_connected.get();
+            let _ = has_workspace.get();
+            (check_entries)()
+        });
+        let popup = Popup::new();
+        let open = signal(false);
+        let opening = signal(0_u64);
+        let height = signal(None::<f32>);
+        effect(move || {
+            if (blocked.get() || !has_entries.get()) && open.get() {
+                open.set(false);
+            }
+        });
+        let trigger = toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
+            .test_id("sidebar-create-session")
+            .disabled_style(move |s| {
+                s.opacity(move || style::availability_opacity(!has_entries.get(), 1.0))
+            })
+            .disabled(move || blocked.get() || !has_entries.get())
+            .accessibility_label(move || {
+                Some(
+                    copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorAddTab, &[]))
+                        .into(),
+                )
+            });
+        popup
+            .menu()
+            .open(move || Some(open.get()))
+            .on_open_change(move |event: &nsh_base::MenuEvent| {
+                if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                    let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
+                    if next && !open.get_untracked() {
+                        opening.update(|n| *n = n.wrapping_add(1));
+                    }
+                    popup.open_change(next);
+                    open.set(next);
+                }
+            })
+            .placement(Placement::Bottom)
+            .align(Align::End)
+            .offset(Points(space::XS))
+            .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+            .popup_style(move |s| {
+                fit_menu_popup_style(
+                    s,
+                    height,
+                    dimension::COMPOSER_POPUP_MAX,
+                    dimension::COMPOSER_POPUP_MAX,
+                )
+            })
+            .trigger(trigger)
+            .child(each(
+                move || vec![opening.get()],
+                |opening| *opening,
+                move |_, _| fit_menu_body(height).children((build_rows)(copy, blocked)).into_element(),
+            ))
+            .into_element()
+    } else {
+        view()
+            .tooltip(tooltip(move || {
+                copy.with(|i| i.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
+            }))
+            .child(
+                toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
+                    .test_id("sidebar-create-session")
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(create_unavailable.get(), 1.0)
+                        })
+                    })
+                    .disabled(move || create_disabled.get())
+                    .accessibility_label(move || {
+                        Some(
+                            copy.with(|i| i.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
+                                .into(),
+                        )
+                    })
+                    .on_press(move || {
+                        if blocked.get_untracked() {
+                            return;
+                        }
+                        let Some(handle) = &create_state.handle else {
+                            return;
+                        };
+                        let Some(workspace) = create_state.scope.get_untracked().workspace else {
+                            return;
+                        };
+                        if create_state.drafts.busy.get_untracked()
+                            || create_state.awaiting_create.get_untracked().is_some()
+                            || create_state
+                                .window
+                                .store
+                                .with_untracked(|s| s.creating.is_some())
+                        {
+                            return;
+                        }
+                        create_state.awaiting_placement.set(None);
+                        if let Err(error) = crate::window::create_session(
+                            handle,
+                            workspace,
+                            create_state.awaiting_create,
+                            None,
+                            |_, _| {},
+                        ) {
+                            create_host.dispatch(HostCommand::ShowToast {
+                                message: octarium_i18n::message::UiText::verbatim(error),
+                                level: FeedbackLevel::Error,
+                            });
+                        }
+                    }),
+            )
+            .into_element()
+    };
     let header = view()
         .test_id("sidebar-workspace-sessions")
         .flex_row()
@@ -293,61 +420,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             .font_weight(weight::MEDIUM)
             .text_color(style::color(ColorRole::Muted)),
         )
-        .child(
-            view()
-                .tooltip(tooltip(move || {
-                    copy.with(|i| i.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
-                }))
-                .child(
-                    toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
-                        .test_id("sidebar-create-session")
-                        .disabled_style(move |s| {
-                            s.opacity(move || {
-                                style::availability_opacity(create_unavailable.get(), 1.0)
-                            })
-                        })
-                        .disabled(move || create_disabled.get())
-                        .accessibility_label(move || {
-                            Some(
-                                copy.with(|i| i.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
-                                    .into(),
-                            )
-                        })
-                        .on_press(move || {
-                            if blocked.get_untracked() {
-                                return;
-                            }
-                            let Some(handle) = &create_state.handle else {
-                                return;
-                            };
-                            let Some(workspace) = create_state.scope.get_untracked().workspace else {
-                                return;
-                            };
-                            if create_state.drafts.busy.get_untracked()
-                                || create_state.awaiting_create.get_untracked().is_some()
-                                || create_state
-                                    .window
-                                    .store
-                                    .with_untracked(|s| s.creating.is_some())
-                            {
-                                return;
-                            }
-                            create_state.awaiting_leaf.set(None);
-                            if let Err(error) = crate::window::create_session(
-                                handle,
-                                workspace,
-                                create_state.awaiting_create,
-                                None,
-                                |_, _| {},
-                            ) {
-                                create_host.dispatch(HostCommand::ShowToast {
-                                    message: octarium_i18n::message::UiText::verbatim(error),
-                                    level: FeedbackLevel::Error,
-                                });
-                            }
-                        }),
-                ),
-        );
+        .child(header_action);
 
     let open_state = state.clone();
     let open_host = host.clone();

@@ -544,10 +544,19 @@ mod tests {
             copy,
             crate::nsh::shell::notifications::WindowNotifications::new(),
             host,
-            |_, _| {
+            |_, snapshot| {
+                let model = signal(snap);
+                snapshot.connected = computed(move || model.with(|m| m.connected));
+                snapshot.workspace_id = computed(move || {
+                    model.with(|m| {
+                        m.selected
+                            .as_ref()
+                            .and_then(|key| serde_json::to_string(key).ok())
+                    })
+                });
                 (
                     ClientLink {
-                        model: signal(snap),
+                        model,
                         connection: None,
                     },
                     None,
@@ -1064,7 +1073,26 @@ mod tests {
         assert!(!app.has_test_id("pane-tuck-button"));
 
         app.press("README.md");
-        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(app.has_test_id("top-tab-split-group"));
+        assert!(!app.has_test_id("pane-tuck-button"));
+        let open_list = app.ids["sidebar-open-sessions"];
+        let has_readme_in_sidebar = app.texts.iter().any(|(id, text)| {
+            if !text.contains("README.md") {
+                return false;
+            }
+            let mut cur = *id;
+            while let Some(parent) = app.parents.get(&cur).copied() {
+                if parent == open_list {
+                    return true;
+                }
+                cur = parent;
+            }
+            false
+        });
+        assert!(
+            has_readme_in_sidebar,
+            "sidebar current workspace tabs section must list open file tabs like README.md"
+        );
     }
 
     #[component]
@@ -1240,17 +1268,11 @@ mod tests {
         assert!(!app.has_test_id("titlebar-tucked-strip"));
 
         app.press("Test split companion");
-        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(!app.has_test_id("pane-tuck-button"));
         assert!(!app.has_test_id("titlebar-tucked-strip"));
 
-        let tuck_btn = app.ids["pane-tuck-button"];
-        assert_eq!(app.frames[&tuck_btn].size.height.0, dimension::COMPOSER_ACTION);
-        assert!(app.core.component_event(
-            tuck_btn,
-            nsh_core::EventKind::Press,
-            &nsh_core::EventPayload::None,
-        ));
-        app.settle();
+        app.press(&en(T::WorkspacePanelOptions));
+        app.press(&en(T::WorkspaceZoomIn));
 
         assert!(app.has_test_id("titlebar-tucked-strip"));
         assert!(app.has_test_id("titlebar-tucked-item"));
@@ -1269,7 +1291,7 @@ mod tests {
         app.settle();
 
         assert!(!app.has_test_id("titlebar-tucked-strip"));
-        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(!app.has_test_id("pane-tuck-button"));
     }
 
     #[test]
@@ -1333,13 +1355,14 @@ mod tests {
         let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 820., 800.);
 
         app.press("Test split companion");
-        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(app.has_test_id("top-tab-split-group"));
+        assert!(!app.has_test_id("pane-tuck-button"));
 
         // Open overlay sidebar: mod+w must be blocked so background tabs stay untouched.
         app.press(&en(T::ShellShowSidebar));
         assert!(app.has_test_id("sidebar-overlay-scrim"));
         assert!(!app.shortcut("mod+w"));
-        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(app.has_test_id("top-tab-split-group"));
 
         // Open hosts popup over overlay sidebar: 1st Escape closes popup, 2nd closes sidebar.
         app.press(&en(T::NavigatorHostMenuTitle));
@@ -1356,7 +1379,7 @@ mod tests {
         // Open overlay drawer (<= 960): mod+w is also blocked cleanly.
         app.press("Test open drawer");
         assert!(!app.shortcut("mod+w"));
-        assert!(app.has_test_id("pane-tuck-button"));
+        assert!(app.has_test_id("top-tab-split-group"));
     }
 
     #[test]
@@ -1390,7 +1413,8 @@ mod tests {
         let mut app = Harness::new(&Root::new::<SeededShell>(|| ()), 1180., 780.);
         app.press("Test open solo stage");
         app.press("Test split companion");
-        app.press(&en(T::WorkspaceTuckPane));
+        app.press(&en(T::WorkspacePanelOptions));
+        app.press(&en(T::WorkspaceZoomIn));
         app.press("Test open drawer");
         assert!(app.texts.values().any(|t| t == "state:unblocked"));
         assert!(app.has_test_id("titlebar-tucked-item"));
@@ -1430,14 +1454,35 @@ mod tests {
         assert_eq!(app.disabled.get(&new_ws_id).copied(), Some(false));
     }
 
+    fn press_test_id(app: &mut Harness, id: &str) {
+        let node = app.ids[id];
+        assert!(app.core.component_event(
+            node,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ));
+        app.settle();
+    }
+
     #[test]
     fn top_tab_plus_and_titlebar_add_menu_expose_the_same_menu_entries() {
-        let mut app = mount_seeded();
+        let (snap, service, project_a, key) = connected_fixture();
+        let version = snap.registry_version.clone().unwrap();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        TEST_META.with(|slot| *slot.borrow_mut() = Some((service, project_a, version, key)));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1180., 780.);
+        let right_trigger = app.ids["titlebar-add-menu"];
+        let left_trigger = app.ids["top-tab-new-button"];
+        let sidebar_trigger = app.ids["sidebar-create-session"];
+        assert_ne!(right_trigger, left_trigger);
+        assert_ne!(right_trigger, sidebar_trigger);
+        assert_ne!(left_trigger, sidebar_trigger);
+
         let before_texts: std::collections::HashSet<String> =
             app.texts.values().cloned().collect();
 
         // Open the right `+ Add` menu and capture newly mounted menu item labels.
-        app.press(&en(T::ShellAddTab));
+        press_test_id(&mut app, "titlebar-add-menu");
         let right_menu_items: std::collections::BTreeSet<String> = app
             .texts
             .values()
@@ -1450,8 +1495,20 @@ mod tests {
         );
         app.escape();
 
+        // Confirm the menu actually closed before opening the next trigger.
+        let after_right_close: std::collections::BTreeSet<String> = app
+            .texts
+            .values()
+            .filter(|text| !before_texts.contains(*text))
+            .cloned()
+            .collect();
+        assert!(
+            after_right_close.is_empty(),
+            "titlebar add menu items should unmount after escape: {after_right_close:?}"
+        );
+
         // Open the left top-strip `+` button and confirm it exposes the exact same menu entries.
-        app.press(&en(T::WorkspaceNewTab));
+        press_test_id(&mut app, "top-tab-new-button");
         let left_menu_items: std::collections::BTreeSet<String> = app
             .texts
             .values()
@@ -1463,5 +1520,53 @@ mod tests {
             "top-tab `+` button must open the same add menu as the titlebar `+ Add` button"
         );
         app.escape();
+
+        // Open the sidebar `+` button and confirm it exposes the exact same menu entries.
+        press_test_id(&mut app, "sidebar-create-session");
+        let sidebar_menu_items: std::collections::BTreeSet<String> = app
+            .texts
+            .values()
+            .filter(|text| !before_texts.contains(*text))
+            .cloned()
+            .collect();
+        assert_eq!(
+            sidebar_menu_items, right_menu_items,
+            "sidebar `+` button must open the same add menu as the top two `+` buttons"
+        );
+        app.escape();
+    }
+
+    #[test]
+    fn titlebar_add_menu_appends_to_focused_split_group() {
+        let (snap, service, project_a, key) = connected_fixture();
+        let version = snap.registry_version.clone().unwrap();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        TEST_META.with(|slot| *slot.borrow_mut() = Some((service, project_a, version, key)));
+        let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1180., 780.);
+
+        app.press("Test open solo stage");
+        assert!(!app.has_test_id("top-tab-split-group"));
+        press_test_id(&mut app, "titlebar-add-menu");
+        app.press(&en(T::ShellOpenBrowser));
+        assert!(
+            app.has_test_id("top-tab-split-group"),
+            "titlebar `+ Add` must append the new panel into the focused split group"
+        );
+    }
+
+    #[test]
+    fn split_menu_creates_placeholder_with_add_menu_and_mod_s_is_wired() {
+        let mut app = mount_seeded();
+        app.press("Test open solo stage");
+        assert!(!app.has_test_id("pane-placeholder"));
+
+        app.press(&en(T::WorkspacePanelOptions));
+        app.press(&en(T::WorkspaceSplitHorizontal));
+        assert!(app.has_test_id("pane-placeholder"));
+        assert!(app.has_test_id("pane-placeholder-header"));
+        assert!(app.has_test_id("pane-placeholder-add-menu"));
+
+        // Ensure Cmd+S / mod+s is registered globally without panicking.
+        let _ = app.shortcut("mod+s");
     }
 }

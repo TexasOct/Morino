@@ -16,6 +16,8 @@ pub enum PlacementHint {
     Companion,
     SplitRight,
     SplitDown,
+    Leaf(LeafId),
+    AppendToStage,
     ReuseOrActive,
 }
 
@@ -65,7 +67,6 @@ pub enum HostCommand {
         axis: SplitAxis,
     },
     ToggleMaximizeLeaf(LeafId),
-    TuckLeaf(LeafId),
     RestoreTucked(ResourceKey),
     ActivateStage(StageId),
     FocusStageLeaf {
@@ -104,7 +105,7 @@ pub enum HostCommand {
     InvokeAddMenu {
         kind: &'static str,
         id: &'static str,
-        leaf: LeafId,
+        placement: PlacementHint,
     },
     ResizeSplit {
         index: usize,

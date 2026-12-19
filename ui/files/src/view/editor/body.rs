@@ -1,9 +1,11 @@
 //! PaneHeader-free file content; retained native input custody stays in `editor`.
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{
+    self, ColorRole, ModernStyled, dimension, motion, space, typography,
+};
 use octarium_ui_syntax::service::SyntaxService;
 
 const FILE_HEADER_METADATA_BREAKPOINT: f32 = 540.0;
@@ -19,6 +21,7 @@ pub struct FileHeaderState {
     pub editable: Signal<bool>,
     pub dirty: Signal<bool>,
     pub saving: Signal<bool>,
+    pub save_completions: Signal<u64>,
     pub current: Signal<bool>,
     pub preview_available: Signal<bool>,
     pub showing_preview: Signal<bool>,
@@ -41,6 +44,7 @@ impl FileHeaderState {
             editable: signal(false),
             dirty: signal(false),
             saving: signal(false),
+            save_completions: signal(0),
             current: signal(false),
             preview_available: signal(false),
             showing_preview: signal(false),
@@ -58,6 +62,7 @@ impl FileHeaderState {
         self.editable.try_set(false);
         self.dirty.try_set(false);
         self.saving.try_set(false);
+        self.save_completions.try_set(0);
         self.current.try_set(false);
         self.preview_available.try_set(false);
         self.showing_preview.try_set(false);
@@ -69,6 +74,19 @@ impl FileHeaderState {
         let handler = self.on_action.borrow().clone();
         if let Some(handler) = handler {
             handler(action);
+        }
+    }
+
+    pub fn request_save(&self) {
+        if self.has_document.get_untracked()
+            && !self.is_image.get_untracked()
+            && !self.composing.get_untracked()
+            && self.editable.get_untracked()
+            && self.dirty.get_untracked()
+            && !self.saving.get_untracked()
+            && self.current.get_untracked()
+        {
+            self.dispatch(EditorAction::Save);
         }
     }
 
@@ -145,25 +163,159 @@ impl FileHeaderState {
                             move || {
                                 let disabled_check = save_state.clone();
                                 let style_check = save_state.clone();
+                                let effect_state = save_state.clone();
                                 let press = save_press.clone();
-                                header_icon("save", MessageId::FileSave)
-                                    .disabled_style(move |s| {
-                                        s.opacity(move || {
+                                let saved_flash = signal(false);
+                                let last_saved = Cell::new(
+                                    save_state.save_completions.get_untracked(),
+                                );
+                                let reset_task: Rc<
+                                    RefCell<Option<nsh_core::element::Spawned<()>>>,
+                                > = Rc::new(RefCell::new(None));
+                                let cleanup_task = Rc::clone(&reset_task);
+                                cleanup(move || {
+                                    if let Some(handle) = cleanup_task.borrow_mut().take() {
+                                        handle.cancel();
+                                    }
+                                });
+                                let effect_task = Rc::clone(&reset_task);
+                                effect(move || {
+                                    let completions = effect_state.save_completions.get();
+                                    let dirty = effect_state.dirty.get();
+                                    if completions != last_saved.get() {
+                                        last_saved.set(completions);
+                                        if completions > 0 {
+                                            saved_flash.set(true);
+                                            if let Some(handle) = effect_task.borrow_mut().take() {
+                                                handle.cancel();
+                                            }
+                                            *effect_task.borrow_mut() = Some(spawn(async move {
+                                                nsh_core::element::timer(
+                                                    Duration::from_millis(1400),
+                                                )
+                                                .await;
+                                                let _ = saved_flash.try_set(false);
+                                            }));
+                                        }
+                                    } else if dirty && saved_flash.get_untracked() {
+                                        if let Some(handle) = effect_task.borrow_mut().take() {
+                                            handle.cancel();
+                                        }
+                                        saved_flash.set(false);
+                                    }
+                                });
+                                let icon_size = dimension::COMPACT_ICON;
+                                let glyphs = view()
+                                    .relative()
+                                    .w(px(icon_size))
+                                    .h(px(icon_size))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        style::icon("save")
+                                            .w(px(icon_size))
+                                            .h(px(icon_size))
+                                            .opacity(move || {
+                                                if saved_flash.get() { 0.0_f32 } else { 1.0_f32 }
+                                            })
+                                            .scale(move || {
+                                                if saved_flash.get() { 0.6_f32 } else { 1.0_f32 }
+                                            })
+                                            .style_when(
+                                                || !reduce_motion(),
+                                                |s| {
+                                                    s.transition()
+                                                        .duration(motion::FAST_MS)
+                                                        .ease_out()
+                                                },
+                                            ),
+                                    )
+                                    .child(
+                                        style::icon("check")
+                                            .absolute()
+                                            .inset(px(0.0))
+                                            .w(px(icon_size))
+                                            .h(px(icon_size))
+                                            .text_color(style::color(ColorRole::Success))
+                                            .opacity(move || {
+                                                if saved_flash.get() { 1.0_f32 } else { 0.0_f32 }
+                                            })
+                                            .scale(move || {
+                                                if saved_flash.get() { 1.0_f32 } else { 0.6_f32 }
+                                            })
+                                            .style_when(
+                                                || !reduce_motion(),
+                                                |s| {
+                                                    s.transition()
+                                                        .duration(motion::FAST_MS)
+                                                        .ease_out()
+                                                },
+                                            ),
+                                    );
+                                let hint_content = view()
+                                    .w_full()
+                                    .h_full()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_center()
+                                    .tooltip(octarium_ui_kit::menu::tooltip(move || {
+                                        copy.with(|i18n| {
+                                            i18n.borrow_mut().tr(
+                                                if saved_flash.get() {
+                                                    MessageId::FileStatusSaved
+                                                } else {
+                                                    MessageId::FileSave
+                                                },
+                                                &[],
+                                            )
+                                        })
+                                    }))
+                                    .child(glyphs);
+                                octarium_ui_kit::button::button(
+                                    octarium_ui_kit::button::ButtonTone::Ghost,
+                                    octarium_ui_kit::button::ButtonSize::Compact,
+                                )
+                                .test_id("file-save-button")
+                                .px(px(0.0))
+                                .w(px(dimension::GIT_FIELD_HEIGHT))
+                                .h(px(dimension::GIT_FIELD_HEIGHT))
+                                .accessibility_label(move || {
+                                    Some(
+                                        copy.with(|i18n| {
+                                            i18n.borrow_mut().tr(
+                                                if saved_flash.get() {
+                                                    MessageId::FileStatusSaved
+                                                } else {
+                                                    MessageId::FileSave
+                                                },
+                                                &[],
+                                            )
+                                        })
+                                        .into(),
+                                    )
+                                })
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        if saved_flash.get() {
+                                            1.0_f32
+                                        } else {
                                             style::availability_opacity(
                                                 !style_check.dirty.get()
                                                     || style_check.saving.get()
                                                     || !style_check.current.get(),
                                                 1.0,
                                             )
-                                        })
+                                        }
                                     })
-                                    .disabled(move || {
-                                        composing.get()
-                                            || !disabled_check.dirty.get()
-                                            || disabled_check.saving.get()
-                                            || !disabled_check.current.get()
-                                    })
-                                    .on_press(move || press.dispatch(EditorAction::Save))
+                                })
+                                .disabled(move || {
+                                    composing.get()
+                                        || !disabled_check.dirty.get()
+                                        || disabled_check.saving.get()
+                                        || !disabled_check.current.get()
+                                })
+                                .on_press(move || press.dispatch(EditorAction::Save))
+                                .child(hint_content)
                             }
                         },
                     ))
@@ -611,9 +763,10 @@ pub(super) fn format_mode_metadata(
         let language = detected
             .map(str::to_owned)
             .unwrap_or_else(|| i18n.tr(MessageId::SyntaxPlainText, &[]));
-        let state = if showing_preview {
-            MessageId::FilePreviewReadOnly
-        } else if document.editable {
+        if showing_preview {
+            return format!("{} · {}", language, i18n.tr(MessageId::FileUtf8, &[]));
+        }
+        let state = if document.editable {
             MessageId::FileSourceEditable
         } else {
             MessageId::FileSourceReadOnly

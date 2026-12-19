@@ -183,6 +183,7 @@ impl Shortcut {
         Self::ToggleSidebar,
         Self::ToggleInspector,
         Self::OpenSettings,
+        Self::SaveActiveFile,
     ];
 
     pub const ALL: &'static [Self] = &[

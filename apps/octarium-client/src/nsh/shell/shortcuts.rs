@@ -56,6 +56,7 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
             Shortcut::OpenSettings,
             Shortcut::ToggleSidebar,
             Shortcut::ToggleInspector,
+            Shortcut::SaveActiveFile,
         ] {
             let Some(stroke) = bindings.stroke(action, Platform::current()) else {
                 continue;
@@ -89,6 +90,21 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
                         }
                         Shortcut::ToggleSidebar => state.toggle_sidebar(),
                         Shortcut::ToggleInspector => state.toggle_drawer(),
+                        Shortcut::SaveActiveFile => {
+                            let target = state.read(|s| {
+                                let leaf = s.active_leaf();
+                                s.panes()
+                                    .get(&leaf)
+                                    .and_then(|pane| pane.selected.clone())
+                            });
+                            if let Some(resource) = target {
+                                state.read(|s| s.command_sink())(HostCommand::SendToPanel {
+                                    resource,
+                                    action: "save".to_owned(),
+                                    payload: serde_json::Value::Null,
+                                });
+                            }
+                        }
                         _ => {}
                     }
                 },

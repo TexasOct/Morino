@@ -328,6 +328,7 @@ impl PanelProvider for FileProvider {
         PanelDescriptor::new(FILE_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
             .persisted(true)
             .close_order_weight(30)
+            .listed_in_sidebar(true)
     }
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
@@ -712,6 +713,12 @@ impl PanelInstance for FileInstance {
             return Ok(None);
         };
         crate::editor::register_close(editor, file.clone(), incarnation).map(Some)
+    }
+
+    fn handle_action(&self, action: &str, _payload: &serde_json::Value) {
+        if action == "save" {
+            self.header.request_save();
+        }
     }
 }
 

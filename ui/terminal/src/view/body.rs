@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 
 use super::nsh;
 
+pub(crate) use self::actions::terminal_tab_metadata;
 pub use self::{
     actions::{
         TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
@@ -20,7 +21,6 @@ pub use self::{
     },
     render::terminal_body,
 };
-pub(crate) use self::actions::terminal_tab_metadata;
 use super::{TerminalLeaf, observation, protocol};
 use crate::controller::{TerminalReceipt, TerminalReceiptKind, TerminalState};
 

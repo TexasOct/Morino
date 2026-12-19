@@ -12,10 +12,7 @@ use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
-    frame::{
-        LeafId,
-        close::{CloseJob, CloseKind},
-    },
+    frame::close::{CloseJob, CloseKind},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, HostBridge, HostCommand, MountMode,
         OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
@@ -217,7 +214,9 @@ struct BrowserProvider {
 
 impl PanelProvider for BrowserProvider {
     fn descriptor(&self) -> PanelDescriptor {
-        PanelDescriptor::new(BROWSER_KIND, SurfaceSlot::Tiling, MountMode::Inline).persisted(true)
+        PanelDescriptor::new(BROWSER_KIND, SurfaceSlot::Tiling, MountMode::Inline)
+            .persisted(true)
+            .listed_in_sidebar(true)
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -231,14 +230,14 @@ impl PanelProvider for BrowserProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
         if id != "open-browser" {
             return;
         }
         host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource: tab::resource(&BrowserTabId::new()),
-            placement: PlacementHint::NewStage,
+            placement,
         });
     }
 

@@ -222,9 +222,9 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
             }
         }
         if path.ends_with(".md") {
-            for (label, status) in [
-                ("Preview", "Read-only preview · links inactive"),
-                ("Source", "Editable source"),
+            for (label, expected) in [
+                ("Preview", "Plain Text · UTF-8"),
+                ("Source", "Plain Text · UTF-8 · Editable source"),
             ] {
                 assert!(core.component_event(
                     target(&mounted.labels, label),
@@ -233,7 +233,7 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
                 ));
                 mounted.collect(&mut core);
                 let (metadata, value) = mounted.metadata();
-                assert_eq!(value, format!("Plain Text · UTF-8 · {status}"));
+                assert_eq!(value, expected);
                 assert!(mounted.rect(metadata).1 < dimension::CONTROL_HEIGHT);
             }
         }
@@ -580,4 +580,114 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
         layout.text
     );
     EDITOR.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn file_header_save_button_silently_flashes_saved_and_request_save_respects_guards() {
+    thread_local! {
+        static DISPATCHED: RefCell<Vec<EditorAction>> = const { RefCell::new(Vec::new()) };
+    }
+    DISPATCHED.with(|slot| slot.borrow_mut().clear());
+    #[component]
+    fn HeaderFixture() -> impl IntoElement {
+        let composing = signal(false);
+        let copy = signal_with(
+            Rc::new(RefCell::new(octarium_i18n::I18n::new(
+                octarium_domain::settings::locale::SupportedLocale::EnUs,
+            ))),
+            SignalEquals::Never,
+        )
+        .read_only();
+        let header = crate::view::editor::FileHeaderState::new(composing, copy);
+        *header.on_action.borrow_mut() = Some(Rc::new(move |action| {
+            DISPATCHED.with(|slot| slot.borrow_mut().push(action));
+        }));
+        header.editable.set(true);
+        header.current.set(true);
+        header.has_document.set(true);
+        let req_header = header.clone();
+        let dirty_header = header.clone();
+        let saved_header = header.clone();
+        let edit_header = header.clone();
+        view()
+            .flex_col()
+            .child(header.view())
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Test request save")
+                    .on_press(move || req_header.request_save()),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Test toggle composing")
+                    .on_press(move || composing.update(|value| *value = !*value)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Test mark dirty")
+                    .on_press(move || dirty_header.dirty.set(true)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Test complete save")
+                    .on_press(move || {
+                        saved_header.dirty.set(false);
+                        saved_header.save_completions.update(|count| *count += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Test edit again")
+                    .on_press(move || edit_header.dirty.set(true)),
+            )
+    }
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(600.0), Points(120.0)),
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    core.set_task_runtime(rt.handle().clone());
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<HeaderFixture>(|| ()));
+    let mut layout = MountedLayout::default();
+    let press = |core: &mut Core<ApproxTextEngine>, layout: &mut MountedLayout, label: &str| {
+        assert!(core.component_event(
+            target(&layout.labels, label),
+            EventKind::Press,
+            &EventPayload::None,
+        ));
+        rt.block_on(async { tokio::task::yield_now().await });
+        core.run_component_tasks();
+        layout.collect(core);
+    };
+    layout.collect(&mut core);
+
+    // Clean document ignores request_save.
+    press(&mut core, &mut layout, "Test request save");
+    assert!(DISPATCHED.with(|slot| slot.borrow().is_empty()));
+
+    // Dirty document accepts request_save when not composing/saving.
+    press(&mut core, &mut layout, "Test mark dirty");
+    press(&mut core, &mut layout, "Test toggle composing");
+    press(&mut core, &mut layout, "Test request save");
+    assert!(DISPATCHED.with(|slot| slot.borrow().is_empty()));
+    press(&mut core, &mut layout, "Test toggle composing");
+    press(&mut core, &mut layout, "Test request save");
+    assert_eq!(
+        DISPATCHED.with(|slot| slot.borrow().clone()),
+        vec![EditorAction::Save]
+    );
+
+    // Confirmed save switches the button label to "Saved".
+    press(&mut core, &mut layout, "Test complete save");
+    let save_id = target(&layout.labels, "Saved");
+    assert_eq!(layout.labels[&save_id], "Saved");
+    assert_eq!(layout.disabled.get(&save_id).copied(), Some(true));
+
+    // New edit clears the saved flash back to "Save file".
+    press(&mut core, &mut layout, "Test edit again");
+    assert!(layout.labels.values().any(|label| label == "Save file"));
 }

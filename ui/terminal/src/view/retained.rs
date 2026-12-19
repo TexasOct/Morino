@@ -7,8 +7,7 @@ use octarium_i18n::I18n;
 use crate::perf::{self, Counter, count};
 
 use super::{
-    Kind, TabProjection, TerminalInputRecovery, TerminalLeaf,
-    body::terminal_tab_metadata,
+    Kind, TabProjection, TerminalInputRecovery, TerminalLeaf, body::terminal_tab_metadata,
     localize_terminal_page_text, terminal_actions, terminal_body, terminal_clean_exit,
     terminal_input_recovery, terminal_tab_state,
 };

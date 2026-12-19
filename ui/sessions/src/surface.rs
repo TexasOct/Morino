@@ -18,15 +18,12 @@ use octarium_ui_kit::{
     style::{self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography},
 };
 use octarium_ui_surface::{
-    frame::{
-        LeafId,
-        close::{CloseJob, CloseKind, ClosePromptItem},
-    },
+    frame::close::{CloseJob, CloseKind, ClosePromptItem},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
         HostBridge, HostCommand, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
-        PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SearchEntry, SurfaceSlot,
-        TabInlineEditor, TabMenuEntry, TabPresentation,
+        PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SearchEntry,
+        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
     },
 };
 use std::{
@@ -171,7 +168,7 @@ impl PanelProvider for SessionProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
         if id != "create-session" {
             return;
         }
@@ -187,11 +184,11 @@ impl PanelProvider for SessionProvider {
         {
             return;
         }
-        state.awaiting_leaf.set(None);
+        state.awaiting_placement.set(Some(placement));
         if let Err(error) =
             crate::window::create_session(handle, workspace, state.awaiting_create, None, |_, _| {})
         {
-            state.awaiting_leaf.set(None);
+            state.awaiting_placement.set(None);
             host.dispatch(HostCommand::ShowToast {
                 message: UiText::verbatim(error),
                 level: FeedbackLevel::Error,

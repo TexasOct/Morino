@@ -19,13 +19,13 @@ use octarium_ui_kit::{
 };
 use octarium_ui_surface::{
     frame::{
-        LeafId, RetainedContent,
+        RetainedContent,
         close::{CloseJob, CloseKind, ClosePromptItem},
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, GuardKind, GuardLease, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PluginRegistry,
-        ResourceKey, SurfaceSlot, TabPresentation,
+        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
 
@@ -161,7 +161,7 @@ impl PanelProvider for TerminalProvider {
         entries
     }
 
-    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
         let agent = match id {
             "open-terminal" => None,
             "terminal-profiles" => return,
@@ -177,7 +177,7 @@ impl PanelProvider for TerminalProvider {
             }
         };
         let state = shared_state(&self.state);
-        if let Err(error) = state.open_terminal(&host, agent) {
+        if let Err(error) = state.open_terminal(&host, agent, placement) {
             host.dispatch(HostCommand::ShowToast {
                 message: UiText::verbatim(error),
                 level: FeedbackLevel::Error,
@@ -703,7 +703,9 @@ impl PanelInstance for TerminalInstance {
                 let agent: Option<TerminalAgentKind> = payload
                     .get("agent")
                     .and_then(|agent| serde_json::from_value(agent.clone()).ok());
-                let _ = self.state.open_terminal(&self.host, agent);
+                let _ = self
+                    .state
+                    .open_terminal(&self.host, agent, PlacementHint::NewStage);
             }
             _ => {}
         }

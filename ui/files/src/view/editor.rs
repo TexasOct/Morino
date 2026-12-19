@@ -563,6 +563,9 @@ fn loaded_document_surface(
             let _ = sync_header.editable.try_set(document.editable);
             let _ = sync_header.dirty.try_set(document.dirty);
             let _ = sync_header.saving.try_set(document.saving);
+            let _ = sync_header
+                .save_completions
+                .try_set(document.save_completions);
             let _ = sync_header.current.try_set(current());
             let _ = sync_header.preview_available.try_set(preview_available.get());
             let _ = sync_header.showing_preview.try_set(previewing);
@@ -995,23 +998,24 @@ fn loaded_document_surface(
                     })
                     .modern_secondary(),
                 )
-                .child(
-                    text(move || {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut().tr(
-                                if showing_preview.get() {
-                                    MessageId::FilePreviewReadOnly
-                                } else if row.get().editable {
-                                    MessageId::FileSourceEditable
-                                } else {
-                                    MessageId::FileSourceReadOnly
-                                },
-                                &[],
-                            )
+                .child(when(
+                    move || !showing_preview.get(),
+                    move || {
+                        text(move || {
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(
+                                    if row.get().editable {
+                                        MessageId::FileSourceEditable
+                                    } else {
+                                        MessageId::FileSourceReadOnly
+                                    },
+                                    &[],
+                                )
+                            })
                         })
-                    })
-                    .modern_secondary(),
-                )
+                        .modern_secondary()
+                    },
+                ))
         }))
         .into_element()
 }

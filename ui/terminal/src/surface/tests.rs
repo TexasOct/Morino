@@ -953,9 +953,7 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
         view()
             .flex_col()
             .size_full()
-            .child(
-                octarium_ui_kit::style::tab().child(text(move || title.get())),
-            )
+            .child(octarium_ui_kit::style::tab().child(text(move || title.get())))
             .child(body)
     }
 

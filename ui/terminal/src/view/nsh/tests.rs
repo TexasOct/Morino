@@ -51,6 +51,9 @@ fn font_pitch_change_relayouts_the_retained_nsh_terminal() {
                     accessibility_label: Prop::new(None),
                     cursor_class: Prop::new(None),
                     cursor_style: Prop::new(Default::default()),
+                    cursor_blink: Prop::new(false),
+                    read_only: Prop::new(false),
+                    palette: Prop::new(None),
                     send_composing: Prop::new(false),
                 })
                 .on_event(|event: &TerminalEvent| {

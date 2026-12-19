@@ -29,6 +29,7 @@ fn caption(action: Shortcut) -> T {
         Shortcut::ToggleSidebar => T::SettingsShortcutSidebar,
         Shortcut::ToggleInspector => T::SettingsShortcutInspector,
         Shortcut::OpenSettings => T::SettingsShortcutOpenSettings,
+        Shortcut::SaveActiveFile => T::SettingsShortcutSaveFile,
         _ => unreachable!("only editable shortcuts are shown"),
     }
 }

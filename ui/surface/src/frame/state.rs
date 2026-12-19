@@ -1848,6 +1848,37 @@ impl FrameState {
         result
     }
 
+    fn relocate_existing_for_placement(&mut self, key: &InstanceKey, placement: PlacementHint) {
+        match placement {
+            PlacementHint::Leaf(target) => {
+                if self.pane(target).is_some_and(|pane| pane.items.is_empty()) {
+                    let _ = self.move_panel(key, target);
+                }
+            }
+            PlacementHint::AppendToStage => {
+                if self.snapshot.compact.get() || self.snapshot.single_pane.get() {
+                    return;
+                }
+                let in_active_stage = self
+                    .instances
+                    .get(key)
+                    .and_then(|inst| self.stage_for_leaf(inst.leaf))
+                    == Some(self.active_stage);
+                if in_active_stage {
+                    return;
+                }
+                let active = self.active_leaf();
+                let target = if self.pane(active).is_some_and(|pane| pane.items.is_empty()) {
+                    active
+                } else {
+                    self.split_active(SplitAxis::Horizontal)
+                };
+                let _ = self.move_panel(key, target);
+            }
+            _ => {}
+        }
+    }
+
     fn open_panel_inner(
         &mut self,
         slot: SurfaceSlot,
@@ -1874,6 +1905,7 @@ impl FrameState {
                 .find(|instance| instance.merge.as_deref() == Some(merge.as_str()))
                 .map(|instance| instance.key.clone())
         {
+            self.relocate_existing_for_placement(&existing, placement);
             self.focus_instance(&existing);
             return Ok(existing);
         }
@@ -1882,6 +1914,7 @@ impl FrameState {
             SurfaceSlot::Tiling => {
                 let key = self.instance_key(&resource);
                 if self.instances.contains_key(&key) {
+                    self.relocate_existing_for_placement(&key, placement);
                     self.focus_instance(&key);
                     return Ok(key);
                 }
@@ -1900,6 +1933,25 @@ impl FrameState {
                     }
                     PlacementHint::SplitRight => self.split_active(SplitAxis::Horizontal),
                     PlacementHint::SplitDown => self.split_active(SplitAxis::Vertical),
+                    PlacementHint::Leaf(target) => {
+                        if self.pane(target).is_some() {
+                            target
+                        } else {
+                            self.open_new_stage()
+                        }
+                    }
+                    PlacementHint::AppendToStage => {
+                        if self.snapshot.compact.get() || self.snapshot.single_pane.get() {
+                            self.open_new_stage()
+                        } else if self
+                            .pane(self.active_leaf())
+                            .is_some_and(|pane| pane.items.is_empty())
+                        {
+                            self.active_leaf()
+                        } else {
+                            self.split_active(SplitAxis::Horizontal)
+                        }
+                    }
                 };
                 let bridge = self.bridge_for(key.clone());
                 let instance = provider.instantiate(resource.clone(), bridge);
@@ -2480,38 +2532,6 @@ impl FrameState {
         } else {
             self.maximize(leaf)
         }
-    }
-
-    pub fn can_tuck_leaf(&self, leaf: LeafId) -> bool {
-        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
-            return false;
-        };
-        let stage = &self.stages[stage_idx];
-        stage.panes.len() > 1 && stage.maximized_leaf.is_none() && stage.tiling.contains(leaf)
-    }
-
-    pub fn tuck_leaf(&mut self, leaf: LeafId) -> bool {
-        if !self.can_tuck_leaf(leaf) {
-            return false;
-        }
-        let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
-            return false;
-        };
-        let stage = &self.stages[stage_idx];
-        let survivor = if stage.active_leaf != leaf && stage.tiling.contains(stage.active_leaf) {
-            stage.active_leaf
-        } else {
-            let Some(other) = stage
-                .tiling
-                .leaves()
-                .into_iter()
-                .find(|candidate| *candidate != leaf && stage.panes.contains_key(candidate))
-            else {
-                return false;
-            };
-            other
-        };
-        self.maximize(survivor)
     }
 
     pub fn tucked_tabs(&self) -> Vec<TuckedTab> {
@@ -3120,18 +3140,21 @@ impl FrameState {
 
     /// Apply every command plugins queued since the last drain.
     pub fn drain_commands(&mut self) -> Vec<Result<(), FrameError>> {
-        let queued: Vec<QueuedCommand> = self.commands.borrow_mut().drain(..).collect();
-        let results: Vec<Result<(), FrameError>> = queued
-            .into_iter()
-            .filter_map(|queued| {
+        let mut results = Vec::new();
+        for _ in 0..16 {
+            let queued: Vec<QueuedCommand> = self.commands.borrow_mut().drain(..).collect();
+            if queued.is_empty() {
+                break;
+            }
+            for queued in queued {
                 if let Some(source) = &queued.source
                     && !self.instances.contains_key(source)
                 {
-                    return None;
+                    continue;
                 }
-                Some(self.apply_command(queued.source.as_ref(), queued.command))
-            })
-            .collect();
+                results.push(self.apply_command(queued.source.as_ref(), queued.command));
+            }
+        }
         self.sync_facts();
         results
     }
@@ -3174,10 +3197,6 @@ impl FrameState {
             HostCommand::SplitLeaf { leaf, axis } => self.split_leaf(leaf, axis).map(|_| ()),
             HostCommand::ToggleMaximizeLeaf(leaf) => {
                 self.toggle_maximize(leaf);
-                Ok(())
-            }
-            HostCommand::TuckLeaf(leaf) => {
-                self.tuck_leaf(leaf);
                 Ok(())
             }
             HostCommand::RestoreTucked(resource) => self.restore_tucked(resource),
@@ -3223,10 +3242,16 @@ impl FrameState {
             HostCommand::CloseOtherPanels(resource) => self.close_other_panels(&resource),
             HostCommand::CloseLeaf(leaf) => self.close_leaf(leaf),
             HostCommand::FocusLeaf(leaf) => self.focus_leaf(leaf),
-            HostCommand::InvokeAddMenu { kind, id, leaf } => {
-                let _ = self.focus_leaf(leaf);
+            HostCommand::InvokeAddMenu {
+                kind,
+                id,
+                placement,
+            } => {
+                if let PlacementHint::Leaf(leaf) = placement {
+                    let _ = self.focus_leaf(leaf);
+                }
                 if let Some(provider) = self.registry.provider(kind) {
-                    provider.invoke_add_menu(id, leaf, self.host_bridge());
+                    provider.invoke_add_menu(id, placement, self.host_bridge());
                 }
                 Ok(())
             }

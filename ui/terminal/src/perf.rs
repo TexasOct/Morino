@@ -33,9 +33,8 @@ pub fn enabled() -> bool {
 /// mode and no behavior may be added behind it.
 pub fn legacy() -> bool {
     static LEGACY: OnceLock<bool> = OnceLock::new();
-    *LEGACY.get_or_init(|| {
-        std::env::var_os("MORINO_TERMINAL_LEGACY_POLLS").is_some_and(|v| v == "1")
-    })
+    *LEGACY
+        .get_or_init(|| std::env::var_os("MORINO_TERMINAL_LEGACY_POLLS").is_some_and(|v| v == "1"))
 }
 
 /// Verbose, content-free bridge tracing for one diagnostic run.

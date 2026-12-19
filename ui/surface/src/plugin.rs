@@ -19,8 +19,8 @@ mod worker;
 mod workspace;
 
 pub use bridge::{
-    FontTokens, HostBridge, HostDependencies, HostSnapshot, InstanceKey, OpenPanelSummary,
-    fixed_width_policy, width_context,
+    AddMenuService, FontTokens, HostBridge, HostDependencies, HostSnapshot, InstanceKey,
+    OpenPanelSummary, fixed_width_policy, width_context,
 };
 pub use command::{HostCommand, ModalRequest, PlacementHint};
 pub use daemon::{

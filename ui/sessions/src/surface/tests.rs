@@ -1469,8 +1469,8 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
                 octarium_ui_surface::plugin::PlacementHint::Companion,
             )
             .unwrap();
-        let tucked_leaf = frame.active_leaf();
-        frame.tuck_leaf(tucked_leaf);
+        let active_leaf = frame.instance_for_resource(&res_active).unwrap().leaf;
+        assert!(frame.maximize(active_leaf));
 
         let _sections = frame.sidebar_sections();
 

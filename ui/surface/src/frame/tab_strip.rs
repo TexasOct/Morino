@@ -1351,16 +1351,28 @@ fn tucked_chip(
         .into_element()
 }
 
-/// Build the shared menu rows for both the top-strip `+` button and the
-/// titlebar `+ Add` button so both launch surfaces stay identical.
+/// Build the shared menu rows for the top-strip `+` button and sidebar `+`
+/// button (which open panels in a new stage).
 pub fn add_menu_rows(
     state: &FrameState,
     locale: ReadSignal<Rc<RefCell<I18n>>>,
     blocked: Memo<bool>,
     sink: Rc<dyn Fn(HostCommand)>,
 ) -> Vec<AnyElement> {
+    add_menu_rows_with_placement(state, PlacementHint::NewStage, locale, blocked, sink)
+}
+
+/// Build the shared `+` menu rows using an explicit [`PlacementHint`]
+/// (e.g. `Leaf(leaf)` for placeholder panes, `AppendToStage` for the window
+/// top-right `+ Add` button, or `NewStage` for top tab-strip / sidebar `+`).
+pub fn add_menu_rows_with_placement(
+    state: &FrameState,
+    placement: PlacementHint,
+    locale: ReadSignal<Rc<RefCell<I18n>>>,
+    blocked: Memo<bool>,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> Vec<AnyElement> {
     let entries = state.add_menu_entries();
-    let leaf = state.active_leaf();
     let mut rows: Vec<AnyElement> = Vec::new();
     if !entries.is_empty() {
         let mut seen_sections = Vec::new();
@@ -1394,7 +1406,11 @@ pub fn add_menu_rows(
                     .disabled(move || entry_disabled || blocked.get())
                     .on_select(move || {
                         if !blocked.get_untracked() {
-                            item_sink(HostCommand::InvokeAddMenu { kind, id, leaf });
+                            item_sink(HostCommand::InvokeAddMenu {
+                                kind,
+                                id,
+                                placement,
+                            });
                         }
                     })
                     .into_element(),
@@ -1423,7 +1439,7 @@ pub fn add_menu_rows(
                         item_sink(HostCommand::OpenPanel {
                             slot: SurfaceSlot::Tiling,
                             resource: resource.clone(),
-                            placement: PlacementHint::NewStage,
+                            placement,
                         });
                     }
                 })

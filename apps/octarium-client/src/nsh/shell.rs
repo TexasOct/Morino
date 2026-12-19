@@ -324,7 +324,7 @@ impl ShellState {
     }
 
     pub fn sidebar_sections(&self) -> Vec<AnyElement> {
-        self.frame.borrow().state().sidebar_sections()
+        WorkspaceFrame::sidebar_sections(self.frame.clone())
     }
 
     pub fn set_return_focus_trigger(&self, trigger: ElementRef) {

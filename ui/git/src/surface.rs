@@ -16,7 +16,7 @@ use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{design::FeedbackLevel, style};
 use octarium_ui_surface::{
     frame::{
-        LeafId, SplitEdge,
+        SplitEdge,
         close::{CloseJob, CloseKind},
     },
     plugin::{
@@ -149,7 +149,9 @@ struct GitTilingProvider {
 
 impl PanelProvider for GitTilingProvider {
     fn descriptor(&self) -> PanelDescriptor {
-        PanelDescriptor::new(GIT_KIND, SurfaceSlot::Tiling, MountMode::Inline).persisted(true)
+        PanelDescriptor::new(GIT_KIND, SurfaceSlot::Tiling, MountMode::Inline)
+            .persisted(true)
+            .listed_in_sidebar(true)
     }
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
@@ -196,7 +198,7 @@ impl PanelProvider for GitTilingProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, _leaf: LeafId, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
         if id != "open-git" || !host.snapshot.connected.get_untracked() {
             return;
         }
@@ -220,7 +222,7 @@ impl PanelProvider for GitTilingProvider {
         host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource: ResourceKey::new(GIT_KIND, key),
-            placement: PlacementHint::NewStage,
+            placement,
         });
     }
 

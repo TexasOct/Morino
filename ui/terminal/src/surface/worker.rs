@@ -315,6 +315,7 @@ impl TerminalBinding {
         &self,
         host: &HostBridge,
         agent: Option<TerminalAgentKind>,
+        placement: PlacementHint,
     ) -> Result<u64, String> {
         let Some(backend) = &self.backend else {
             return Err("Terminal worker unavailable".to_owned());
@@ -326,7 +327,7 @@ impl TerminalBinding {
         host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource: ResourceKey::new(TERMINAL_KIND, request.to_string()),
-            placement: PlacementHint::NewStage,
+            placement,
         });
         Ok(request)
     }

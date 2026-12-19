@@ -31,7 +31,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
         }
     });
     let awaiting = state.awaiting_create;
-    let awaiting_leaf = state.awaiting_leaf;
+    let awaiting_placement = state.awaiting_placement;
     let guards = host.guards().clone();
     let changes = guards.snapshot();
     let blocked = computed(move || {
@@ -40,20 +40,14 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
     });
     let dispatch = host.clone();
     let open = Rc::new(
-        move |key: &octarium_api::SessionKey,
-              target_leaf: Option<octarium_ui_surface::frame::LeafId>| {
+        move |key: &octarium_api::SessionKey, target_placement: Option<PlacementHint>| {
             if blocked.get_untracked()
                 || scope.get_untracked().workspace.as_ref() != Some(&key.workspace)
                 || !store.with_untracked(|s| s.row(key).is_some())
             {
                 return;
             }
-            let placement = if let Some(leaf) = target_leaf {
-                dispatch.dispatch(HostCommand::FocusLeaf(leaf));
-                PlacementHint::ActivePane
-            } else {
-                PlacementHint::NewStage
-            };
+            let placement = target_placement.unwrap_or(PlacementHint::NewStage);
             dispatch.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
                 resource: identity::resource(key),
@@ -76,19 +70,19 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
             if !store.with(|s| s.row(&key).is_some()) {
                 return;
             }
-            let target_leaf = awaiting_leaf.get_untracked();
+            let target_placement = awaiting_placement.get_untracked();
             awaiting.set(None);
-            awaiting_leaf.set(None);
-            follow(&key, target_leaf);
+            awaiting_placement.set(None);
+            follow(&key, target_placement);
         } else if settled >= sequence {
             awaiting.set(None);
-            awaiting_leaf.set(None);
+            awaiting_placement.set(None);
         }
     });
     effect(move || {
         scope.get();
         awaiting.set(None);
-        awaiting_leaf.set(None);
+        awaiting_placement.set(None);
     });
     let choices = computed(move || {
         let workspace = scope.get().workspace;

@@ -4347,7 +4347,7 @@ fn companion_placement_splits_44_56_replaces_inactive_primary_and_protects_non_p
 }
 
 #[test]
-fn tuck_leaf_maximizes_sibling_disables_single_pane_and_restores_without_disposing() {
+fn maximize_leaf_tucks_siblings_and_restores_without_disposing() {
     in_owner(|| {
         let recorder = Rc::new(Recorder::default());
         let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
@@ -4358,17 +4358,14 @@ fn tuck_leaf_maximizes_sibling_disables_single_pane_and_restores_without_disposi
             [0.0, 0.0, 1200.0, 800.0],
         );
         let first = open(&mut frame, "mock.primary", "left", PlacementHint::ActivePane);
-        assert!(!frame.can_tuck_leaf(0));
-        assert!(!frame.tuck_leaf(0));
+        assert!(!frame.maximize(0));
         assert!(frame.tucked_tabs().is_empty());
 
         let second = open(&mut frame, "mock.primary", "right", PlacementHint::Companion);
         let third = open(&mut frame, "mock.inline", "right-aux", PlacementHint::ActivePane);
         assert_eq!(frame.instance(&third).unwrap().leaf, 1);
-        assert!(frame.can_tuck_leaf(1));
-        assert!(frame.tuck_leaf(1));
+        assert!(frame.maximize(0));
         assert_eq!(frame.maximized_leaf(), Some(0));
-        assert!(!frame.can_tuck_leaf(0));
         assert!(!recorder.events_for("right").contains(&LifecycleEvent::Disposed));
         assert!(!recorder.events_for("right-aux").contains(&LifecycleEvent::Disposed));
 
@@ -4386,9 +4383,11 @@ fn tuck_leaf_maximizes_sibling_disables_single_pane_and_restores_without_disposi
         assert_eq!(frame.pane(1).unwrap().selected, Some(second.resource.clone()));
         assert!((frame.tiling().ratios()[0] - crate::frame::DEFAULT_COMPANION_SPLIT_RATIO).abs() < 1e-5);
 
-        // Tuck leaf 0 via HostCommand::TuckLeaf, then reveal first via OpenPanel/FocusPanel.
+        // Maximize leaf 1 via HostCommand::ToggleMaximizeLeaf, then reveal first via OpenPanel/FocusPanel.
         frame.focus_leaf(1).unwrap();
-        frame.apply_command(None, HostCommand::TuckLeaf(0)).unwrap();
+        frame
+            .apply_command(None, HostCommand::ToggleMaximizeLeaf(1))
+            .unwrap();
         assert_eq!(frame.maximized_leaf(), Some(1));
         assert_eq!(frame.tucked_tabs().len(), 1);
         assert_eq!(frame.tucked_tabs()[0].resource, first.resource);
@@ -4488,7 +4487,7 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
         frame.show_drawer("mock.drawer.a").unwrap();
         frame.set_drawer_width(Some(340.0));
         frame.focus_leaf(0).unwrap();
-        assert!(frame.tuck_leaf(1));
+        assert!(frame.maximize(0));
         assert_eq!(frame.tucked_tabs().len(), 2);
 
         let captured = FrameLayoutDocument::capture(&frame);
@@ -5058,7 +5057,13 @@ fn frame_snapshot_projects_live_active_placements_and_tucked_resources() {
         assert!(bridge.snapshot.tucked_resources.get().is_empty());
 
         let right_leaf = frame.active_leaf();
-        frame.tuck_leaf(right_leaf);
+        let left_leaf = frame
+            .tiling()
+            .leaves()
+            .into_iter()
+            .find(|&leaf| leaf != right_leaf)
+            .unwrap();
+        assert!(frame.maximize(left_leaf));
         assert_eq!(bridge.snapshot.tucked_resources.get(), vec![right_res.clone()]);
         assert_eq!(bridge.snapshot.visible_resources.get(), vec![left_res]);
     });
@@ -5335,7 +5340,14 @@ fn top_tab_strip_renders_split_groups_standalone_tucked_and_switches_stages() {
             )
             .unwrap();
         let split_stage = state.active_stage();
-        state.tuck_leaf(state.active_leaf());
+        let active = state.active_leaf();
+        let survivor = state
+            .tiling()
+            .leaves()
+            .into_iter()
+            .find(|&leaf| leaf != active)
+            .unwrap();
+        assert!(state.maximize(survivor));
         state
             .open_panel(
                 SurfaceSlot::Tiling,
@@ -5721,7 +5733,14 @@ fn top_tab_strip_updates_rendered_titles_reactively_without_frame_sync() {
                 PlacementHint::SplitRight,
             )
             .unwrap();
-        state.tuck_leaf(state.active_leaf());
+        let active = state.active_leaf();
+        let survivor = state
+            .tiling()
+            .leaves()
+            .into_iter()
+            .find(|&leaf| leaf != active)
+            .unwrap();
+        assert!(state.maximize(survivor));
 
         let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
         let revision = signal(0_u64);
@@ -6137,4 +6156,182 @@ fn header_divider_policy_controls_per_pane_header_boundary_and_tab_switches() {
         live_dividers.is_empty(),
         "switching back to borderless tab removes pane-header-divider"
     );
+}
+
+#[test]
+fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
+    struct LaunchedInstance;
+    impl PanelInstance for LaunchedInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+    }
+    struct LaunchProvider {
+        calls: Rc<RefCell<Vec<(&'static str, PlacementHint)>>>,
+        kind: &'static str,
+    }
+    impl PanelProvider for LaunchProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.kind, SurfaceSlot::Tiling, MountMode::Inline)
+        }
+        fn add_menu_entries(&self, _host: &HostBridge) -> Vec<crate::plugin::AddMenuEntry> {
+            vec![crate::plugin::AddMenuEntry {
+                id: "open-item",
+                section: crate::plugin::AddMenuSection::Primary,
+                order: 0,
+                icon: crate::plugin::AddMenuIcon::Named("plus"),
+                label: UiText::verbatim("Open item"),
+                disabled: false,
+            }]
+        }
+        fn invoke_add_menu(
+            &self,
+            id: &'static str,
+            placement: PlacementHint,
+            host: HostBridge,
+        ) {
+            self.calls.borrow_mut().push((id, placement));
+            let suffix = self.calls.borrow().len();
+            host.dispatch(HostCommand::OpenPanel {
+                slot: SurfaceSlot::Tiling,
+                resource: ResourceKey::new(self.kind, format!("launched-{suffix}")),
+                placement,
+            });
+        }
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(LaunchedInstance)
+        }
+    }
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut registry = mock_registry(&recorder, &outcome);
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        registry
+            .register_provider(Rc::new(LaunchProvider {
+                calls: calls.clone(),
+                kind: "mock.launcher",
+            }))
+            .unwrap();
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let fresh = frame.split_leaf(0, SplitAxis::Horizontal).unwrap();
+        assert_eq!(frame.panes().len(), 2);
+        assert!(frame.pane(fresh).unwrap().items.is_empty());
+
+        // Queue and drain InvokeAddMenu targeting the empty split leaf.
+        frame
+            .apply_command(
+                None,
+                HostCommand::InvokeAddMenu {
+                    kind: "mock.launcher",
+                    id: "open-item",
+                    placement: PlacementHint::Leaf(fresh),
+                },
+            )
+            .unwrap();
+        for result in frame.drain_commands() {
+            result.unwrap();
+        }
+        assert_eq!(*calls.borrow(), vec![("open-item", PlacementHint::Leaf(fresh))]);
+        assert_eq!(frame.stages().len(), 1, "should stay in the same split stage");
+        assert_eq!(frame.pane(0).unwrap().items, vec![first.resource.clone()]);
+        assert_eq!(
+            frame.pane(fresh).unwrap().items,
+            vec![ResourceKey::new("mock.launcher", "launched-1")]
+        );
+
+        // AppendToStage appends a new pane into the active split stage.
+        frame
+            .apply_command(
+                None,
+                HostCommand::InvokeAddMenu {
+                    kind: "mock.launcher",
+                    id: "open-item",
+                    placement: PlacementHint::AppendToStage,
+                },
+            )
+            .unwrap();
+        for result in frame.drain_commands() {
+            result.unwrap();
+        }
+        assert_eq!(frame.stages().len(), 1, "AppendToStage keeps focused split stage");
+        assert_eq!(frame.panes().len(), 3, "AppendToStage splits focused pane");
+
+        // Opening an already-open singleton into a new empty leaf relocates it and collapses its old stage.
+        let merge_key = open(&mut frame, "mock.merge", "m1", PlacementHint::NewStage);
+        assert_eq!(frame.stages().len(), 2);
+        let fresh2 = frame.split_leaf(frame.active_leaf(), SplitAxis::Vertical).unwrap();
+        assert!(frame.pane(fresh2).unwrap().items.is_empty());
+        let moved = frame
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.merge", "m2"),
+                PlacementHint::Leaf(fresh2),
+            )
+            .unwrap();
+        assert_eq!(moved, merge_key);
+        assert_eq!(frame.pane(fresh2).unwrap().items, vec![merge_key.resource]);
+
+        // Compact mode: AppendToStage opens a new stage instead of splitting.
+        let compact_frame_rec = Rc::new(Recorder::default());
+        let compact_frame_out = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut compact_frame = FrameState::new(
+            mock_registry(&compact_frame_rec, &compact_frame_out),
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 390.0, 844.0],
+        );
+        open(&mut compact_frame, "mock.inline", "c1", PlacementHint::ActivePane);
+        open(&mut compact_frame, "mock.inline", "c2", PlacementHint::AppendToStage);
+        assert_eq!(compact_frame.stages().len(), 2);
+        assert_eq!(compact_frame.panes().len(), 1);
+    });
+}
+
+#[test]
+fn empty_split_leaf_mounts_placeholder_header_and_add_menu() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(1200.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    #[component]
+    fn PlaceholderFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "Left"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state.split_leaf(0, SplitAxis::Horizontal).unwrap();
+        crate::frame::WorkspaceFrame::new(state).render()
+    }
+    core.mount_root(&Root::new::<PlaceholderFixture>(|| ()));
+    core.run_component_tasks();
+    let mut ids = std::collections::HashSet::new();
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewProps { props, .. } = item
+            && let Some(id) = props.test_id
+        {
+            ids.insert(id.to_string());
+        }
+    }
+    assert!(ids.contains("pane-placeholder"), "ids: {ids:?}");
+    assert!(ids.contains("pane-placeholder-header"), "ids: {ids:?}");
+    assert!(ids.contains("pane-placeholder-add-menu"), "ids: {ids:?}");
 }

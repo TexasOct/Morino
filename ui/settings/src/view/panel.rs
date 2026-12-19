@@ -2143,7 +2143,7 @@ mod tests {
             )
         });
         assert!(ui.has("Retry save"));
-        assert!(!ui.has("Save"));
+        assert!(!ui.texts.values().any(|text| text == "Save"));
         assert!(ui.engine(|panel| panel.feedback.get().can_save()));
         let submission = SAVED.with(|slot| *slot.borrow().last().unwrap());
         ui.engine(|panel| {

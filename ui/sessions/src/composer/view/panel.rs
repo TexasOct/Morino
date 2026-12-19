@@ -1095,10 +1095,7 @@ mod tests {
         };
         use octarium_domain::{
             RuntimeState, SessionId,
-            session::{
-                DraftMode,
-                permission::{PermissionOption, PermissionOptionKind, PermissionRequest},
-            },
+            session::DraftMode,
             workspace::{ProjectId, WorkspaceId},
         };
         use octarium_i18n::{I18n, message::MessageId};
@@ -1111,8 +1108,8 @@ mod tests {
                 view::ComposerOptions,
             },
             controller::{
-                AgentIntent, AgentTarget, DecisionIntent, DiscoveryIntent, PermissionTarget,
-                PermissionView, RemoveAttachment, SendIntent, SettingsInput, SettingsSlot,
+                AgentIntent, AgentTarget, DecisionIntent, DiscoveryIntent, RemoveAttachment,
+                SendIntent, SettingsInput, SettingsSlot,
                 SettingsSubmission, StopIntent, StopTarget,
             },
             reading::row::{RowRecord, SessionRow},
@@ -1394,16 +1391,6 @@ mod tests {
                         }
                     }
                 }
-            }
-
-            fn within(&self, mut node: NodeId, ancestor: NodeId) -> bool {
-                while node != ancestor {
-                    let Some(parent) = self.parents.get(&node) else {
-                        return false;
-                    };
-                    node = *parent;
-                }
-                true
             }
         }
 

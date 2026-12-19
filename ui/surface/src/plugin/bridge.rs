@@ -117,6 +117,19 @@ pub struct OpenPanelSummary {
     pub sidebar_status: Option<Rc<dyn Fn() -> AnyElement>>,
 }
 
+/// Shared `+` menu builder exposed to sidebar sections so their `+` trigger
+/// matches the top tab-strip `+` menu.
+#[derive(Clone)]
+pub struct AddMenuService {
+    pub has_entries: Rc<dyn Fn() -> bool>,
+    pub build_rows: Rc<
+        dyn Fn(
+            ReadSignal<Rc<RefCell<I18n>>>,
+            Memo<bool>,
+        ) -> Vec<AnyElement>,
+    >,
+}
+
 impl HostSnapshot {
     /// A neutral snapshot with only the locale set; the host fills the rest.
     pub fn new(locale: ReadSignal<Rc<RefCell<I18n>>>) -> Self {

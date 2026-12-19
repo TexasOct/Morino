@@ -14,7 +14,8 @@ use crate::{
         close::{CloseJob, CloseKind, ClosePromptItem},
     },
     plugin::{
-        ResourceKey, bridge::HostBridge, descriptor::PanelDescriptor, registry::PluginRegistry,
+        PlacementHint, ResourceKey, bridge::HostBridge, descriptor::PanelDescriptor,
+        registry::PluginRegistry,
     },
 };
 
@@ -310,8 +311,8 @@ pub trait PanelProvider: 'static {
         Vec::new()
     }
 
-    /// Handle activation of one of this provider's `+` menu entries in `leaf`.
-    fn invoke_add_menu(&self, _id: &'static str, _leaf: LeafId, _host: HostBridge) {}
+    /// Handle activation of one of this provider's `+` menu entries using `placement`.
+    fn invoke_add_menu(&self, _id: &'static str, _placement: PlacementHint, _host: HostBridge) {}
 
     /// Two resources with the same merge key share one instance.
     fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {

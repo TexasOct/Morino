@@ -604,6 +604,40 @@ impl WorkspaceFrame {
         }
     }
 
+    /// Mount provider-contributed sidebar sections, registering the shared
+    /// [`AddMenuService`] so sidebar `+` triggers stay aligned with the tab strip.
+    pub fn sidebar_sections(frame: Rc<RefCell<Self>>) -> Vec<AnyElement> {
+        let weak_entries = Rc::downgrade(&frame);
+        let weak_rows = Rc::downgrade(&frame);
+        let service = crate::plugin::AddMenuService {
+            has_entries: Rc::new(move || {
+                weak_entries.upgrade().is_some_and(|frame| {
+                    let f = frame.borrow();
+                    !f.state.add_menu_entries().is_empty()
+                        || !f.state.tiling_launch_items().is_empty()
+                })
+            }),
+            build_rows: Rc::new(move |locale, blocked| {
+                weak_rows.upgrade().map_or_else(Vec::new, |frame| {
+                    let f = frame.borrow();
+                    crate::frame::tab_strip::add_menu_rows(
+                        &f.state,
+                        locale,
+                        blocked,
+                        f.state.command_sink(),
+                    )
+                })
+            }),
+        };
+        let borrowed = frame.borrow();
+        borrowed
+            .state
+            .services()
+            .services
+            .register(Rc::new(service));
+        borrowed.state.sidebar_sections()
+    }
+
     pub(super) fn ensure_drag_motion(&self) -> DragMotion {
         if let Some(motion) = self.drag_motion.get() {
             motion
@@ -1624,10 +1658,10 @@ impl WorkspaceFrame {
         let window_foreground = self.state.snapshot().window_foreground;
         let active_tab = move || is_active_leaf && window_foreground.get();
         let tab_count = card.tabs.len();
+        let is_placeholder = card.tabs.is_empty();
         let leaf = card.leaf;
         let is_maximized = self.state.maximized_leaf() == Some(leaf);
         let pane_count = self.state.panes().len();
-        let can_tuck = self.state.can_tuck_leaf(leaf);
         let selected_tab = card
             .tabs
             .iter()
@@ -1966,21 +2000,47 @@ impl WorkspaceFrame {
                     .disabled(move || blocked.get() || pane_count <= 1)
                     .on_select(detach_ctx),
                 );
-            tab_menu
+            tab_menu.into_element()
+        })
+        .or_else(|| {
+            is_placeholder.then(|| {
+                let focus_sink = sink.clone();
+                view()
+                    .test_id("pane-placeholder-header")
+                    .flex_row()
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .items_center()
+                    .gap(px(space::XS))
+                    .px(px(space::XS))
+                    .h(px(dimension::CONTROL_HEIGHT))
+                    .on_press(move || focus_sink(HostCommand::FocusLeaf(leaf)))
+                    .child(
+                        style::icon("plus")
+                            .size(px(dimension::FILE_TREE_ICON))
+                            .text_color(style::color(ColorRole::Quiet))
+                            .flex_none(),
+                    )
+                    .child(
+                        text(move || {
+                            locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewPane, &[]))
+                        })
+                        .modern_type(typography::BODY)
+                        .text_color(move || {
+                            style::color(if active_tab() {
+                                ColorRole::TabActive
+                            } else {
+                                ColorRole::TabInactive
+                            })
+                        })
+                        .font_weight(weight::REGULAR)
+                        .style_when(active_tab, |s| s.font_weight(weight::MEDIUM))
+                        .truncate(),
+                    )
+                    .into_element()
+            })
         });
 
-        let tuck_button = can_tuck.then(|| {
-            let tuck_sink = sink.clone();
-            pane_header_action("minus")
-                .test_id("pane-tuck-button")
-                .rounded(px(shape::TAB_CLOSE))
-                .label(move || {
-                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceTuckPane, &[]))
-                })
-                .disabled_style(|s| s.opacity(1.0))
-                .disabled(move || blocked.get())
-                .on_press(move || tuck_sink(HostCommand::TuckLeaf(leaf)))
-        });
         let split_menu = {
             let split_right = {
                 let sink = sink.clone();
@@ -2003,10 +2063,6 @@ impl WorkspaceFrame {
             let toggle_max = {
                 let sink = sink.clone();
                 move || sink(HostCommand::ToggleMaximizeLeaf(leaf))
-            };
-            let tuck_pane = {
-                let sink = sink.clone();
-                move || sink(HostCommand::TuckLeaf(leaf))
             };
             let close_others = {
                 let sink = sink.clone();
@@ -2126,17 +2182,6 @@ impl WorkspaceFrame {
                             .on_select(toggle_max),
                         )
                         .child(
-                            reactive_menu_item(Some("minus"), move || {
-                                locale
-                                    .with(|i| i.borrow_mut().tr(MessageId::WorkspaceTuckPane, &[]))
-                            })
-                            .disabled_style(move |s| {
-                                s.opacity(move || style::availability_opacity(!can_tuck, 1.0))
-                            })
-                            .disabled(move || blocked.get() || !can_tuck)
-                            .on_select(tuck_pane),
-                        )
-                        .child(
                             reactive_menu_item(Some("layout-dashboard"), move || {
                                 locale.with(|i| {
                                     i.borrow_mut().tr(MessageId::WorkspaceEqualizeSplits, &[])
@@ -2155,9 +2200,14 @@ impl WorkspaceFrame {
                                 })
                             })
                             .disabled_style(move |s| {
-                                s.opacity(move || style::availability_opacity(pane_count <= 1, 1.0))
+                                s.opacity(move || {
+                                    style::availability_opacity(
+                                        pane_count <= 1 || tab_count == 0,
+                                        1.0,
+                                    )
+                                })
                             })
-                            .disabled(move || blocked.get() || pane_count <= 1)
+                            .disabled(move || blocked.get() || pane_count <= 1 || tab_count == 0)
                             .on_select(detach_pane),
                         )
                         .child(menu_separator())
@@ -2401,7 +2451,6 @@ impl WorkspaceFrame {
                             .children(header_badge)
                             .child(split_menu)
                             .children(pane_switcher)
-                            .children(tuck_button)
                             .child(close_button),
                     ),
             )
@@ -2434,6 +2483,15 @@ impl WorkspaceFrame {
                         .mount()
                 },
             ));
+        } else if is_placeholder {
+            body = body.child(self.placeholder_body(
+                leaf,
+                frame_ref.clone(),
+                revision,
+                blocked,
+                locale,
+                sink.clone(),
+            ));
         }
         view()
             .absolute()
@@ -2463,6 +2521,157 @@ impl WorkspaceFrame {
             )
             .overflow_hidden()
             .child(body)
+    }
+
+    fn placeholder_body(
+        &self,
+        leaf: LeafId,
+        frame_ref: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+        blocked: Memo<bool>,
+        locale: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+        sink: Rc<dyn Fn(HostCommand)>,
+    ) -> View {
+        let focus_sink = sink.clone();
+        let has_entries = computed({
+            let check_frame = frame_ref.clone();
+            move || {
+                revision.get();
+                let f = check_frame.borrow();
+                !f.state.add_menu_entries().is_empty()
+                    || !f.state.tiling_launch_items().is_empty()
+            }
+        });
+        let popup = Popup::new();
+        let open = signal(false);
+        let opening = signal(0_u64);
+        let height = signal(None::<f32>);
+        effect(move || {
+            if (blocked.get() || !has_entries.get()) && open.get() {
+                open.set(false);
+            }
+        });
+        let menu_trigger = nsh_base::button()
+            .test_id("pane-placeholder-add-menu")
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(dimension::CONTROL_HEIGHT))
+            .px(px(space::MD))
+            .gap(px(space::XS))
+            .rounded(px(shape::TAB))
+            .bg(style::color(ColorRole::Accent))
+            .text_color(style::color(ColorRole::OnAccent))
+            .hover(|s| s.opacity(0.92))
+            .active(|s| s.opacity(0.84))
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(style::color(ColorRole::Focus))
+            })
+            .disabled_style(move |s| {
+                s.opacity(move || style::availability_opacity(!has_entries.get(), 1.0))
+            })
+            .disabled(move || blocked.get() || !has_entries.get())
+            .accessibility_label(move || {
+                Some(
+                    locale
+                        .with(|i| i.borrow_mut().tr(MessageId::WorkspaceAddTitle, &[]))
+                        .into(),
+                )
+            })
+            .style_when(
+                || !reduce_motion(),
+                |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+            )
+            .child(
+                style::icon("plus")
+                    .size(px(dimension::FILE_TREE_ICON))
+                    .text_color(style::color(ColorRole::OnAccent))
+                    .flex_none(),
+            )
+            .child(
+                text(move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceAddTitle, &[]))
+                })
+                .modern_type(typography::SECONDARY)
+                .font_weight(weight::MEDIUM)
+                .text_color(style::color(ColorRole::OnAccent)),
+            );
+        let add_menu = popup
+            .menu()
+            .open(move || Some(open.get()))
+            .on_open_change(move |event: &nsh_base::MenuEvent| {
+                if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                    let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
+                    if next && !open.get_untracked() {
+                        opening.update(|n| *n = n.wrapping_add(1));
+                    }
+                    popup.open_change(next);
+                    open.set(next);
+                }
+            })
+            .placement(Placement::Bottom)
+            .align(Align::Center)
+            .offset(Points(space::XS))
+            .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+            .popup_style(move |s| {
+                fit_menu_popup_style(
+                    s,
+                    height,
+                    dimension::COMPOSER_POPUP_MAX,
+                    dimension::COMPOSER_POPUP_MAX,
+                )
+            })
+            .trigger(menu_trigger)
+            .child(each(
+                move || vec![opening.get()],
+                |opening| *opening,
+                move |_, _| {
+                    let rows = crate::frame::tab_strip::add_menu_rows_with_placement(
+                        &frame_ref.borrow().state,
+                        crate::plugin::PlacementHint::Leaf(leaf),
+                        locale,
+                        blocked,
+                        sink.clone(),
+                    );
+                    fit_menu_body(height).children(rows).into_element()
+                },
+            ));
+        view()
+            .test_id("pane-placeholder")
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .items_center()
+            .justify_center()
+            .p(px(space::XL))
+            .gap(px(space::MD))
+            .on_press(move || focus_sink(HostCommand::FocusLeaf(leaf)))
+            .child(
+                style::icon("columns-2")
+                    .w(px(dimension::EMPTY_STATE_ICON))
+                    .h(px(dimension::EMPTY_STATE_ICON))
+                    .text_color(style::color(ColorRole::Quiet))
+                    .accessibility_elements_hidden(true),
+            )
+            .child(
+                text(move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewPane, &[]))
+                })
+                .modern_type(typography::HEADING)
+                .text_color(style::color(ColorRole::Text))
+                .text_center(),
+            )
+            .child(
+                text(move || {
+                    locale.with(|i| i.borrow_mut().tr(MessageId::WorkspacePlaceholderHint, &[]))
+                })
+                .modern_secondary()
+                .text_center(),
+            )
+            .child(add_menu)
     }
 
     #[allow(clippy::too_many_arguments)]

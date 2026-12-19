@@ -13,7 +13,10 @@ use octarium_ui_kit::{
     occlusion::Popup,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
-use octarium_ui_surface::frame::add_menu_rows;
+use octarium_ui_surface::{
+    frame::add_menu_rows_with_placement,
+    plugin::PlacementHint,
+};
 
 use super::ShellState;
 use crate::nsh::app::{Locale, tr};
@@ -311,7 +314,15 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
             move || vec![add_opening.get()],
             |opening| *opening,
             move |_, _| {
-                let rows = body_state.read(|s| add_menu_rows(s, copy, blocked, s.command_sink()));
+                let rows = body_state.read(|s| {
+                    add_menu_rows_with_placement(
+                        s,
+                        PlacementHint::AppendToStage,
+                        copy,
+                        blocked,
+                        s.command_sink(),
+                    )
+                });
                 fit_menu_body(add_height).children(rows).into_element()
             },
         ))

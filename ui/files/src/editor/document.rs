@@ -50,6 +50,7 @@ pub struct DocumentView {
     pub editable: bool,
     pub dirty: bool,
     pub saving: bool,
+    pub save_completions: u64,
     pub conflict: bool,
     pub deleted: bool,
     pub close_requested: bool,
@@ -165,6 +166,7 @@ pub(super) struct Document {
     image: Option<DocumentImage>,
     revision: u64,
     edit_version: u64,
+    save_completions: u64,
     loaded: bool,
     close_requested: bool,
     close_after_retirement: bool,
@@ -206,6 +208,7 @@ impl Document {
             image: None,
             revision: 0,
             edit_version: 0,
+            save_completions: 0,
             loaded: false,
             close_requested: false,
             close_after_retirement: false,
@@ -490,11 +493,16 @@ impl Document {
                 self.resource.finish_image_load(generation, result)
             }
             Ok(Reply::Saved(generation, result)) => {
+                let succeeded = result.is_ok();
                 let changed = self
                     .resource
                     .pending_save_text()
                     .is_some_and(|pending| pending != self.text);
-                self.resource.finish_save(generation, result, changed)
+                let command = self.resource.finish_save(generation, result, changed);
+                if succeeded && !matches!(command, FileResourceCommand::IgnoredStale) {
+                    self.save_completions = self.save_completions.wrapping_add(1);
+                }
+                command
             }
             Ok(Reply::Stat(generation, result)) => self.resource.finish_stat(generation, result),
             Ok(Reply::Resolved(_)) => return None,
@@ -542,6 +550,7 @@ impl Document {
             editable: self.loaded && !self.resource.is_readonly() && !self.close_after_retirement,
             dirty: self.resource.is_dirty(),
             saving: matches!(state, FileResourceState::Saving { .. }),
+            save_completions: self.save_completions,
             conflict: matches!(state, FileResourceState::Conflict { .. }),
             deleted: matches!(state, FileResourceState::Deleted { .. }),
             close_requested: self.close_requested,

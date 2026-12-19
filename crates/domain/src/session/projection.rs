@@ -281,6 +281,26 @@ impl From<&ConversationState> for ConversationSnapshot {
     }
 }
 
+impl ConversationSnapshot {
+    /// Earliest timeline position whose rows are provisional or live rather than
+    /// confirmed history. A bounded observer window must retain this suffix
+    /// whole: these rows have no confirmed history page to recover them from.
+    pub fn provisional_timeline_start(&self) -> Option<usize> {
+        self.timeline.iter().position(|item| {
+            let unconfirmed_source = match item {
+                TimelineItem::Message(_) => true,
+                TimelineItem::Compaction(compaction) => compaction.source == TimelineSource::Live,
+                TimelineItem::Marker(marker) => marker.source == TimelineSource::Live,
+                TimelineItem::Unknown(unknown) => unknown.source == TimelineSource::Live,
+                _ => false,
+            };
+            unconfirmed_source
+                || appended::belongs_to_pending(item, &self.pending_appended_entries)
+                || appended::belongs_to_pending(item, &self.pending_history_updates)
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProjectionSource {
     History,

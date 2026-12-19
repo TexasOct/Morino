@@ -804,15 +804,18 @@ mod tests {
         use octarium_domain::{RuntimeState, session::projection::WorkCompletion};
         let duration = Duration::new(2, 123_456);
         let mut state = ConversationState::default();
+        let TimelineItem::Message(answer) = timeline_item("answer", "body sentinel", 1) else {
+            panic!("answer")
+        };
         state.timeline = vec![
-            timeline_item("answer", "body sentinel", 1),
+            TimelineItem::HistoryMessage(answer),
             TimelineItem::WorkDuration(duration),
         ];
         state.phase = ConversationPhase::Settled;
         let evidence = WorkCompletion::observe(&state, &RuntimeState::Idle).unwrap();
         assert_eq!(evidence.duration, duration);
         assert!(!evidence.failed);
-        let TimelineItem::Message(message) = &mut state.timeline[0] else {
+        let TimelineItem::HistoryMessage(message) = &mut state.timeline[0] else {
             panic!("answer")
         };
         message.stop_reason = Some("aborted".into());

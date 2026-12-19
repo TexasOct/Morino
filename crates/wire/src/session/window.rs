@@ -106,14 +106,26 @@ mod tests {
             queue_state: None,
         }
     }
-    fn message(id: &str, text: String) -> TimelineItem {
+    fn message_model(id: &str, text: String) -> NormalizedMessage {
         let mut message = NormalizedMessage::new(
             MessageRole::User,
             vec![ContentBlock::Text(text)],
             serde_json::Value::Null,
         );
         message.source_entry_id = Some(id.into());
-        TimelineItem::Message(message)
+        message
+    }
+    fn message(id: &str, text: String) -> TimelineItem {
+        TimelineItem::HistoryMessage(message_model(id, text))
+    }
+    fn pending_entry(id: &str, text: String) -> SessionEntry {
+        let message = message_model(id, text);
+        let mut meta = EntryMeta::without_raw(Some(id.into()), None, None);
+        meta.canonical_kind = CanonicalEntryKind::Message;
+        SessionEntry {
+            meta,
+            kind: SessionEntryKind::Message(message),
+        }
     }
 
     #[test]
@@ -214,9 +226,109 @@ mod tests {
     }
 
     #[test]
+    fn provisional_and_live_tail_are_kept_whole_beyond_the_window_limit() {
+        let mut source = snapshot();
+        for index in 0..8 {
+            let id = format!("old-{index}");
+            source
+                .conversation
+                .timeline
+                .push(message(&id, "confirmed".into()));
+            let mut meta = EntryMeta::without_raw(Some(id), None, None);
+            meta.canonical_kind = CanonicalEntryKind::Message;
+            source.conversation.history_entries.push(meta);
+        }
+        let mut pending_ids = Vec::new();
+        for index in 0..6 {
+            let id = format!("pending-{index}");
+            let entry = pending_entry(&id, format!("pending {index}"));
+            let SessionEntryKind::Message(message) = &entry.kind else {
+                unreachable!()
+            };
+            source
+                .conversation
+                .timeline
+                .push(TimelineItem::HistoryMessage(message.clone()));
+            source.conversation.history_entries.push(entry.meta.clone());
+            source.conversation.pending_appended_entries.push(entry);
+            pending_ids.push(id);
+            if index < 5 {
+                let mut live = NormalizedMessage::new(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::Text(format!("live {index}"))],
+                    serde_json::Value::Null,
+                );
+                live.producer_message_id = Some(format!("producer-{index}"));
+                source
+                    .conversation
+                    .timeline
+                    .push(TimelineItem::Message(live));
+            }
+        }
+        source.conversation.timeline_sequences = (0..source.conversation.timeline.len())
+            .map(|index| Some(index as u64))
+            .collect();
+        let total = source.conversation.timeline.len();
+        assert!(total > 3);
+
+        let view = source.windowed(3);
+        assert_eq!(
+            view.conversation.timeline,
+            source.conversation.timeline[8..],
+            "the window must retain the whole unconfirmed and live suffix"
+        );
+        assert_eq!(
+            view.conversation.timeline_sequences,
+            source.conversation.timeline_sequences[8..]
+        );
+        assert_eq!(
+            view.reading_window,
+            Some(ReadingWindow {
+                timeline_start: 8,
+                omitted_entries: 8,
+            })
+        );
+        for meta in &view.conversation.history_entries {
+            assert_eq!(
+                meta.canonical_kind,
+                CanonicalEntryKind::Unknown,
+                "pending metadata must not be promoted to confirmed prose"
+            );
+            assert!(
+                pending_ids
+                    .iter()
+                    .any(|id| meta.id.as_deref() == Some(id.as_str())),
+                "only retained pending metadata belongs to the suffix"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_limit_window_still_keeps_the_live_tail() {
+        let mut source = snapshot();
+        for index in 0..3 {
+            source
+                .conversation
+                .timeline
+                .push(message(&format!("old-{index}"), "confirmed".into()));
+        }
+        source
+            .conversation
+            .timeline
+            .push(TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("streaming".into())],
+                serde_json::Value::Null,
+            )));
+        let view = source.windowed(0);
+        assert_eq!(view.conversation.timeline.len(), 1);
+        assert_eq!(view.reading_window.unwrap().timeline_start, 3);
+    }
+
+    #[test]
     fn a_reading_window_does_not_promote_pending_replacements_to_confirmed_prose() {
         let mut source = snapshot();
-        let TimelineItem::Message(message) = message("entry", "saved".into()) else {
+        let TimelineItem::HistoryMessage(message) = message("entry", "saved".into()) else {
             unreachable!()
         };
         let mut meta = EntryMeta::without_raw(Some("entry".into()), None, None);
@@ -602,7 +714,7 @@ mod tests {
     #[test]
     fn unclipped_window_preserves_non_timeline_ancestry_metadata_without_raw() {
         let mut source = snapshot();
-        let TimelineItem::Message(user_msg) = message("user-1", "hello".into()) else {
+        let TimelineItem::HistoryMessage(user_msg) = message("user-1", "hello".into()) else {
             unreachable!()
         };
         let mut user_meta = EntryMeta::new(

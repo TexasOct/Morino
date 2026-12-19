@@ -142,11 +142,13 @@ impl SessionSnapshot {
     /// Contiguous observer window over the historical timeline.
     ///
     /// Retains a suffix of `timeline_limit` items plus only the activity and
-    /// history metadata referenced by that suffix. Payload size does not
-    /// shorten the window or exclude an individual retained entry. The reading
-    /// marker is present even for an empty suffix: it is not evidence that the
-    /// source conversation is empty. Controls, permissions and runtime
-    /// authority are copied unchanged; only historical coverage narrows.
+    /// history metadata referenced by that suffix, but never cuts through a
+    /// provisional or live suffix that confirmed history cannot recover. The
+    /// reading marker is present even for an empty confirmed suffix: it is not
+    /// evidence that the source conversation is empty. Payload size does not
+    /// shorten the window or exclude an individual retained entry. Controls,
+    /// permissions and runtime authority are copied unchanged; only historical
+    /// coverage narrows.
     pub fn windowed(&self, timeline_limit: usize) -> Self {
         let source = &self.conversation;
         // Build from an empty history instead of cloning then clearing it.
@@ -188,8 +190,13 @@ impl SessionSnapshot {
             usage,
             observation_watermark
         );
-        // Retain a contiguous suffix by item count only.
-        let start = source.timeline.len().saturating_sub(timeline_limit);
+        // Retain a contiguous suffix by item count only for confirmed history.
+        // Pending/live rows have no confirmed page source, so clipping them
+        // would create an unaddressable hole until the turn is confirmed.
+        let normal_start = source.timeline.len().saturating_sub(timeline_limit);
+        let start = source
+            .provisional_timeline_start()
+            .map_or(normal_start, |provisional| normal_start.min(provisional));
         body.timeline = source.timeline[start..].to_vec();
         body.timeline_sequences = source
             .timeline_sequences

@@ -1,13 +1,18 @@
 //! Read-only projections of the retained input's local text, never a draft owner.
+use std::{path::PathBuf, rc::Rc};
+
 use nsh_base::{
-    TextViewLinks, text_view,
+    TextViewLinkPressEvent, TextViewLinks, text_view,
     text_view::{Block, CodeBlock, Document, TextViewStyles},
 };
 use nsh_core::{
     element::{Style, StyleRefinement},
     prelude::*,
 };
-use octarium_ui_kit::style::{self, typography};
+use octarium_ui_kit::{
+    file_links::FileOpenHost,
+    style::{self, typography},
+};
 use octarium_ui_text::{TextDocument, ansi, markdown, native};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,23 +28,32 @@ pub(super) fn preview(
     local: Signal<String>,
     kind: Signal<PreviewKind>,
     language: Memo<Option<String>>,
+    base: Rc<dyn Fn() -> Option<PathBuf>>,
 ) -> impl IntoElement {
     let sizes = use_context::<style::FontSizes>();
+    let file_host = use_context::<FileOpenHost>();
     let file_size = move || sizes.and_then(|sizes| sizes.file.get());
     let plain_size = move || file_size().map_or(typography::UI.size, f32::from);
     let request = computed(move || TextDocument::new("file-preview", local.get().into()));
     when(
         move || kind.get() == PreviewKind::Markdown,
         move || {
+            let file_host = file_host.clone();
+            let base = base.clone();
             text_view()
                 .document(move || {
                     Some(request.with(|request| request.prepared_markdown().document().clone()))
                 })
                 .selectable(true)
                 .styles(markdown::file_reading_styles)
-                // A preview is not a file/URL authorization host. Report without
-                // an activation callback: no URL, path or anchor is dispatched.
                 .links(TextViewLinks::Report)
+                .on_link_press(move |event: &TextViewLinkPressEvent| {
+                    let host = file_host.clone().map(|mut host| {
+                        host.base = base();
+                        host
+                    });
+                    markdown::activate_link(&event.url, host.as_ref());
+                })
         },
     )
     .otherwise(move || {

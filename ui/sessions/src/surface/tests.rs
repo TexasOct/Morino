@@ -558,6 +558,7 @@ fn conversation_forwards_link_media_hosts_and_wires_composer_focus() {
         host.services().register(Rc::new(FileOpenHost {
             label: SharedString::from("test-files"),
             anchor: None,
+            base: None,
             open: Rc::new(|_| true),
         }));
         let plugin = seeded();

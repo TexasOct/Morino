@@ -1,6 +1,6 @@
 //! Link only the rendered reading document. Copy and source identity stay exact.
 use nsh_base::text_view::{Block, Document, Inline};
-use octarium_ui_kit::file_links::{file_token, parse_file_link};
+use octarium_ui_kit::file_links::{LinkTarget, classify_link, file_token};
 
 fn link(url: &str, label: Inline) -> Inline {
     Inline::Link {
@@ -79,12 +79,19 @@ fn blocks(nodes: &mut [Block]) {
     }
 }
 
-fn is_code_path(code: &str) -> bool {
-    code.len() <= 12_288
-        && !code.starts_with("~/")
-        && (code.contains('/') || code.contains('.'))
-        && parse_file_link(code)
-            .is_some_and(|target| target.path.is_absolute() || !code.contains(char::is_whitespace))
+fn code_path(code: &str) -> Option<std::ops::Range<usize>> {
+    let range = file_token(code)?;
+    let raw = &code[range.clone()];
+    // Inline code commonly holds command lines; whitespace is only admitted
+    // when the matched token is an absolute path (whose filename may contain
+    // spaces), never for a relative `cat src/a.rs`-style phrase.
+    if raw.chars().any(char::is_whitespace) {
+        match classify_link(raw) {
+            LinkTarget::File(target) if target.path.is_absolute() => {}
+            _ => return None,
+        }
+    }
+    Some(range)
 }
 
 fn inlines(content: &mut Vec<Inline>) {
@@ -92,9 +99,15 @@ fn inlines(content: &mut Vec<Inline>) {
         .into_iter()
         .flat_map(|mut inline| {
             match &mut inline {
-                Inline::Text { text } => return text_links(text).collect::<Vec<_>>(),
-                Inline::Code { code } if is_code_path(code) => {
-                    return vec![link(code, Inline::Code { code: code.clone() })];
+                // Markdown's explicit links are already actionable. Auto-link
+                // only inline code that carries strict path evidence; plain
+                // text stays prose and identifiers such as `console.log` do
+                // not become files.
+                Inline::Code { code } => {
+                    if let Some(range) = code_path(code) {
+                        let target = code[range].to_owned();
+                        return vec![link(&target, Inline::Code { code: code.clone() })];
+                    }
                 }
                 Inline::Strong { content }
                 | Inline::Emphasis { content }
@@ -104,7 +117,6 @@ fn inlines(content: &mut Vec<Inline>) {
                 | Inline::Superscript { content }
                 | Inline::Subscript { content }
                 | Inline::Small { content } => inlines(content),
-                // An existing link is already actionable; never nest another link.
                 _ => {}
             }
             vec![inline]
@@ -182,5 +194,21 @@ Then src/a.rs!",
             *content,
             vec![explicit, link("/tmp/my file.rs", code), command]
         );
+    }
+
+    #[test]
+    fn inline_code_requires_strict_path_evidence() {
+        let code = Inline::Code {
+            code: "console.log".into(),
+        };
+        let path = Inline::Code {
+            code: "src/main.rs".into(),
+        };
+        let mut doc = Document::new(vec![Block::paragraph(vec![code.clone(), path.clone()])]);
+        link_files(&mut doc);
+        let [Block::Paragraph { content, .. }] = &doc.blocks[..] else {
+            panic!("expected paragraph")
+        };
+        assert_eq!(*content, vec![code, link("src/main.rs", path)]);
     }
 }

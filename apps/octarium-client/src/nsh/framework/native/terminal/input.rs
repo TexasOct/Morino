@@ -61,7 +61,7 @@ impl Grid {
             row,
             column,
             allow_plain_path,
-            original: target.original,
+            original: links::original(&target).to_owned(),
         })
     }
 

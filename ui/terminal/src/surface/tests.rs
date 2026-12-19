@@ -17,7 +17,7 @@ use octarium_ui_surface::{
     },
     plugin::{
         FontTokens, GuardKind, HostBridge, HostDependencies, HostSnapshot, MountMode,
-        PluginRegistry, ResourceKey, SurfaceSlot,
+        PaneHeaderDivider, PluginRegistry, ResourceKey, SurfaceSlot,
     },
 };
 
@@ -195,6 +195,7 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
         .unwrap()
         .instantiate(ResourceKey::new(TERMINAL_KIND, "7"), host.clone());
 
+    assert!(matches!(instance.header_divider(), PaneHeaderDivider::None));
     let presentation = instance.tab_presentation().expect("terminal tab");
     assert!(!presentation.title.get().is_empty());
     assert!(matches!(instance.close_kind(), CloseKind::Confirm(_)));
@@ -312,6 +313,7 @@ fn terminal_file_links_delegate_through_file_open_service() {
         path: "src/main.rs".into(),
         line: Some(12),
         column: None,
+        anchor: None,
     };
 
     assert!(!super::open_file_link(&host, &target));
@@ -322,6 +324,7 @@ fn terminal_file_links_delegate_through_file_open_service() {
     host.services().register(Rc::new(FileOpenHost {
         label: "files".into(),
         anchor: None,
+        base: None,
         open: Rc::new(move |file| {
             recorded_paths.borrow_mut().push(file.path.clone());
             true

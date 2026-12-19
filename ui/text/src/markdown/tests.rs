@@ -227,20 +227,35 @@ fn inline_and_block_markdown_route_to_rich_output() {
 }
 
 #[test]
-fn link_policy_allows_only_web_and_mail() {
+fn link_classification_allows_only_web_and_mail_as_external() {
+    use octarium_ui_kit::file_links::{LinkTarget, classify_link};
     for target in [
         "https://example.com/a",
         "HTTP://example.com",
         "mailto:person@example.com",
     ] {
-        assert_eq!(link_policy(target), LinkPolicy::External, "{target}");
+        assert!(
+            matches!(classify_link(target), LinkTarget::External(_)),
+            "{target}"
+        );
     }
     for target in [
         "docs/README.md",
         "/tmp/a.md",
         "../a",
-        "#anchor",
         "file:///tmp/a",
+        "README.md",
+    ] {
+        assert!(
+            matches!(classify_link(target), LinkTarget::File(_)),
+            "{target}"
+        );
+    }
+    assert!(matches!(
+        classify_link("#anchor"),
+        LinkTarget::Anchor(fragment) if fragment == "anchor"
+    ));
+    for target in [
         "javascript:alert(1)",
         "data:text/html,hello",
         "vscode:foo",
@@ -250,8 +265,10 @@ fn link_policy_allows_only_web_and_mail() {
         " https://example.com",
         "https://example.com\n",
         "mailto:",
+        "www.example.com",
+        "whatever",
     ] {
-        assert_eq!(link_policy(target), LinkPolicy::CopyTarget, "{target}");
+        assert_eq!(classify_link(target), LinkTarget::Copy, "{target}");
     }
 }
 
@@ -429,4 +446,30 @@ fn plain_markdown_without_mapped_blocks_omits_source_offsets_table() {
     let mapped = prepare("<b>raw</b>".into());
     assert!(mapped.has_offsets());
     assert_eq!(mapped.mapped_source_range(0, 0..3), Some(0..3));
+}
+
+#[test]
+fn activation_resolves_relative_files_against_the_host_base() {
+    use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+    use octarium_ui_kit::file_links::FileOpenHost;
+
+    let opened = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
+    let record = opened.clone();
+    let host = FileOpenHost {
+        label: "files".into(),
+        anchor: None,
+        base: Some("docs".into()),
+        open: Rc::new(move |target| {
+            record.borrow_mut().push(target.path.clone());
+            true
+        }),
+    };
+    crate::markdown::activate_link("../README.md#L3", Some(&host));
+    assert_eq!(opened.borrow().as_slice(), [PathBuf::from("README.md")]);
+    crate::markdown::activate_link("guide.md", Some(&host));
+    assert_eq!(
+        opened.borrow().as_slice(),
+        [PathBuf::from("README.md"), PathBuf::from("docs/guide.md")]
+    );
 }

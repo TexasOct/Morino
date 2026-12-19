@@ -8,7 +8,7 @@ use nsh_base::text_view::{
 };
 use nsh_core::{element::open_url, prelude::*};
 use octarium_sync::PoisonExt;
-use octarium_ui_kit::file_links::{FileOpenHost, parse_file_link};
+use octarium_ui_kit::file_links::{FileOpenHost, LinkTarget, classify_link, resolve_file_at_base};
 
 use super::{Definitions, Node, SourceContext, html_literals, references};
 
@@ -580,27 +580,37 @@ pub fn render_shared(
     crate::TextDocument::new(key, source).render_markdown(host)
 }
 
-/// Route only approved external schemes. Native report mode prevents a second
+/// Route the classified link target. Native report mode prevents a second
 /// default open; local targets remain subject to the caller's authorization.
 pub(crate) fn activate_target(target: &str, host: Option<&FileOpenHost>) {
-    if let Some(fragment) = target.strip_prefix('#')
-        && let Some(anchor) = host.and_then(|host| host.anchor.as_ref())
-        && anchor(fragment)
-    {
-        return;
-    }
-    match super::link_policy(target) {
-        super::LinkPolicy::External => {
-            drop(open_url(target.to_owned()));
+    match classify_link(target) {
+        LinkTarget::External(url) => {
+            drop(open_url(url));
         }
-        super::LinkPolicy::CopyTarget => {
-            if let Some(host) = host
-                && let Some(file) = parse_file_link(target)
-                && (host.open)(&file)
+        LinkTarget::Anchor(fragment) => {
+            if let Some(anchor) = host.and_then(|host| host.anchor.as_ref())
+                && anchor(&fragment)
             {
                 return;
             }
             drop(set_clipboard_text(target.to_owned()));
         }
+        LinkTarget::File(file) => {
+            if let Some(host) = host
+                && let Some(resolved) = resolve_file_at_base(&file, host.base.as_deref())
+                && (host.open)(&resolved)
+            {
+                return;
+            }
+            drop(set_clipboard_text(target.to_owned()));
+        }
+        LinkTarget::Copy => {
+            drop(set_clipboard_text(target.to_owned()));
+        }
     }
+}
+
+/// Public activation entry for surfaces that render a TextView themselves.
+pub fn activate_link(target: &str, host: Option<&FileOpenHost>) {
+    activate_target(target, host);
 }

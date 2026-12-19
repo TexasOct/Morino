@@ -26,7 +26,7 @@ use nsh_core::{
 };
 
 use super::{
-    TerminalFocus, TerminalFont, mailbox,
+    TerminalFocus, TerminalFont, links, mailbox,
     protocol::{self, Command, Frame},
 };
 
@@ -147,6 +147,7 @@ pub(super) struct Inputs {
     pub clipboard: Signal<Option<(u64, String)>>,
     pub blocked: Rc<dyn Fn() -> bool>,
     pub active: Rc<dyn Fn() -> bool>,
+    pub file_open: Option<octarium_ui_kit::file_links::FileOpenSink>,
 }
 
 pub(super) struct Grid {
@@ -157,6 +158,7 @@ pub(super) struct Grid {
     clipboard: Signal<Option<(u64, String)>>,
     blocked: Rc<dyn Fn() -> bool>,
     active: Rc<dyn Fn() -> bool>,
+    file_open: Option<octarium_ui_kit::file_links::FileOpenSink>,
     terminal: ComponentRef<Terminal>,
     stream: Option<Arc<crate::termini::Stream>>,
     epoch: Cell<u64>,
@@ -212,6 +214,7 @@ impl Grid {
             clipboard: inputs.clipboard,
             blocked: inputs.blocked,
             active: inputs.active,
+            file_open: inputs.file_open,
             terminal: component_ref(),
             stream,
             epoch: Cell::new(0),
@@ -242,6 +245,36 @@ impl Grid {
 
     fn font(&self) -> TerminalFont {
         self.font.as_ref().map(|font| font()).unwrap_or_default()
+    }
+
+    /// Route a click on a visible link region. The current frame is resolved
+    /// again so a stale rectangle cannot open a moved target.
+    fn activate_link(&self, row: u16, column: u16, allow_plain: bool, original: &str) {
+        let Some(frame) = self.frame() else { return };
+        let Some(target) = links::target(&frame, i64::from(row), column, allow_plain) else {
+            return;
+        };
+        if links::original(&target) != original {
+            return;
+        }
+        match target {
+            octarium_ui_kit::file_links::LinkTarget::External(url) => {
+                drop(nsh_core::element::open_url(url));
+            }
+            octarium_ui_kit::file_links::LinkTarget::File(file) => {
+                let cwd = self
+                    .shell
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cwd
+                    .clone();
+                let file = links::resolve_terminal_file(file, cwd.as_deref());
+                if let Some(open) = &self.file_open {
+                    open(&file);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn frame(&self) -> Option<Arc<Frame>> {
@@ -972,9 +1005,53 @@ impl Grid {
             })
         };
         let handler = self.clone();
+        let overlay_metrics = measured;
+        let overlay_inset = inset;
         let overlay = dynamic(move || {
             if !tracking.get() {
-                return view().into_element();
+                handler.notice.get();
+                let Some(frame) = handler.frame() else {
+                    return view().into_element();
+                };
+                let regions = links::regions(&frame);
+                if regions.is_empty() {
+                    return view().into_element();
+                }
+                let metrics = overlay_metrics.get();
+                let top_inset = overlay_inset.get();
+                let mut layer = Vec::new();
+                for region in regions {
+                    let grid = handler.clone();
+                    let original = region.original.clone();
+                    layer.push(
+                        view()
+                            .absolute()
+                            .left(px(f32::from(region.col_start) * metrics.cell_width))
+                            .top(px(top_inset + f32::from(region.row) * metrics.line_height))
+                            .w(px(
+                                f32::from(region.col_end - region.col_start) * metrics.cell_width
+                            ))
+                            .h(px(metrics.line_height))
+                            .on_press(move |event: &PressEvent| {
+                                if region.allow_plain && !event.modifiers.cmd {
+                                    return;
+                                }
+                                grid.activate_link(
+                                    region.row,
+                                    region.col_start,
+                                    region.allow_plain,
+                                    &original,
+                                );
+                            })
+                            .into_element(),
+                    );
+                }
+                return view()
+                    .absolute()
+                    .inset_0()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .children(layer)
+                    .into_element();
             }
             let press = {
                 let grid = handler.clone();

@@ -123,6 +123,7 @@ fn install_link_services(state: &SharedState, host: HostBridge) {
     let file_host = FileOpenHost {
         label: SharedString::from("files"),
         anchor: None,
+        base: None,
         open: Rc::new(move |target| open_file_link(&open_slot, &open_host, target)),
     };
     services.register(Rc::new(file_host));

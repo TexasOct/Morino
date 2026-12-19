@@ -199,7 +199,10 @@ impl ImageCache {
 }
 
 pub fn is_external_image_url(src: &str) -> bool {
-    matches!(super::link_policy(src.trim()), super::LinkPolicy::External)
+    matches!(
+        octarium_ui_kit::file_links::classify_link(src.trim()),
+        octarium_ui_kit::file_links::LinkTarget::External(_)
+    )
 }
 
 /// Decode an inline `data:image/...;base64,...` URI with the 32 MiB byte bound.

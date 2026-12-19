@@ -295,6 +295,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         path: "src/main.rs".into(),
         line: None,
         column: None,
+        anchor: None,
     }));
     assert!(matches!(
         commands.borrow().last(),
@@ -341,6 +342,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         path: "src/main.rs".into(),
         line: Some(42),
         column: None,
+        anchor: None,
     }));
     assert!(matches!(
         commands.borrow().as_slice(),
@@ -356,6 +358,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         path: "src/main.rs".into(),
         line: Some(42),
         column: None,
+        anchor: None,
     }));
     let expected_rel =
         crate::plugin::identity::tab_key(&workspace, &WorkspaceFileId::new("src/main.rs").unwrap());
@@ -379,6 +382,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         path: "/repo/crates/lib.rs".into(),
         line: None,
         column: None,
+        anchor: None,
     }));
     let expected_abs = crate::plugin::identity::tab_key(
         &workspace,
@@ -1286,7 +1290,8 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
 }
 
 #[test]
-fn files_drawer_preserves_directory_context_across_session_switches_and_clears_root_on_workspace_switch() {
+fn files_drawer_preserves_directory_context_across_session_switches_and_clears_root_on_workspace_switch()
+ {
     use std::sync::Arc;
 
     use octarium_api::{BackendError, ServiceId, SessionKey};
@@ -1440,7 +1445,10 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
     snap.active_resource = computed(move || active_res.get());
     let commands = Rc::new(RefCell::new(Vec::new()));
     let cmd_log = commands.clone();
-    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(move |c| cmd_log.borrow_mut().push(c))));
+    let host = HostBridge::new(
+        snap,
+        HostDependencies::new(Rc::new(move |c| cmd_log.borrow_mut().push(c))),
+    );
     plugin.install_link_services(host.clone());
 
     let src_dir = TreeProjectionItem {
@@ -1539,6 +1547,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
         path: "src/lib.rs".into(),
         line: None,
         column: None,
+        anchor: None,
     }));
     let resolved = super::resolve_link_file_id(
         &FileTarget {
@@ -1546,6 +1555,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
             path: "src/lib.rs".into(),
             line: None,
             column: None,
+            anchor: None,
         },
         cleared.workspace_root.as_deref(),
     );
@@ -1618,9 +1628,7 @@ fn file_instance_mounts_header_badge_and_syncs_markdown_document() {
         "expected Save action in header badge, got labels: {labels:?}"
     );
     assert!(
-        labels.contains("Preview")
-            || labels.contains("Show preview")
-            || labels.contains("预览"),
+        labels.contains("Preview") || labels.contains("Show preview") || labels.contains("预览"),
         "expected Preview toggle in header badge, got labels: {labels:?}"
     );
 }

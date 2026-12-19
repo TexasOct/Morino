@@ -141,6 +141,7 @@ pub fn terminal_body(
                     let visible = leaf.visible.clone();
                     Rc::new(move || visible.as_ref().is_none_or(|visible| visible()))
                 },
+                file_open: leaf.file_open.clone(),
             });
             let touch_keys = leaf.touch_keys.unwrap_or_else(|| computed(|| false));
             let running = computed(move || {
@@ -252,8 +253,8 @@ pub fn terminal_body(
                     }
                     if event.name.as_ref() == super::super::FILE_OPEN_EVENT {
                         use super::super::{links, mailbox};
-                        if let Some(open) = &file_open
-                            && file_visible.as_ref().is_none_or(|visible| visible())
+                        use octarium_ui_kit::file_links::LinkTarget;
+                        if file_visible.as_ref().is_none_or(|visible| visible())
                             && !occlusion.is_some_and(|o| o.blocked())
                             && let Ok(click) =
                                 serde_json::from_value::<links::Click>(event.data.clone())
@@ -268,9 +269,19 @@ pub fn terminal_body(
                                 click.column,
                                 click.allow_plain_path,
                             )
-                            && target.original == click.original
+                            && links::original(&target) == click.original
                         {
-                            open(&target);
+                            match target {
+                                LinkTarget::File(target) => {
+                                    if let Some(open) = &file_open {
+                                        open(&target);
+                                    }
+                                }
+                                LinkTarget::External(url) => {
+                                    drop(nsh_core::element::open_url(url));
+                                }
+                                _ => {}
+                            }
                         }
                         return;
                     }
@@ -564,11 +575,13 @@ pub fn terminal_body(
         .child(recovery_action)
         .child(
             view()
+                .relative()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .style_when(move || !show_grid.get(), |s| s.hidden())
-                .child(grid),
+                .child(grid)
+                .children(octarium_ui_kit::style::reading_edge_fades()),
         )
         .child(notice)
 }

@@ -14,7 +14,9 @@ pub use image_targets::{
     ImageLoadFuture, ImageLoadSink, ImageScopeFn, ImageSourceHost, decode_data_image_uri,
     is_external_image_url,
 };
-pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};
+pub use native::{
+    PreparedMarkdown, activate_link, prepare, prepare_fragment, render, render_shared,
+};
 pub use reading::{file_reading_styles, reading_styles};
 pub use streaming::{StreamingMarkdown, StreamingStats};
 pub use updates::{DocumentUpdates, Update};
@@ -163,30 +165,3 @@ impl<'a> SourceContext<'a> {
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LinkPolicy {
-    External,
-    CopyTarget,
-}
-fn link_policy(target: &str) -> LinkPolicy {
-    if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return LinkPolicy::CopyTarget;
-    }
-    let Some((scheme, rest)) = target.split_once(':') else {
-        return LinkPolicy::CopyTarget;
-    };
-    let external = match scheme.to_ascii_lowercase().as_str() {
-        "http" | "https" => rest
-            .strip_prefix("//")
-            .and_then(|rest| rest.split(['/', '?', '#']).next())
-            .is_some_and(|host| !host.is_empty() && !host.contains(['\\', '@'])),
-        "mailto" => !rest.is_empty() && !rest.starts_with(['/', '\\']),
-        _ => false,
-    };
-    if external {
-        LinkPolicy::External
-    } else {
-        LinkPolicy::CopyTarget
-    }
-}

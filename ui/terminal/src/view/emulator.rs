@@ -915,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn frame_link_hit_uses_explicit_file_uri_not_shell_cwd() {
+    fn frame_link_hit_resolves_explicit_file_uri_and_relative_token() {
         use crate::{
             frame::TerminalFrame,
             view::{links, protocol::Frame},
@@ -926,8 +926,17 @@ mod tests {
         emulator.feed(b"\x1b]8;;file:///Users/texas/repo/Cargo.toml\x07manifest\x1b]8;;\x07");
         let frame =
             Frame::capture(&TerminalFrame::capture(&emulator.term), 1, 1, 1, Vec::new()).unwrap();
-        assert!(links::target(&frame, 0, 6, true).is_none());
+        let octarium_ui_kit::file_links::LinkTarget::File(relative) =
+            links::target(&frame, 0, 6, true).expect("relative path token")
+        else {
+            panic!("expected file target");
+        };
+        assert_eq!(relative.path, std::path::PathBuf::from("src/main.rs"));
+        assert_eq!((relative.line, relative.column), (Some(42), Some(5)));
         let osc8 = links::target(&frame, 1, 2, false).expect("osc8 link");
+        let octarium_ui_kit::file_links::LinkTarget::File(osc8) = osc8 else {
+            panic!("expected file target");
+        };
         assert_eq!(
             osc8.path,
             std::path::PathBuf::from("/Users/texas/repo/Cargo.toml")

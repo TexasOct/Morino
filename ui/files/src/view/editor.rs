@@ -567,7 +567,9 @@ fn loaded_document_surface(
                 .save_completions
                 .try_set(document.save_completions);
             let _ = sync_header.current.try_set(current());
-            let _ = sync_header.preview_available.try_set(preview_available.get());
+            let _ = sync_header
+                .preview_available
+                .try_set(preview_available.get());
             let _ = sync_header.showing_preview.try_set(previewing);
             let _ = sync_header.has_document.try_set(true);
         });
@@ -869,10 +871,21 @@ fn loaded_document_surface(
                             .max_w(px(dimension::READING_MAX))
                             .p(px(space::LG))
                             .min_w(px(0.0))
-                            .child(when(
-                                move || showing_preview.get(),
-                                move || preview::preview(local, preview_kind, detected),
-                            )),
+                            .child(when(move || showing_preview.get(), {
+                                let base = Rc::new(move || {
+                                    row.with(|document| {
+                                        document
+                                            .file
+                                            .as_path()
+                                            .parent()
+                                            .filter(|parent| !parent.as_os_str().is_empty())
+                                            .map(std::path::Path::to_path_buf)
+                                    })
+                                });
+                                move || {
+                                    preview::preview(local, preview_kind, detected, base.clone())
+                                }
+                            })),
                     ),
                 )
         })

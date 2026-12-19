@@ -125,56 +125,126 @@ fn kill_now(child: &mut impl ProcessObservation) -> ExitReport {
 }
 
 #[cfg(unix)]
+pub(super) enum ProcessBacking {
+    Local(Child),
+    Supervised(std::sync::Arc<dyn octarium_agent_protocol::process_host::HostedProcess>),
+}
+
+#[cfg(unix)]
 pub(super) async fn run_process_worker_async(
-    mut child: Child,
+    backing: ProcessBacking,
     mut control_rx: tokio::sync::mpsc::UnboundedReceiver<ProcessControl>,
 ) -> ExitReport {
     use tokio::signal::unix::{Signal, SignalKind, signal};
 
-    let mut sigchld: Option<Signal> = signal(SignalKind::child()).ok();
-    let mut graceful_deadline: Option<tokio::time::Instant> = None;
-    let mut control_disconnected = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return ExitReport::Exited {
-                    code: status.code(),
-                };
-            }
-            Ok(None) => {}
-            Err(_) => {
-                return kill_now_async(&mut child, sigchld.as_mut()).await;
-            }
-        }
-
-        if graceful_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-            return kill_now_async(&mut child, sigchld.as_mut()).await;
-        }
-
-        tokio::select! {
-            ctrl = control_rx.recv(), if !control_disconnected => match ctrl {
-                Some(ProcessControl::Stop { kill_after }) => {
-                    graceful_deadline = Some(
-                        tokio::time::Instant::now() + kill_after.min(MAX_KILL_AFTER),
-                    );
+    match backing {
+        ProcessBacking::Local(mut child) => {
+            let mut sigchld: Option<Signal> = signal(SignalKind::child()).ok();
+            let mut graceful_deadline: Option<tokio::time::Instant> = None;
+            let mut control_disconnected = false;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        return ExitReport::Exited {
+                            code: status.code(),
+                        };
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        return kill_now_async(&mut child, sigchld.as_mut()).await;
+                    }
                 }
-                Some(ProcessControl::Kill) => {
+
+                if graceful_deadline
+                    .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                {
                     return kill_now_async(&mut child, sigchld.as_mut()).await;
                 }
-                None => {
-                    control_disconnected = true;
-                    graceful_deadline
-                        .get_or_insert_with(|| tokio::time::Instant::now() + GRACEFUL_STOP_TIMEOUT);
+
+                tokio::select! {
+                    ctrl = control_rx.recv(), if !control_disconnected => match ctrl {
+                        Some(ProcessControl::Stop { kill_after }) => {
+                            graceful_deadline = Some(
+                                tokio::time::Instant::now() + kill_after.min(MAX_KILL_AFTER),
+                            );
+                        }
+                        Some(ProcessControl::Kill) => {
+                            return kill_now_async(&mut child, sigchld.as_mut()).await;
+                        }
+                        None => {
+                            control_disconnected = true;
+                            graceful_deadline.get_or_insert_with(|| {
+                                tokio::time::Instant::now() + GRACEFUL_STOP_TIMEOUT
+                            });
+                        }
+                    },
+                    _ = wait_child_signal(sigchld.as_mut()) => {}
+                    _ = async {
+                        if let Some(deadline) = graceful_deadline {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    }, if graceful_deadline.is_some() => {}
                 }
-            },
-            _ = wait_child_signal(sigchld.as_mut()) => {}
-            _ = async {
-                if let Some(deadline) = graceful_deadline {
-                    tokio::time::sleep_until(deadline).await;
-                } else {
-                    std::future::pending::<()>().await;
+            }
+        }
+        ProcessBacking::Supervised(hosted) => {
+            let mut graceful_deadline: Option<tokio::time::Instant> = None;
+            let mut control_disconnected = false;
+            loop {
+                if hosted.is_handoff() {
+                    return ExitReport::Exited { code: Some(0) };
                 }
-            }, if graceful_deadline.is_some() => {}
+                if let Some(code) = hosted.try_exit_code() {
+                    return ExitReport::Exited { code };
+                }
+                if graceful_deadline
+                    .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                {
+                    let hosted = std::sync::Arc::clone(&hosted);
+                    let code = tokio::task::spawn_blocking(move || hosted.close(200))
+                        .await
+                        .ok()
+                        .flatten();
+                    return ExitReport::Killed { code };
+                }
+
+                tokio::select! {
+                    ctrl = control_rx.recv(), if !control_disconnected => match ctrl {
+                        Some(ProcessControl::Stop { kill_after }) => {
+                            graceful_deadline = Some(
+                                tokio::time::Instant::now() + kill_after.min(MAX_KILL_AFTER),
+                            );
+                        }
+                        Some(ProcessControl::Kill) => {
+                            if hosted.is_handoff() {
+                                return ExitReport::Exited { code: Some(0) };
+                            }
+                            let hosted = std::sync::Arc::clone(&hosted);
+                            let code = tokio::task::spawn_blocking(move || hosted.close(100))
+                                .await
+                                .ok()
+                                .flatten();
+                            return ExitReport::Killed { code };
+                        }
+                        None => {
+                            control_disconnected = true;
+                            graceful_deadline.get_or_insert_with(|| {
+                                tokio::time::Instant::now() + GRACEFUL_STOP_TIMEOUT
+                            });
+                        }
+                    },
+                    _ = tokio::time::sleep(WORKER_POLL_INTERVAL) => {}
+                    _ = async {
+                        if let Some(deadline) = graceful_deadline {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    }, if graceful_deadline.is_some() => {}
+                }
+            }
         }
     }
 }

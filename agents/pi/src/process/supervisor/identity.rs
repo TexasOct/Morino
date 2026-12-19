@@ -120,6 +120,27 @@ impl RuntimeSupervisor {
                 self.native_sessions.retain(|(session, _), _| session != id);
                 self.native_sessions
                     .insert((id.clone(), generation), native.clone());
+                if let Some(handle) = self.runtimes.get(id)
+                    && let Some(hosted) = &handle.hosted
+                {
+                    let agent_state = handle
+                        .bridge_dir
+                        .as_ref()
+                        .map(|dir| {
+                            serde_json::json!({
+                                "bridge_dir": dir.to_string_lossy(),
+                            })
+                        })
+                        .unwrap_or(serde_json::Value::Null);
+                    hosted.update_meta(octarium_agent_protocol::process_host::AgentHandoffMeta {
+                        schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                        agent_key: crate::agent::KEY.to_owned(),
+                        session_id: id.0.clone(),
+                        workspace: handle.workspace.clone(),
+                        native_session_id: native.session_id.0.clone(),
+                        agent_state,
+                    });
+                }
                 return Ok(native);
             }
             let exited = event.session_id == *id

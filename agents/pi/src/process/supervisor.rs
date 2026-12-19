@@ -592,7 +592,6 @@ impl RuntimeWorker {
     }
 }
 
-#[derive(Debug)]
 struct RuntimeHandle {
     generation: u64,
     events: EventSender,
@@ -600,6 +599,25 @@ struct RuntimeHandle {
     command_capacity: usize,
     control_tx: ControlSender,
     worker: RuntimeWorker,
+    hosted: Option<Arc<dyn octarium_agent_protocol::process_host::HostedProcess>>,
+    workspace: PathBuf,
+    bridge_dir: Option<PathBuf>,
+}
+
+impl fmt::Debug for RuntimeHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuntimeHandle")
+            .field("generation", &self.generation)
+            .field("events", &self.events)
+            .field("command_tx", &self.command_tx)
+            .field("command_capacity", &self.command_capacity)
+            .field("control_tx", &self.control_tx)
+            .field("worker", &self.worker)
+            .field("supervised", &self.hosted.is_some())
+            .field("workspace", &self.workspace)
+            .field("bridge_dir", &self.bridge_dir)
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -635,11 +653,23 @@ impl From<RuntimeHandle> for StoppingRuntime {
     }
 }
 
+#[derive(Clone, Default)]
+struct ProcessHostSlot(Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>);
+
+impl fmt::Debug for ProcessHostSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ProcessHostSlot")
+            .field(&self.0.is_some())
+            .finish()
+    }
+}
+
 #[derive(Debug)]
 pub struct RuntimeSupervisor {
     pi_path: PathBuf,
     shared_runtime: bool,
     task_runtime: Option<tokio::runtime::Handle>,
+    process_host: ProcessHostSlot,
     #[cfg(test)]
     resolved_runtime: Option<crate::runtime::ResolvedRuntime>,
     liveness_bridge: Option<Arc<LivenessBridge>>,
@@ -685,6 +715,7 @@ impl RuntimeSupervisor {
             pi_path: pi_path.into(),
             shared_runtime: false,
             task_runtime: None,
+            process_host: ProcessHostSlot::default(),
             #[cfg(test)]
             resolved_runtime: None,
             liveness_bridge: None,
@@ -725,6 +756,15 @@ impl RuntimeSupervisor {
     /// Share the caller's Tokio runtime for Pi child stdio and process supervision tasks.
     pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
         self.task_runtime = Some(runtime);
+        self
+    }
+
+    /// Delegate Pi subprocess custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
+    pub fn with_process_host(
+        mut self,
+        host: Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+    ) -> Self {
+        self.process_host = ProcessHostSlot(Some(host));
         self
     }
 
@@ -845,6 +885,7 @@ impl RuntimeSupervisor {
         let mut temp = Self::new(self.pi_path.clone());
         temp.shared_runtime = self.shared_runtime;
         temp.task_runtime = self.task_runtime.clone();
+        temp.process_host = self.process_host.clone();
         #[cfg(test)]
         {
             temp.resolved_runtime = self.resolved_runtime.clone();

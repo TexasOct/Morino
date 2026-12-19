@@ -53,10 +53,24 @@ struct Endpoint {
     token: String,
 }
 
+enum DirHandle {
+    Ephemeral(TempDir),
+    Persistent(PathBuf),
+}
+
+impl DirHandle {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Ephemeral(dir) => dir.path(),
+            Self::Persistent(path) => path.as_path(),
+        }
+    }
+}
+
 /// Private startup overlay and launch endpoint, retained for the PTY lifetime.
 /// Other shells keep ordinary login behavior with PATH-based best-effort loading.
 pub struct ShellIntegration {
-    directory: TempDir,
+    directory: DirHandle,
     inbox: RefCell<crate::inbox::Inbox>,
     token: String,
 }
@@ -94,10 +108,55 @@ impl ShellIntegration {
                 .map_err(|e| e.to_string())?;
         }
         Ok(Self {
-            directory,
+            directory: DirHandle::Ephemeral(directory),
             inbox,
             token,
         })
+    }
+
+    /// Persist the overlay directory across daemon handoff so `Drop` leaves
+    /// wrapper scripts and the launch socket path intact for the next daemon.
+    pub fn retain_dir(&mut self) -> (PathBuf, String) {
+        let path = match std::mem::replace(
+            &mut self.directory,
+            DirHandle::Persistent(PathBuf::new()),
+        ) {
+            DirHandle::Ephemeral(temp) => temp.keep(),
+            DirHandle::Persistent(existing) => existing,
+        };
+        self.directory = DirHandle::Persistent(path.clone());
+        (path, self.token.clone())
+    }
+
+    /// Return the overlay directory and token without disarming cleanup.
+    pub fn dir_and_token(&self) -> (PathBuf, String) {
+        (self.directory.path().to_path_buf(), self.token.clone())
+    }
+
+    /// Re-bind the launch inbox inside a previously retained overlay directory.
+    pub fn reattach(dir: PathBuf, token: String) -> Result<Self, String> {
+        if !dir.is_dir() {
+            return Err(format!("shell integration directory missing: {}", dir.display()));
+        }
+        let socket = dir.join("launch");
+        let _ = fs::remove_file(&socket);
+        let inbox = RefCell::new(crate::inbox::Inbox::bind(&socket, LIMIT as usize)?);
+        Ok(Self {
+            directory: DirHandle::Persistent(dir),
+            inbox,
+            token,
+        })
+    }
+
+    /// Remove a previously retained shell integration overlay directory.
+    pub fn cleanup_dir(dir: &Path) {
+        if dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("octarium-shell-"))
+        {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 
     /// Arguments/environment are applied only to this new shell. Zsh runs its
@@ -868,5 +927,36 @@ login
         let arguments = fs::read_to_string(root.path().join("args")).unwrap();
         let arguments: Vec<_> = arguments.lines().collect();
         assert_eq!(arguments, ["resume", "thread-1"]);
+    }
+
+    #[test]
+    fn retain_dir_reattach_and_cleanup_preserve_launch_socket() {
+        let helper = Path::new("/bin/echo");
+        let mut integration = ShellIntegration::prepare(helper).unwrap();
+        let (dir, token) = integration.retain_dir();
+        let socket = dir.join("launch");
+        assert!(dir.is_dir());
+        assert!(socket.exists());
+        drop(integration);
+        assert!(dir.is_dir(), "retained shell dir must survive Drop");
+
+        let reattached = ShellIntegration::reattach(dir.clone(), token.clone()).unwrap();
+        assert_eq!(reattached.dir_and_token(), (dir.clone(), token.clone()));
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(1))).unwrap();
+        let payload = serde_json::to_vec(&Request {
+            token,
+            program: "pi".into(),
+            pid: std::process::id(),
+            restore_context: None,
+        })
+        .unwrap();
+        stream.write_all(&payload).unwrap();
+        drop(stream);
+        drop(reattached);
+        assert!(dir.is_dir(), "reattached persistent dir must survive Drop");
+
+        ShellIntegration::cleanup_dir(&dir);
+        assert!(!dir.exists(), "cleanup_dir removes retained shell dir");
     }
 }

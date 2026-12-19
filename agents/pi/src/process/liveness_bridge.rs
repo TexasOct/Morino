@@ -2,7 +2,7 @@ use std::{
     fs::{DirBuilder, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// The supervisor and each physical process worker retain this source lease.
@@ -10,6 +10,7 @@ use std::{
 pub(super) struct LivenessBridge {
     directory: PathBuf,
     extension: PathBuf,
+    retained: AtomicBool,
 }
 
 impl LivenessBridge {
@@ -34,6 +35,7 @@ impl LivenessBridge {
         let bridge = Self {
             extension: directory.join(crate::assets::BRIDGE_ENTRY),
             directory,
+            retained: AtomicBool::new(false),
         };
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -53,10 +55,23 @@ impl LivenessBridge {
     pub(super) fn path(&self) -> &Path {
         &self.extension
     }
+
+    pub(super) fn directory_path(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Keeps the bridge directory on disk when handing off a live Pi process
+    /// across a planned daemon reload.
+    pub(super) fn retain(&self) {
+        self.retained.store(true, Ordering::Release);
+    }
 }
 
 impl Drop for LivenessBridge {
     fn drop(&mut self) {
+        if self.retained.load(Ordering::Acquire) {
+            return;
+        }
         for (name, _) in crate::assets::BRIDGE {
             let _ = std::fs::remove_file(self.directory.join(name));
         }

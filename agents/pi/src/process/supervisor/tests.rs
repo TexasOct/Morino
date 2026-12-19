@@ -45,6 +45,9 @@ fn channel_runtime(generation: u64, capacity: usize) -> (RuntimeHandle, Receiver
             readers: Vec::new(),
             writer: None,
         },
+        hosted: None,
+        workspace: std::path::PathBuf::new(),
+        bridge_dir: None,
     };
     (handle, command_rx)
 }

@@ -23,6 +23,7 @@ pub struct AcpHost {
     config: AcpAgentConfig,
     catalog: Catalog,
     runtime: Option<tokio::runtime::Handle>,
+    process_host: Option<std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
     sessions: HashMap<SessionId, SessionHost>,
     identities: HashMap<SessionId, LogContext>,
     wake: Option<AgentWake>,
@@ -41,6 +42,7 @@ impl AcpHost {
             config,
             catalog,
             runtime: None,
+            process_host: None,
             sessions: HashMap::new(),
             identities: HashMap::new(),
             wake: None,
@@ -52,6 +54,7 @@ impl AcpHost {
         let config = self.config.clone();
         let catalog = self.catalog.clone();
         let runtime = self.runtime.clone();
+        let process_host = self.process_host.clone();
         let wake = self.wake.clone();
         let consumer = self.permission_consumer.clone();
         let identity = self.identities.remove(session);
@@ -59,6 +62,9 @@ impl AcpHost {
             let mut host = SessionHost::with_catalog(config, catalog);
             if let Some(runtime) = runtime {
                 host = host.with_runtime(runtime);
+            }
+            if let Some(process_host) = process_host {
+                host = host.with_process_host(process_host);
             }
             host.set_event_ready_wake(wake);
             host.set_permission_consumer(consumer);
@@ -72,6 +78,15 @@ impl AcpHost {
     /// Share the host's Tokio runtime for ACP session driver tasks.
     pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
         self.runtime = Some(runtime);
+        self
+    }
+
+    /// Delegate child process custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
+    pub fn with_process_host(
+        mut self,
+        process_host: std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+    ) -> Self {
+        self.process_host = Some(process_host);
         self
     }
 

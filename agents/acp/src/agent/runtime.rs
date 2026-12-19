@@ -38,6 +38,7 @@ const DRAIN_HEADROOM: usize = 64;
 pub(super) struct SessionHost {
     catalog: super::catalog::Catalog,
     runtime: Option<tokio::runtime::Handle>,
+    process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
     run: Option<Run>,
     retired: Option<AgentStopOutcome>,
     retained_native: Option<(SessionId, NativeSessionIdentity)>,
@@ -1069,6 +1070,7 @@ impl SessionHost {
         Self {
             catalog,
             runtime: None,
+            process_host: None,
             run: None,
             retired: None,
             retained_native: None,
@@ -1081,6 +1083,14 @@ impl SessionHost {
 
     pub(super) fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
         self.runtime = Some(runtime);
+        self
+    }
+
+    pub(super) fn with_process_host(
+        mut self,
+        process_host: Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+    ) -> Self {
+        self.process_host = Some(process_host);
         self
     }
     /// Retire only joined, semantically drained sources with no remaining
@@ -1166,6 +1176,13 @@ impl SessionHost {
         let mut options = SessionOptions::new(workspace.clone())
             .with_permission_consumer(self.permission_consumer.clone());
         options.history_scope = Some(self.catalog.history_scope());
+        if let Some(host) = &self.process_host {
+            options = options.with_process_host(
+                Arc::clone(host),
+                self.catalog.history_scope(),
+                request.session.0.clone(),
+            );
+        }
         if let Some((_, remote)) = resume {
             options = options.resuming(remote);
         }

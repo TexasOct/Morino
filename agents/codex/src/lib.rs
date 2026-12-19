@@ -50,13 +50,28 @@ pub(crate) fn permission_option(workspace_write: bool) -> SessionOption {
 }
 
 /// Captured launch policy. Construction never probes or starts the executable.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CodexConfig {
     pub(crate) executable: PathBuf,
     pub(crate) startup_timeout: Duration,
     pub(crate) catalog_only: bool,
     pub(crate) native_home: Option<PathBuf>,
     pub(crate) workspace_write: bool,
+    pub(crate) process_host:
+        Option<std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+}
+
+impl std::fmt::Debug for CodexConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodexConfig")
+            .field("executable", &self.executable)
+            .field("startup_timeout", &self.startup_timeout)
+            .field("catalog_only", &self.catalog_only)
+            .field("native_home", &self.native_home)
+            .field("workspace_write", &self.workspace_write)
+            .field("has_process_host", &self.process_host.is_some())
+            .finish()
+    }
 }
 
 impl Default for CodexConfig {
@@ -69,6 +84,7 @@ impl Default for CodexConfig {
             catalog_only: false,
             native_home: None,
             workspace_write: true,
+            process_host: None,
         }
     }
 }
@@ -96,6 +112,17 @@ impl CodexConfig {
     }
     pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
         self.startup_timeout = timeout;
+        self
+    }
+    pub fn with_native_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.native_home = Some(home.into());
+        self
+    }
+    pub fn with_process_host(
+        mut self,
+        host: std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+    ) -> Self {
+        self.process_host = Some(host);
         self
     }
 }

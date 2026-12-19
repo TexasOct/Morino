@@ -24,7 +24,7 @@ pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_UPDATE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_PROMPT_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct SessionOptions {
     pub workspace: PathBuf,
@@ -32,6 +32,25 @@ pub struct SessionOptions {
     pub startup_timeout: Duration,
     pub permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     pub(crate) history_scope: Option<String>,
+    pub(crate) process_host:
+        Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    pub(crate) agent_key: Option<String>,
+    pub(crate) session_id: Option<String>,
+}
+
+impl std::fmt::Debug for SessionOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SessionOptions")
+            .field("workspace", &self.workspace)
+            .field("resume", &self.resume)
+            .field("startup_timeout", &self.startup_timeout)
+            .field("permission_consumer", &self.permission_consumer)
+            .field("history_scope", &self.history_scope)
+            .field("supervised", &self.process_host.is_some())
+            .field("agent_key", &self.agent_key)
+            .finish()
+    }
 }
 
 impl SessionOptions {
@@ -42,7 +61,22 @@ impl SessionOptions {
             startup_timeout: Duration::from_secs(45),
             permission_consumer: Default::default(),
             history_scope: None,
+            process_host: None,
+            agent_key: None,
+            session_id: None,
         }
+    }
+
+    pub fn with_process_host(
+        mut self,
+        process_host: Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+        agent_key: impl Into<String>,
+        session_id: impl Into<String>,
+    ) -> Self {
+        self.process_host = Some(process_host);
+        self.agent_key = Some(agent_key.into());
+        self.session_id = Some(session_id.into());
+        self
     }
 
     pub fn with_permission_consumer(

@@ -29,6 +29,7 @@ pub mod intent;
 pub mod launch;
 pub mod model;
 pub mod observation;
+pub mod process_host;
 pub mod profile;
 pub mod registry;
 pub mod response;

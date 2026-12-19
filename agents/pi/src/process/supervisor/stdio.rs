@@ -1,6 +1,7 @@
+#[cfg(not(unix))]
+use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::{
     io::{self, Read},
-    process::{ChildStderr, ChildStdin, ChildStdout},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -216,13 +217,12 @@ async fn write_command_async(
 #[cfg(unix)]
 pub(super) fn spawn_writer_async(
     runtime: &tokio::runtime::Handle,
-    stdin: ChildStdin,
+    stdin: std::os::fd::OwnedFd,
     mut command_rx: tokio::sync::mpsc::Receiver<Value>,
     context: PipeContext,
     mut reaped_rx: tokio::sync::watch::Receiver<bool>,
 ) -> io::Result<WorkerHandle> {
-    use std::os::fd::OwnedFd;
-    let file = std::fs::File::from(OwnedFd::from(stdin));
+    let file = std::fs::File::from(stdin);
     // SAFETY: the pipe fd is owned here and lives as long as the AsyncFd.
     let mut async_stdin = unsafe {
         tokio::io::unix::AsyncFd::register_with_interest(
@@ -343,12 +343,11 @@ pub(super) fn spawn_writer_async(
 #[cfg(unix)]
 pub(super) fn spawn_stdout_reader_async(
     runtime: &tokio::runtime::Handle,
-    stdout: ChildStdout,
+    stdout: std::os::fd::OwnedFd,
     context: PipeContext,
     mut reaped_rx: tokio::sync::watch::Receiver<bool>,
 ) -> io::Result<WorkerHandle> {
-    use std::os::fd::OwnedFd;
-    let file = std::fs::File::from(OwnedFd::from(stdout));
+    let file = std::fs::File::from(stdout);
     // SAFETY: the pipe fd is owned here and lives as long as the AsyncFd.
     let async_stdout = unsafe {
         tokio::io::unix::AsyncFd::register_with_interest(
@@ -579,12 +578,11 @@ pub(super) fn spawn_stdout_reader_async(
 #[cfg(unix)]
 pub(super) fn spawn_stderr_reader_async(
     runtime: &tokio::runtime::Handle,
-    stderr: ChildStderr,
+    stderr: std::os::fd::OwnedFd,
     context: PipeContext,
     mut reaped_rx: tokio::sync::watch::Receiver<bool>,
 ) -> io::Result<WorkerHandle> {
-    use std::os::fd::OwnedFd;
-    let file = std::fs::File::from(OwnedFd::from(stderr));
+    let file = std::fs::File::from(stderr);
     // SAFETY: the pipe fd is owned here and lives as long as the AsyncFd.
     let async_stderr = unsafe {
         tokio::io::unix::AsyncFd::register_with_interest(

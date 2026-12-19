@@ -391,6 +391,7 @@ struct Worker {
     steer_available: bool,
     steer_flag: Arc<std::sync::atomic::AtomicBool>,
     steers: Vec<PendingSteer>,
+    adopted_init: Option<(NativeSessionIdentity, serde_json::Value, bool)>,
 }
 
 /// One accepted message waiting for its agent's next tool boundary.
@@ -760,6 +761,19 @@ impl Worker {
         self.steer_available = steer;
         self.steer_flag.store(steer, Ordering::Release);
         self.subagents.set_steering(steer);
+        self.owned.update_meta(
+            octarium_agent_protocol::process_host::AgentHandoffMeta {
+                schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                agent_key: crate::KEY.to_owned(),
+                session_id: self.emitter.session.0.clone(),
+                workspace: self.workspace.clone(),
+                native_session_id: native.session_id.0.clone(),
+                agent_state: serde_json::json!({
+                    "init": value,
+                    "steer": steer,
+                }),
+            },
+        );
         let events = self.projection.initialize(&value, steer);
         self.emit_all(events);
         self.publish_subagents();
@@ -1248,7 +1262,27 @@ impl Worker {
     }
 
     fn run(mut self) {
-        let _ = self.write(&protocol::initialize_frame());
+        if let Some((native, value, steer)) = self.adopted_init.take() {
+            self.projection.set_session_file(Some(storage::session_path(
+                &self.home,
+                &self.workspace,
+                &native.session_id.0,
+            )));
+            let dir =
+                subagents::SessionDir::new(&self.home, &self.workspace, &native.session_id.0);
+            self.subagents.adopt_disk(&dir);
+            self.subagent_dir = Some(dir);
+            self.emit(AgentEvent::Session(SessionEvent::SessionLiveness(
+                SessionLiveness {
+                    active: true,
+                    subagents_registered: true,
+                },
+            )));
+            self.hooks_pending = Some((std::time::Instant::now(), value, native));
+            self.finish_initialize(steer);
+        } else {
+            let _ = self.write(&protocol::initialize_frame());
+        }
         let mut seen = 0u64;
         let mut stopping: Option<Instant> = None;
         let mut forced = false;
@@ -1272,12 +1306,14 @@ impl Worker {
                 if let Some(pending) = self.permissions.remove(&id) {
                     self.gate.remove(&self.emitter.session, &pending.request_id);
                     self.projection.forget_permission(&pending.request_id);
-                    let _ = self.write(&protocol::permission_response(
-                        &pending.request_id,
-                        false,
-                        "Permission responder disconnected",
-                        pending.input,
-                    ));
+                    if !self.owned.is_handoff() {
+                        let _ = self.write(&protocol::permission_response(
+                            &pending.request_id,
+                            false,
+                            "Permission responder disconnected",
+                            pending.input,
+                        ));
+                    }
                     self.emit(AgentEvent::PermissionSettled {
                         request: pending.request_id,
                         timed_out: false,
@@ -1287,10 +1323,16 @@ impl Worker {
             self.steer_deadline();
             if stopping.is_none() && self.owned.channel.stopping() {
                 stopping = Some(Instant::now());
-                self.owned.close_input();
+                if !self.owned.is_handoff() {
+                    self.owned.close_input();
+                }
             }
             let code = self.owned.try_wait();
             if let Some(code) = code {
+                if self.owned.is_handoff() {
+                    process::report_exit(&self.owned.channel, process::Exit { forced: false, code: Some(0) });
+                    return;
+                }
                 while let Ok(line) = self.owned.lines.try_recv() {
                     self.line(line);
                 }
@@ -1303,6 +1345,10 @@ impl Worker {
                 return;
             }
             if let Some(started) = stopping {
+                if self.owned.is_handoff() {
+                    process::report_exit(&self.owned.channel, process::Exit { forced: false, code: Some(0) });
+                    return;
+                }
                 let grace = process::GRACEFUL_STOP;
                 if !forced && started.elapsed() >= grace {
                     self.owned.kill_group();
@@ -1441,19 +1487,117 @@ fn spawn(
     let expected_resume = expected.as_ref().map(|native| native.session_id.0.clone());
     let home_for_handle = home.clone();
     let (commands, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
-    let (child, stdin, pipes) = process::spawn(
-        &config.executable,
-        &arguments,
-        &request.workspace,
-        &home,
-        command_rx,
-    )
-    .map_err(|detail| AgentStartError::Transport {
-        detail,
-        phase: "spawn",
-        reason: "io",
-    })?;
-    let channel = Arc::clone(&pipes.channel);
+    let mut adopted_init: Option<(NativeSessionIdentity, serde_json::Value, bool)> = None;
+    let owned = {
+        #[cfg(unix)]
+        {
+            if let Some(host) = &config.process_host {
+                let adopted = if let Some(native_id) = &expected_resume {
+                    let key = octarium_agent_protocol::process_host::AdoptionKey {
+                        agent_key: crate::KEY.to_owned(),
+                        workspace: request.workspace.clone(),
+                        native_session_id: native_id.clone(),
+                    };
+                    host.adopt_pipes(&key).ok().flatten()
+                } else {
+                    None
+                };
+                if let Some(adopted) = adopted {
+                    let (backing, stdin, pipes, meta) = process::from_adopted(adopted, command_rx)
+                        .map_err(|detail| AgentStartError::Transport {
+                            detail,
+                            phase: "adopt",
+                            reason: "io",
+                        })?;
+                    let init_value = meta
+                        .agent_state
+                        .get("init")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({}));
+                    let steer = meta
+                        .agent_state
+                        .get("steer")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    if let Some(native) = expected.clone() {
+                        adopted_init = Some((native, init_value, steer));
+                    }
+                    process::Owned::from_backing(backing, stdin, pipes)
+                } else {
+                    static SEQ: AtomicU64 = AtomicU64::new(1);
+                    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+                    let mut argv = Vec::with_capacity(1 + arguments.len());
+                    argv.push(config.executable.to_string_lossy().into_owned());
+                    argv.extend(
+                        arguments
+                            .iter()
+                            .map(|arg| arg.to_string_lossy().into_owned()),
+                    );
+                    let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
+                        id: format!("claude-{}-{seq}", std::process::id()),
+                        label: crate::KEY.to_owned(),
+                        argv,
+                        cwd: request.workspace.clone(),
+                        env: vec![
+                            (
+                                "CLAUDE_CONFIG_DIR".to_owned(),
+                                home.to_string_lossy().into_owned(),
+                            ),
+                            ("CLAUDE_CODE_ENTRYPOINT".to_owned(), "sdk-ts".to_owned()),
+                        ],
+                        meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
+                            schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                            agent_key: crate::KEY.to_owned(),
+                            session_id: request.session.0.clone(),
+                            workspace: request.workspace.clone(),
+                            native_session_id: session.clone(),
+                            agent_state: serde_json::json!({}),
+                        },
+                    };
+                    let (backing, stdin, pipes) =
+                        process::spawn_supervised(host.as_ref(), spec, command_rx).map_err(
+                            |detail| AgentStartError::Transport {
+                                detail,
+                                phase: "spawn",
+                                reason: "io",
+                            },
+                        )?;
+                    process::Owned::from_backing(backing, stdin, pipes)
+                }
+            } else {
+                let (child, stdin, pipes) = process::spawn(
+                    &config.executable,
+                    &arguments,
+                    &request.workspace,
+                    &home,
+                    command_rx,
+                )
+                .map_err(|detail| AgentStartError::Transport {
+                    detail,
+                    phase: "spawn",
+                    reason: "io",
+                })?;
+                process::Owned::new(child, stdin, pipes)
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let (child, stdin, pipes) = process::spawn(
+                &config.executable,
+                &arguments,
+                &request.workspace,
+                &home,
+                command_rx,
+            )
+            .map_err(|detail| AgentStartError::Transport {
+                detail,
+                phase: "spawn",
+                reason: "io",
+            })?;
+            process::Owned::new(child, stdin, pipes)
+        }
+    };
+    let channel = Arc::clone(&owned.channel);
     let (startup, ready) = mpsc::sync_channel(1);
     let generation_atomic = Arc::clone(&emitter.generation);
     let generation = generation_atomic.load(Ordering::Acquire);
@@ -1465,7 +1609,7 @@ fn spawn(
         workspace: request.workspace.clone(),
         emitter: emitter.clone(),
         projection: protocol::Projection::new(session.clone()),
-        owned: process::Owned::new(child, stdin, pipes),
+        owned,
         completions: HashMap::new(),
         permissions: HashMap::new(),
         gate: Arc::clone(&gate),
@@ -1482,6 +1626,7 @@ fn spawn(
         steer_available: false,
         steer_flag: Arc::clone(&steer_flag),
         steers: Vec::new(),
+        adopted_init,
     };
     let thread = std::thread::Builder::new()
         .name("octarium-claude-session".into())

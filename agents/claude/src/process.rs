@@ -242,6 +242,126 @@ pub(crate) fn spawn<C: Send + 'static>(
     ))
 }
 
+#[cfg(unix)]
+pub(crate) enum ChildBacking {
+    Local(StdChild),
+    Supervised(Box<dyn octarium_agent_protocol::process_host::HostedProcess>),
+}
+
+#[cfg(not(unix))]
+pub(crate) enum ChildBacking {
+    Local(StdChild),
+}
+
+#[cfg(unix)]
+pub(crate) enum StdinWriter {
+    Local(ChildStdin),
+    Pipe(std::fs::File),
+}
+
+#[cfg(not(unix))]
+pub(crate) enum StdinWriter {
+    Local(ChildStdin),
+}
+
+impl StdinWriter {
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Local(stdin) => stdin.write_all(bytes),
+            #[cfg(unix)]
+            Self::Pipe(file) => file.write_all(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Local(stdin) => stdin.flush(),
+            #[cfg(unix)]
+            Self::Pipe(file) => file.flush(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn start_pipe_readers<C: Send + 'static>(
+    stdout: std::fs::File,
+    stderr: std::fs::File,
+    commands: Receiver<C>,
+) -> Result<Pipes<C>, String> {
+    let channel = Arc::new(Channel::new());
+    let (line_tx, lines) = std::sync::mpsc::sync_channel(512);
+    {
+        let channel = Arc::clone(&channel);
+        std::thread::Builder::new()
+            .name("octarium-claude-stdout".into())
+            .spawn(move || read_stdout(stdout, line_tx, &channel))
+            .map_err(|error| error.to_string())?;
+    }
+    {
+        let channel = Arc::clone(&channel);
+        std::thread::Builder::new()
+            .name("octarium-claude-stderr".into())
+            .spawn(move || {
+                for line in BufReader::new(stderr).lines() {
+                    let Ok(line) = line else { break };
+                    channel.note_stderr(&line);
+                }
+                channel.signal();
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(Pipes {
+        lines,
+        commands,
+        channel,
+    })
+}
+
+#[cfg(unix)]
+pub(crate) fn spawn_supervised<C: Send + 'static>(
+    host: &dyn octarium_agent_protocol::process_host::ProcessHost,
+    spec: octarium_agent_protocol::process_host::PipesSpawnSpec,
+    commands: Receiver<C>,
+) -> Result<(ChildBacking, StdinWriter, Pipes<C>), String> {
+    let stdio = host.spawn_pipes(spec)?;
+    let pipes = start_pipe_readers(
+        std::fs::File::from(stdio.stdout),
+        std::fs::File::from(stdio.stderr),
+        commands,
+    )?;
+    Ok((
+        ChildBacking::Supervised(stdio.process),
+        StdinWriter::Pipe(std::fs::File::from(stdio.stdin)),
+        pipes,
+    ))
+}
+
+#[cfg(unix)]
+pub(crate) fn from_adopted<C: Send + 'static>(
+    adopted: octarium_agent_protocol::process_host::AdoptedPipes,
+    commands: Receiver<C>,
+) -> Result<
+    (
+        ChildBacking,
+        StdinWriter,
+        Pipes<C>,
+        octarium_agent_protocol::process_host::AgentHandoffMeta,
+    ),
+    String,
+> {
+    let pipes = start_pipe_readers(
+        std::fs::File::from(adopted.stdio.stdout),
+        std::fs::File::from(adopted.stdio.stderr),
+        commands,
+    )?;
+    Ok((
+        ChildBacking::Supervised(adopted.stdio.process),
+        StdinWriter::Pipe(std::fs::File::from(adopted.stdio.stdin)),
+        pipes,
+        adopted.meta,
+    ))
+}
+
 #[cfg(not(unix))]
 pub(crate) fn spawn<C: Send + 'static>(
     _executable: &std::path::Path,
@@ -312,8 +432,8 @@ fn drain_line(reader: &mut impl BufRead) -> bool {
 
 /// A session thread's child handle: one writer, one waiter, one group kill.
 pub(crate) struct Owned<C> {
-    child: Option<StdChild>,
-    stdin: Option<ChildStdin>,
+    child: Option<ChildBacking>,
+    stdin: Option<StdinWriter>,
     pub(crate) channel: Arc<Channel>,
     pub(crate) lines: Receiver<String>,
     pub(crate) commands: Receiver<C>,
@@ -324,6 +444,26 @@ impl<C> Owned<C> {
     pub(crate) fn new(child: StdChild, stdin: ChildStdin, pipes: Pipes<C>) -> Self {
         let pid = child.id() as i32;
         Self {
+            child: Some(ChildBacking::Local(child)),
+            stdin: Some(StdinWriter::Local(stdin)),
+            channel: pipes.channel,
+            lines: pipes.lines,
+            commands: pipes.commands,
+            pid,
+        }
+    }
+
+    pub(crate) fn from_backing(
+        child: ChildBacking,
+        stdin: StdinWriter,
+        pipes: Pipes<C>,
+    ) -> Self {
+        let pid = match &child {
+            ChildBacking::Local(child) => child.id() as i32,
+            #[cfg(unix)]
+            ChildBacking::Supervised(proc) => proc.pid() as i32,
+        };
+        Self {
             child: Some(child),
             stdin: Some(stdin),
             channel: pipes.channel,
@@ -333,7 +473,30 @@ impl<C> Owned<C> {
         }
     }
 
+    pub(crate) fn is_handoff(&self) -> bool {
+        #[cfg(unix)]
+        if let Some(ChildBacking::Supervised(proc)) = self.child.as_ref() {
+            return proc.is_handoff();
+        }
+        false
+    }
+
+    pub(crate) fn update_meta(
+        &self,
+        meta: octarium_agent_protocol::process_host::AgentHandoffMeta,
+    ) {
+        #[cfg(unix)]
+        if let Some(ChildBacking::Supervised(proc)) = self.child.as_ref() {
+            proc.update_meta(meta);
+        }
+        #[cfg(not(unix))]
+        let _ = meta;
+    }
+
     pub(crate) fn write(&mut self, frame: &str) -> std::io::Result<()> {
+        if self.is_handoff() {
+            return Ok(());
+        }
         let Some(stdin) = self.stdin.as_mut() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
@@ -346,37 +509,68 @@ impl<C> Owned<C> {
     }
 
     pub(crate) fn close_input(&mut self) {
+        if self.is_handoff() {
+            return;
+        }
         self.stdin = None;
     }
 
-    /// `Some(code)` means the physical process has been reaped.
+    /// `Some(code)` means the physical process has been reaped (or detached for handoff).
     pub(crate) fn try_wait(&mut self) -> Option<Option<i32>> {
         let child = self.child.as_mut()?;
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                self.child = None;
-                Some(status.code())
-            }
-            Ok(None) => None,
-            Err(_) => {
-                self.child = None;
-                Some(None)
+        match child {
+            ChildBacking::Local(local) => match local.try_wait() {
+                Ok(Some(status)) => {
+                    self.child = None;
+                    Some(status.code())
+                }
+                Ok(None) => None,
+                Err(_) => {
+                    self.child = None;
+                    Some(None)
+                }
+            },
+            #[cfg(unix)]
+            ChildBacking::Supervised(proc) => {
+                if let Some(code) = proc.try_exit_code() {
+                    if !proc.is_handoff() {
+                        let _ = proc.close(200);
+                    }
+                    self.child = None;
+                    Some(code)
+                } else {
+                    None
+                }
             }
         }
     }
 
     pub(crate) fn kill_group(&self) {
-        // The child leads its own session, so its process group id equals its pid.
-        unsafe {
-            libc::kill(-self.pid, libc::SIGKILL);
+        match self.child.as_ref() {
+            Some(ChildBacking::Local(_)) => {
+                // The child leads its own session, so its process group id equals its pid.
+                unsafe {
+                    libc::kill(-self.pid, libc::SIGKILL);
+                }
+            }
+            #[cfg(unix)]
+            Some(ChildBacking::Supervised(proc)) => {
+                if !proc.is_handoff() {
+                    let _ = proc.close(200);
+                }
+            }
+            None => {}
         }
     }
 }
 
 impl<C> Drop for Owned<C> {
     fn drop(&mut self) {
+        if self.is_handoff() {
+            return;
+        }
         self.kill_group();
-        if let Some(mut child) = self.child.take() {
+        if let Some(ChildBacking::Local(mut child)) = self.child.take() {
             let _ = child.wait();
         }
     }

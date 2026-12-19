@@ -105,6 +105,9 @@ impl Receiver {
             fresh_until: None,
         })
     }
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
     pub(crate) fn enable_resume(&mut self) {
         self.codec.enable_resume();
     }

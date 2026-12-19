@@ -33,7 +33,7 @@ pub fn turn_interrupted(result: &serde_json::Value) -> bool {
 }
 
 /// Captured launch policy. Construction never probes or starts the executable.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ClaudeConfig {
     pub(crate) executable: std::path::PathBuf,
     pub(crate) startup_timeout: std::time::Duration,
@@ -41,6 +41,21 @@ pub struct ClaudeConfig {
     pub(crate) native_home: Option<std::path::PathBuf>,
     /// Extra argv appended after the adapter's own flags.
     pub(crate) arguments: Vec<std::ffi::OsString>,
+    /// Optional external stdio process container for live handoff across restarts.
+    pub(crate) process_host: Option<std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+}
+
+impl std::fmt::Debug for ClaudeConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ClaudeConfig")
+            .field("executable", &self.executable)
+            .field("startup_timeout", &self.startup_timeout)
+            .field("native_home", &self.native_home)
+            .field("arguments", &self.arguments)
+            .field("supervised", &self.process_host.is_some())
+            .finish()
+    }
 }
 
 impl Default for ClaudeConfig {
@@ -52,6 +67,7 @@ impl Default for ClaudeConfig {
             startup_timeout: std::time::Duration::from_secs(60),
             native_home: None,
             arguments: Vec::new(),
+            process_host: None,
         }
     }
 }
@@ -78,6 +94,15 @@ impl ClaudeConfig {
     /// Append one argument to the native launch without interpreting it.
     pub fn with_argument(mut self, argument: impl Into<std::ffi::OsString>) -> Self {
         self.arguments.push(argument.into());
+        self
+    }
+
+    /// Delegate child process custody to an external [`octarium_agent_protocol::process_host::ProcessHost`].
+    pub fn with_process_host(
+        mut self,
+        process_host: std::sync::Arc<dyn octarium_agent_protocol::process_host::ProcessHost>,
+    ) -> Self {
+        self.process_host = Some(process_host);
         self
     }
 }

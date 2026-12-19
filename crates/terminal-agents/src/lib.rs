@@ -49,6 +49,20 @@ pub fn verify_pi_resume_selection(locator: &str, root: &Path, reported_session: 
     })
 }
 
+enum AgentDir {
+    Ephemeral(TempDir),
+    Persistent(PathBuf),
+}
+
+impl AgentDir {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Ephemeral(dir) => dir.path(),
+            Self::Persistent(path) => path.as_path(),
+        }
+    }
+}
+
 /// Native program names, observation injection, event vocabularies and resume
 /// flags stay behind this launch facade.
 pub struct PreparedAgent {
@@ -56,7 +70,7 @@ pub struct PreparedAgent {
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     receiver: Option<hooks::Receiver>,
-    _directory: Option<TempDir>,
+    directory: Option<AgentDir>,
     supported: bool,
     /// The program reports its own activity (OSC 7501), so adapter state
     /// events are dropped and the terminal light follows the protocol.
@@ -205,7 +219,7 @@ impl PreparedAgent {
                 arguments,
                 environment: Vec::new(),
                 receiver: None,
-                _directory: None,
+                directory: None,
                 supported: false,
                 program_activity: false,
                 restore_context: None,
@@ -248,7 +262,7 @@ impl PreparedAgent {
             environment,
             receiver,
             program_activity,
-            _directory: directory,
+            directory: directory.map(AgentDir::Ephemeral),
             supported,
             restore_context: None,
         })
@@ -265,6 +279,62 @@ impl PreparedAgent {
     }
     pub fn supported(&self) -> bool {
         self.supported
+    }
+    /// Return the hook directory, token, and activity flag without disarming cleanup.
+    pub fn hook_dir_and_token(&self) -> Option<(PathBuf, String, bool)> {
+        let receiver = self.receiver.as_ref()?;
+        let dir = self.directory.as_ref()?;
+        Some((
+            dir.path().to_path_buf(),
+            receiver.token().to_owned(),
+            self.program_activity,
+        ))
+    }
+    /// Persist the hook directory across daemon handoff so `Drop` leaves
+    /// extension/hook scripts and the events socket path intact.
+    pub fn retain_hook_dir(&mut self) -> Option<(PathBuf, String, bool)> {
+        let token = self.receiver.as_ref()?.token().to_owned();
+        let dir = self.directory.take()?;
+        let path = match dir {
+            AgentDir::Ephemeral(temp) => temp.keep(),
+            AgentDir::Persistent(existing) => existing,
+        };
+        self.directory = Some(AgentDir::Persistent(path.clone()));
+        Some((path, token, self.program_activity))
+    }
+    /// Re-bind the hook receiver socket inside a previously retained directory.
+    pub fn reattach_receiver(
+        kind: TerminalAgentKind,
+        dir: PathBuf,
+        token: String,
+        program_activity: bool,
+    ) -> Result<Self, String> {
+        if !dir.is_dir() {
+            return Err(format!("agent hook directory missing: {}", dir.display()));
+        }
+        let socket = dir.join("events");
+        let _ = fs::remove_file(&socket);
+        let receiver = hooks::Receiver::bind(&socket, token, kind)?;
+        Ok(Self {
+            executable: PathBuf::new(),
+            arguments: Vec::new(),
+            environment: Vec::new(),
+            receiver: Some(receiver),
+            directory: Some(AgentDir::Persistent(dir)),
+            supported: true,
+            program_activity,
+            restore_context: None,
+        })
+    }
+    /// Remove a previously retained agent hook directory.
+    pub fn cleanup_hook_dir(dir: &Path) {
+        if dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("octarium-agent-"))
+        {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
     pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
         let Some(receiver) = &mut self.receiver else {
@@ -708,7 +778,7 @@ mod tests {
         assert!(config.contains("\"plugins\""));
         assert!(
             opencode
-                ._directory
+                .directory
                 .as_ref()
                 .unwrap()
                 .path()
@@ -828,7 +898,7 @@ mod tests {
         assert!(fresh.supported());
         assert!(fresh.program_activity);
         assert!(fresh.receiver.is_none());
-        assert!(fresh._directory.is_none());
+        assert!(fresh.directory.is_none());
         assert!(fresh.arguments().is_empty());
         assert!(fresh.environment().is_empty());
         assert!(fresh.drain().is_empty());
@@ -844,7 +914,7 @@ mod tests {
         assert!(resumed.supported());
         assert!(resumed.program_activity);
         assert!(resumed.receiver.is_none());
-        assert!(resumed._directory.is_none());
+        assert!(resumed.directory.is_none());
         assert!(resumed.environment().is_empty());
         assert_eq!(
             resumed

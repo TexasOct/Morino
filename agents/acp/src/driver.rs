@@ -425,7 +425,104 @@ pub(crate) async fn run(
     let startup_kind_resume = startup_kind.clone();
     let startup_kind_new = startup_kind.clone();
     let (graceful_tx, graceful_rx) = async_channel::bounded::<()>(1);
-    let (mut process, stdin, stdout, mut stderr) = match crate::process::Process::spawn(&config) {
+    let agent_key_for_meta = options
+        .agent_key
+        .clone()
+        .unwrap_or_else(|| "acp".to_owned());
+    let local_session_for_meta = options.session_id.clone().unwrap_or_default();
+    let workspace_for_meta = options.workspace.clone();
+    let mut adopted_state: Option<(InitializeResponse, NewSessionResponse)> = None;
+    let spawned = {
+        #[cfg(unix)]
+        {
+            if let Some(host) = options.process_host.clone() {
+                let adopt_key = options.resume.as_ref().map(|resume_id| {
+                    octarium_agent_protocol::process_host::AdoptionKey {
+                        agent_key: agent_key_for_meta.clone(),
+                        workspace: options.workspace.clone(),
+                        native_session_id: resume_id.0.to_string(),
+                    }
+                });
+                let adopted = if let Some(key) = adopt_key {
+                    let host_for_adopt = Arc::clone(&host);
+                    tokio::task::spawn_blocking(move || host_for_adopt.adopt_pipes(&key))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                } else {
+                    None
+                };
+                if let Some(adopted) = adopted {
+                    match crate::process::Process::from_adopted(adopted) {
+                        Ok((proc, stdin, stdout, stderr, meta)) => {
+                            if let (Ok(init), Ok(session)) = (
+                                serde_json::from_value::<InitializeResponse>(
+                                    meta.agent_state
+                                        .get("init")
+                                        .cloned()
+                                        .unwrap_or(serde_json::Value::Null),
+                                ),
+                                serde_json::from_value::<NewSessionResponse>(
+                                    meta.agent_state
+                                        .get("session")
+                                        .cloned()
+                                        .unwrap_or(serde_json::Value::Null),
+                                ),
+                            ) {
+                                adopted_state = Some((init, session));
+                            }
+                            Ok((proc, stdin, stdout, stderr))
+                        }
+                        Err(err) => Err(err),
+                    }
+                } else {
+                    static SEQ: AtomicU64 = AtomicU64::new(1);
+                    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+                    let mut argv = Vec::with_capacity(1 + config.arguments().len());
+                    argv.push(config.command().to_string_lossy().into_owned());
+                    argv.extend(config.arguments().iter().cloned());
+                    let env = config
+                        .environment()
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    let spec = octarium_agent_protocol::process_host::PipesSpawnSpec {
+                        id: format!("acp-{}-{seq}", std::process::id()),
+                        label: agent_key_for_meta.clone(),
+                        argv,
+                        cwd: options.workspace.clone(),
+                        env,
+                        meta: octarium_agent_protocol::process_host::AgentHandoffMeta {
+                            schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                            agent_key: agent_key_for_meta.clone(),
+                            session_id: local_session_for_meta.clone(),
+                            workspace: workspace_for_meta.clone(),
+                            native_session_id: options
+                                .resume
+                                .as_ref()
+                                .map(|id| id.0.to_string())
+                                .unwrap_or_default(),
+                            agent_state: serde_json::Value::Null,
+                        },
+                    };
+                    tokio::task::spawn_blocking(move || {
+                        crate::process::Process::spawn_supervised(host.as_ref(), spec)
+                    })
+                    .await
+                    .map_err(std::io::Error::other)
+                    .and_then(|res| res)
+                }
+            } else {
+                crate::process::Process::spawn(&config)
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            crate::process::Process::spawn(&config)
+        }
+    };
+    let (process, stdin, stdout, mut stderr) = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
             let message = error.to_string();
@@ -436,6 +533,9 @@ pub(crate) async fn run(
             return Err(message);
         }
     };
+    let process_slot = Arc::new(Mutex::new(Some(process)));
+    let meta_process = Arc::clone(&process_slot);
+    let close_process = Arc::clone(&process_slot);
     let physical_exit = shared.physical_exit.clone();
     let driver = acp::Client
         .v1()
@@ -561,6 +661,16 @@ pub(crate) async fn run(
         )
         .on_close(async |_cx| Err(acp::Error::internal_error().data("ACP agent closed its output")))
         .connect_with(acp::ByteStreams::new(stdin, stdout), async move |cx| {
+            let (initialized, response, history, resumed_without_replay) =
+                if let Some((adopted_init, adopted_session)) = adopted_state {
+                    if let Ok(mut expected_guard) = expected.lock() {
+                        *expected_guard = Some(adopted_session.session_id.clone());
+                    }
+                    if let Ok(mut replay_guard) = replay_complete.lock() {
+                        *replay_guard = None;
+                    }
+                    (adopted_init, adopted_session, crate::storage::ReplayCapture::default(), false)
+                } else {
             let initialized = futures_lite::future::race(
                 async {
                     cx.send_request(
@@ -754,6 +864,27 @@ pub(crate) async fn run(
                     )
                     .await??
                 };
+            if let Ok(guard) = meta_process.lock()
+                && let Some(proc) = guard.as_ref()
+                && let (Ok(init_json), Ok(session_json)) = (
+                    serde_json::to_value(&initialized),
+                    serde_json::to_value(&response),
+                )
+            {
+                proc.update_meta(octarium_agent_protocol::process_host::AgentHandoffMeta {
+                    schema: octarium_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
+                    agent_key: agent_key_for_meta.clone(),
+                    session_id: local_session_for_meta.clone(),
+                    workspace: workspace_for_meta.clone(),
+                    native_session_id: response.session_id.0.to_string(),
+                    agent_state: serde_json::json!({
+                        "init": init_json,
+                        "session": session_json,
+                    }),
+                });
+            }
+            (initialized, response, history, resumed_without_replay)
+                };
             let session_id = response.session_id.clone();
             let supports_close = initialized
                 .agent_capabilities
@@ -782,7 +913,12 @@ pub(crate) async fn run(
                 }
                 if graceful_rx.try_recv().is_ok() {
                     permissions.cancel_all(&shared);
-                    if supports_close {
+                    let is_handoff = close_process
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.as_ref().map(crate::process::Process::is_handoff))
+                        .unwrap_or(false);
+                    if supports_close && !is_handoff {
                         let _ = futures_lite::future::race(
                             async {
                                 let _ = cx
@@ -983,6 +1119,11 @@ pub(crate) async fn run(
     terminal_permissions.cancel_all(&terminal_events);
     // Dropping the transport closes its pipes. Wait the actual child, rather
     // than interpreting a finished SDK task as physical process completion.
+    let mut process = process_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .expect("ACP process slot populated");
     match process.reap().await {
         Ok(status) => {
             *physical_exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.code())

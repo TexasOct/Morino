@@ -11,6 +11,7 @@ use objc2_app_kit::{
     NSView,
 };
 use objc2_foundation::{NSData, NSDictionary, NSPoint, NSURL};
+use octarium_ui_terminal::image_paste;
 use octarium_ui_terminal::view::protocol::{self, Button, Command, MouseKind};
 
 use super::Grid;
@@ -294,7 +295,7 @@ impl Grid {
     pub(super) fn paste(&self) {
         let board = NSPasteboard::generalPasteboard();
         if let Some(path) = image_path(&board) {
-            self.paste_text(super::image_paste::quote(&path));
+            self.paste_text(image_paste::quote(&path));
             return;
         }
         if let Some(text) = file_urls(&board).filter(|paths| !paths.is_empty()) {
@@ -325,7 +326,7 @@ pub(super) fn file_urls(board: &NSPasteboard) -> Option<Vec<String>> {
     Some(
         file_paths(board)?
             .iter()
-            .map(|path| super::image_paste::quote(path))
+            .map(|path| image_paste::quote(path))
             .collect(),
     )
 }
@@ -353,12 +354,12 @@ pub(super) fn file_paths(board: &NSPasteboard) -> Option<Vec<std::path::PathBuf>
 fn image_path(board: &NSPasteboard) -> Option<std::path::PathBuf> {
     if let Some(source) = file_paths(board)?
         .into_iter()
-        .find(|path| super::image_paste::is_image(path))
+        .find(|path| image_paste::is_image(path))
     {
-        return super::image_paste::copy_from(&source, std::time::SystemTime::now());
+        return image_paste::copy_from(&source, std::time::SystemTime::now());
     }
     let data = image_data(board)?;
-    super::image_paste::write(&data.to_vec(), std::time::SystemTime::now())
+    image_paste::write(&data.to_vec(), std::time::SystemTime::now())
 }
 
 /// PNG when the pasteboard already has it, otherwise the one conversion from

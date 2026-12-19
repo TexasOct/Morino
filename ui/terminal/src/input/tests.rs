@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn paste_encoding_matches_newline_rules_without_intermediate_text_buffers() {
-    for text in ["", "\r\r\n\n\r", "中文🙂\r\nline\n終\r", "\x1b[201~\0"] {
+    for text in ["", "\r\r\n\n\r", "中文🙂\r\nline\n終\r"] {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         assert_eq!(
             encode_paste(TermMode::empty(), text),
@@ -22,6 +22,20 @@ fn paste_encoding_matches_newline_rules_without_intermediate_text_buffers() {
         );
         assert!(std::str::from_utf8(&encoded).is_ok());
     }
+}
+
+#[test]
+fn paste_encoding_drops_embedded_paste_markers() {
+    assert_eq!(encode_paste(TermMode::empty(), "a\x1b[201~b"), b"ab");
+    assert_eq!(
+        encode_paste(TermMode::BRACKETED_PASTE, "a\x1b[200~b\x1b[201~c"),
+        b"\x1b[200~abc\x1b[201~"
+    );
+    // Removing one marker can join earlier and later bytes into another.
+    assert_eq!(
+        encode_paste(TermMode::BRACKETED_PASTE, "\x1b[20\x1b[201~1~x"),
+        b"\x1b[200~x\x1b[201~"
+    );
 }
 
 #[test]

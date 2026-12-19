@@ -26,6 +26,7 @@ authenticated lane and the acquired workspace grant.
 | `frame/` | rendered frame and damage tracking |
 | `memory/` | scrollback memory and limits |
 | `capture.rs` | capture and replay of terminal output |
+| `image_paste.rs` | bounded clipboard-image temp file side channel shared by both grids |
 | `input_protocol/` | keys, paste and mouse encoding |
 | `settlement.rs` | resize/settlement ordering |
 | `palette.rs` | 256-color palette values |
@@ -78,15 +79,16 @@ store under the glyphs; their placement uses screen coordinates, so they do not
 follow the component's local scrollback while it is scrolled (needs the scroll
 offset API noted below).
 
-With the terminal focused, Cmd+K clears the primary screen and its scrollback
-locally in either grid. It does not write to the PTY or reset its modes, and
-leaves a foreground application's alternate screen intact. The opt-in Termini
+With the terminal focused, Cmd+V pastes clipboard images as bounded temporary
+image paths, copied files as quoted paths, and plain text as text in either
+grid. Bare Ctrl+V is left to the foreground program, so agent CLIs that read the
+system clipboard themselves keep their own paste handling. Cmd+K clears the
+primary screen and its scrollback locally in either grid. It does not write to
+the PTY or reset its modes, and leaves a foreground application's alternate
+screen intact. The opt-in Termini
 bridge falls back to the native grid for that replay epoch after a clear.
 
 ### P0 backlog (needs an NSH capability check first)
-
-- **Clipboard image paste** — the default NSH grid supports text paste only.
-  Clipboard image paste is available in the native AppKit grid.
 
 These iTerm2-parity items are blocked by the current `nsh-base Terminal` /
 `nsh-core` API surface, not by the emulator:

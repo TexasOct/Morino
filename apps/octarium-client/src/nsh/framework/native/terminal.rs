@@ -31,7 +31,6 @@ use self::text::{composition_selection, named_key, native_string};
 use super::NativeView;
 
 mod draw;
-mod image_paste;
 mod input;
 pub(super) mod termini;
 mod text;

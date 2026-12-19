@@ -209,13 +209,22 @@ pub fn encode_key(
     None
 }
 
-/// Normalize clipboard newlines and apply the terminal's bracketed-paste mode.
+/// Normalize clipboard newlines, drop pasted bracketed-paste markers, and apply
+/// the terminal's bracketed-paste mode.
+///
+/// The markers the text holds are dropped: a pasted `ESC [ 201~` must not end
+/// the paste early and run what follows as typed commands. They are dropped
+/// outside bracketed mode too, where the mode the emulator has read can trail
+/// the program's.
 pub fn encode_paste(mode: TermMode, text: &str) -> Vec<u8> {
+    const PASTE_START: &[u8] = b"\x1b[200~";
+    const PASTE_END: &[u8] = b"\x1b[201~";
     let bracketed = mode.contains(TermMode::BRACKETED_PASTE);
     let mut output = Vec::with_capacity(text.len() + if bracketed { 12 } else { 0 });
     if bracketed {
-        output.extend_from_slice(b"\x1b[200~");
+        output.extend_from_slice(PASTE_START);
     }
+    let body = output.len();
     // CR/LF are single-byte UTF-8 code points. Normalize directly into the
     // transport buffer instead of allocating whole-text replacement strings.
     let mut bytes = text.bytes().peekable();
@@ -228,9 +237,16 @@ pub fn encode_paste(mode: TermMode, text: &str) -> Vec<u8> {
         } else {
             byte
         });
+        // Both markers are the same length. Check after every byte so a marker
+        // formed by removing another does not survive.
+        if output.len() - body >= PASTE_END.len()
+            && (output.ends_with(PASTE_START) || output.ends_with(PASTE_END))
+        {
+            output.truncate(output.len() - PASTE_END.len());
+        }
     }
     if bracketed {
-        output.extend_from_slice(b"\x1b[201~");
+        output.extend_from_slice(PASTE_END);
     }
     output
 }

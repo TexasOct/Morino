@@ -6,6 +6,7 @@
 //! journal into `TerminalApi::write_bytes`, and the component's `Data`/`Resize`
 //! events back through the worker. A second alacritty parse in the controller
 //! still owns status, title and OSC 52; none of that is duplicated here.
+mod paste;
 mod touch_keys;
 
 use std::{
@@ -262,6 +263,33 @@ impl Grid {
         if event.validate() {
             let _ = self.worker.submit(event);
         }
+    }
+
+    /// Paste an image, file URLs, or plain text from the system clipboard.
+    ///
+    /// The terminal component's own paste event carries text only, so a
+    /// clipboard image would be lost there. Claiming Cmd+V before the component
+    /// lets the image path side channel reach the program as a normal paste.
+    fn paste_clipboard(self: &Rc<Self>) {
+        let Some(frame) = self.frame() else { return };
+        let target = (frame.mount, frame.generation);
+        let grid = Rc::downgrade(self);
+        spawn(async move {
+            let Some(text) = paste::read_clipboard_paste().await else {
+                return;
+            };
+            let Some(grid) = grid.upgrade() else { return };
+            if !(grid.active)() || (grid.blocked)() || !grid.terminal_focused() {
+                return;
+            }
+            if !grid
+                .frame()
+                .is_some_and(|frame| (frame.mount, frame.generation) == target)
+            {
+                return;
+            }
+            grid.send(Command::Paste(text));
+        });
     }
 
     /// Whether this terminal holds the keyboard, as the window tracks it.
@@ -730,6 +758,25 @@ impl Grid {
                     move |_| {
                         if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
                             grid.send(Command::Clear);
+                        }
+                    },
+                );
+            }
+        });
+        let grid = self.clone();
+        effect(move || {
+            if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                let grid = grid.clone();
+                on_key_with(
+                    "cmd+v",
+                    KeyOptions {
+                        when: nsh_core::keymap::When::Always,
+                        for_focus: true,
+                        ..Default::default()
+                    },
+                    move |_| {
+                        if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                            grid.paste_clipboard();
                         }
                     },
                 );

@@ -29,6 +29,7 @@ pub mod controller;
 pub mod daemon;
 pub mod focus;
 pub mod frame;
+pub mod image_paste;
 pub mod images;
 pub mod input;
 pub mod link;

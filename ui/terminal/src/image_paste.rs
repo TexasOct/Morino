@@ -1,10 +1,12 @@
-//! Clipboard image -> bounded temporary PNG path, the paste side channel.
+//! Clipboard image -> bounded temporary image path, the paste side channel.
 //!
 //! A terminal cannot hand pixels to an arbitrary program: there is no image in
 //! the paste payload every reader understands. So an image paste writes one
 //! bounded file and pastes its path, the same thing dropping that file on the
 //! terminal does. Only a size check and one write happen here; nothing is read
-//! back, decoded or remembered.
+//! back, decoded or remembered. Both the in-tree NSH grid and the native AppKit
+//! grid share this side channel.
+
 use std::{
     fs,
     io::ErrorKind,
@@ -13,25 +15,43 @@ use std::{
 };
 
 /// Largest encoded clipboard image this path accepts.
-pub(super) const MAX_ENCODED: usize = 8 << 20;
+pub(crate) const MAX_ENCODED: usize = 8 << 20;
 /// How many pasted images stay on disk. Older files are pruned by name.
-pub(super) const KEEP: usize = 16;
+const KEEP: usize = 16;
 
-pub(super) fn directory() -> PathBuf {
+fn directory() -> PathBuf {
     std::env::temp_dir().join("octarium-terminal-images")
 }
 
-/// Write one clipboard image and return its path, or `None` when it is too
-/// large or cannot be written. A failed side channel never blocks the paste of
-/// text that was not there anyway.
-pub(super) fn write(bytes: &[u8], now: SystemTime) -> Option<PathBuf> {
+/// The extension for an encoded image MIME type this path can hand on.
+fn extension_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/bmp" => Some("bmp"),
+        _ => None,
+    }
+}
+
+/// Write one clipboard image as PNG and return its path, or `None` when it is
+/// too large or cannot be written. A failed side channel never blocks the paste
+/// of text that was not there anyway.
+pub fn write(bytes: &[u8], now: SystemTime) -> Option<PathBuf> {
+    write_image(bytes, "image/png", now)
+}
+
+/// Write one encoded clipboard image with the extension its MIME type names.
+pub(crate) fn write_image(bytes: &[u8], mime: &str, now: SystemTime) -> Option<PathBuf> {
     if bytes.is_empty() || bytes.len() > MAX_ENCODED {
         return None;
     }
+    let extension = extension_for_mime(mime)?;
     let directory = directory();
     fs::create_dir_all(&directory).ok()?;
     let stamp = now.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    let path = directory.join(format!("paste-{stamp:013}.png"));
+    let path = directory.join(format!("paste-{stamp:013}.{extension}"));
     fs::write(&path, bytes).ok()?;
     prune(&directory, KEEP);
     Some(path)
@@ -43,7 +63,7 @@ pub(super) fn write(bytes: &[u8], now: SystemTime) -> Option<PathBuf> {
 /// under a directory with spaces (`.../Application Support/...`), which a program
 /// splits at the space, and another app may clean its cache at any time. The copy
 /// is bounded and already sized; nothing is decoded.
-pub(super) fn copy_from(source: &Path, now: SystemTime) -> Option<PathBuf> {
+pub fn copy_from(source: &Path, now: SystemTime) -> Option<PathBuf> {
     let metadata = fs::metadata(source).ok()?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ENCODED as u64 {
         return None;
@@ -68,7 +88,7 @@ pub(super) fn copy_from(source: &Path, now: SystemTime) -> Option<PathBuf> {
 }
 
 /// Whether a path names an image this terminal can hand to a program as a file.
-pub(super) fn is_image(path: &Path) -> bool {
+pub fn is_image(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
@@ -112,7 +132,7 @@ fn prune(directory: &Path, keep: usize) {
 
 /// Quote a path for shell-like readers: leave ordinary paths alone and wrap the
 /// rest so a pasted path with spaces stays one argument.
-pub(super) fn quote(path: &Path) -> String {
+pub fn quote(path: &Path) -> String {
     let text = path.to_string_lossy();
     if text
         .chars()
@@ -136,6 +156,15 @@ mod tests {
     fn rejects_empty_and_oversized_payloads_without_writing() {
         assert!(write(&[], stamp(1)).is_none());
         assert!(write(&vec![0u8; MAX_ENCODED + 1], stamp(1)).is_none());
+        assert!(write_image(b"png", "image/unknown", stamp(1)).is_none());
+    }
+
+    #[test]
+    fn writes_encoded_images_with_their_own_extension() {
+        let jpeg = write_image(b"jpeg", "image/jpeg", stamp(2)).expect("jpeg");
+        assert_eq!(jpeg.extension().and_then(|e| e.to_str()), Some("jpg"));
+        assert_eq!(fs::read(&jpeg).unwrap(), b"jpeg");
+        let _ = fs::remove_file(jpeg);
     }
 
     #[test]
@@ -143,14 +172,15 @@ mod tests {
         let before: Vec<PathBuf> = fs::read_dir(directory())
             .map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect())
             .unwrap_or_default();
-        let foreign = directory().join("not-ours.png");
-        fs::create_dir_all(directory()).unwrap();
+        let directory = directory();
+        let foreign = directory.join("not-ours.png");
+        fs::create_dir_all(&directory).unwrap();
         fs::write(&foreign, b"x").unwrap();
         for second in 1..=(KEEP as u64 + 4) {
             let path = write(b"png", stamp(second)).expect("write");
             assert!(path.exists());
         }
-        let pastes: Vec<String> = fs::read_dir(directory())
+        let pastes: Vec<String> = fs::read_dir(&directory)
             .unwrap()
             .filter_map(Result::ok)
             .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
@@ -160,7 +190,7 @@ mod tests {
         assert!(foreign.exists(), "a foreign file is not pruned");
         // Cleanup only what this test created.
         for name in pastes {
-            let path = directory().join(&name);
+            let path = directory.join(&name);
             if !before.contains(&path) {
                 let _ = fs::remove_file(path);
             }

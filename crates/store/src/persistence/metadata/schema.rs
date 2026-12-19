@@ -38,7 +38,7 @@ impl Default for UiStateV3 {
         Self {
             version: METADATA_VERSION,
             appearance: AppearancePreference::System,
-            theme_preset: ThemePreset::Teal,
+            theme_preset: ThemePreset::Blue,
             locale_override: None,
             active_workspace: None,
             projects: HashMap::new(),

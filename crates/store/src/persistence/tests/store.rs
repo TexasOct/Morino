@@ -204,7 +204,7 @@ fn invalid_restored_paths_quarantine_and_reset_to_no_workspace() {
 
     assert!(loaded.metadata_changed);
     assert_eq!(loaded.metadata.appearance, AppearancePreference::System);
-    assert_eq!(loaded.metadata.theme_preset, ThemePreset::Teal);
+    assert_eq!(loaded.metadata.theme_preset, ThemePreset::Blue);
     assert_eq!(loaded.metadata.locale_override, None);
     assert_eq!(loaded.metadata.active_workspace, None);
     assert!(loaded.metadata.workspaces.is_empty());

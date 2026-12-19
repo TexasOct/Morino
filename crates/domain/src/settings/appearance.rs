@@ -24,9 +24,9 @@ impl AppearancePreference {
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemePreset {
-    #[default]
     Teal,
     Cyan,
+    #[default]
     Blue,
     Indigo,
     Violet,
@@ -153,7 +153,7 @@ mod tests {
             AppearancePreference::default(),
             AppearancePreference::System
         );
-        assert_eq!(ThemePreset::default(), ThemePreset::Teal);
+        assert_eq!(ThemePreset::default(), ThemePreset::Blue);
         for (preference, wire) in AppearancePreference::ALL
             .into_iter()
             .zip(["system", "light", "dark"])

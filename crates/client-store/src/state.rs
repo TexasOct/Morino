@@ -208,7 +208,7 @@ impl ClientStateV4 {
             version: CLIENT_STATE_VERSION,
             generation,
             appearance: AppearancePreference::System,
-            theme_preset: ThemePreset::Teal,
+            theme_preset: ThemePreset::Blue,
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
             fonts: Default::default(),

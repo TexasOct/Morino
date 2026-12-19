@@ -36,3 +36,4 @@ perf/
 bench/
 rustqual-baseline.json
 .archify/
+/experiments/

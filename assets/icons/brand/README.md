@@ -40,16 +40,16 @@ appears in Terminal Profiles only if it maps to an adapted terminal kind.
   `<text>`, which the canvas vector replay has no fonts for, so those agents fall
   back to the generic icon instead of an empty box.
 
-## Morino app icons (A1 · Monochrome Triad)
+## Morino app icons (Monochrome Equilateral Triad)
 
-- `AppIcon.icns`: Morino's macOS application icon (A1 monochrome rounded-triangle triad),
+- `AppIcon.icns`: Morino's macOS application icon (monochrome soft-rounded equilateral-triangle triad),
   embedded into `Morino.app/Contents/Resources/AppIcon.icns` by
   [the packager](../../../packaging/distribute.py).
-- `morino-tray.pdf`: Morino's macOS menu-bar monochrome template icon (`18×18pt`, A1 three-plane alpha triad),
+- `morino-tray.pdf`: Morino's macOS menu-bar monochrome template icon (`18×18pt`, three-plane alpha triad),
   embedded by the client tray host.
 - `morino.svg`: Morino's launcher mark, installed on Linux by
   [the packager](../../../packaging/distribute.py).
 
-Full multi-platform A1 SVG and iOS icon masters live under [`../morino/`](../morino/).
+Full multi-platform SVG, rounded wordmark lockup, and iOS icon masters live under [`../morino/`](../morino/).
 
 These marks are separate from the [Tabler UI icon family](../tabler/README.md).

@@ -67,9 +67,12 @@ struct Run {
     controls: super::controls::Controls,
     configuration: Option<(u64, Receipt, SessionOperation)>,
     pending_auto_approve: Option<u64>,
-    /// Model/thinking the launch asked for, applied after `session/new` answered
-    /// them: ACP names no such option before that reply, so they cannot ride it.
-    launch: VecDeque<LaunchStep>,
+    /// Model/thinking and explicit options the launch asked for, applied after
+    /// `session/new` answered them: ACP names no such option before that reply,
+    /// so they cannot ride it. Each batch is applied independently; a refused
+    /// selection abandons only the rest of its batch so it cannot drop the
+    /// explicit permission/mode batch that follows.
+    launch: VecDeque<VecDeque<LaunchStep>>,
     /// The outstanding setter and the revision at which it was sent.
     launch_configuration: Option<(u64, LaunchStep, u64)>,
     /// The outstanding legacy mode setter during launch.
@@ -115,18 +118,25 @@ enum LaunchStep {
 }
 /// ACP's order: the thinking list belongs to the model `session/new` selected,
 /// then explicit draft permission/mode/provider options before the first turn.
-fn launch_steps(selection: &Selection, options: &[SessionOptionChange]) -> VecDeque<LaunchStep> {
-    let mut steps = VecDeque::new();
+fn launch_steps(
+    selection: &Selection,
+    options: &[SessionOptionChange],
+) -> VecDeque<VecDeque<LaunchStep>> {
+    let mut batches = VecDeque::new();
+    let mut model_scoped = VecDeque::new();
     if let Some(model) = &selection.model {
-        steps.push_back(LaunchStep::Model(model.clone()));
+        model_scoped.push_back(LaunchStep::Model(model.clone()));
     }
     if let Some(level) = &selection.thinking {
-        steps.push_back(LaunchStep::Thinking(level.clone()));
+        model_scoped.push_back(LaunchStep::Thinking(level.clone()));
+    }
+    if !model_scoped.is_empty() {
+        batches.push_back(model_scoped);
     }
     for option in options {
-        steps.push_back(LaunchStep::Option(option.clone()));
+        batches.push_back(std::iter::once(LaunchStep::Option(option.clone())).collect());
     }
-    steps
+    batches
 }
 
 impl Run {
@@ -156,14 +166,32 @@ impl Run {
     }
 
     fn launch_refuse(&mut self, step: &LaunchStep, detail: &str) {
-        self.launch.clear();
         self.launch_update = None;
         if self.launch_step_is_permission(step) {
             self.launch_failure = Some(format!(
                 "The requested permission option could not be applied before the first turn: {detail}"
             ));
+            self.launch.clear();
+        } else if let Some(batch) = self.launch.front_mut() {
+            // Abandon only the rest of this batch (for example the thinking
+            // level after an unadvertised model); later batches still apply.
+            batch.clear();
         }
         self.launch_refused(detail);
+    }
+
+    fn launch_remaining(&self) -> bool {
+        self.launch.iter().any(|batch| !batch.is_empty())
+    }
+
+    fn next_launch_step(&mut self) -> Option<LaunchStep> {
+        while let Some(batch) = self.launch.front_mut() {
+            if let Some(step) = batch.pop_front() {
+                return Some(step);
+            }
+            self.launch.pop_front();
+        }
+        None
     }
 
     fn begin_launch_remote(
@@ -198,7 +226,7 @@ impl Run {
             && self.launch_update.is_none()
             && self.launch_failure.is_none()
         {
-            let Some(step) = self.launch.pop_front() else {
+            let Some(step) = self.next_launch_step() else {
                 return;
             };
             if self.launch_step_is_current(&step) {
@@ -208,7 +236,7 @@ impl Run {
                 LaunchStep::Model(model) => {
                     let Some((id, value)) = self.controls.model_change(model) else {
                         self.launch_refuse(&step, "the agent does not advertise this choice");
-                        return;
+                        continue;
                     };
                     match self.stream.set_config_option(id, value) {
                         Ok(issued) => {
@@ -217,14 +245,14 @@ impl Run {
                         }
                         Err(error) => {
                             self.launch_refuse(&step, &error.to_string());
-                            return;
+                            continue;
                         }
                     }
                 }
                 LaunchStep::Thinking(level) => {
                     let Some((id, value)) = self.controls.thinking_change(level) else {
                         self.launch_refuse(&step, "the agent does not advertise this choice");
-                        return;
+                        continue;
                     };
                     match self.stream.set_config_option(id, value) {
                         Ok(issued) => {
@@ -233,7 +261,7 @@ impl Run {
                         }
                         Err(error) => {
                             self.launch_refuse(&step, &error.to_string());
-                            return;
+                            continue;
                         }
                     }
                 }
@@ -241,7 +269,7 @@ impl Run {
                     use super::controls::OptionChange;
                     let Some(change) = self.controls.option_change(change) else {
                         self.launch_refuse(&step, "the agent does not advertise this option");
-                        return;
+                        continue;
                     };
                     match change {
                         OptionChange::Configuration(id, value) => {
@@ -252,7 +280,7 @@ impl Run {
                                 }
                                 Err(error) => {
                                     self.launch_refuse(&step, &error.to_string());
-                                    return;
+                                    continue;
                                 }
                             }
                         }
@@ -260,7 +288,7 @@ impl Run {
                             Ok(issued) => self.launch_mode = Some((issued, step)),
                             Err(error) => {
                                 self.launch_refuse(&step, &error.to_string());
-                                return;
+                                continue;
                             }
                         },
                         OptionChange::EnterAutoApprove { remote } => {
@@ -269,7 +297,7 @@ impl Run {
                                 if let Err(detail) = self.begin_launch_remote(step.clone(), remote)
                                 {
                                     self.launch_refuse(&step, &detail);
-                                    return;
+                                    continue;
                                 }
                             } else {
                                 let _ = self.stream.set_auto_approve(true);
@@ -285,7 +313,7 @@ impl Run {
                                 && let Err(detail) = self.begin_launch_remote(step.clone(), remote)
                             {
                                 self.launch_refuse(&step, &detail);
-                                return;
+                                continue;
                             }
                         }
                     }
@@ -299,7 +327,12 @@ impl Run {
             LaunchStep::Model(requested) => self.controls.model().is_some_and(|model| {
                 model.provider == requested.provider && model.id == requested.id
             }),
-            LaunchStep::Thinking(level) => self.controls.thinking().as_ref() == Some(level),
+            LaunchStep::Thinking(level) => match self.controls.thinking().as_ref() {
+                Some(current) => current == level,
+                // A model that advertises no thinking option is already at the
+                // catalog's `off` default: nothing to send, never a refusal.
+                None => matches!(level, ThinkingLevel::Off),
+            },
             LaunchStep::Option(change) => self
                 .controls
                 .options()
@@ -319,7 +352,7 @@ impl Run {
         self.stream.set_event_ready_wake(Some(Arc::new(move || {
             let _ = tx.try_send(());
         })));
-        let deadline = Instant::now() + LAUNCH_CONFIRMATION_TIMEOUT;
+        let mut deadline = Instant::now() + LAUNCH_CONFIRMATION_TIMEOUT;
         loop {
             if !self.drain() || self.stopping || self.exited {
                 return Err(launch_start_error("ACP stream could not finish startup"));
@@ -328,7 +361,7 @@ impl Run {
             if let Some(failure) = self.launch_failure.take() {
                 return Err(launch_start_error(&failure));
             }
-            if self.launch.is_empty()
+            if !self.launch_remaining()
                 && self.launch_configuration.is_none()
                 && self.launch_mode.is_none()
                 && self.launch_update.is_none()
@@ -339,14 +372,14 @@ impl Run {
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .is_err()
             {
-                if let Some(step) = self
+                let pending = self
                     .launch_configuration
                     .as_ref()
-                    .map(|(_, step, _)| step)
-                    .or_else(|| self.launch_mode.as_ref().map(|(_, step)| step))
-                {
-                    let permission = self.launch_step_is_permission(step);
-                    if permission {
+                    .map(|(_, step, _)| step.clone())
+                    .or_else(|| self.launch_mode.as_ref().map(|(_, step)| step.clone()))
+                    .or_else(|| self.launch_update.clone());
+                if let Some(step) = &pending {
+                    if self.launch_step_is_permission(step) {
                         return Err(launch_start_error(
                             "ACP permission launch option was not confirmed",
                         ));
@@ -355,10 +388,18 @@ impl Run {
                         return Err(launch_start_error("ACP launch setter did not reply"));
                     }
                 }
-                self.launch.clear();
                 self.launch_update = None;
                 self.launch_mode = None;
-                self.launch_refused("the agent did not confirm the new configuration");
+                if let Some(step) = pending {
+                    self.launch_refuse(&step, "the agent did not confirm the new configuration");
+                } else {
+                    self.launch.clear();
+                    self.launch_refused("the agent did not confirm the new configuration");
+                }
+                if self.launch_remaining() {
+                    deadline = Instant::now() + LAUNCH_CONFIRMATION_TIMEOUT;
+                    continue;
+                }
                 return Ok(());
             }
         }

@@ -34,11 +34,53 @@ pub(in crate::backend) fn snapshot_confirmed_entries(
     entries
 }
 
+/// Whether `anchor` names a live/provisional boundary rather than a confirmed
+/// retained history entry: pending appended/update observations, non-message
+/// control metadata, or an unconfirmed timeline boundary.
+pub(in crate::backend) fn provisional_tail_anchor(
+    conversation: &ConversationState,
+    anchor: &str,
+) -> bool {
+    if conversation.pending_history_ids().any(|id| id == anchor) {
+        return true;
+    }
+    let mut metadata = conversation
+        .history_entries
+        .iter()
+        .filter(|entry| entry.id.as_deref() == Some(anchor));
+    if let Some(meta) = metadata.next() {
+        if metadata.next().is_some() {
+            return false;
+        }
+        return meta.canonical_kind != CanonicalEntryKind::Message;
+    }
+    conversation
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            octarium_domain::TimelineItem::Message(message)
+            | octarium_domain::TimelineItem::HistoryMessage(message) => {
+                message.source_entry_id.as_deref()
+            }
+            octarium_domain::TimelineItem::Compaction(compaction) => compaction.producer_id(),
+            octarium_domain::TimelineItem::Marker(marker) => marker
+                .id
+                .strip_suffix(":model")
+                .or_else(|| marker.id.strip_suffix(":thinking")),
+            octarium_domain::TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
+            _ => None,
+        })
+        .any(|id| id == anchor)
+}
+
 /// Bounded page reader backed by confirmed daemon-retained history entries.
 pub(in crate::backend) struct RetainedHistoryPageSource {
     entries: Vec<EntryMeta>,
     catalog: Arc<dyn AgentCatalog>,
     scope: HistoryCursorScope,
+    /// A tail open anchored only at a live provisional boundary serves the
+    /// confirmed tail (or an empty page) instead of an anchor miss.
+    provisional_tail_anchor: bool,
 }
 
 impl RetainedHistoryPageSource {
@@ -47,7 +89,13 @@ impl RetainedHistoryPageSource {
             entries,
             catalog,
             scope: HistoryCursorScope::new(),
+            provisional_tail_anchor: false,
         }
+    }
+
+    pub(in crate::backend) fn with_provisional_tail_anchor(mut self, provisional: bool) -> Self {
+        self.provisional_tail_anchor = provisional;
+        self
     }
 
     fn decode_continuation(&self, cursor: &HistoryContinuation) -> Result<usize, HistoryPageError> {
@@ -240,8 +288,13 @@ impl HistoryPageSource for RetainedHistoryPageSource {
         anchor: &str,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let anchor_idx = self.unique_index(anchor)?;
-        self.read_ending_at(anchor_idx, limits)
+        match self.unique_index(anchor) {
+            Ok(anchor_idx) => self.read_ending_at(anchor_idx, limits),
+            Err(HistoryPageError::AnchorNotFound) if self.provisional_tail_anchor => {
+                self.read(None, limits)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -384,6 +437,54 @@ mod tests {
             .filter_map(|meta| meta.id.as_deref())
             .collect();
         assert_eq!(ids, vec!["e1", "e2", "e4"]);
+    }
+
+    #[test]
+    fn provisional_tail_anchor_serves_confirmed_tail_but_bookmark_stays_strict() {
+        let mut conversation = ConversationState::default();
+        conversation.apply_history_batch(
+            HistoryBatch {
+                entries: vec![
+                    confirmed_entry("e1", None, "one"),
+                    confirmed_entry("e2", Some("e1"), "two"),
+                ],
+                leaf_id: Some("e2".into()),
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            },
+            HistoryApplyMode::Full,
+        );
+        conversation.apply(SessionEvent::EntryAppended {
+            entry: confirmed_entry("live-1", Some("e2"), "live"),
+        });
+        assert!(provisional_tail_anchor(&conversation, "live-1"));
+        assert!(!provisional_tail_anchor(&conversation, "e1"));
+        assert!(!provisional_tail_anchor(&conversation, "missing"));
+
+        let entries = snapshot_confirmed_entries(&conversation, 100);
+        let limits = HistoryPageLimits::new(10).unwrap();
+        let mut source = RetainedHistoryPageSource::new(entries.clone(), Arc::new(TestCatalog))
+            .with_provisional_tail_anchor(true);
+        let page = source.read_tail_before("live-1", limits).unwrap();
+        assert_eq!(
+            page.entries
+                .iter()
+                .filter_map(|entry| entry.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e1", "e2"]
+        );
+        assert!(page.next_older.is_none());
+        assert!(matches!(
+            source.read_bookmark("live-1", None, limits),
+            Err(HistoryPageError::AnchorNotFound)
+        ));
+
+        let mut strict = RetainedHistoryPageSource::new(entries, Arc::new(TestCatalog));
+        assert!(matches!(
+            strict.read_tail_before("live-1", limits),
+            Err(HistoryPageError::AnchorNotFound)
+        ));
     }
 
     #[test]

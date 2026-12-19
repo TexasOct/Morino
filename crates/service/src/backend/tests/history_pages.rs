@@ -1711,6 +1711,112 @@ fn corrupt_runtime_history_cache_is_ignored_without_failing_open() {
 }
 
 #[test]
+fn initial_tail_anchor_on_provisional_live_entry_serves_confirmed_tail() {
+    use octarium_domain::session::{conversation::HistoryApplyMode, history::HistoryBatch};
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(octarium_agents::test_support::Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: octarium_agents::test_support::Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace,
+        },
+        runtime_history: true,
+    });
+    let mut h = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    let key = h.session_key("saved");
+    let locator = octarium_agent_protocol::NativeSessionRef::opaque("acp", "saved");
+    h.worker
+        .state
+        .services
+        .registry
+        .admit_native_sessions(
+            &h.workspace.workspace,
+            vec![(
+                key.session.clone(),
+                octarium_agent_protocol::AgentKey::new("acp"),
+                octarium_agent_protocol::NativeSessionIdentity::new(key.session.clone(), locator),
+            )],
+        )
+        .unwrap();
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let conversation = h
+        .worker
+        .state
+        .sessions
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut();
+    conversation.apply_history_batch(
+        HistoryBatch {
+            entries: vec![
+                make_runtime_entry("e1", None, "one"),
+                make_runtime_entry("e2", Some("e1"), "two"),
+            ],
+            leaf_id: Some("e2".into()),
+            usage: None,
+            hooks: Vec::new(),
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    let live = make_runtime_entry("live-1", Some("e2"), "live");
+    conversation.apply_appended_entry(live);
+
+    let page_req = h
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: key.clone(),
+            before: None,
+            anchor: Some("live-1".into()),
+            strict_anchor: true,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    run_jobs(&mut h);
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) =
+        page_req.try_poll().unwrap()
+    else {
+        panic!("provisional live tail anchor must serve the confirmed tail");
+    };
+    assert_eq!(
+        page.entries
+            .iter()
+            .filter_map(|entry| entry.meta.id.as_deref())
+            .collect::<Vec<_>>(),
+        vec!["e1", "e2"]
+    );
+    assert!(page.next_older.is_none());
+
+    let missing = h
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: key,
+            before: None,
+            anchor: Some("missing".into()),
+            strict_anchor: true,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    run_jobs(&mut h);
+    assert!(matches!(
+        missing.try_poll().unwrap(),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::NotFound
+    ));
+}
+
+#[test]
 fn runtime_history_with_only_provisional_entries_answers_unsupported_when_attached() {
     let shared_dir = tempdir().unwrap();
     let trace = Arc::new(octarium_agents::test_support::Trace::default());

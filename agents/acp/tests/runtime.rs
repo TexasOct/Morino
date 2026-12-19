@@ -836,6 +836,158 @@ fn explicit_permission_option_is_applied_before_the_first_prompt() {
 }
 
 #[test]
+fn launch_applies_permission_option_when_selected_model_drops_thinking() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("launch-drops-thinking"))
+        .factory
+        .host();
+    let local = SessionId::new("local-acp-model-drops-thinking");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new(agent::KEY, "model-b")),
+        thinking: Some(ThinkingLevel::Off),
+        options: vec![SessionOptionChange::new("config:approval-key", "auto")],
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .expect("a model without thinking levels accepts the catalog's off default");
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::SelectionChanged(_)))
+    });
+    assert!(
+        !events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused")),
+        "the off thinking default is already current and must not be refused: {events:?}"
+    );
+    let receipt = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "fixture prompt".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(&event.kind, AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled))
+                && events.iter().any(|event| matches!(
+                    &event.kind,
+                    AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str())
+                ))
+        })
+    });
+    assert!(response_for(&events, &receipt).success);
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn launch_applies_permission_option_after_a_refused_thinking_choice() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("launch-drops-thinking"))
+        .factory
+        .host();
+    let local = SessionId::new("local-acp-batched-launch");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new(agent::KEY, "model-b")),
+        thinking: Some(ThinkingLevel::from("deep")),
+        options: vec![SessionOptionChange::new("config:approval-key", "auto")],
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .expect("a refused model-scoped choice cannot block explicit options");
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused"))
+    });
+    assert!(
+        events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { detail, .. }) if detail.contains("does not advertise this choice"))),
+        "the unavailable thinking choice keeps its own advisory"
+    );
+    let receipt = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "fixture prompt".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events =
+        pump(host.as_mut(), &rx, |events| {
+            events.iter().any(|event| matches!(
+            &event.kind,
+            AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str())
+        ))
+        });
+    assert!(response_for(&events, &receipt).success);
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn launch_auto_approve_turbo_survives_a_model_without_thinking_levels() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let directory = tempfile::tempdir().unwrap();
+    let product = agent::PRODUCT.with_auto_approve(
+        octarium_acp::agent::AutoApproveSpec::new("turbo", "Turbo")
+            .with_description("Run all commands without restrictions.")
+            .with_companion_mode("auto")
+            .with_restricted_modes(&["plan"]),
+    );
+    let mut host = agent::registration_with_product(config("auto-approve"), product)
+        .factory
+        .host();
+    let local = SessionId::new("local-acp-launch-turbo");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new(agent::KEY, "model-a")),
+        thinking: Some(ThinkingLevel::Off),
+        options: vec![SessionOptionChange::new("config:mode", "turbo")],
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .expect("turbo applies even when the chosen model advertises no thinking levels");
+    let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(read.as_str())
+            )
+        })
+    });
+    let ResponsePayload::Selection(Ok(selection)) = response_for(&events, &read).payload else {
+        panic!("selection missing");
+    };
+    assert_eq!(
+        selection
+            .settings
+            .unwrap()
+            .options
+            .into_iter()
+            .find(|option| option.id == "config:mode")
+            .map(|option| option.current),
+        Some("turbo".into())
+    );
+    assert!(!events.iter().any(|event| matches!(&event.kind, AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. }) if code == "acp_launch_selection_refused")));
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
 fn launch_selection_applies_after_session_new_and_before_the_first_turn() {
     let directory = tempfile::tempdir().unwrap();
     let mut host = agent::registration(config("config-settings"))

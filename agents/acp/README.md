@@ -62,9 +62,13 @@ owning process shutdown and reaping.
   `session/set_config_option`/`session/set_mode` before the runtime is installed
   and before the first prompt. This includes explicit draft permission/mode and
   provider options, after the model/thinking choices; an empty setter reply waits
-  for a matching `config_option_update` within the startup deadline. A refused
-  permission/mode option fails startup instead of letting the first turn run
-  under a broader default.
+  for a matching `config_option_update` within the startup deadline. Each batch
+  is applied independently, so a refused model/thinking choice abandons only the
+  rest of its model-scoped batch and never drops a later explicit
+  permission/mode option. A model that advertises no thinking option already is
+  the catalog's `off` default, so that selection is a no-op rather than a
+  refusal. A refused permission/mode option fails startup instead of letting
+  the first turn run under a broader default.
 - Slash commands become available when the agent advertises them for that
   session. Conflicting definitions withdraw only their shared name from the
   new inventory.

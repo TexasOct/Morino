@@ -153,6 +153,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let runtime = &self.state.services.runtime;
         let runtime_attached =
             runtime.generation(&key.session).is_some() || runtime.is_starting(&key.session);
+        let anchor_id = match anchor {
+            PageAnchor::Hint(anchor) | PageAnchor::Required(anchor) => anchor,
+        };
         let retained_fallback =
             (before.is_none() && catalog.requires_runtime_history(&key.session)).then(|| {
                 self.state
@@ -160,9 +163,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .sessions
                     .get(&key.session)
                     .map(|resource| {
-                        crate::backend::history::retained::snapshot_confirmed_entries(
-                            resource.conversation(),
-                            crate::backend::history::pages::INDEX_RECORDS,
+                        let conversation = resource.conversation();
+                        (
+                            crate::backend::history::retained::snapshot_confirmed_entries(
+                                conversation,
+                                crate::backend::history::pages::INDEX_RECORDS,
+                            ),
+                            anchor_id.is_some_and(|anchor| {
+                                crate::backend::history::retained::provisional_tail_anchor(
+                                    conversation,
+                                    anchor,
+                                )
+                            }),
                         )
                     })
                     .unwrap_or_default()
@@ -223,7 +235,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             Err(octarium_agent_protocol::HistoryPageError::Catalog(
                                 octarium_agent_protocol::AgentCatalogError::Unsupported,
                             )) => {
-                                if let Some(entries) = retained_fallback {
+                                if let Some((entries, provisional_anchor)) = retained_fallback {
                                     let entries = if !entries.is_empty() {
                                         entries
                                     } else if let Ok(Some(cached)) = runtime_cache
@@ -244,7 +256,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                             crate::backend::history::retained::RetainedHistoryPageSource::new(
                                                 entries,
                                                 catalog.clone(),
-                                            ),
+                                            )
+                                            .with_provisional_tail_anchor(provisional_anchor),
                                         ));
                                     }
                                 }

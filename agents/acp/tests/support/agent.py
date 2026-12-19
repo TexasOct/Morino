@@ -145,6 +145,9 @@ for line in sys.stdin:
             result(request_id, {"sessionId": session, "configOptions": configuration()})
         elif mode in ("options", "options-launch"):
             result(request_id, {"sessionId": session, "configOptions": extra_configuration()})
+        elif mode == "launch-drops-thinking":
+            result(request_id, {"sessionId": session,
+                                "configOptions": configuration("model-a", "high") + extra_configuration()})
         elif mode in ("catalog-slow-enrich", "catalog-notify-enrich"):
             result(request_id, {"sessionId": session,
                                 "configOptions": configuration(selected_model, selected_effort)})
@@ -280,6 +283,19 @@ for line in sys.stdin:
             else:
                 result(request_id, {"configOptions": configuration("model-b", "quick")})
             continue
+        if mode == "launch-drops-thinking":
+            if frame["params"]["configId"] == "opaque-model-key":
+                assert frame["params"]["value"] == "model-b"
+                selected_model, selected_effort = "model-b", "quick"
+                result(request_id, {"configOptions": configuration("model-b", "quick", reasoning=False)
+                                    + extra_configuration()})
+            else:
+                assert frame["params"]["configId"] == "approval-key"
+                assert frame["params"]["value"] == "auto"
+                selected_policy = "auto"
+                result(request_id, {"configOptions": configuration("model-b", "quick", reasoning=False)
+                                    + extra_configuration()})
+            continue
         if mode in ("options", "options-launch"):
             if frame["params"]["configId"] == "approval-key":
                 assert frame["params"]["value"] in ("safe", "auto")
@@ -346,8 +362,10 @@ for line in sys.stdin:
     elif method == "session/prompt":
         if mode == "config-launch-delayed":
             assert (selected_model, selected_effort) == ("model-b", "deep")
-        if mode == "options-launch":
+        if mode in ("options-launch", "launch-drops-thinking"):
             assert selected_policy == "auto", f"initial permission option was not applied before the first prompt: {selected_policy}"
+        if mode == "launch-drops-thinking":
+            assert selected_model == "model-b"
         if mode.startswith("history") and mode != "history-input":
             raise RuntimeError("history tests must not replay or invent an input")
         if mode == "usage-settings":

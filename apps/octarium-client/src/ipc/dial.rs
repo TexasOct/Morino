@@ -10,5 +10,5 @@ pub(crate) use local::connect_local_at;
 pub use local::hello_for_socket;
 pub use pairing::{
     CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
-    pair_with_host,
+    pair_with_host, parse_host_port_override,
 };

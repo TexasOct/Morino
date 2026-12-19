@@ -364,7 +364,9 @@ mod tests {
         fn fixture(name: &str, number: i64) -> Option<UiValue> {
             match name {
                 "count" | "steer" | "followup" | "number" | "files" | "sessions" | "runs"
-                | "children" | "code" | "generation" | "request" => Some(UiValue::Integer(number)),
+                | "children" | "code" | "generation" | "request" | "seconds" => {
+                    Some(UiValue::Integer(number))
+                }
                 "operation" => Some(UiValue::Text("launch".into())),
                 "action" => Some(UiValue::Text("copy".into())),
                 "section" => Some(UiValue::Text("output".into())),
@@ -398,6 +400,7 @@ mod tests {
                 "workspace" => Some(UiValue::Text("workspace".into())),
                 "backend" => Some(UiValue::Text("backend".into())),
                 "host" => Some(UiValue::Text("mini-texas.local".into())),
+                "device" => Some(UiValue::Text("iPhone 18 Pro".into())),
                 "remote" => Some(UiValue::Text("origin".into())),
                 "panel" => Some(UiValue::Text("panel".into())),
                 "coverage" => Some(UiValue::Text("coverage".into())),

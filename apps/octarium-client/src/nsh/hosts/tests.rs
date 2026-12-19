@@ -271,6 +271,7 @@ fn pair_host_and_client_pages_keep_modal_open() {
     app.press("Pair with host");
     assert!(app.has_test_id("host-manager"));
     assert!(app.has_test_id("pair-link-input"));
+    assert!(app.has_test_id("pair-remote-address-input"));
     assert!(app.has_test_id("pair-refresh-nearby"));
 
     app.escape();

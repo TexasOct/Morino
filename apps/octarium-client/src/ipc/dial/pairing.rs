@@ -152,8 +152,145 @@ pub struct DiscoveredHost {
     pub pin: String,
 }
 
-/// Broadcast a single-packet UDP probe on loopback and LAN and collect beacons
-/// until `timeout` elapses, deduplicating hosts by their server SPKI pin.
+fn is_loopback_endpoint(ep: &str) -> bool {
+    ep == "127.0.0.1"
+        || ep == "::1"
+        || ep.eq_ignore_ascii_case("localhost")
+        || ep.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn collect_discovery_targets() -> Vec<SocketAddr> {
+    let mut targets = vec![
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT),
+    ];
+    // SAFETY: getifaddrs allocates a linked list of interface addresses released by freeifaddrs.
+    unsafe {
+        let mut ptr: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ptr) == 0 {
+            let mut cur = ptr;
+            while !cur.is_null() {
+                let ifa = &*cur;
+                let flags = ifa.ifa_flags as i32;
+                if (flags & libc::IFF_UP) != 0
+                    && (flags & libc::IFF_BROADCAST) != 0
+                    && !ifa.ifa_addr.is_null()
+                    && !ifa.ifa_netmask.is_null()
+                    && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET
+                    && (*ifa.ifa_netmask).sa_family as i32 == libc::AF_INET
+                {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    let mask_sin = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
+                    let ip_u32 = u32::from_be(sin.sin_addr.s_addr);
+                    let mask_u32 = u32::from_be(mask_sin.sin_addr.s_addr);
+                    let ip = Ipv4Addr::from(ip_u32);
+                    let [a, b, ..] = ip.octets();
+                    let is_fake_ip_tun = a == 198 && (b == 18 || b == 19);
+                    if !ip.is_loopback()
+                        && !ip.is_link_local()
+                        && !ip.is_unspecified()
+                        && !is_fake_ip_tun
+                        && mask_u32 != 0
+                        && mask_u32 != u32::MAX
+                    {
+                        let bcast = Ipv4Addr::from(ip_u32 | !mask_u32);
+                        let addr = SocketAddr::new(IpAddr::V4(bcast), PAIRING_DISCOVERY_PORT);
+                        if !targets.contains(&addr) {
+                            targets.push(addr);
+                        }
+                    }
+                }
+                cur = ifa.ifa_next;
+            }
+            libc::freeifaddrs(ptr);
+        }
+    }
+    targets
+}
+
+/// Parse an optional custom remote host override (`host`, `host:port`, `ipv4`,
+/// `ipv4:port`, bare IPv6, `[ipv6]`, or `[ipv6]:port`) for WAN/port-forwarding.
+pub fn parse_host_port_override(raw: &str, default_port: u16) -> Result<(String, u16), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("host address is empty".into());
+    }
+    if trimmed.contains("://")
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#'))
+    {
+        return Err("invalid host address format".into());
+    }
+    let (host, port) = if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((addr, after)) = rest.split_once(']') else {
+            return Err("missing closing bracket for IPv6 address".into());
+        };
+        let ip = addr
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| "invalid IPv6 address".to_owned())?;
+        let port = if after.is_empty() {
+            default_port
+        } else if let Some(port_str) = after.strip_prefix(':') {
+            parse_nonzero_port(port_str)?
+        } else {
+            return Err("invalid suffix after IPv6 address".into());
+        };
+        (ip.to_string(), port)
+    } else if let Ok(ip) = trimmed.parse::<std::net::Ipv6Addr>() {
+        (ip.to_string(), default_port)
+    } else if let Some((h, port_str)) = trimmed.rsplit_once(':') {
+        if h.contains(':') {
+            return Err("wrap IPv6 addresses with brackets when specifying a port".into());
+        }
+        (validate_host(h)?, parse_nonzero_port(port_str)?)
+    } else {
+        (validate_host(trimmed)?, default_port)
+    };
+    if port == 0 {
+        return Err("port must be between 1 and 65535".into());
+    }
+    Ok((host, port))
+}
+
+fn parse_nonzero_port(raw: &str) -> Result<u16, String> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("invalid port".into());
+    }
+    let port = raw.parse::<u16>().map_err(|_| "invalid port".to_owned())?;
+    if port == 0 {
+        return Err("port must be between 1 and 65535".into());
+    }
+    Ok(port)
+}
+
+fn validate_host(host: &str) -> Result<String, String> {
+    if host.is_empty() || host.len() > 253 {
+        return Err("invalid host name".into());
+    }
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return Ok(ip.to_string());
+    }
+    if host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return Err("invalid host name".into());
+    }
+    for label in host.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err("invalid host name".into());
+        }
+    }
+    Ok(host.to_owned())
+}
+
+/// Broadcast a single-packet UDP probe on loopback and active IPv4 subnets and
+/// collect beacons until `timeout` elapses, deduplicating hosts by SPKI pin.
 pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
     let Ok(socket) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)) else {
         return Vec::new();
@@ -161,12 +298,9 @@ pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
     let _ = socket.set_broadcast(true);
     let _ = socket.set_read_timeout(Some(Duration::from_millis(120)));
 
-    let targets = [
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT),
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT),
-    ];
-    for target in targets {
-        let _ = socket.send_to(PAIRING_DISCOVERY_PROBE, target);
+    let targets = collect_discovery_targets();
+    for target in &targets {
+        let _ = socket.send_to(PAIRING_DISCOVERY_PROBE, *target);
     }
 
     let start = Instant::now();
@@ -178,8 +312,8 @@ pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
     while Instant::now() < deadline {
         if !retried && start.elapsed() >= Duration::from_millis(250) {
             retried = true;
-            for target in targets {
-                let _ = socket.send_to(PAIRING_DISCOVERY_PROBE, target);
+            for target in &targets {
+                let _ = socket.send_to(PAIRING_DISCOVERY_PROBE, *target);
             }
         }
         let Ok((len, src)) = socket.recv_from(&mut buf) else {
@@ -195,15 +329,18 @@ pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
             continue;
         }
         let mut endpoints = Vec::new();
-        let src_ip = src.ip().to_string();
-        if src.ip().is_loopback() {
+        let src_is_loopback = src.ip().is_loopback();
+        if src_is_loopback {
             endpoints.push("127.0.0.1".to_owned());
         } else {
-            endpoints.push(src_ip);
+            endpoints.push(src.ip().to_string());
         }
         for ep in beacon.endpoints {
             let trimmed = ep.trim();
-            if !trimmed.is_empty() && !endpoints.iter().any(|existing| existing == trimmed) {
+            if !trimmed.is_empty()
+                && (src_is_loopback || !is_loopback_endpoint(trimmed))
+                && !endpoints.iter().any(|existing| existing == trimmed)
+            {
                 endpoints.push(trimmed.to_owned());
             }
         }
@@ -289,13 +426,41 @@ pub fn pair_with_host(
             CredentialStore::new(client_directory)
                 .save(&creds)
                 .map_err(|e| format!("Could not save device credentials: {e}"))?;
+            let resolved_port = if input.port != 0 {
+                input.port
+            } else {
+                host_port
+            };
+            let port_overridden = input.port != 0 && host_port != 0 && input.port != host_port;
+            let input_has_non_loopback = input
+                .endpoints
+                .iter()
+                .any(|ep| !ep.trim().is_empty() && !is_loopback_endpoint(ep.trim()));
+            let input_has_loopback = input
+                .endpoints
+                .iter()
+                .any(|ep| is_loopback_endpoint(ep.trim()));
             let mut merged_endpoints = Vec::new();
-            for ep in input.endpoints.into_iter().chain(host_endpoints) {
+            for ep in input.endpoints {
                 let trimmed = ep.trim();
                 if !trimmed.is_empty()
                     && !merged_endpoints.iter().any(|existing| existing == trimmed)
                 {
                     merged_endpoints.push(trimmed.to_owned());
+                }
+            }
+            if !port_overridden {
+                for ep in host_endpoints {
+                    let trimmed = ep.trim();
+                    let skip_loopback = input_has_non_loopback
+                        && !input_has_loopback
+                        && is_loopback_endpoint(trimmed);
+                    if !trimmed.is_empty()
+                        && !skip_loopback
+                        && !merged_endpoints.iter().any(|existing| existing == trimmed)
+                    {
+                        merged_endpoints.push(trimmed.to_owned());
+                    }
                 }
             }
             let primary_host = merged_endpoints
@@ -311,11 +476,7 @@ pub fn pair_with_host(
                 label,
                 endpoint: ProfileEndpoint::PairedTls {
                     host: primary_host,
-                    port: if host_port != 0 {
-                        host_port
-                    } else {
-                        input.port
-                    },
+                    port: resolved_port,
                     server_pin: input.pin,
                     device_id,
                     endpoints: merged_endpoints,
@@ -384,5 +545,72 @@ pub fn default_device_name() -> String {
             }
         }
         "Morino Desktop".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_host_port_override_accepts_valid_forms_and_rejects_invalid() {
+        assert_eq!(
+            parse_host_port_override("host.example.com", 47879).unwrap(),
+            ("host.example.com".into(), 47879)
+        );
+        assert_eq!(
+            parse_host_port_override(" host.example.com:54321 ", 47879).unwrap(),
+            ("host.example.com".into(), 54321)
+        );
+        assert_eq!(
+            parse_host_port_override("203.0.113.10", 47879).unwrap(),
+            ("203.0.113.10".into(), 47879)
+        );
+        assert_eq!(
+            parse_host_port_override("203.0.113.10:5555", 47879).unwrap(),
+            ("203.0.113.10".into(), 5555)
+        );
+        assert_eq!(
+            parse_host_port_override("2001:db8::1", 47879).unwrap(),
+            ("2001:db8::1".into(), 47879)
+        );
+        assert_eq!(
+            parse_host_port_override("[2001:db8::1]", 47879).unwrap(),
+            ("2001:db8::1".into(), 47879)
+        );
+        assert_eq!(
+            parse_host_port_override("[2001:db8::1]:48000", 47879).unwrap(),
+            ("2001:db8::1".into(), 48000)
+        );
+        for invalid in [
+            "",
+            "   ",
+            "https://host.example.com",
+            "host.example.com/path",
+            "host.example.com:0",
+            "host.example.com:abc",
+            "host.example.com:99999",
+            "bad host",
+            "2001:db8::1:47879",
+            "[2001:db8::1",
+            "-bad.example.com",
+            "bad..example.com",
+        ] {
+            assert!(
+                parse_host_port_override(invalid, 47879).is_err(),
+                "expected {invalid:?} to fail"
+            );
+        }
+    }
+
+    #[test]
+    fn collect_discovery_targets_includes_loopback_and_broadcast_deduped() {
+        let targets = collect_discovery_targets();
+        let loopback = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT);
+        let broadcast = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT);
+        assert!(targets.contains(&loopback));
+        assert!(targets.contains(&broadcast));
+        let unique: HashSet<_> = targets.iter().copied().collect();
+        assert_eq!(unique.len(), targets.len());
     }
 }

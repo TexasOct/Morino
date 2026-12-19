@@ -28,7 +28,7 @@ use super::manager::{HostManager, take_reply};
 use crate::{
     ipc::{
         CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
-        pair_with_host,
+        pair_with_host, parse_host_port_override,
     },
     nsh::{app::Locale, shell::ShellState},
     persistence::preferences::client_directory,
@@ -671,6 +671,7 @@ pub(super) struct ClientPairing {
     code: Signal<String>,
     device_name: Signal<String>,
     link: Signal<String>,
+    remote_address: Signal<String>,
     waiting_host: Signal<Option<String>>,
     error: Signal<Option<String>>,
     discover_rx: Stored<RefCell<Option<Receiver<Vec<DiscoveredHost>>>>>,
@@ -687,6 +688,7 @@ impl ClientPairing {
             code: signal(String::new()),
             device_name: signal(default_device_name()),
             link: signal(String::new()),
+            remote_address: signal(String::new()),
             waiting_host: signal(None),
             error: signal(None),
             discover_rx: stored(RefCell::new(None)),
@@ -700,6 +702,7 @@ impl ClientPairing {
         self.waiting_host.set(None);
         self.code.set(String::new());
         self.link.set(String::new());
+        self.remote_address.set(String::new());
         self.selected_pin.set(None);
         if self.device_name.with_untracked(|s| s.trim().is_empty()) {
             self.device_name.set(default_device_name());
@@ -790,12 +793,34 @@ impl ClientPairing {
                 .set(Some(tr(copy, MessageId::NavigatorPairInvalidLink)));
             return;
         };
+        let raw_addr = self.remote_address.get_untracked();
+        let (endpoints, port) = if raw_addr.trim().is_empty() {
+            (payload.endpoints, payload.port)
+        } else {
+            let Ok((host, port)) = parse_host_port_override(&raw_addr, payload.port) else {
+                self.error
+                    .set(Some(tr(copy, MessageId::NavigatorPairInvalidRemoteAddress)));
+                return;
+            };
+            if port == payload.port {
+                let mut merged = vec![host];
+                for ep in payload.endpoints {
+                    let trimmed = ep.trim();
+                    if !trimmed.is_empty() && !merged.iter().any(|existing| existing == trimmed) {
+                        merged.push(trimmed.to_owned());
+                    }
+                }
+                (merged, port)
+            } else {
+                (vec![host], port)
+            }
+        };
         let name = self.device_name.get_untracked();
         let label = payload.name.clone();
         self.begin_pair(
             PairInput {
-                endpoints: payload.endpoints,
-                port: payload.port,
+                endpoints,
+                port,
                 pin: payload.pin,
                 code: Some(payload.code),
                 token: Some(payload.token),
@@ -1155,6 +1180,32 @@ impl ClientPairing {
                                 }
                             })
                             .on_change(move |s: &str| self.link.set(s.to_owned())),
+                    )
+                    .child(
+                        text(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
+                            .modern_secondary(),
+                    )
+                    .child(
+                        dialog::field()
+                            .test_id("pair-remote-address-input")
+                            .h(px(dimension::MOBILE_TOUCH))
+                            .placeholder(move || {
+                                tr(copy, MessageId::NavigatorPairRemoteAddressPlaceholder)
+                            })
+                            .label(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
+                            .value(move || self.remote_address.get())
+                            .disabled(disabled)
+                            .disabled_style(|s| s.opacity(1.0))
+                            .on_composition_change(move |e: &Composition| {
+                                input_composing.set(e.composing)
+                            })
+                            .on_blur(move || input_composing.set(false))
+                            .on_submit(move |_: &str| {
+                                if !input_composing.get_untracked() {
+                                    self.submit_link(copy);
+                                }
+                            })
+                            .on_change(move |s: &str| self.remote_address.set(s.to_owned())),
                     )
                     .child(
                         dialog::actions().child(with_availability(

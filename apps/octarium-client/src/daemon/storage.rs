@@ -32,9 +32,20 @@ pub(super) fn prepare_directory(
     ensure_private_directory(directory)?;
     // Persist newly created ancestors as well as the leaf. Syncing the whole
     // chain also repairs a prior attempt that failed after mkdir but before
-    // its parent sync; existence alone is not a durability receipt.
+    // its parent sync; existence alone is not a durability receipt. On iOS,
+    // stop at the app container root (`HOME`) because Seatbelt forbids opening
+    // ancestors above it on physical devices.
+    #[cfg(target_os = "ios")]
+    let sandbox_root = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|home| directory.starts_with(home));
     for ancestor in directory.ancestors() {
         sync(ancestor)?;
+        #[cfg(target_os = "ios")]
+        if sandbox_root.as_deref() == Some(ancestor) {
+            break;
+        }
     }
     Ok(())
 }

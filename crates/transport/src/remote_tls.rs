@@ -536,31 +536,127 @@ impl ClientKeyPair {
     }
 }
 
-async fn connect_first(endpoints: &[String], port: u16) -> io::Result<TcpStream> {
-    let mut last_err = io::Error::new(io::ErrorKind::NotConnected, "no host endpoints");
+fn is_loopback_endpoint(ep: &str) -> bool {
+    ep == "127.0.0.1"
+        || ep == "::1"
+        || ep.eq_ignore_ascii_case("localhost")
+        || ep.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+async fn race_endpoints<T, F, Fut>(endpoints: &[String], port: u16, dial: F) -> io::Result<T>
+where
+    T: Send + 'static,
+    F: Fn(String, u16, Duration) -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = io::Result<T>> + Send + 'static,
+{
+    let mut candidates = Vec::new();
     for ep in endpoints {
         let trimmed = ep.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty()
+            || candidates
+                .iter()
+                .any(|existing: &String| existing == trimmed)
+        {
             continue;
         }
-        let timeout = if trimmed == "127.0.0.1" || trimmed == "::1" || trimmed == "localhost" {
+        candidates.push(trimmed.to_owned());
+        if candidates.len() >= 12 {
+            break;
+        }
+    }
+    if candidates.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "no host endpoints",
+        ));
+    }
+
+    let has_non_loopback = candidates.iter().any(|ep| !is_loopback_endpoint(ep));
+    let mut set = tokio::task::JoinSet::new();
+    for ep in candidates {
+        let loopback = is_loopback_endpoint(&ep);
+        let stagger = if has_non_loopback && loopback {
+            Some(Duration::from_millis(75))
+        } else {
+            None
+        };
+        let timeout = if loopback {
             Duration::from_secs(2)
         } else {
             Duration::from_secs(4)
         };
-        let result = if let Ok(ip) = trimmed.parse::<IpAddr>() {
-            let addr = SocketAddr::new(ip, port);
-            tokio::time::timeout(timeout, TcpStream::connect(addr)).await
-        } else {
-            tokio::time::timeout(timeout, TcpStream::connect((trimmed, port))).await
-        };
-        match result {
-            Ok(Ok(stream)) => return Ok(stream),
+        let dial = dial.clone();
+        set.spawn(async move {
+            if let Some(delay) = stagger {
+                tokio::time::sleep(delay).await;
+            }
+            dial(ep, port, timeout).await
+        });
+    }
+
+    let mut last_err = io::Error::new(io::ErrorKind::NotConnected, "no host endpoints");
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(value)) => {
+                set.abort_all();
+                return Ok(value);
+            }
             Ok(Err(error)) => last_err = error,
-            Err(_) => last_err = io::Error::new(io::ErrorKind::TimedOut, "connection timed out"),
+            Err(error) => last_err = io::Error::other(error),
         }
     }
     Err(last_err)
+}
+
+async fn dial_tcp(ep: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
+    let result = if let Ok(ip) = ep.parse::<IpAddr>() {
+        let addr = SocketAddr::new(ip, port);
+        tokio::time::timeout(timeout, TcpStream::connect(addr)).await
+    } else {
+        tokio::time::timeout(timeout, TcpStream::connect((ep, port))).await
+    };
+    match result {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "connection timed out",
+        )),
+    }
+}
+
+/// Race the full TCP + TLS 1.3 + SPKI-pin + ALPN handshake across endpoints so
+/// a TUN/proxy that ACKs raw TCP SYN to a fake or unreachable IP cannot win the
+/// race and abort the real LAN or loopback host.
+async fn connect_tls_first(
+    endpoints: &[String],
+    port: u16,
+    connector: TlsConnector,
+    expected_alpn: &'static [u8],
+) -> io::Result<ClientTlsStream<TcpStream>> {
+    race_endpoints(endpoints, port, move |ep, port, timeout| {
+        let connector = connector.clone();
+        async move {
+            let socket = dial_tcp(&ep, port, timeout).await?;
+            let stream = tokio::time::timeout(
+                HANDSHAKE_TIMEOUT,
+                connector.connect(
+                    ServerName::try_from(SERVER_NAME).expect("valid server name"),
+                    socket,
+                ),
+            )
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))??;
+            if stream.get_ref().1.alpn_protocol() != Some(expected_alpn) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected remote TLS ALPN protocol",
+                ));
+            }
+            Ok(stream)
+        }
+    })
+    .await
 }
 
 /// Dial a host's pairing ALPN with SPKI pinning (no client certificate yet).
@@ -584,22 +680,7 @@ pub async fn connect_pairing(
     config.resumption = rustls::client::Resumption::disabled();
     let connector = TlsConnector::from(Arc::new(config));
 
-    let socket = connect_first(endpoints, port).await?;
-    let stream = tokio::time::timeout(
-        HANDSHAKE_TIMEOUT,
-        connector.connect(
-            ServerName::try_from(SERVER_NAME).expect("valid server name"),
-            socket,
-        ),
-    )
-    .await??;
-    if stream.get_ref().1.alpn_protocol() != Some(PAIRING_ALPN) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "unexpected pairing TLS ALPN protocol",
-        ));
-    }
-    Ok(stream)
+    connect_tls_first(endpoints, port, connector, PAIRING_ALPN).await
 }
 
 /// Reusable paired mTLS client connector for business and PTY output lanes.
@@ -649,22 +730,20 @@ impl PairedClient {
     }
 
     pub async fn connect(&self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
-        let socket = connect_first(&self.endpoints, self.port).await?;
-        let stream = tokio::time::timeout(
-            HANDSHAKE_TIMEOUT,
-            self.connector.connect(
-                ServerName::try_from(SERVER_NAME).expect("valid server name"),
-                socket,
-            ),
+        let stream = connect_tls_first(
+            &self.endpoints,
+            self.port,
+            self.connector.clone(),
+            BUSINESS_ALPN,
         )
         .await
-        .map_err(|_| TransportError::Timeout)??;
-        if stream.get_ref().1.alpn_protocol() != Some(BUSINESS_ALPN) {
-            return Err(TransportError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unexpected remote TLS ALPN protocol",
-            )));
-        }
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::TimedOut {
+                TransportError::Timeout
+            } else {
+                TransportError::Io(e)
+            }
+        })?;
         let (socket, relay) = loopback_tls::bridge(stream)?;
         let mut lane = socket.into_lane(write_timeout)?;
         lane.cancel = Box::new(PairedClientCancel {
@@ -798,5 +877,40 @@ mod tests {
         assert!(client_biz.is_ok());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn connect_first_races_past_unreachable_endpoint() {
+        let empty = race_endpoints(&[], 47879, |_ep, _port, _timeout| async { Ok(()) })
+            .await
+            .unwrap_err();
+        assert_eq!(empty.kind(), io::ErrorKind::NotConnected);
+
+        let start = std::time::Instant::now();
+        let endpoints = vec![
+            "proxy-reject.invalid".to_owned(),
+            "blackhole.invalid".to_owned(),
+            "127.0.0.1".to_owned(),
+        ];
+        let winner = race_endpoints(&endpoints, 47879, |ep, _port, _timeout| async move {
+            match ep.as_str() {
+                "proxy-reject.invalid" => {
+                    Err(io::Error::new(io::ErrorKind::InvalidData, "pin mismatch"))
+                }
+                "blackhole.invalid" => {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    Err(io::Error::new(io::ErrorKind::TimedOut, "blackhole"))
+                }
+                _ => Ok(ep),
+            }
+        })
+        .await
+        .unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(winner, "127.0.0.1");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "expected racing to bypass unreachable and rejected endpoints, took {elapsed:?}"
+        );
     }
 }

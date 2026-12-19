@@ -84,6 +84,7 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 
 - **配对监听与双向 ALPN**：非 `--unix-only` 的 daemon 按需启动远程 TLS 监听（默认端口 `47879`，可通过 `MORINO_PAIR_BIND` 覆盖；仅在存在已配对设备或活跃配对会话时打开）。同一端口通过 ALPN 区分配对通道（`octarium-pair/1`，校验服务端 SPKI pin、允许无客户端证书）与业务/PTY 通道（`octarium-remote-tls/1`，强制校验由 daemon 持久 CA 签发的设备叶子证书）。
 - **发起与确认**：宿主机通过受 `can_manage_host` 限制的本地 Unix IPC（`host.pairing_*`）发起 180 秒一次性配对会话，生成 6 位配对码、一次性 token 和 `morino-pair://v1?...` 链接，并在局域网与回环 UDP `47878` 响应发现探测；连错 3 次自动作废。新设备提交 CSR 后须经宿主显式允许才签发证书并写入 `0600` 的 `<data>/remote-tls/devices.json`。
+- **地址通告、多网卡发现与并发建连**：宿主端端点列表优先包含 `MORINO_PAIR_ADVERTISE_HOSTS`（逗号分隔的公网域名或 IP），其次是按字典序去重的活动 IPv4 局域网/VPN 地址，最后才是 `127.0.0.1`。客户端 UDP 发现除回环与 `255.255.255.255` 外还会探测各活动 IPv4 子网定向广播地址，并在非回环响应中剔除 loopback 端点；TLS 建连并发竞速所有候选端点（存在非回环候选时回环延迟 `75ms` 以优先走局域网/VPN）。通过配对链接连接公网端口映射宿主时，可填写可选的自定义主机地址（`host[:port]` 或 `[ipv6]:port`）覆盖连接目标与重连端口，仍保留完整 SPKI pin 校验。
 - **凭据与实时撤销**：客户端将设备私钥与证书原子写入 `0600` 的 `<client_dir>/paired-credentials/<device_id>.json`（移除主机登记时同步删除）。宿主撤销设备后立即触发对应 `watch` 信号断开所有在册业务与 PTY 流，并拒绝后续重连。
 
 ## 安装与启动解析

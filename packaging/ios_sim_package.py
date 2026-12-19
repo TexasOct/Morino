@@ -128,6 +128,7 @@ def info_plist():
         "LSRequiresIPhoneOS": True,
         "MinimumOSVersion": "17.0",
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "NSLocalNetworkUsageDescription": "Morino discovers and pairs with nearby Morino desktop hosts on your local network.",
         "UIDeviceFamily": [1, 2],
         "UILaunchScreen": {},
         "UIRequiresFullScreen": False,

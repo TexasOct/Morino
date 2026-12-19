@@ -112,6 +112,16 @@ fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component);
+        // On physical iOS devices, Seatbelt can deny `lstat` on container
+        // ancestors above `HOME`; skip them until we reach the app container
+        // root, then enforce strict ownership, mode, and symlink checks.
+        #[cfg(target_os = "ios")]
+        if sandbox_root
+            .as_ref()
+            .is_some_and(|root| root != &prefix && root.starts_with(&prefix))
+        {
+            continue;
+        }
         let metadata = match fs::symlink_metadata(&prefix) {
             Ok(metadata) => metadata,
             Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
@@ -130,17 +140,10 @@ fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
         } else {
             metadata
         };
-        #[cfg(target_os = "ios")]
-        let above_ios_sandbox = sandbox_root
-            .as_ref()
-            .is_some_and(|root| root != &prefix && root.starts_with(&prefix));
-        #[cfg(not(target_os = "ios"))]
-        let above_ios_sandbox = false;
         let sticky_root = metadata.uid() == 0 && metadata.mode() & 0o1000 != 0 && prefix != path;
         if !metadata.is_dir()
-            || (!above_ios_sandbox
-                && ((metadata.uid() != uid && metadata.uid() != 0)
-                    || (metadata.mode() & 0o022 != 0 && !sticky_root)))
+            || (metadata.uid() != uid && metadata.uid() != 0)
+            || (metadata.mode() & 0o022 != 0 && !sticky_root)
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

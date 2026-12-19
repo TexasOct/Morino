@@ -862,8 +862,36 @@ fn bind_socket_addr(saved_port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
 }
 
+fn collect_endpoints_with(advertise_hosts: Option<&str>, mut lan_ips: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let push_unique = |list: &mut Vec<String>, candidate: &str| {
+        if !candidate.is_empty() && !list.iter().any(|existing| existing == candidate) {
+            list.push(candidate.to_owned());
+        }
+    };
+    if let Some(raw) = advertise_hosts {
+        for entry in raw.split(',') {
+            let trimmed = entry.trim();
+            if trimmed.is_empty()
+                || trimmed
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#'))
+            {
+                continue;
+            }
+            push_unique(&mut out, trimmed);
+        }
+    }
+    lan_ips.sort();
+    lan_ips.dedup();
+    for ip in lan_ips {
+        push_unique(&mut out, ip.trim());
+    }
+    push_unique(&mut out, "127.0.0.1");
+    out
+}
+
 fn collect_ipv4_endpoints() -> Vec<String> {
-    let mut out = vec!["127.0.0.1".to_owned()];
     let mut lan = Vec::new();
     // SAFETY: getifaddrs allocates a linked list of interface addresses released by freeifaddrs.
     unsafe {
@@ -878,7 +906,13 @@ fn collect_ipv4_endpoints() -> Vec<String> {
                 {
                     let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
                     let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                    if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+                    let [a, b, ..] = ip.octets();
+                    let is_fake_ip_tun = a == 198 && (b == 18 || b == 19);
+                    if !ip.is_loopback()
+                        && !ip.is_link_local()
+                        && !ip.is_unspecified()
+                        && !is_fake_ip_tun
+                    {
                         lan.push(ip.to_string());
                     }
                 }
@@ -887,10 +921,8 @@ fn collect_ipv4_endpoints() -> Vec<String> {
             libc::freeifaddrs(ptr);
         }
     }
-    lan.sort();
-    lan.dedup();
-    out.extend(lan);
-    out
+    let advertise = std::env::var("MORINO_PAIR_ADVERTISE_HOSTS").ok();
+    collect_endpoints_with(advertise.as_deref(), lan)
 }
 
 fn sanitize_device_name(raw: &str) -> String {
@@ -1171,6 +1203,186 @@ mod tests {
             .unwrap();
         assert!(rx.await.unwrap().unwrap().revoked);
         assert!(paired_client.connect(Duration::from_secs(1)).await.is_err());
+
+        service_task.abort();
+    }
+
+    #[test]
+    fn collect_endpoints_prefers_advertised_then_lan_then_loopback() {
+        let endpoints = collect_endpoints_with(
+            Some("  host.example.com , bad/host, 203.0.113.10, host.example.com, bad host, , q?x "),
+            vec![
+                "192.168.1.20".into(),
+                "10.0.0.5".into(),
+                "192.168.1.20".into(),
+            ],
+        );
+        assert_eq!(
+            endpoints,
+            vec![
+                "host.example.com",
+                "203.0.113.10",
+                "10.0.0.5",
+                "192.168.1.20",
+                "127.0.0.1",
+            ]
+        );
+        let loopback_last = collect_endpoints_with(None, vec!["172.16.0.9".into()]);
+        assert_eq!(loopback_last, vec!["172.16.0.9", "127.0.0.1"]);
+        assert_eq!(collect_endpoints_with(None, Vec::new()), vec!["127.0.0.1"]);
+    }
+
+    #[tokio::test]
+    async fn link_token_pairing_approves_and_declines_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let (control, mut service) = Service::new(
+            dir.path().to_path_buf(),
+            "backend-link".into(),
+            Arc::new(|| "Remote Mac".into()),
+        );
+        let service_task = tokio::spawn(async move {
+            loop {
+                if let Some(peer) = service.next().await {
+                    tokio::spawn(async move {
+                        if let Some((_stream, mut stop, _guard)) = peer.handshake().await {
+                            let _ = stop.wait_for(|v| *v).await;
+                        }
+                    });
+                }
+            }
+        });
+
+        // Begin a session and decode the generated `morino-pair://v1?...` link.
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Begin(tx)).await.unwrap();
+        let session = rx.await.unwrap().unwrap();
+        let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
+        let pin = parse_pin_hex(&payload.pin).unwrap();
+
+        // First request via link token is explicitly declined by the host.
+        let (_, bad_csr) = ClientKeyPair::generate().unwrap();
+        let mut tls_decline = connect_pairing(&["127.0.0.1".into()], payload.port, pin)
+            .await
+            .unwrap();
+        let decline_body = serde_json::to_vec(&PairWireRequest {
+            token: Some(payload.token.clone()),
+            code: Some(payload.code.clone()),
+            device_name: "Unwanted Phone".into(),
+            csr_der_b64: B64.encode(&bad_csr),
+        })
+        .unwrap();
+        tls_decline
+            .write_all(&(decline_body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        tls_decline.write_all(&decline_body).await.unwrap();
+        tls_decline.flush().await.unwrap();
+
+        let pending_decline = {
+            let mut found = None;
+            for _ in 0..200 {
+                let (tx, rx) = oneshot::channel();
+                control.0.send(Request::Status(tx)).await.unwrap();
+                if let Some(p) = rx.await.unwrap().unwrap().pending {
+                    found = Some(p);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            found.expect("timed out waiting for pending decline request")
+        };
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Decide {
+                request_id: pending_decline.request_id,
+                approve: false,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().ok);
+
+        let mut len_buf = [0u8; 4];
+        tls_decline.read_exact(&mut len_buf).await.unwrap();
+        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+        tls_decline.read_exact(&mut resp_buf).await.unwrap();
+        assert!(matches!(
+            serde_json::from_slice::<PairWireResponse>(&resp_buf).unwrap(),
+            PairWireResponse::Rejected { .. }
+        ));
+
+        // Second request with a fresh link session is approved and connects via mTLS.
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Begin(tx)).await.unwrap();
+        let session = rx.await.unwrap().unwrap();
+        let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
+        let (client_key, csr) = ClientKeyPair::generate().unwrap();
+        let mut tls_pair = connect_pairing(&["127.0.0.1".into()], payload.port, pin)
+            .await
+            .unwrap();
+        let body = serde_json::to_vec(&PairWireRequest {
+            token: Some(payload.token),
+            code: Some(payload.code),
+            device_name: "Remote iPhone".into(),
+            csr_der_b64: B64.encode(&csr),
+        })
+        .unwrap();
+        tls_pair
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        tls_pair.write_all(&body).await.unwrap();
+        tls_pair.flush().await.unwrap();
+
+        let pending = {
+            let mut found = None;
+            for _ in 0..200 {
+                let (tx, rx) = oneshot::channel();
+                control.0.send(Request::Status(tx)).await.unwrap();
+                if let Some(p) = rx.await.unwrap().unwrap().pending {
+                    found = Some(p);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            found.expect("timed out waiting for pending link request")
+        };
+        assert_eq!(pending.device_name, "Remote iPhone");
+
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Decide {
+                request_id: pending.request_id,
+                approve: true,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().ok);
+
+        let mut len_buf = [0u8; 4];
+        tls_pair.read_exact(&mut len_buf).await.unwrap();
+        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+        tls_pair.read_exact(&mut resp_buf).await.unwrap();
+        let PairWireResponse::Approved {
+            client_cert_der_b64,
+            ..
+        } = serde_json::from_slice(&resp_buf).unwrap()
+        else {
+            panic!("expected Approved");
+        };
+        let client_cert = B64.decode(client_cert_der_b64).unwrap();
+        let paired_client = PairedClient::new(
+            vec!["127.0.0.1".into()],
+            payload.port,
+            pin,
+            client_cert,
+            client_key.key_der(),
+        )
+        .unwrap();
+        let _lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
 
         service_task.abort();
     }

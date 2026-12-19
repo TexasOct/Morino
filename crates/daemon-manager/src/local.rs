@@ -117,39 +117,66 @@ pub(crate) fn config(profile: &LocalProfile) -> Result<Config, ManagementError> 
         launch,
     })
 }
-pub(crate) fn rpc(profile: &LocalProfile, request: &str) -> io::Result<ManagementSnapshot> {
-    let mut stream = UnixStream::connect(
-        profile
-            .directory()
-            .map_err(io::Error::other)?
-            .join("control.sock"),
-    )?;
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    stream.write_all(format!("v1 {request}").as_bytes())?;
-    stream.shutdown(std::net::Shutdown::Write)?;
-    let mut bytes = Vec::new();
-    stream.take(65537).read_to_end(&mut bytes)?;
-    if bytes.len() > 65536 {
-        return Err(io::Error::other("management reply exceeds limit"));
-    }
-    serde_json::from_slice(&bytes).map_err(io::Error::other)
+pub(crate) fn rpc(profile: &LocalProfile, request: &str) -> Result<ManagementSnapshot, ManagementError> {
+    let directory = profile.directory()?;
+    let result = match request {
+        "observe" => process_supervisor::control::observe(&directory),
+        "ensure" => process_supervisor::control::ensure(&directory),
+        "reload" => process_supervisor::control::reload(&directory),
+        other => {
+            return Err(ManagementError::new(
+                FailureKind::Unsupported,
+                "control",
+                format!("unknown control request: {other}"),
+            ));
+        }
+    };
+    result.map(map_snapshot).map_err(map_control_error)
 }
+
+pub(crate) fn reload_deployment(directory: &Path) -> Result<ManagementSnapshot, ManagementError> {
+    process_supervisor::control::reload(directory)
+        .map(map_snapshot)
+        .map_err(map_control_error)
+}
+
+fn map_snapshot(snapshot: process_supervisor::SupervisorSnapshot) -> ManagementSnapshot {
+    let runtime = match snapshot.runtime() {
+        process_supervisor::WorkerState::Unknown => RuntimeState::Unknown,
+        process_supervisor::WorkerState::Stopped => RuntimeState::Stopped,
+        process_supervisor::WorkerState::Starting => RuntimeState::Starting,
+        process_supervisor::WorkerState::Running => RuntimeState::Running,
+        process_supervisor::WorkerState::Failed => RuntimeState::Failed,
+        process_supervisor::WorkerState::CrashLoop => RuntimeState::CrashLoop,
+        _ => RuntimeState::Unknown,
+    };
+    ManagementSnapshot::new(
+        runtime,
+        snapshot.revision(),
+        snapshot.starts(),
+        snapshot.detail().map(str::to_owned),
+    )
+}
+
+fn map_control_error(error: process_supervisor::ControlError) -> ManagementError {
+    let kind = match error.kind() {
+        process_supervisor::ErrorKind::Unavailable => FailureKind::Unavailable,
+        process_supervisor::ErrorKind::InvalidState => FailureKind::InvalidState,
+        process_supervisor::ErrorKind::Unsupported => FailureKind::Unsupported,
+        process_supervisor::ErrorKind::Startup => FailureKind::Startup,
+        process_supervisor::ErrorKind::Io => FailureKind::Io,
+        _ => FailureKind::Io,
+    };
+    ManagementError::new(kind, "control", error.detail())
+}
+
 /// Ask the managed supervisor to stop its worker and exit.
 ///
 /// Written and flushed rather than awaited: the caller is usually the app that
 /// quits right after, and a supervisor that is already gone must not delay that
 /// exit.
 pub(crate) fn stop(profile: &LocalProfile) -> io::Result<()> {
-    let mut stream = UnixStream::connect(
-        profile
-            .directory()
-            .map_err(io::Error::other)?
-            .join("control.sock"),
-    )?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    stream.write_all(b"v1 stop")?;
-    stream.shutdown(std::net::Shutdown::Write)
+    process_supervisor::control::stop(&profile.directory().map_err(io::Error::other)?)
 }
 
 /// Ask the managed supervisor to stop its worker and exit, and wait until both
@@ -270,7 +297,7 @@ pub(crate) fn observe(profile: &LocalProfile) -> Result<ManagementSnapshot, Mana
     }
     match rpc(profile, "observe") {
         Ok(snapshot) => Ok(snapshot),
-        Err(error) if absent(&error) => {
+        Err(error) if error.kind() == FailureKind::Unavailable => {
             let path = profile.directory()?.join("status.json");
             let old = match read_json::<ManagementSnapshot>(&path) {
                 Ok(old) => Some(old),
@@ -284,30 +311,8 @@ pub(crate) fn observe(profile: &LocalProfile) -> Result<ManagementSnapshot, Mana
                 Some("local supervisor is unavailable; last process status is historical".into()),
             ))
         }
-        Err(error) => Err(error.into()),
+        Err(error) => Err(error),
     }
-}
-pub(crate) fn absent(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-    )
-}
-/// The launch context of the installation that is running now.
-///
-/// Companions come from this bundle, storage roots from the same derivation the
-/// daemon uses, and the environment from this process. Nothing here is read from
-/// — or written to — the deployment directory, so no host-specific path is ever
-/// stored next to the user's data.
-pub(crate) fn runtime_launch() -> LocalLaunch {
-    let paths = octarium_paths::UserPaths::discover();
-    LocalLaunch::new(
-        companion(DAEMON),
-        companion(SUPERVISOR),
-        PathBuf::from(paths.data()),
-        PathBuf::from(paths.sessions()),
-    )
-    .capture_environment()
 }
 pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
     let config = config(profile)?;
@@ -338,19 +343,21 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
     let _ = fs::remove_file(directory.join("deployment.json"));
     match rpc(profile, "ensure") {
         Ok(snapshot) => return check_snapshot(snapshot),
-        Err(e) if absent(&e) => {}
-        Err(e) => return Err(e.into()),
+        Err(e) if e.kind() == FailureKind::Unavailable => {}
+        Err(e) => return Err(e),
     }
     let mut command = Command::new(config.launch.supervisor());
     let diagnostics = directory.join("supervisor-stderr.log");
     let stderr = diagnostic_file(&diagnostics)?;
     command
-        .arg("--deployment")
+        .arg("--state-dir")
         .arg(&directory)
-        // The endpoint and the storage roots travel on the command line and the
-        // environment instead of a persisted document, so the same user data
-        // keeps working after the tree is copied to another host.
-        .arg("--socket")
+        .arg("--endpoint")
+        .arg(&config.socket)
+        .arg("--worker")
+        .arg(config.launch.daemon())
+        .arg("--")
+        .arg("--listen")
         .arg(&config.socket)
         .env_clear()
         .envs(config.launch.environment())
@@ -380,8 +387,8 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
         loop {
             match rpc(profile, "ensure") {
                 Ok(snapshot) => return check_snapshot(snapshot),
-                Err(e) if absent(&e) => {}
-                Err(e) => return Err(e.into()),
+                Err(e) if e.kind() == FailureKind::Unavailable => {}
+                Err(e) => return Err(e),
             }
             if let Some(status) = child.try_wait()? {
                 return Err(ManagementError::new(

@@ -7,6 +7,7 @@ version.workspace = true
 libc.workspace               = true
 octarium-bootstrap.workspace = true
 octarium-paths.workspace     = true
+process-supervisor.workspace = true
 serde.workspace              = true
 serde_json.workspace         = true
 

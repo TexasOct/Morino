@@ -126,6 +126,7 @@ fn l0_pure_crates_have_no_workspace_production_dependencies() {
         "octarium-protocol",
         "octarium-paths",
         "octarium-sync",
+        "process-supervisor",
     ] {
         let deps = graph.direct_workspace_deps(crate_name);
         assert!(
@@ -252,13 +253,7 @@ fn agent_adapters_depend_only_on_l0_and_l1() {
 #[test]
 fn supervisor_stays_minimal() {
     let graph = graph();
-    let allowed: BTreeSet<&str> = [
-        "octarium-daemon-manager",
-        "octarium-bootstrap",
-        "octarium-paths",
-    ]
-    .into_iter()
-    .collect();
+    let allowed: BTreeSet<&str> = ["process-supervisor"].into_iter().collect();
     let deps = graph.direct_workspace_deps("octarium-supervisor");
     let unexpected: Vec<&str> = deps
         .iter()
@@ -267,8 +262,28 @@ fn supervisor_stays_minimal() {
         .collect();
     assert!(
         unexpected.is_empty(),
-        "octarium-supervisor must stay minimal, found unexpected production deps {unexpected:?}"
+        "octarium-supervisor must depend only on process-supervisor, found unexpected production deps {unexpected:?}"
     );
+}
+
+#[test]
+fn supervisor_has_zero_business_or_ai_sdk_dependencies() {
+    let graph = graph();
+    let closure = graph.closure_with_root("octarium-supervisor");
+    let expected: BTreeSet<String> = ["octarium-supervisor", "process-supervisor"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        closure, expected,
+        "octarium-supervisor transitive workspace closure must contain only itself and process-supervisor"
+    );
+    for pkg in &closure {
+        assert!(
+            !graph.has_prod_dep(pkg, "agent-client-protocol"),
+            "supervisor transitive member {pkg} must not depend on agent-client-protocol"
+        );
+    }
 }
 
 #[test]
@@ -278,11 +293,12 @@ fn layered_crates_depend_strictly_downward() {
         .into_iter()
         .collect();
     let ranks: HashMap<&str, u8> = [
-        // L0: pure domain, protocol, paths, sync
+        // L0: pure domain, protocol, paths, sync, process-supervisor
         ("octarium-domain", 0),
         ("octarium-protocol", 0),
         ("octarium-paths", 0),
         ("octarium-sync", 0),
+        ("process-supervisor", 0),
         // L1: contracts, transport, logging, bootstrap
         ("octarium-api", 1),
         ("octarium-logging", 1),

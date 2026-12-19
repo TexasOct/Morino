@@ -2,9 +2,9 @@
 //! injected connector; this crate never executes workspace or agent operations.
 mod local;
 mod model;
-mod supervisor;
 
 use std::{
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -16,7 +16,6 @@ pub use model::{
 pub use octarium_paths::private::{
     DeploymentLock, ensure_private_directory, validate_private_directory,
 };
-pub use supervisor::serve_local;
 
 /// The `octarium-daemon` that ships inside this installation.
 ///
@@ -56,6 +55,25 @@ pub fn stop_local(profile: &LocalProfile) -> Result<(), ManagementError> {
 /// attach-only profile owns no process and answers immediately.
 pub fn shutdown_local(profile: &LocalProfile, timeout: Duration) -> Result<(), ManagementError> {
     local::shutdown(profile, timeout)
+}
+
+/// Ask a running supervisor at `directory` to perform a planned daemon reload
+/// without stopping hosted container processes or consuming the crash-loop budget.
+pub fn reload_deployment(directory: &Path) -> Result<ManagementSnapshot, ManagementError> {
+    local::reload_deployment(directory)
+}
+
+/// Ask the managed local supervisor to perform a planned daemon reload.
+/// Attach-only profiles own no process and are refused.
+pub fn reload_local(profile: &LocalProfile) -> Result<ManagementSnapshot, ManagementError> {
+    if profile.launch().is_none() {
+        return Err(ManagementError::new(
+            FailureKind::Unsupported,
+            "reload",
+            "attach-only profiles own no process to reload",
+        ));
+    }
+    reload_deployment(&profile.directory()?)
 }
 
 /// Connect exactly once. Errors distinguish absence from refusal: only absence

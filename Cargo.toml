@@ -20,6 +20,7 @@ octarium-sync         = { path = "crates/sync" }
 octarium-test-support = { path = "crates/test-support" }
 octarium-transport    = { path = "crates/transport" }
 octarium-wire         = { path = "crates/wire" }
+process-supervisor    = { path = "crates/process-supervisor" }
 
 # Daemon crates
 octarium-agents          = { path = "crates/agents" }

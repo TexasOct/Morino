@@ -62,6 +62,7 @@ impl AppHost {
         });
         #[cfg(target_os = "ios")]
         if super::process::offline_preview() {
+            model.update(|m| m.status = octarium_ui_workspace::snapshot::Status::NoWorkspaces);
             return ClientLink {
                 model,
                 connection: None,

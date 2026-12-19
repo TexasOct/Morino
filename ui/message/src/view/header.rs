@@ -163,6 +163,9 @@ pub(super) fn header(
                                 .gap(px(space::SM))
                         },
                     )
+                    .style_when(style::is_touch_layout, |s| {
+                        s.min_h(px(dimension::MOBILE_TOUCH))
+                    })
                     .style_when(
                         move || {
                             disclosable.get()

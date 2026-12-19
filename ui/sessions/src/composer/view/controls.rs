@@ -82,7 +82,23 @@ pub(super) fn controls(
                 .w_full()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .max_h(move || px(shelf_max_height(available_height.get())))
+                .max_h(move || {
+                    let available = available_height.get();
+                    if style::is_mobile_layout() {
+                        if keyboard_height().0
+                            > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD
+                        {
+                            px(octarium_ui_kit::design::dimension::MOBILE_SHELF_TYPING_MAX)
+                        } else if available.is_finite() && available > 0.0 {
+                            px((available * 0.42)
+                                .min(octarium_ui_kit::design::dimension::MOBILE_SHELF_MAX))
+                        } else {
+                            px(octarium_ui_kit::design::dimension::MOBILE_SHELF_MAX)
+                        }
+                    } else {
+                        px(shelf_max_height(available))
+                    }
+                })
                 .child(
                     view()
                         .flex_col()

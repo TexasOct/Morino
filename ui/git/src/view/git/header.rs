@@ -175,17 +175,18 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
         move || pane.state().view
     });
     let width = header.width;
+    let mobile_compact = style::is_mobile_layout;
     let compact = computed(move || {
         let width = width.get();
-        width > 0.0 && width < NAV_LABEL_BREAKPOINT
+        mobile_compact() || (width > 0.0 && width < NAV_LABEL_BREAKPOINT)
     });
     let tight = computed(move || {
         let width = width.get();
-        width > 0.0 && width < NAV_TIGHT_BREAKPOINT
+        !mobile_compact() && width > 0.0 && width < NAV_TIGHT_BREAKPOINT
     });
     let tiny = computed(move || {
         let width = width.get();
-        width > 0.0 && width < NAV_SELECT_BREAKPOINT
+        !mobile_compact() && width > 0.0 && width < NAV_SELECT_BREAKPOINT
     });
     let rects = signal([None::<(f32, f32)>; 3]);
     let frame = computed(move || {
@@ -213,7 +214,8 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
         let count_text = move || count.get().map(|n| n.to_string()).unwrap_or_default();
         let button = button(ButtonTone::Ghost, ButtonSize::Compact)
             .test_id(format!("git-view-{}", view_id(target)).as_str())
-            .h(px(28.0))
+            .h(move || px(if mobile_compact() { 42.0 } else { 28.0 }))
+            .style_when(mobile_compact, |s| s.flex_1().min_w(px(0.0)))
             .px(move || {
                 px(if compact.get() {
                     if tight.get() { 5.0 } else { 7.0 }
@@ -302,14 +304,37 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
         .test_id("git-header-nav")
         .relative()
         .flex_row()
-        .flex_none()
+        .style_when(mobile_compact, |s| s.flex_1().min_w(px(0.0)))
+        .style_when(move || !mobile_compact(), |s| s.flex_none())
         .items_center()
-        .h(px(dimension::PANE_HEADER))
+        .h(move || {
+            px(if mobile_compact() {
+                dimension::MOBILE_TOUCH
+            } else {
+                dimension::PANE_HEADER
+            })
+        })
         .gap(px(2.0))
-        .pl(move || px(if tight.get() { 4.0 } else { 10.0 }))
-        .pr(move || px(if compact.get() { 2.0 } else { 6.0 }))
+        .pl(move || {
+            px(if mobile_compact() {
+                0.0
+            } else if tight.get() {
+                4.0
+            } else {
+                10.0
+            })
+        })
+        .pr(move || {
+            px(if mobile_compact() {
+                0.0
+            } else if compact.get() {
+                2.0
+            } else {
+                6.0
+            })
+        })
         .child(when(
-            move || !tight.get(),
+            move || !tight.get() && !mobile_compact(),
             move || {
                 view()
                     .flex_none()
@@ -427,9 +452,16 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
     view()
         .flex_row()
         .items_center()
-        .flex_none()
+        .style_when(mobile_compact, |s| s.flex_1().min_w(px(0.0)))
+        .style_when(move || !mobile_compact(), |s| s.flex_none())
         .min_w(px(0.0))
-        .h(px(dimension::PANE_HEADER))
+        .h(move || {
+            px(if mobile_compact() {
+                dimension::MOBILE_TOUCH
+            } else {
+                dimension::PANE_HEADER
+            })
+        })
         .child(
             view()
                 .style_when(move || tiny.get(), |s| s.hidden())
@@ -443,7 +475,7 @@ pub(crate) fn badge(header: GitHeader) -> AnyElement {
     let width = header.width;
     let hidden = computed(move || {
         let width = width.get();
-        width > 0.0 && width < CONTEXT_HIDE_BREAKPOINT
+        style::is_mobile_layout() || (width > 0.0 && width < CONTEXT_HIDE_BREAKPOINT)
     });
     let tight = computed(move || {
         let width = width.get();

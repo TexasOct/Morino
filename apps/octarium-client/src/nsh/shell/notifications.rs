@@ -184,7 +184,13 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
         .absolute()
         .left(px(space::LG))
         .right(px(space::LG))
-        .bottom(px(space::LG))
+        .bottom(move || {
+            let safe = safe_area().bottom.0;
+            let kb = keyboard_height().0;
+            let compact = octarium_ui_kit::style::is_mobile_layout();
+            let base = if compact { 90.0 } else { space::LG };
+            px(base + kb.max(safe))
+        })
         .z_index(60)
         .flex_row()
         .justify_end()

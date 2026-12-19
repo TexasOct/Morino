@@ -2,11 +2,6 @@
 #
 # 不在仓库里固定 `-j`：并发度由 Cargo 默认值决定（主机核数），
 # 需要限制时在主机级 ~/.cargo/config.toml 设置 [build] jobs。
-# huacnlee/cargo 默认开启细粒度锁；并行的 rust-analyzer / cargo check
-# 会卡在 prebuild_lock_exclusive。退回构建目录锁，串行访问并保留缓存。
-[unstable]
-fine-grain-locking = false
-
 [alias]
 ck   = "check --message-format=short"
 ckt  = "check --message-format=short --tests"

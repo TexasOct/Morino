@@ -109,6 +109,19 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL => {
             crate::local_tls::enroll(state, request)
         }
+        octarium_wire::pairing::OPERATION_PAIRING_BEGIN => crate::remote_tls::begin(state, request),
+        octarium_wire::pairing::OPERATION_PAIRING_STATUS => {
+            crate::remote_tls::status(state, request)
+        }
+        octarium_wire::pairing::OPERATION_PAIRING_DECIDE => {
+            crate::remote_tls::decide(state, request)
+        }
+        octarium_wire::pairing::OPERATION_PAIRING_CANCEL => {
+            crate::remote_tls::cancel(state, request)
+        }
+        octarium_wire::pairing::OPERATION_PAIRING_REVOKE => {
+            crate::remote_tls::revoke(state, request)
+        }
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             registry::remove_registry(state, request)
         }

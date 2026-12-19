@@ -192,8 +192,25 @@ fn source_editor_inner(
         focus,
         ui_font_family,
     } = options;
-    let composer_type =
+    let _ = height;
+    let desktop_type =
         octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
+    let mobile_type =
+        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::MOBILE_COMPOSER);
+    let composer_type = move || {
+        if octarium_ui_kit::style::is_mobile_layout() {
+            mobile_type()
+        } else {
+            desktop_type()
+        }
+    };
+    let ios_max_height = move || {
+        if keyboard_height().0 > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD {
+            dimension::MOBILE_COMPOSER_TYPING_MAX
+        } else {
+            dimension::MOBILE_COMPOSER_MAX_HEIGHT
+        }
+    };
     let SourceEditor {
         proposal, event, ..
     } = source;
@@ -215,13 +232,14 @@ fn source_editor_inner(
     let text = signal(String::new());
     let selection = signal(Selection::default());
     let editable = signal(true);
+    let composing = signal(false);
     // The one transaction this mount adopted: events name it so the binding
     // correlates them with the proposal still in flight.
     type Adoption = Option<(u64, crate::composer::binding::Source, u64)>;
     let adopted: Rc<std::cell::RefCell<Adoption>> = Rc::default();
     let adopting = adopted.clone();
     let editing = adopted.clone();
-    let sending = adopted;
+    let comp_adopted = adopted;
     let observed = move || EditorSnapshot {
         text: text.get_untracked(),
         selection: selection.get_untracked(),
@@ -277,17 +295,26 @@ fn source_editor_inner(
         });
     });
     let change = event.clone();
-    let submit = event;
+    let composition = event;
     view()
         .relative()
         .flex_col()
         .flex_none()
         .w_full()
-        .h(move || px(height.get()))
+        .min_h(px(dimension::COMPOSER_LINE_MIN))
+        .max_h(move || px(ios_max_height()))
         .child(
             nsh_core::element::input()
                 .value(move || text.get())
                 .multiline(true)
+                .keyboard_appearance(move || {
+                    if dark() {
+                        nsh_core::KeyboardAppearance::Dark
+                    } else {
+                        nsh_core::KeyboardAppearance::Light
+                    }
+                })
+                .return_key_type(nsh_core::ReturnKeyType::Default)
                 .font_family(move || ui_font_family.get().unwrap_or_else(|| "system-ui".into()))
                 .text_size(move || px(composer_type().size))
                 .line_height(move || px(composer_type().line_height))
@@ -304,7 +331,22 @@ fn source_editor_inner(
                 .test_id(test_id)
                 .w_full()
                 .flex_none()
-                .h(move || px(native_textarea_height(height.get())))
+                .min_h(px(dimension::COMPOSER_LINE_MIN))
+                .max_h(move || px(ios_max_height()))
+                .on_composition_change(move |ev: &nsh_core::element::Composition| {
+                    composing.set(ev.composing);
+                    let Some((id, source, authority)) = comp_adopted.borrow().clone() else {
+                        return;
+                    };
+                    composition(SourceEditorEvent::Editor(EditorEvent {
+                        kind: EventKind::Changed,
+                        request_id: Some(id),
+                        current: observed(),
+                        source: Some(source),
+                        authority_request: Some(authority),
+                        marked: ev.composing,
+                    }));
+                })
                 .on_change(move |value: &str| {
                     text.set(value.to_owned());
                     let Some((id, source, authority)) = editing.borrow().clone() else {
@@ -316,7 +358,7 @@ fn source_editor_inner(
                         current: observed(),
                         source: Some(source),
                         authority_request: Some(authority),
-                        marked: false,
+                        marked: composing.get_untracked(),
                     }));
                 })
                 .on_selection_change(move |range: &nsh_core::element::Selection| {
@@ -324,29 +366,6 @@ fn source_editor_inner(
                         anchor: range.start as usize,
                         head: range.end as usize,
                     });
-                })
-                .on_submit(move |_: &str| {
-                    let Some((id, source, authority)) = sending.borrow().clone() else {
-                        return;
-                    };
-                    // Commit the text the field shows before the send that
-                    // follows it: the binding correlates both with the proposal.
-                    submit(SourceEditorEvent::Editor(EditorEvent {
-                        kind: EventKind::Changed,
-                        request_id: Some(id),
-                        current: observed(),
-                        source: Some(source.clone()),
-                        authority_request: Some(authority),
-                        marked: false,
-                    }));
-                    submit(SourceEditorEvent::Send(EditorEvent {
-                        kind: EventKind::Changed,
-                        request_id: Some(id),
-                        current: observed(),
-                        source: Some(source),
-                        authority_request: Some(authority),
-                        marked: false,
-                    }));
                 }),
         )
 }

@@ -240,3 +240,40 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
     );
     connection.stop();
 }
+
+#[test]
+fn pair_host_and_client_pages_keep_modal_open() {
+    let dir = tempfile::Builder::new()
+        .prefix("hosts-pair-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let storage = dir.path().join("client");
+    let connection =
+        Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
+    TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _guard = clock.enter();
+    let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
+
+    app.press("Show hosts");
+    app.press("Manage hosts");
+    assert!(app.has_test_id("host-manager"));
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-pair-device-button")
+    });
+
+    app.press("Pair new device");
+    assert!(app.has_test_id("host-manager"));
+    assert!(app.labels.contains_key("Back"));
+    app.press("Back");
+
+    wait_for(&clock, &mut app, |app| app.has_test_id("host-manager-pair"));
+    app.press("Pair with host");
+    assert!(app.has_test_id("host-manager"));
+    assert!(app.has_test_id("pair-link-input"));
+    assert!(app.has_test_id("pair-refresh-nearby"));
+
+    app.escape();
+    assert!(!app.has_test_id("host-manager"));
+    connection.stop();
+}

@@ -458,6 +458,10 @@ impl PanelInstance for SessionInstance {
         PaneHeaderDivider::None
     }
 
+    fn hides_compact_header(&self) -> Option<Memo<bool>> {
+        Some(computed(|| true))
+    }
+
     fn header_badge(&self) -> Option<AnyElement> {
         let vcs = self
             .host

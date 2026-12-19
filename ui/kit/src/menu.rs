@@ -9,6 +9,7 @@ use nsh_base::{MenuItemElement, menu_item as raw_menu_item, menu_separator as ra
 use nsh_core::prelude::*;
 
 fn menu_item_shell() -> MenuItemElement {
+    let touch_item = style::is_touch_layout;
     raw_menu_item()
         .flex_row_reverse()
         .items_center()
@@ -20,6 +21,10 @@ fn menu_item_shell() -> MenuItemElement {
         .py(px(dimension::PICKER_OPTION_INSET_Y))
         .rounded(px(shape::PICKER_OPTION))
         .modern_type(typography::PICKER_OPTION)
+        .style_when(touch_item, |s| {
+            s.min_h(px(dimension::MOBILE_TOUCH))
+                .modern_type(typography::UI)
+        })
         .text_color(style::color(ColorRole::Body))
         .outline(px(0.0))
         .indicator_style(|s| {
@@ -210,13 +215,23 @@ fn popup_width(limit: f32) -> f32 {
     popup_room(window().width.0, dimension::MENU_MIN_WIDTH).map_or(limit, |room| limit.min(room))
 }
 
-/// Unified menu surface clamped to the active window viewport.
+/// Unified menu surface clamped to the active window viewport on desktop,
+/// and full-width bottom sheet chrome on phones and compact tablets.
 pub fn fit_menu_popup_style(
     style: nsh_core::element::StyleRefinement,
     content_height: Signal<Option<f32>>,
     min_width: f32,
     max_width: f32,
 ) -> nsh_core::element::StyleRefinement {
+    if style::is_sheet_menu() {
+        return style
+            .modern_menu_card()
+            .w_full()
+            .rounded_t(px(shape::SHEET))
+            .pt(px(space::MD))
+            .px(px(space::SM))
+            .pb_safe_area_plus(px(space::SM));
+    }
     let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
     style
         .modern_menu_card()
@@ -241,4 +256,97 @@ pub fn overlay_card() -> View {
         .rounded(px(shape::COMPLETION))
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::{
+        ApproxTextEngine, Core, MountItem, Size,
+        element::{Environment, Root, component},
+        platform::{Idiom, Os},
+    };
+
+    fn popup_probe(
+        os: Os,
+        idiom: Idiom,
+        width: f32,
+        height: f32,
+    ) -> (nsh_core::ViewStyle, nsh_core::Bounds<Points>) {
+        #[component]
+        fn Probe() -> impl IntoElement {
+            let content_height = signal(Some(120.0));
+            view().w_full().items_start().child(
+                view()
+                    .test_id("popup-probe")
+                    .style_with(move |s| fit_menu_popup_style(s, content_height, 225.0, 244.0)),
+            )
+        }
+        let size = Size::new(Points(width), Points(height));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(Environment {
+            window: size,
+            os,
+            idiom,
+            ..Default::default()
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<Probe>(|| ()));
+        core.run_component_tasks();
+        let mut target = None;
+        let mut styles = std::collections::HashMap::new();
+        let mut frames = std::collections::HashMap::new();
+        for _ in 0..8 {
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else { continue };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props }
+                        if props.test_id.as_deref() == Some("popup-probe") =>
+                    {
+                        target = Some(id);
+                    }
+                    MountItem::ViewStyle { id, style: s } => {
+                        styles.insert(id, *s);
+                    }
+                    MountItem::Frame { id, frame: f } => {
+                        frames.insert(id, f);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let target = target.expect("popup probe node");
+        (
+            styles.remove(&target).expect("popup probe style"),
+            frames.remove(&target).expect("popup probe frame"),
+        )
+    }
+
+    #[test]
+    fn mobile_tokens_meet_touch_and_chrome_contract() {
+        assert_eq!(dimension::MOBILE_TOUCH, 44.0);
+        assert_eq!(shape::MOBILE_PANE, 18.0);
+        assert_eq!(dimension::MOBILE_HEADER, 60.0);
+    }
+
+    #[test]
+    fn fit_menu_popup_style_switches_between_phone_sheet_and_desktop_clamp() {
+        let (phone_style, phone_frame) = popup_probe(Os::Ios, Idiom::Phone, 402.0, 874.0);
+        assert_eq!(
+            phone_style.corner_radius.top_left.map(|r| r.0),
+            Some(shape::SHEET)
+        );
+        assert_eq!(
+            phone_frame.size.width.0, 402.0,
+            "phone menu sheet must span full viewport width"
+        );
+
+        let (_, desktop_frame) = popup_probe(Os::MacOs, Idiom::Desktop, 1280.0, 800.0);
+        assert!(
+            desktop_frame.size.width.0 >= 225.0 && desktop_frame.size.width.0 <= 244.0,
+            "desktop menu keeps 225..=244 clamp, got {}",
+            desktop_frame.size.width.0
+        );
+    }
 }

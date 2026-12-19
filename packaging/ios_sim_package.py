@@ -269,6 +269,11 @@ def main():
         help=f"simulator UDID or name (default: {DEVICE_NAME})",
     )
     parser.add_argument("--screenshot", default=str(SCREENSHOT), help="screenshot path")
+    parser.add_argument(
+        "--online",
+        action="store_true",
+        help="launch with MORINO_IOS_OFFLINE_PREVIEW=0 and skip draft preview",
+    )
     parser.add_argument("--wait", type=float, default=5.0, help="seconds before checking the launch")
     args = parser.parse_args()
 
@@ -284,7 +289,8 @@ def main():
 
     boot(udid)
     install(udid)
-    pid = launch(udid)
+    launch_env = {"MORINO_IOS_OFFLINE_PREVIEW": "0"} if args.online else None
+    pid = launch(udid, launch_env)
     print(f"Launched {BUNDLE_ID} (pid {pid})")
     time.sleep(args.wait)
     if not running(udid):
@@ -295,6 +301,8 @@ def main():
         raise SystemExit(f"{BUNDLE_ID} is not running after launch")
     print(f"{BUNDLE_ID} is running (pid {pid})")
     screenshot(udid)
+    if args.online:
+        return 0
     # The composer is one action away in the shell; the preview flag opens the
     # draft directly so the style pass can see it (and its keyboard) at once.
     pid = launch(udid, {"MORINO_IOS_PREVIEW_DRAFT": "1"})

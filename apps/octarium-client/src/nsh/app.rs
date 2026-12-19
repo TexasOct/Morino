@@ -142,7 +142,10 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let workspace_opacity = computed(move || style::canvas_opacity(surface_mode.get(), dark.get()));
     style::install_canvas_opacity(workspace_opacity);
     let width = state.width;
+    let height = state.height;
     let compact = state.compact;
+    provide_context(style::MobileSurface(compact));
+    let keyboard_visible = state.keyboard_visible;
     let sidebar_mode = state.sidebar_mode;
     let sidebar_overlay = state.sidebar_overlay;
     let navigation = state.navigation;
@@ -151,8 +154,8 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let nav_width = computed(move || match sidebar_mode.get() {
         super::shell::SidebarPresentation::FullScreen => width.get(),
         super::shell::SidebarPresentation::Overlay => {
-            let max_w = (width.get() - 48.0)
-                .clamp(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
+            let max_w =
+                (width.get() - 48.0).clamp(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
             user_nav
                 .get()
                 .unwrap_or(dimension::NAVIGATION)
@@ -171,6 +174,11 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let model = state.link.model;
     let empty = state.clone();
     let idle = state.clone();
+    let has_connection = state.link.connection.is_some();
+    let page_check = state.clone();
+    let showing_page = computed(move || page_check.read(|s| s.main_page().is_some()));
+    let has_selected_workspace = computed(move || model.with(|m| m.selected.is_some()));
+    let mobile_tabs_state = state.clone();
     let drag = host::Drag::install();
     let gap = move || {
         px(if compact.get() {
@@ -200,166 +208,264 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         .font_family(move || family.get())
         .on_layout(move |bounds: &Bounds<Points>| {
             width.set(bounds.size.width.0);
+            height.set(bounds.size.height.0);
             drag.beat(
                 (bounds.size.width.0, bounds.size.height.0),
                 std::time::Instant::now(),
             );
         })
         .child(material::shell_background(material_host, surface_mode))
-        .child(titlebar(
-            &state,
-            copy,
-            nav_width,
-            super::hosts::host_menu_pill(state.clone(), state.host_filter, copy).into_element(),
-            naming::resume_button(state.clone(), copy).into_element(),
-        ))
         .child(
             view()
+                .test_id("shell-safe-area")
                 .relative()
-                .flex_row()
+                .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .child(sidebar::navigation(state.clone(), copy, nav_width))
+                .pt(move || safe_area().top)
+                .pl(move || safe_area().left)
+                .pr(move || safe_area().right)
+                .pb(move || {
+                    let kb = keyboard_height().0;
+                    if kb > 0.0 {
+                        px(kb)
+                    } else if compact.get() {
+                        px(safe_area().bottom.0.max(dimension::MOBILE_INSET_BOTTOM))
+                    } else {
+                        safe_area().bottom
+                    }
+                })
+                .child(titlebar(
+                    &state,
+                    copy,
+                    nav_width,
+                    {
+                        let host_state = state.clone();
+                        move || {
+                            super::hosts::host_menu_pill(
+                                host_state.clone(),
+                                host_state.host_filter,
+                                copy,
+                            )
+                            .into_element()
+                        }
+                    },
+                    {
+                        let rename_state = state.clone();
+                        move || naming::resume_button(rename_state.clone(), copy).into_element()
+                    },
+                ))
                 .child(when(
                     move || {
-                        sidebar_mode.get() == super::shell::SidebarPresentation::Overlay
-                            && overlay.get()
+                        compact.get()
+                            && !overlay.get()
+                            && !showing_page.get()
+                            && !keyboard_visible.get()
+                            && has_selected_workspace.get()
                     },
-                    move || {
-                        view()
-                            .test_id("sidebar-overlay-scrim")
-                            .element_ref(&octarium_ui_kit::occlusion::region(|| true))
-                            .absolute()
-                            .inset_0()
-                            .z_index(5)
-                            .bg(style::drawer_scrim())
-                            .on_press(move || overlay.set(false))
-                    },
+                    move || mobile_tabs_state.mobile_tab_bar(),
                 ))
                 .child(
                     view()
-                        .test_id("workspace-canvas")
                         .relative()
+                        .flex_row()
                         .flex_1()
                         .min_w(px(0.0))
                         .min_h(px(0.0))
-                        .ml(leading_gap)
-                        .mr(gap)
-                        .mb(gap)
-                        .bg(AdaptiveColor::TRANSPARENT)
-                        .style_when(
-                            move || compact.get(),
-                            |s| s.bg(style::surface_fill(SurfaceRole::Canvas)),
-                        )
-                        .child(state.mount())
+                        .child(sidebar::navigation(state.clone(), copy, nav_width))
                         .child(when(
                             move || {
-                                empty.read(|s| {
-                                    s.main_page().is_none()
-                                        && s.panes().values().all(|p| p.items.is_empty())
-                                        && !s.drawer_stage().visible
-                                })
+                                sidebar_mode.get() == super::shell::SidebarPresentation::Overlay
+                                    && overlay.get()
                             },
                             move || {
-                                let idle = idle.clone();
-                                let loading = computed(move || {
-                                    model.with(|m| {
-                                        matches!(
-                                            m.status,
-                                            Status::Connecting | Status::OpeningWorkspace
-                                        ) && m.error.is_none()
-                                    })
-                                });
                                 view()
+                                    .test_id("sidebar-overlay-scrim")
+                                    .element_ref(&octarium_ui_kit::occlusion::region(|| true))
                                     .absolute()
                                     .inset_0()
-                                    .flex_col()
-                                    .rounded(move || {
-                                        px(if compact.get() { 0.0 } else { shape::PANE })
-                                    })
-                                    .overflow_hidden()
-                                    .bg(style::surface_fill(SurfaceRole::Canvas))
-                                    .style_when(
-                                        move || !compact.get(),
-                                        |s| {
-                                            s.border(px(dimension::BORDER))
-                                                .border_color(style::surface_edge(
-                                                    SurfaceRole::Canvas,
-                                                ))
-                                                .shadow(style::canvas_shadows())
-                                        },
-                                    )
-                                    .style_when(
-                                        move || !compact.get() && dark.get(),
-                                        |s| s.shadow(style::canvas_shadows_for(true)),
-                                    )
-                                    .child(when(
-                                        move || loading.get(),
-                                        move || {
-                                            octarium_ui_kit::surface::loading_state(move || {
-                                                tr(
-                                                    copy,
-                                                    if model.with(|m| m.selected.is_some()) {
-                                                        T::StatusOpeningWorkspace
-                                                    } else {
-                                                        T::NavigatorHostConnecting
-                                                    },
-                                                )
+                                    .z_index(5)
+                                    .bg(style::drawer_scrim())
+                                    .on_press(move || overlay.set(false))
+                            },
+                        ))
+                        .child(
+                            view()
+                                .test_id("workspace-canvas")
+                                .relative()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .min_h(px(0.0))
+                                .ml(leading_gap)
+                                .mr(gap)
+                                .mb(gap)
+                                .style_when(
+                                    move || compact.get(),
+                                    |s| s.px(px(dimension::MOBILE_INSET_X)),
+                                )
+                                .bg(AdaptiveColor::TRANSPARENT)
+                                .child(state.mount())
+                                .child(when(
+                                    move || {
+                                        empty.read(|s| {
+                                            s.main_page().is_none()
+                                                && s.panes().values().all(|p| p.items.is_empty())
+                                                && !s.drawer_stage().visible
+                                        })
+                                    },
+                                    move || {
+                                        let idle = idle.clone();
+                                        let loading = computed(move || {
+                                            model.with(|m| {
+                                                matches!(
+                                                    m.status,
+                                                    Status::Connecting | Status::OpeningWorkspace
+                                                ) && m.error.is_none()
                                             })
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            !loading.get()
-                                                && model.with(|m| m.connected && m.selected.is_some())
-                                        },
-                                        move || {
-                                            idle.read(|s| s.primary_empty())
-                                                .unwrap_or_else(|| view().into_element())
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            !loading.get()
-                                                && model.with(|m| !m.connected || m.selected.is_none())
-                                        },
-                                        move || {
-                                            octarium_ui_kit::surface::empty_state(
-                                                "message-square",
+                                        });
+                                        view()
+                                            .absolute()
+                                            .inset_0()
+                                            .style_when(
+                                                move || compact.get(),
+                                                |s| s.mx(px(dimension::MOBILE_INSET_X)),
+                                            )
+                                            .flex_col()
+                                            .rounded(move || {
+                                                px(if compact.get() {
+                                                    shape::MOBILE_PANE
+                                                } else {
+                                                    shape::PANE
+                                                })
+                                            })
+                                            .overflow_hidden()
+                                            .bg(style::surface_fill(SurfaceRole::Canvas))
+                                            .border(px(dimension::BORDER))
+                                            .border_color(style::surface_edge(SurfaceRole::Canvas))
+                                            .shadow(style::canvas_shadows())
+                                            .style_when(
+                                                move || dark.get(),
+                                                |s| s.shadow(style::canvas_shadows_for(true)),
+                                            )
+                                            .child(when(
+                                                move || loading.get(),
                                                 move || {
-                                                    tr(
-                                                        copy,
-                                                        model.with(|m| {
-                                                            if !m.connected {
-                                                                T::ShellNotConnected
-                                                            } else if m.selected.is_some() {
-                                                                T::ShellNoSessions
+                                                    octarium_ui_kit::surface::loading_state(move || {
+                                                        tr(
+                                                            copy,
+                                                            if model.with(|m| m.selected.is_some())
+                                                            {
+                                                                T::StatusOpeningWorkspace
                                                             } else {
-                                                                T::ShellNoWorkspace
-                                                            }
-                                                        }),
-                                                    )
-                                                },
-                                                move || {
-                                                    model.with(|m| {
-                                                        m.error.clone().unwrap_or_else(|| {
-                                                            tr(
-                                                                copy,
-                                                                if m.selected.is_some() {
-                                                                    T::ShellNoSessionsDetail
-                                                                } else {
-                                                                    T::ShellNoWorkspaceDetail
-                                                                },
-                                                            )
-                                                        })
+                                                                T::NavigatorHostConnecting
+                                                            },
+                                                        )
                                                     })
                                                 },
-                                            )
-                                        },
-                                    ))
-                            },
-                        )),
+                                            ))
+                                            .child(when(
+                                                move || {
+                                                    !loading.get()
+                                                        && model.with(|m| {
+                                                            m.connected && m.selected.is_some()
+                                                        })
+                                                },
+                                                move || {
+                                                    idle.read(|s| s.primary_empty())
+                                                        .unwrap_or_else(|| view().into_element())
+                                                },
+                                            ))
+                                            .child(when(
+                                                move || {
+                                                    !loading.get()
+                                                        && model.with(|m| {
+                                                            !m.connected || m.selected.is_none()
+                                                        })
+                                                },
+                                                {
+                                                    let host_manager =
+                                                        use_context::<hosts::HostManager>()
+                                                            .expect("host manager");
+                                                    move || {
+                                                        octarium_ui_kit::surface::empty_state(
+                                                            "message-square",
+                                                            move || {
+                                                                tr(
+                                                                    copy,
+                                                                    model.with(|m| {
+                                                                        if !m.connected {
+                                                                            T::ShellNotConnected
+                                                                        } else if m
+                                                                            .selected
+                                                                            .is_some()
+                                                                        {
+                                                                            T::ShellNoSessions
+                                                                        } else {
+                                                                            T::ShellNoWorkspace
+                                                                        }
+                                                                    }),
+                                                                )
+                                                            },
+                                                            move || {
+                                                                model.with(|m| {
+                                                                    m.error
+                                                                        .clone()
+                                                                        .unwrap_or_else(|| {
+                                                                            tr(
+                                                                                copy,
+                                                                                if !m.connected {
+                                                                                    T::NavigatorNotConnectedHint
+                                                                                } else if m
+                                                                                    .selected
+                                                                                    .is_some()
+                                                                                {
+                                                                                    T::ShellNoSessionsDetail
+                                                                                } else {
+                                                                                    T::ShellNoWorkspaceDetail
+                                                                                },
+                                                                            )
+                                                                        })
+                                                                })
+                                                            },
+                                                        )
+                                                        .child(when(
+                                                            move || {
+                                                                has_connection
+                                                                    && model
+                                                                        .with(|m| !m.connected)
+                                                            },
+                                                            move || {
+                                                                octarium_ui_surface::frame::dialog::action(
+                                                                    "link",
+                                                                    octarium_ui_surface::frame::dialog::Action::Primary,
+                                                                )
+                                                                .test_id("empty-connect-host")
+                                                                .style_when(
+                                                                    move || compact.get(),
+                                                                    |s| {
+                                                                        s.min_h(px(
+                                                                            dimension::MOBILE_TOUCH,
+                                                                        ))
+                                                                    },
+                                                                )
+                                                                .on_press(move || {
+                                                                    host_manager.open_pair_client();
+                                                                })
+                                                                .child(text(move || {
+                                                                    tr(
+                                                                        copy,
+                                                                        T::NavigatorPairConnectHost,
+                                                                    )
+                                                                }))
+                                                            },
+                                                        ))
+                                                    }
+                                                },
+                                            ))
+                                    },
+                                )),
+                        ),
                 ),
         )
         .child(state.confirmation(copy))
@@ -438,7 +544,8 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     {
         super::updates::attach(&installed.settings, &updates, None);
         let open = signal(true);
-        desktop::on_reopen(move || open.set(true));
+        #[cfg(not(target_os = "ios"))]
+        nsh_core::element::desktop::on_reopen(move || open.set(true));
         main_window(open, move || {
             provide_context(updates.clone());
             surface_shell(state.clone(), copy)
@@ -501,10 +608,7 @@ mod tests {
         app.press("Show sidebar");
         assert_eq!(app.frames[&navigation].size.width.0, 390.);
         assert_eq!(app.ids["shell-titlebar"], title);
-        assert_eq!(
-            app.frames[&title].size.height.0,
-            dimension::WINDOW_HEADER_COMPACT
-        );
+        assert_eq!(app.frames[&title].size.height.0, dimension::MOBILE_HEADER);
         app.escape();
         assert!(app.labels.contains_key("Show sidebar"));
     }
@@ -659,7 +763,8 @@ mod tests {
                                         octarium_ui_files::surface::FILE_KIND,
                                         "README.md",
                                     ),
-                                    placement: octarium_ui_surface::plugin::PlacementHint::ActivePane,
+                                    placement:
+                                        octarium_ui_surface::plugin::PlacementHint::ActivePane,
                                 });
                                 sink(octarium_ui_surface::plugin::HostCommand::OpenPanel {
                                     slot: octarium_ui_surface::plugin::SurfaceSlot::Tiling,
@@ -667,7 +772,8 @@ mod tests {
                                         octarium_ui_files::surface::FILE_KIND,
                                         "Cargo.toml",
                                     ),
-                                    placement: octarium_ui_surface::plugin::PlacementHint::SplitRight,
+                                    placement:
+                                        octarium_ui_surface::plugin::PlacementHint::SplitRight,
                                 });
                             }),
                     )
@@ -704,7 +810,8 @@ mod tests {
                                             octarium_ui_sessions::surface::SESSION_KIND,
                                             encoded,
                                         ),
-                                        placement: octarium_ui_surface::plugin::PlacementHint::ActivePane,
+                                        placement:
+                                            octarium_ui_surface::plugin::PlacementHint::ActivePane,
                                     });
                                 }
                             }),
@@ -982,11 +1089,9 @@ mod tests {
         assert!((settings_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
         assert!((archive_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
         assert!((theme_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
-        assert!(
-            !app.texts.values().any(|t| t == &en(T::SettingsTitle)
-                || t == &en(T::NavigatorDaemonArchives)
-                || t == &en(T::SettingsTheme))
-        );
+        assert!(!app.texts.values().any(|t| t == &en(T::SettingsTitle)
+            || t == &en(T::NavigatorDaemonArchives)
+            || t == &en(T::SettingsTheme)));
     }
 
     #[test]
@@ -1038,7 +1143,7 @@ mod tests {
 
     #[test]
     fn top_tab_strip_switches_between_split_group_and_standalone_stages_and_keeps_single_pane_headers()
-    {
+     {
         let (snap, _, _, _) = connected_fixture();
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1320., 840.);
@@ -1061,7 +1166,10 @@ mod tests {
 
         let host_trigger = app.core.measure(app.ids["sidebar-host-trigger"]).unwrap();
         app.press(&en(T::NavigatorHostMenuTitle));
-        let host_all_item = app.core.measure(app.labels[&en(T::NavigatorHostAll)]).unwrap();
+        let host_all_item = app
+            .core
+            .measure(app.labels[&en(T::NavigatorHostAll)])
+            .unwrap();
         assert!(
             host_all_item.page.y.0 > host_trigger.page.y.0 + host_trigger.frame.size.height.0,
             "host menu must expand cleanly below its trigger"
@@ -1175,17 +1283,17 @@ mod tests {
     #[test]
     fn sidebar_uses_add_project_and_keeps_empty_project_clean() {
         let (mut snap, _, _, _) = connected_fixture();
-        let p_empty =
-            octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
-                "/tmp/project-empty",
-            ))
-            .unwrap();
-        snap.projects.push(octarium_ui_workspace::snapshot::ProjectRow {
-            id: p_empty,
-            title: "Project Empty".into(),
-            archived: false,
-            version: snap.registry_version.clone(),
-        });
+        let p_empty = octarium_domain::workspace::ProjectId::from_persisted_path(
+            std::path::Path::new("/tmp/project-empty"),
+        )
+        .unwrap();
+        snap.projects
+            .push(octarium_ui_workspace::snapshot::ProjectRow {
+                id: p_empty,
+                title: "Project Empty".into(),
+                archived: false,
+                version: snap.registry_version.clone(),
+            });
         snap.selected = None;
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         let app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1180., 780.);
@@ -1204,7 +1312,8 @@ mod tests {
         let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1440., 900.);
 
         let resize = |app: &mut Harness, width: f32, height: f32| {
-            app.core.set_viewport(Size::new(Points(width), Points(height)));
+            app.core
+                .set_viewport(Size::new(Points(width), Points(height)));
             app.settle();
         };
 
@@ -1249,7 +1358,10 @@ mod tests {
         // Compact boundary 561 -> 560 -> 559: full-screen sidebar has no overlay scrim.
         resize(&mut app, 560.0, 780.0);
         assert!(!app.has_test_id("sidebar-overlay-scrim"));
-        assert_eq!(app.frames[&app.ids["workspace-navigation"]].size.width.0, 560.0);
+        assert_eq!(
+            app.frames[&app.ids["workspace-navigation"]].size.width.0,
+            560.0
+        );
 
         // Round-trip back to 1440 restores docked sidebar without altering navigation state.
         resize(&mut app, 1440.0, 900.0);
@@ -1296,7 +1408,7 @@ mod tests {
 
     #[test]
     fn sidebar_search_filters_workspaces_clears_before_closing_overlay_and_mounts_titlebar_add_menu()
-    {
+     {
         let (snap, _, _, _) = connected_fixture();
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         let mut app = Harness::without_motion(&Root::new::<SeededShell>(|| ()), 1180., 780.);
@@ -1478,8 +1590,7 @@ mod tests {
         assert_ne!(right_trigger, sidebar_trigger);
         assert_ne!(left_trigger, sidebar_trigger);
 
-        let before_texts: std::collections::HashSet<String> =
-            app.texts.values().cloned().collect();
+        let before_texts: std::collections::HashSet<String> = app.texts.values().cloned().collect();
 
         // Open the right `+ Add` menu and capture newly mounted menu item labels.
         press_test_id(&mut app, "titlebar-add-menu");
@@ -1568,5 +1679,92 @@ mod tests {
 
         // Ensure Cmd+S / mod+s is registered globally without panicking.
         let _ = app.shortcut("mod+s");
+    }
+
+    #[test]
+    fn phone_portrait_typing_landscape_and_back_press() {
+        let insets = nsh_core::EdgeInsets {
+            top: Points(59.0),
+            right: Points(0.0),
+            bottom: Points(34.0),
+            left: Points(0.0),
+        };
+        let mut app = Harness::phone(&Root::new::<OfflineShell>(|| ()), 402., 874., insets, 0.0);
+        let title = app.ids["shell-titlebar"];
+        let canvas = app.ids["workspace-canvas"];
+        let navigation = app.ids["workspace-navigation"];
+        assert!(app.has_test_id("mobile-header-bar"));
+        assert!(!app.has_test_id("titlebar-add-menu"));
+        assert_eq!(app.frames[&title].size.height.0, dimension::MOBILE_HEADER);
+        assert_eq!(app.frames[&title].origin.y.0, 59.0);
+        assert_eq!(
+            app.frames[&canvas].size.height.0,
+            874.0 - 59.0 - dimension::MOBILE_HEADER - 34.0
+        );
+
+        // Open full-screen sidebar via mobile workspace trigger.
+        press_test_id(&mut app, "mobile-workspace-trigger");
+        assert_eq!(app.frames[&navigation].size.width.0, 402.);
+
+        // Back press dismisses full-screen sidebar first.
+        assert!(app.back_press());
+        assert!(app.labels.contains_key("Show sidebar"));
+
+        // Open tools bottom sheet.
+        press_test_id(&mut app, "mobile-tools-button");
+        assert!(app.has_test_id("drawer-bottom-sheet"));
+        assert!(app.back_press());
+
+        // Typing mode shrinks mobile header to 56pt.
+        app.set_phone_env(402., 874., insets, 336.0);
+        assert_eq!(
+            app.frames[&title].size.height.0,
+            dimension::MOBILE_HEADER_TYPING
+        );
+
+        // Landscape iPhone stays in mobile mode with 50pt short header.
+        let land_insets = nsh_core::EdgeInsets {
+            top: Points(0.0),
+            right: Points(59.0),
+            bottom: Points(21.0),
+            left: Points(59.0),
+        };
+        app.set_phone_env(874., 402., land_insets, 0.0);
+        assert!(app.has_test_id("mobile-header-bar"));
+        assert_eq!(
+            app.frames[&title].size.height.0,
+            dimension::MOBILE_HEADER_SHORT
+        );
+    }
+
+    #[test]
+    fn desktop_compact_desktop_round_trip_preserves_titlebar_and_unique_labels() {
+        let mut app = Harness::new(&Root::new::<OfflineShell>(|| ()), 1440., 900.);
+        let title = app.ids["shell-titlebar"];
+        assert!(!app.has_test_id("mobile-header-bar"));
+        app.press("Hide sidebar");
+        app.press("Show sidebar");
+
+        app.core
+            .set_viewport(nsh_core::Size::new(Points(390.), Points(844.)));
+        app.settle();
+        assert_eq!(app.ids["shell-titlebar"], title);
+        assert!(app.has_test_id("mobile-header-bar"));
+        assert!(!app.has_test_id("titlebar-add-menu"));
+        assert_eq!(app.frames[&title].size.height.0, dimension::MOBILE_HEADER);
+        app.press("Show sidebar");
+        assert!(app.back_press());
+
+        app.core
+            .set_viewport(nsh_core::Size::new(Points(1440.), Points(900.)));
+        app.settle();
+        assert_eq!(app.ids["shell-titlebar"], title);
+        assert!(!app.has_test_id("mobile-header-bar"));
+        assert_eq!(app.frames[&title].size.height.0, dimension::WINDOW_HEADER);
+        app.press("Hide sidebar");
+        app.press("Show sidebar");
+        app.press("Settings");
+        assert!(app.labels.contains_key("Back"));
+        assert!(app.back_press());
     }
 }

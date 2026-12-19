@@ -69,6 +69,9 @@ pub fn composer_column() -> View {
         // viewport ends, and the floating controls hang over the stream.
         .px(px(dimension::COMPOSER_WRAP_INSET_X))
         .pb(px(dimension::COMPOSER_WRAP_INSET_BOTTOM))
+        .style_when(style::is_mobile_layout, |s| {
+            s.px(px(space::SM)).pb(px(space::SM))
+        })
         .gap(px(dimension::COMPOSER_HINT_INSET_TOP))
         .relative()
 }
@@ -78,13 +81,10 @@ pub fn composer_surface() -> View {
     let base = octarium_ui_kit::surface::composer_frame()
         .flex_none()
         .border_color(style::tint(ColorRole::Accent, 0.36))
-        .style_when(
-            || window().width.0 <= octarium_ui_kit::design::breakpoint::COMPACT,
-            |s| {
-                s.rounded(px(style::shape::MOBILE_COMPOSER))
-                    .border_color(style::surface_edge(style::SurfaceRole::Card))
-            },
-        );
+        .style_when(style::is_mobile_layout, |s| {
+            s.rounded(px(style::shape::MOBILE_COMPOSER))
+                .border_color(style::surface_edge(style::SurfaceRole::Card))
+        });
     if let Some(host) = use_context::<ComposerDensityHost>() {
         base.on_layout(move |bounds: &Bounds<Points>| host.record(bounds))
     } else {

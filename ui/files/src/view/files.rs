@@ -498,7 +498,13 @@ fn tree_row(
         .flex_row()
         .items_center()
         .min_w(px(0.0))
-        .h(px(style::dimension::FILE_TREE_ROW_HEIGHT))
+        .h(move || {
+            px(if style::is_touch_layout() {
+                style::dimension::MOBILE_TOUCH
+            } else {
+                style::dimension::FILE_TREE_ROW_HEIGHT
+            })
+        })
         .child(dynamic(move || style::files_tree_guides(row.get().2)))
         .child(
             style::files_tree_row()

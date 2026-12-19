@@ -21,6 +21,7 @@ mod lane;
 mod lanes;
 pub mod loopback_tls;
 mod output;
+pub mod remote_tls;
 mod session;
 mod transport;
 

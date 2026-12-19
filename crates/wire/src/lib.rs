@@ -34,6 +34,7 @@ pub mod ids;
 pub mod lifecycle;
 pub mod local_tls;
 pub mod observe;
+pub mod pairing;
 pub mod pty;
 pub mod registry;
 pub mod session;

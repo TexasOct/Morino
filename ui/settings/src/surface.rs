@@ -175,6 +175,7 @@ mod tests {
         HostSnapshot {
             compact: computed(|| false),
             single_pane: computed(|| false),
+            keyboard_visible: computed(|| false),
             connected: computed(|| true),
             visible: computed(|| true),
             focused: computed(|| true),

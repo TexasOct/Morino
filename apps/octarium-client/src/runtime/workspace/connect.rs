@@ -128,6 +128,12 @@ impl Worker {
                 .selected
                 .as_ref()
                 .is_some_and(|key| key.backend == backend)
+                || (self.model.selected.is_none()
+                    && self
+                        .model
+                        .registry_service
+                        .as_ref()
+                        .is_some_and(|service| service.backend == backend))
             {
                 self.link_lost(reason);
                 changed = true;
@@ -147,6 +153,39 @@ impl Worker {
                     && let Err(error) = self.begin_select(request, key, None, Vec::new())
                 {
                     self.report_failure("reconnect", error, Duration::ZERO);
+                }
+                changed = true;
+            } else if self.model.selected.is_none()
+                && !self.model.connected
+                && self
+                    .daemons
+                    .apply_secondary_to_model(&backend, &mut self.model)
+            {
+                self.model.connected = true;
+                self.model.error = None;
+                self.model.registry_request = Some(self.model.request);
+                let first_key = self
+                    .model
+                    .workspaces
+                    .iter()
+                    .find(|ws| {
+                        !self
+                            .model
+                            .projects
+                            .iter()
+                            .any(|p| p.id == ws.project_id && p.archived)
+                    })
+                    .or_else(|| self.model.workspaces.first())
+                    .map(|ws| ws.key.clone());
+                if let Some(key) = first_key {
+                    let request = self.model.request;
+                    if self.request.load(Ordering::Acquire) == request
+                        && let Err(error) = self.begin_select(request, key, None, Vec::new())
+                    {
+                        self.report_failure("select", error, Duration::ZERO);
+                    }
+                } else {
+                    self.model.status = Status::NoWorkspaces;
                 }
                 changed = true;
             }

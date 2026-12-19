@@ -6,12 +6,18 @@ use crate::{
     daemon::{ProfileDraft, ProfileId},
     runtime::{PaneIntent, Worker, connection::Connection},
 };
+use octarium_api::BackendId;
 
 pub(super) type DialReply = SyncSender<Result<(), String>>;
 
 pub(in crate::runtime) enum Command {
     Connect {
         id: ProfileId,
+        result: SyncSender<Result<(), String>>,
+    },
+    AddPairedAndConnect {
+        draft: ProfileDraft,
+        expected_backend: BackendId,
         result: SyncSender<Result<(), String>>,
     },
     #[cfg(feature = "service-tests")]
@@ -47,7 +53,7 @@ fn mailbox_command(command: Command) -> PaneIntent {
         command,
         |command, worker| worker.dispatch_daemon_command(command),
         |command| match command {
-            Command::Connect { result, .. } => {
+            Command::Connect { result, .. } | Command::AddPairedAndConnect { result, .. } => {
                 let _ = result.try_send(Err("The worker stopped before connecting".into()));
             }
             #[cfg(feature = "service-tests")]
@@ -139,6 +145,23 @@ impl Connection {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.panes
             .try_send(mailbox_command(Command::Connect { id, result: sender }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    pub(crate) fn add_paired_and_connect(
+        &self,
+        draft: ProfileDraft,
+        expected_backend: BackendId,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(mailbox_command(Command::AddPairedAndConnect {
+                draft,
+                expected_backend,
+                result: sender,
+            }))
             .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
         self.wake_worker();
         Ok(receiver)

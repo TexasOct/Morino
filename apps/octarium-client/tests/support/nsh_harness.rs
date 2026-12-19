@@ -37,6 +37,73 @@ impl Harness {
         Self::with_motion_and_storage(root, width, height, false, Some(storage))
     }
 
+    pub fn phone(
+        root: &Root,
+        width: f32,
+        height: f32,
+        safe_area: nsh_core::EdgeInsets,
+        keyboard_height: f32,
+    ) -> Self {
+        let size = Size::new(Points(width), Points(height));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(nsh_core::element::Environment {
+            window: size,
+            os: nsh_core::platform::Os::Ios,
+            idiom: nsh_core::platform::Idiom::Phone,
+            safe_area,
+            keyboard_height: Points(keyboard_height),
+            ..Default::default()
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(root);
+        let mut app = Self {
+            core,
+            keys: Default::default(),
+            frames: HashMap::new(),
+            parents: HashMap::new(),
+            styles: HashMap::new(),
+            components: HashMap::new(),
+            component_props: HashMap::new(),
+            labels: HashMap::new(),
+            ids: HashMap::new(),
+            inputs: HashSet::new(),
+            texts: HashMap::new(),
+            disabled: HashMap::new(),
+        };
+        app.settle();
+        app
+    }
+
+    pub fn set_phone_env(
+        &mut self,
+        width: f32,
+        height: f32,
+        safe_area: nsh_core::EdgeInsets,
+        keyboard_height: f32,
+    ) {
+        let size = Size::new(Points(width), Points(height));
+        self.core.set_viewport(size);
+        self.core.set_environment(nsh_core::element::Environment {
+            window: size,
+            os: nsh_core::platform::Os::Ios,
+            idiom: nsh_core::platform::Idiom::Phone,
+            safe_area,
+            keyboard_height: Points(keyboard_height),
+            ..Default::default()
+        });
+        self.settle();
+    }
+
+    pub fn back_press(&mut self) -> bool {
+        let handled = self.core.component_event(
+            nsh_core::ROOT_ID,
+            EventKind::BackPress,
+            &EventPayload::None,
+        );
+        self.settle();
+        handled
+    }
+
     fn with_motion(root: &Root, width: f32, height: f32, reduce_motion: bool) -> Self {
         Self::with_motion_and_storage(root, width, height, reduce_motion, None)
     }

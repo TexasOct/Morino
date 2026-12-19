@@ -70,6 +70,7 @@ impl Default for FontTokens {
 pub struct HostSnapshot {
     pub compact: Memo<bool>,
     pub single_pane: Memo<bool>,
+    pub keyboard_visible: Memo<bool>,
     pub connected: Memo<bool>,
     pub visible: Memo<bool>,
     pub focused: Memo<bool>,
@@ -136,6 +137,7 @@ impl HostSnapshot {
         Self {
             compact: nsh_core::prelude::computed(|| false),
             single_pane: nsh_core::prelude::computed(|| false),
+            keyboard_visible: nsh_core::prelude::computed(|| false),
             connected: nsh_core::prelude::computed(|| true),
             visible: nsh_core::prelude::computed(|| true),
             focused: nsh_core::prelude::computed(|| true),
@@ -354,6 +356,7 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
     HostSnapshot {
         compact: computed(|| false),
         single_pane: computed(|| false),
+        keyboard_visible: computed(|| false),
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),

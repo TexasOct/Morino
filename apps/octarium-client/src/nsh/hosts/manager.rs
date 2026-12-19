@@ -16,6 +16,7 @@ use octarium_ui_workspace::runtime::HostReply;
 
 use super::{
     details::{HostScope, HostTarget},
+    pairing::{ClientPairing, HostPairing},
     secure_listener,
 };
 use crate::{
@@ -40,6 +41,8 @@ pub(super) enum Page {
     Add,
     Edit(ProfileRecord),
     Remove(ProfileRecord),
+    PairHost,
+    PairClient,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +58,8 @@ pub(in crate::nsh) struct HostManager {
     reply: Stored<RefCell<Option<(Reply, bool)>>>,
     host_reply: Stored<RefCell<Option<HostPageReply>>>,
     pub(super) secure_listener: secure_listener::Setting,
+    pub(super) host_pairing: HostPairing,
+    pub(super) client_pairing: ClientPairing,
     pub(super) show_archived: Signal<bool>,
     guards: Stored<RefCell<Option<GuardArbitrator>>>,
     modal_guard: Stored<RefCell<Option<GuardLease>>>,
@@ -74,6 +79,8 @@ impl HostManager {
             reply: stored(RefCell::new(None)),
             host_reply: stored(RefCell::new(None)),
             secure_listener: secure_listener::Setting::new(),
+            host_pairing: HostPairing::new(),
+            client_pairing: ClientPairing::new(),
             show_archived: signal(false),
             guards: stored(RefCell::new(None)),
             modal_guard: stored(RefCell::new(None)),
@@ -86,6 +93,11 @@ impl HostManager {
 
     pub(in crate::nsh) fn open(self) {
         self.open_page(Page::List);
+    }
+
+    pub(in crate::nsh) fn open_pair_client(self) {
+        self.client_pairing.reset_and_discover();
+        self.open_page(Page::PairClient);
     }
 
     fn open_page(self, page: Page) {
@@ -201,7 +213,12 @@ impl HostManager {
         let name = self.name.get_untracked();
         let address = self.address.get_untracked();
         let change = match page {
-            Page::List | Page::Details(_) | Page::Project(..) | Page::Name { .. } => return,
+            Page::List
+            | Page::Details(_)
+            | Page::Project(..)
+            | Page::Name { .. }
+            | Page::PairHost
+            | Page::PairClient => return,
             Page::Add => {
                 ProfileDraft::from_url(name.trim(), address.trim()).map(ProfileChange::Add)
             }
@@ -280,5 +297,11 @@ pub(super) fn endpoint_text(endpoint: &ProfileEndpoint) -> String {
             format!("tcp://[{host}]:{port}")
         }
         ProfileEndpoint::Remote { host, port, .. } => format!("tcp://{host}:{port}"),
+        ProfileEndpoint::PairedTls { host, port, .. }
+            if host.contains(':') && !host.starts_with('[') =>
+        {
+            format!("tls://[{host}]:{port}")
+        }
+        ProfileEndpoint::PairedTls { host, port, .. } => format!("tls://{host}:{port}"),
     }
 }

@@ -66,11 +66,14 @@ pub(in crate::nsh) struct ShellState {
     pub sidebar_mode: Memo<SidebarPresentation>,
     pub sidebar_overlay: Memo<bool>,
     pub single_pane: Memo<bool>,
+    pub keyboard_visible: Memo<bool>,
     pub(in crate::nsh) window_foreground: Signal<bool>,
     pub width: Signal<f32>,
+    pub height: Signal<f32>,
     pub navigation: Signal<bool>,
     pub overlay: Signal<bool>,
     pub sidebar_search: Signal<String>,
+    pub sidebar_search_focus_seq: Signal<u64>,
     pub nav_user_width: Signal<Option<f32>>,
     pub sessions_user_height: Signal<Option<f32>>,
     pub host_filter: Signal<Option<String>>,
@@ -103,25 +106,35 @@ impl ShellState {
         let wake = signal(0_u64);
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
         let width = signal(1180.0);
-        let compact = computed(move || width.get() <= octarium_ui_kit::design::breakpoint::COMPACT);
+        let height = signal(780.0);
+        let compact = computed(move || {
+            idiom() == nsh_core::platform::Idiom::Phone
+                || width.get() <= octarium_ui_kit::design::breakpoint::COMPACT
+        });
         let sidebar_mode = computed(move || {
-            let w = width.get();
-            if w <= octarium_ui_kit::design::breakpoint::COMPACT {
+            if compact.get() {
                 SidebarPresentation::FullScreen
-            } else if w <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY {
+            } else if width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY {
                 SidebarPresentation::Overlay
             } else {
                 SidebarPresentation::Docked
             }
         });
-        let sidebar_overlay =
-            computed(move || width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY);
-        let single_pane =
-            computed(move || width.get() <= octarium_ui_kit::design::breakpoint::SINGLE_PANE);
+        let sidebar_overlay = computed(move || {
+            compact.get()
+                || width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY
+        });
+        let single_pane = computed(move || {
+            compact.get() || width.get() <= octarium_ui_kit::design::breakpoint::SINGLE_PANE
+        });
+        let keyboard_visible = computed(move || {
+            keyboard_height().0 > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD
+        });
         let window_foreground = signal(true);
         let mut snapshot = HostSnapshot::new(copy);
         snapshot.compact = compact;
         snapshot.single_pane = single_pane;
+        snapshot.keyboard_visible = keyboard_visible;
         snapshot.window_foreground = computed(move || window_foreground.get());
         let (link, store) = connect(&mut host, &mut snapshot);
         let host_filter = signal::<Option<String>>(None);
@@ -177,11 +190,14 @@ impl ShellState {
             sidebar_mode,
             sidebar_overlay,
             single_pane,
+            keyboard_visible,
             window_foreground,
             width,
+            height,
             navigation: signal(sidebar_visible),
             overlay: signal(false),
             sidebar_search: signal(String::new()),
+            sidebar_search_focus_seq: signal(0),
             nav_user_width,
             sessions_user_height,
             host_filter,
@@ -321,6 +337,10 @@ impl ShellState {
 
     pub fn tab_strip(&self) -> AnyElement {
         WorkspaceFrame::mount_tab_strip(self.frame.clone(), self.revision.read_only())
+    }
+
+    pub fn mobile_tab_bar(&self) -> AnyElement {
+        WorkspaceFrame::mount_mobile_tab_bar(self.frame.clone(), self.revision.read_only())
     }
 
     pub fn sidebar_sections(&self) -> Vec<AnyElement> {

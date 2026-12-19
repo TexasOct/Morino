@@ -1052,7 +1052,22 @@ pub fn copy_action_button(
     } else {
         dimension::ICON
     };
-    copy_feedback(icon_action_base(), icon_size, None, on_copy)
+    let touch_target = move || {
+        if compact {
+            use_context::<MobileSurface>().is_some() && is_touch_device()
+        } else {
+            is_touch_layout()
+        }
+    };
+    copy_feedback(
+        icon_action_base().style_when(touch_target, |s| {
+            s.min_w(px(dimension::MOBILE_TOUCH))
+                .min_h(px(dimension::MOBILE_TOUCH))
+        }),
+        icon_size,
+        None,
+        on_copy,
+    )
 }
 
 /// Compact toolbar copy command: the shared toolbar tooltip, label and size
@@ -1085,6 +1100,10 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::Butt
             .focus_visible(|s| {
                 s.outline(px(dimension::FOCUS_RING))
                     .outline_color(color(ColorRole::Focus))
+            })
+            .style_when(is_touch_layout, |s| {
+                s.min_w(px(dimension::MOBILE_TOUCH))
+                    .min_h(px(dimension::MOBILE_TOUCH))
             }),
         dimension::COMPACT_ICON,
         None,
@@ -1611,6 +1630,10 @@ pub fn composer_send_action(
     quiet_button()
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
+        .style_when(is_touch_layout, |s| {
+            s.w(px(dimension::MOBILE_TOUCH))
+                .h(px(dimension::MOBILE_TOUCH))
+        })
         .rounded_full()
         .bg(background)
         .border(px(dimension::BORDER))
@@ -1649,6 +1672,7 @@ pub fn composer_send_action(
 pub fn stop_action() -> nsh_base::ButtonElement {
     quiet_button()
         .size(px(dimension::COMPOSER_ACTION))
+        .style_when(is_touch_layout, |s| s.size(px(dimension::MOBILE_TOUCH)))
         .rounded_full()
         .bg(neutral(surface::COMPOSER_ACTION_FILL))
         .border(px(dimension::BORDER))
@@ -1711,6 +1735,10 @@ pub fn round_icon_button() -> nsh_base::ButtonElement {
     quiet_button()
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
+        .style_when(is_touch_layout, |s| {
+            s.w(px(dimension::MOBILE_TOUCH))
+                .h(px(dimension::MOBILE_TOUCH))
+        })
         .rounded_full()
         .bg(neutral(surface::COMPOSER_ACTION_FILL))
         .border(px(dimension::BORDER))
@@ -1756,6 +1784,48 @@ pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
             || !reduce_motion(),
             |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
         )
+}
+
+/// Whether the current surface runs on a phone idiom.
+pub fn is_phone() -> bool {
+    idiom() == nsh_core::platform::Idiom::Phone
+}
+
+/// Whether the current surface runs on a touch device (phone or tablet).
+pub fn is_touch_device() -> bool {
+    matches!(
+        idiom(),
+        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
+    )
+}
+
+/// Shell-provided compact/mobile layout mode (`idiom() == Idiom::Phone || width <= COMPACT`).
+/// Standalone component tests without a shell fall back to a width check so default
+/// `Core::new` environments (`Idiom::Phone`) at desktop widths do not trigger mobile chrome.
+#[derive(Clone, Copy)]
+pub struct MobileSurface(pub Memo<bool>);
+
+pub fn is_mobile_layout() -> bool {
+    if let Some(surface) = use_context::<MobileSurface>() {
+        return surface.0.get();
+    }
+    let w = window().width.0;
+    w > 0.0 && w <= crate::design::breakpoint::COMPACT
+}
+
+pub fn is_touch_layout() -> bool {
+    if let Some(surface) = use_context::<MobileSurface>() {
+        return surface.0.get() || is_touch_device();
+    }
+    let w = window().width.0;
+    w > 0.0 && w <= crate::design::breakpoint::COMPACT
+}
+
+/// Whether NSH presents `Menu` as a bottom sheet on the current surface.
+pub fn is_sheet_menu() -> bool {
+    idiom() == nsh_core::platform::Idiom::Phone
+        || (idiom() == nsh_core::platform::Idiom::Pad
+            && horizontal_size_class() == nsh_core::platform::SizeClass::Compact)
 }
 
 /// A real, already-bound shortcut hint. This recipe invents no key binding.

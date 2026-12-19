@@ -105,7 +105,10 @@ pub fn overlay(layer: i32) -> View {
         .z_index(layer)
         .items_center()
         .justify_center()
-        .p(move || px(gutter()))
+        .pt(move || px(gutter() + safe_area().top.0))
+        .pl(move || px(gutter() + safe_area().left.0))
+        .pr(move || px(gutter() + safe_area().right.0))
+        .pb(move || px(gutter() + keyboard_height().0.max(safe_area().bottom.0)))
 }
 
 pub fn gutter() -> f32 {

@@ -5,6 +5,7 @@ pub(in crate::nsh) mod details;
 pub(in crate::nsh) mod editor;
 pub(in crate::nsh) mod list;
 pub(in crate::nsh) mod manager;
+pub(in crate::nsh) mod pairing;
 pub(in crate::nsh) mod secure_listener;
 pub(in crate::nsh) mod selector;
 
@@ -12,7 +13,9 @@ use std::cell::RefCell;
 
 use details::{Detail, HostTarget};
 use editor::{action, localize, name_form, profile_form};
-use list::{attached_row, local_row, profile_list};
+use list::profile_list;
+#[cfg(not(target_os = "ios"))]
+use list::{attached_row, local_row};
 use manager::Page;
 use nsh_core::{keymap::When, prelude::*};
 use octarium_i18n::message::MessageId;
@@ -56,19 +59,38 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
         let state = state.clone();
         set_interval(std::time::Duration::from_millis(100), move || {
             manager.poll(|| tr(MessageId::NavigatorHostProfilesUnavailable));
-            let local_visible = manager.open.get_untracked()
-                && manager
-                    .page
-                    .with_untracked(|page| matches!(page, Page::Details(HostTarget::Local)));
+            let open = manager.open.get_untracked();
+            let (local_visible, pair_host_visible, pair_client_visible) =
+                manager.page.with_untracked(|page| {
+                    (
+                        open && matches!(
+                            page,
+                            Page::Details(HostTarget::Local | HostTarget::Attached)
+                        ),
+                        open && matches!(page, Page::PairHost),
+                        open && matches!(page, Page::PairClient),
+                    )
+                });
             manager.secure_listener.poll(&state, local_visible);
+            manager
+                .host_pairing
+                .poll(&state, copy, local_visible || pair_host_visible);
+            if pair_client_visible {
+                manager.client_pairing.poll(&state, manager, copy);
+            }
         });
     }
     let scrim = region(move || manager.open.get());
     let card = region(move || manager.open.get());
+    let cleanup_state = state.clone();
     when(
         move || manager.open.get(),
         move || {
-            cleanup(move || manager.close());
+            let cleanup_state = cleanup_state.clone();
+            cleanup(move || {
+                manager.host_pairing.cancel(&cleanup_state);
+                manager.close();
+            });
             name_composing.set(false);
             address_composing.set(false);
             if state.link.connection.is_some() {
@@ -105,13 +127,26 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     Page::Add => MessageId::NavigatorHostAdd,
                     Page::Edit(_) => MessageId::NavigatorHostEdit,
                     Page::Remove(_) => MessageId::NavigatorHostDelete,
+                    Page::PairHost => MessageId::NavigatorPairNewDevice,
+                    Page::PairClient => MessageId::NavigatorPairWithHost,
                 })
             };
             dialog::overlay(50)
                 .test_id("host-manager")
                 .label(move || SharedString::from(page_title()))
                 .child(when(|| true, occlusion_modal))
-                .child(dialog::backdrop().element_ref(&scrim).on_press(dismiss))
+                .child(dialog::backdrop().element_ref(&scrim).on_press(
+                    move |event: &PressEvent| {
+                        // On macOS, clicking the top titlebar drag strip to raise or focus an
+                        // inactive window must not dismiss the host/pairing modal.
+                        #[cfg(target_os = "macos")]
+                        if event.clicks > 0 && event.page_position.y.0 < dimension::WINDOW_HEADER {
+                            return;
+                        }
+                        let _ = event;
+                        dismiss();
+                    },
+                ))
                 .child(
                     dialog::card(480.0)
                         .element_ref(&card)
@@ -172,6 +207,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         };
                                         match page {
                                             Page::List => {
+                                                #[cfg(not(target_os = "ios"))]
                                                 let body = body
                                                     .child(local_row(
                                                         &form_state,
@@ -227,6 +263,25 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                 scope,
                                                 project,
                                                 name_composing,
+                                            ),
+                                            Page::PairHost => {
+                                                let back_state = form_state.clone();
+                                                manager.host_pairing.host_view(
+                                                    &form_state,
+                                                    copy,
+                                                    blocked,
+                                                    move || {
+                                                        manager.host_pairing.cancel(&back_state);
+                                                        manager.show(Page::List);
+                                                    },
+                                                )
+                                            }
+                                            Page::PairClient => manager.client_pairing.client_view(
+                                                copy,
+                                                name_composing,
+                                                address_composing,
+                                                blocked,
+                                                move || manager.show(Page::List),
                                             ),
                                             Page::Add | Page::Edit(_) | Page::Remove(_) => {
                                                 let Some(catalog) = catalog else {

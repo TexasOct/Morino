@@ -9,9 +9,9 @@
 ### 当前落地与待迁移范围
 
 - **已落地基础（继续有效）**：隐藏系统标题栏与原生窗控对齐、AppKit / GPUI Fast 双宿主窗口级材质与降级策略、语义 `ColorRole` 与 8 套强调色预设、原生多行 Composer 与终端保留层、V2 `FrameLayoutDocument` 持久化、无障碍、键盘路径、本地化与既有业务规则。
-- **阶段 A 待迁移（先在现有布局上完成美术）**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
-- **阶段 B 待迁移（工作区布局与恢复系统）**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
-- **阶段 C 后续排期**：移动端触控密度、软键盘安全区与手势专项。
+- **阶段 A 已落地（美术改造）**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
+- **阶段 B 已落地（工作区布局与恢复系统）**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
+- **阶段 C 实施中（移动端专项）**：基于同一 `WorkspaceFrame` 与布局投影适配 iPhone/窄屏触控密度（44pt 命中区）、安全区与软键盘避让、移动端双行顶栏与打开标签栏、全屏项目导航（含主机管理入口）、80%/690pt 可下拉关闭的 BottomSheet 工具抽屉、横向滑动切换、iOS 多行自适应 Composer 与 15.5pt 阅读排版。
 - **旧稿说明**：早期 Modern / Quiet 等历史预览稿已清理，不再保留在 `docs/previews/` 中。
 
 ## 1. 设计方向
@@ -134,6 +134,10 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 拖放释放与分隔条拖动（侧栏重排、当前工作区会话拖拽排序/并入分组、标签拖放、分隔条与抽屉边缘调宽） | 拖动、释放或取消 | **分隔条与抽屉边缘拖动中 1:1 跟手（零过渡），正文不追赶动画**；侧栏释放邻行归位；当前工作区会话行拖起为浮影卡片：同组上下边缘重排、中部交换；拖入另一分组或行中部并入分屏组，拖到分组上下边缘调整阶段顺序或拆出；插入线/目标分组高亮，源行淡化；标签拖放抓起时卡片从 0.90 弹簧抬起、随指针跟手，带速度驱动的 X/Y/Z 3D 倾角与移动镜面高光，源标签淡化，仅显示闭合落点框 | `apps/octarium-client/src/nsh/sidebar.rs` `translate_y` + `transition_transform`；`ui/sessions/src/surface/sidebar/drag.rs` 测量行/分组并派发 `HostCommand::{ReorderStages, ReorderSplitLeaf, SwapStageLeaves, CombineIntoSplit, DetachLeafToStageNear}`；分隔条/抽屉边缘直接写几何值；`ui/surface/src/frame/workspace.rs` `DragMotion` 绑定 `AnimatedValue` 弹簧与 `perspective`/`rotate_x`/`rotate_y`/`rotate`/`scale` | 拖动中 `0 ms`；侧栏释放 `Spring::new(220.0)`；拖卡跟手 `540/44`、抬起 `380/28`、倾角 `260/20`，静止后 `DRAG_TILT_DECAY_MS` 归零 | 再次按下立即接管当前位置；取消拖动立即还原；落点变化复用同一拖卡 | 取消弹簧与倾角高光，拖卡瞬时跟随并保留插入线、目标高亮、落点框与焦点环 |
 | 加载进度（圆环加载器、上下文用量环/进度条） | 连接、读历史、读附件、上下文用量变化 | 图标旋转、用量弧/条比例变化 | `ui/kit/src/surface.rs` `spinner`（`.animate_spin()`）、`progress_ring`、`progress_bar` | 连续旋转或比例跟随真实进度 | 完成或取消立即停止旋转与后台定时 | 停止旋转，保留静态图标、数值与状态文字 |
 | 持续流式输出（三点波浪、流式 Markdown 逐字渐显） | Agent 运行与流式字符到达 | 三点 `translate_y`/`scale`/`opacity`；流式字符 `alpha` 0.04→1.0 | `ui/kit/src/style.rs` `wave_dots`（受 `animations_active()` 门控）；`ui/message/src/view/stream_fade.rs` | 波浪 180 ms 节拍 + 170 ms `ease_in_out`；流式渐显 16 ms 步进 + `STREAM_FADE_MS`（280 ms） | 隐藏标签或非活动工作区通过 `AnimationActive` 暂停；停止/完成立即收敛至终态 | 暂停波浪与渐显，文本直接不透明渲染，保留运行状态图标与耗时文案 |
+| 移动端 BottomSheet 下拉关闭 | 拖动抽屉顶栏/抓手向下超过 55 pt 或快速下甩（> 600 pt/s） | 拖动中 `translate_y` 1:1 跟随（0 ms）；松手未达阈值回弹至 0，达阈值走退出动画关闭 | `ui/surface/src/frame/workspace.rs` BottomSheet header `TouchClaim` 响应器 | 拖动中 `0 ms`；回弹 `OVERLAY_DRAWER_ENTER_MS`（165 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)`；退出 `DRAWER_EXIT_MS`（180 ms） | 再次按下立即接管当前位移；`reduce_motion` 或取消时瞬时归位/关闭 | 跳过回弹与滑出补间，瞬时开关并保留遮罩与焦点归还 |
+| 移动端输入态切换（软键盘升起/收起） | `keyboard_height > 100 pt` | 隐藏顶部打开标签栏与桌面快捷键提示、顶栏由 60→56 pt、收紧 Composer 与 Shelf 高度上限 | `apps/octarium-client/src/nsh/shell.rs` `keyboard_visible`、`app.rs`、`ui/sessions/src/composer/view/` | 跟随系统键盘高度与 `pb` 内边距同步调整，无独立多余位移补间 | 键盘动画中途反向收起时直接跟随最新高度 | 瞬时切换显隐与高度上限，保留当前草稿与发送键可见 |
+| 移动端横向滑动切栏 | 距屏幕边缘 > 24 pt，横向滑动 `|dx| >= 64 pt` 且 `|dx| >= 2 * |dy|` | 在已打开分栏之间切换活动叶并触发轻触觉反馈，不修改桌面分栏树 | `ui/surface/src/frame/workspace.rs` 移动端 stage 响应器 + `haptic(Haptic::Selection)` | 切换状态立即更新，不阻塞滚动与文本选区 | 手势取消或被纵向滚动抢占时忽略 | 不播放位移过渡，仍保留选中标签与触觉反馈 |
+| 移动端顶栏工作区箭头旋转 | 打开/收起全屏项目与工作区导航页 | 顶栏工作区标题旁箭头 `rotate(0° ↔ 180°)` | `apps/octarium-client/src/nsh/shell/titlebar.rs` `mobile-workspace-trigger` | `FEEDBACK_MS`（130 ms）+ `ease_out` | 连续点击反向插值 | 瞬时翻转箭头角度，保留 `expanded` 无障碍文案 |
 
 ## 9. 修改与验收
 

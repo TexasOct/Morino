@@ -461,6 +461,9 @@ fn choice_button(
     )
     .max_w(percentage(1.0))
     .min_w(px(0.0))
+    .style_when(style::is_touch_layout, |s| {
+        s.min_h(px(dimension::MOBILE_TOUCH))
+    })
     .rounded(px(style::shape::COMPOSER_CONTROL))
     .accessibility_label(move || Some(accessible().into()))
     .disabled_style(move |s| s.opacity(move || style::availability_opacity(unavailable(), 1.0)))

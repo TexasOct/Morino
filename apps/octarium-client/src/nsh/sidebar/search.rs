@@ -95,8 +95,21 @@ pub(super) fn search_bar(
         },
     );
 
+    let input_ref = element_ref();
+    let focus_seq = state.sidebar_search_focus_seq;
+    let last_focus_seq = std::cell::Cell::new(focus_seq.get_untracked());
+    effect(move || {
+        let next = focus_seq.get();
+        if next != last_focus_seq.replace(next) {
+            let target = input_ref;
+            spawn(async move {
+                target.focus();
+            });
+        }
+    });
     let input = yield_keyboard_on_focus(
         search_inner_input()
+            .element_ref(&input_ref)
             .test_id("sidebar-search-input")
             .label(move || tr(copy, MessageId::NavigatorSearchPlaceholder))
             .placeholder(move || tr(copy, MessageId::NavigatorSearchPlaceholder))

@@ -84,8 +84,6 @@ pub fn native(_registry: &mut nsh_core::element::Registry) {
 pub use daemon::default_socket_path;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use daemon::managed_profile_from_environment;
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub use ipc::connect_local_at;
 pub use ipc::{
     BusinessConnection, BusinessConnector, CALL_TIMEOUT, ClientControl, Connection,
     ConnectionError, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot, LocalDaemon,

@@ -485,6 +485,9 @@ fn standard_message(
         .min_w(px(0.0))
         .w_full()
         .modern_type(typography::BODY)
+        .style_when(style::is_mobile_layout, |s| {
+            s.modern_type(typography::MOBILE_BODY)
+        })
         .text_color(style::color(ColorRole::Body))
         // Explicit margins on nonempty regions, never a gap around an empty wrapper.
         .gap(px(0.0))
@@ -1051,6 +1054,11 @@ fn user_message(
             .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .opacity(0.0)
+            .style_when(style::is_touch_layout, |s| {
+                s.w(px(dimension::MOBILE_TOUCH))
+                    .h(px(dimension::MOBILE_TOUCH))
+                    .opacity(0.85)
+            })
             .group_hover_named("user-message", |s| s.opacity(1.0))
             .group_focus_within_named("user-message", |s| s.opacity(1.0))
             .accessibility_label(move || {
@@ -1124,6 +1132,11 @@ fn user_message(
                             .border_color(style::color(ColorRole::UserMessageBorder))
                             .modern_type(typography::USER_MESSAGE)
                             .font_weight(style::weight::USER_MESSAGE)
+                            .style_when(style::is_mobile_layout, |s| {
+                                s.px(px(18.0))
+                                    .py(px(12.0))
+                                    .modern_type(typography::MOBILE_USER_MESSAGE)
+                            })
                             .text_color(style::color(ColorRole::Text))
                             .rounded_tl(px(style::shape::MESSAGE))
                             .rounded_tr(px(style::shape::MESSAGE))
@@ -1181,6 +1194,9 @@ fn user_message(
                 .justify_end()
                 .w_full()
                 .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                .style_when(style::is_touch_layout, |s| {
+                    s.h(px(dimension::MOBILE_TOUCH))
+                })
                 .flex_shrink(0.0)
                 .gap(px(space::XS))
                 .opacity(0.0)

@@ -756,10 +756,17 @@ impl WorkspaceFrame {
         super::tab_strip::mount_tab_strip(frame, revision)
     }
 
+    /// Mount the mobile segmented open-tabs strip below the mobile header bar.
+    pub fn mount_mobile_tab_bar(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
+        super::tab_strip::mount_mobile_tab_bar(frame, revision)
+    }
+
     /// Keep native bodies outside the changing chrome. A new projection
     /// updates the keyed row's geometry without adopting the element twice.
     pub fn mount(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
         super::focus::FocusWindow::install();
+        let compact = frame.borrow().state.snapshot().compact;
+        provide_context(style::MobileSurface(compact));
         let drag_motion = {
             let mut f = frame.borrow_mut();
             f.retained.enable_live_mount();
@@ -860,31 +867,37 @@ impl WorkspaceFrame {
                     &element_ref(),
                     move || {
                         let r = slot.with(|p| p.rect.unwrap_or_default());
-                        if retained_compact.get() {
-                            r
-                        } else {
-                            let b = dimension::BORDER;
-                            [
-                                r[0] + b,
-                                r[1] + b,
-                                (r[2] - 2.0 * b).max(0.0),
-                                (r[3] - 2.0 * b).max(0.0),
-                            ]
-                        }
+                        let b = dimension::BORDER;
+                        [
+                            r[0] + b,
+                            r[1] + b,
+                            (r[2] - 2.0 * b).max(0.0),
+                            (r[3] - 2.0 * b).max(0.0),
+                        ]
                     },
                     move || slot.with(|p| p.header_visible),
                     move || slot.with(|p| p.visible),
                 )
                 .rounded_b(move || {
-                    px(if retained_compact.get() {
-                        0.0
+                    let radius = if retained_compact.get() {
+                        shape::MOBILE_PANE
                     } else {
-                        (shape::PANE - dimension::BORDER).max(0.0)
-                    })
+                        shape::PANE
+                    };
+                    px((radius - dimension::BORDER).max(0.0))
                 })
                 .style_when(
-                    move || !retained_compact.get() && !slot.with(|p| p.header_visible),
-                    |s| s.rounded(px((shape::PANE - dimension::BORDER).max(0.0))),
+                    move || !slot.with(|p| p.header_visible),
+                    |s| {
+                        s.rounded(move || {
+                            let radius = if retained_compact.get() {
+                                shape::MOBILE_PANE
+                            } else {
+                                shape::PANE
+                            };
+                            px((radius - dimension::BORDER).max(0.0))
+                        })
+                    },
                 )
                 .child(body)
             },
@@ -953,16 +966,19 @@ impl WorkspaceFrame {
                 )
             },
         );
-        let lane = view()
-            .relative()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .style_when(
-                move || drag_motion.ghost.with(Option::is_some),
-                |s| s.cursor(Cursor::Grabbing),
-            )
-            .child(each(
+        let lane = attach_mobile_pane_swipe(
+            view()
+                .relative()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .style_when(
+                    move || drag_motion.ghost.with(Option::is_some),
+                    |s| s.cursor(Cursor::Grabbing),
+                ),
+            chrome.clone(),
+        )
+        .child(each(
                 move || {
                     revision.get();
                     // Keep the main page and its scroll position through resizes,
@@ -983,20 +999,18 @@ impl WorkspaceFrame {
                             .flex_col()
                             .flex_1()
                             .size_full()
-                            .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
+                            .rounded(move || {
+                                px(if compact.get() {
+                                    shape::MOBILE_PANE
+                                } else {
+                                    shape::PANE
+                                })
+                            })
                             .bg(style::surface_fill(SurfaceRole::Canvas))
-                            .style_when(
-                                move || !compact.get(),
-                                |s| {
-                                    s.border(px(dimension::BORDER))
-                                        .border_color(style::surface_edge(SurfaceRole::Canvas))
-                                        .shadow(style::canvas_shadows())
-                                },
-                            )
-                            .style_when(
-                                move || !compact.get() && dark(),
-                                |s| s.shadow(style::canvas_shadows_for(true)),
-                            )
+                            .border(px(dimension::BORDER))
+                            .border_color(style::surface_edge(SurfaceRole::Canvas))
+                            .shadow(style::canvas_shadows())
+                            .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
                             .overflow_hidden()
                             .child(instance.instance.mount())
                             .into_element();
@@ -1398,7 +1412,7 @@ impl WorkspaceFrame {
                                 floating_offset_y.set(0.0);
                                 floating_scrim_opacity.set(1.0);
                             } else {
-                                let sheet_h = (now.viewport_height * 0.5).max(1.0);
+                                let sheet_h = bottom_sheet_height(now.viewport_height).max(1.0);
                                 floating_offset_y.set(sheet_h);
                                 floating_scrim_opacity.set(0.0);
                                 *motion_enter.borrow_mut() =
@@ -1441,7 +1455,7 @@ impl WorkspaceFrame {
                         floating_scrim_opacity.set(0.0);
                     }
                     DrawerLayoutMode::BottomSheet => {
-                        let sheet_h = (now.viewport_height * 0.5).max(1.0);
+                        let sheet_h = bottom_sheet_height(now.viewport_height).max(1.0);
                         floating_offset_y.set(sheet_h);
                         floating_scrim_opacity.set(0.0);
                     }
@@ -1540,7 +1554,7 @@ impl WorkspaceFrame {
                             .w(move || px(drawer_panel_width.get() + DIVIDER_GAP))
                             .pl(px(DIVIDER_GAP))
                             .flex_col()
-                            .child(frame.drawer_content(stage, docked_drawer.clone(), revision))
+                            .child(frame.drawer_content(stage, docked_drawer.clone(), revision, None))
                     } else {
                         view().hidden()
                     }
@@ -2254,12 +2268,18 @@ impl WorkspaceFrame {
                 .on_press(move || close_sink(HostCommand::CloseLeaf(leaf)))
         };
 
+        let header_visible = computed({
+            let hides = selected_instance.and_then(|instance| instance.instance.hides_compact_header());
+            move || !(compact.get() && hides.is_some_and(|flag| flag.get()))
+        });
         let header_drag_zone = match selected_resource
             .as_ref()
             .filter(|res| {
-                self.state
-                    .instance_for_resource(res)
-                    .is_some_and(|instance| instance.drag_policy != DragPolicy::Fixed)
+                !compact.get_untracked()
+                    && self
+                        .state
+                        .instance_for_resource(res)
+                        .is_some_and(|instance| instance.drag_policy != DragPolicy::Fixed)
             })
             .cloned()
         {
@@ -2281,7 +2301,13 @@ impl WorkspaceFrame {
             None => view()
                 .flex_1()
                 .min_w(px(16.0))
-                .h(px(dimension::PANE_HEADER)),
+                .h(move || {
+                    px(if compact.get() {
+                        dimension::MOBILE_TOUCH
+                    } else {
+                        dimension::PANE_HEADER
+                    })
+                }),
         };
 
         let show_pane_switcher = self.layers.single_pane == SinglePaneReason::NarrowViewport(leaf)
@@ -2415,7 +2441,14 @@ impl WorkspaceFrame {
             .relative()
             .flex_col()
             .flex_none()
-            .h(px(dimension::PANE_HEADER))
+            .h(move || {
+                px(if compact.get() {
+                    dimension::MOBILE_TOUCH
+                } else {
+                    dimension::PANE_HEADER
+                })
+            })
+            .style_when(move || !header_visible.get(), |s| s.hidden())
             .opacity(move || {
                 if pane_count > 1 && !active_tab() {
                     style::surface::INACTIVE_PANE_HEADER_OPACITY
@@ -2449,9 +2482,9 @@ impl WorkspaceFrame {
                             .items_center()
                             .gap(px(space::XXS))
                             .children(header_badge)
-                            .child(split_menu)
+                            .child(view().style_when(move || compact.get(), |s| s.hidden()).child(split_menu))
                             .children(pane_switcher)
-                            .child(close_button),
+                            .child(view().style_when(move || compact.get(), |s| s.hidden()).child(close_button)),
                     ),
             )
             .children(header_boundary);
@@ -2500,20 +2533,18 @@ impl WorkspaceFrame {
             .w(move || px(rect.get()[2]))
             .h(move || px(rect.get()[3]))
             .flex_col()
-            .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
+            .rounded(move || {
+                px(if compact.get() {
+                    shape::MOBILE_PANE
+                } else {
+                    shape::PANE
+                })
+            })
             .bg(style::surface_fill(SurfaceRole::Canvas))
-            .style_when(
-                move || !compact.get(),
-                |s| {
-                    s.border(px(dimension::BORDER))
-                        .border_color(style::surface_edge(SurfaceRole::Canvas))
-                        .shadow(style::canvas_shadows())
-                },
-            )
-            .style_when(
-                move || !compact.get() && dark(),
-                |s| s.shadow(style::canvas_shadows_for(true)),
-            )
+            .border(px(dimension::BORDER))
+            .border_color(style::surface_edge(SurfaceRole::Canvas))
+            .shadow(style::canvas_shadows())
+            .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
             .opacity(move || if card_hidden.get() { 0.0_f32 } else { 1.0_f32 })
             .style_when(
                 move || card_hidden.get(),
@@ -2687,12 +2718,20 @@ impl WorkspaceFrame {
         scrim_opacity: Signal<f32>,
         entering: Signal<bool>,
     ) -> View {
-        let content = self.drawer_content(stage, frame_ref, revision);
+        let drag_y = signal(0.0_f32);
+        let sheet_dragging = signal(false);
+        let is_sheet = stage.mode == DrawerLayoutMode::BottomSheet;
+        let content = self.drawer_content(
+            stage,
+            frame_ref.clone(),
+            revision,
+            is_sheet.then_some((drag_y, sheet_dragging)),
+        );
         let sink = self.state.command_sink();
         let overlay_mode = stage.mode == DrawerLayoutMode::Overlay;
         let duration = move || {
             if entering.get() {
-                if overlay_mode {
+                if overlay_mode || is_sheet {
                     motion::OVERLAY_DRAWER_ENTER_MS
                 } else {
                     motion::DRAWER_ENTER_MS
@@ -2751,7 +2790,11 @@ impl WorkspaceFrame {
                         .child(content),
                 ),
             DrawerLayoutMode::BottomSheet => {
-                let height = self.state.viewport()[3] * 0.5;
+                let sheet_frame = frame_ref;
+                let height = computed(move || {
+                    revision.get();
+                    bottom_sheet_height(sheet_frame.borrow().state.viewport()[3])
+                });
                 view()
                     .absolute()
                     .left(px(0.0))
@@ -2782,15 +2825,16 @@ impl WorkspaceFrame {
                     )
                     .child(
                         view()
+                            .test_id("drawer-bottom-sheet")
                             .absolute()
-                            .left(px(0.0))
-                            .bottom(px(0.0))
-                            .w(relative(1.0))
-                            .h(px(height))
+                            .left(px(dimension::MOBILE_SHEET_INSET))
+                            .right(px(dimension::MOBILE_SHEET_INSET))
+                            .bottom(px(dimension::MOBILE_SHEET_INSET))
+                            .h(move || px(height.get()))
                             .flex_col()
-                            .translate_y(move || px(offset_y.get()))
+                            .translate_y(move || px(offset_y.get() + drag_y.get()))
                             .style_when(
-                                || !reduce_motion(),
+                                move || !reduce_motion() && !sheet_dragging.get(),
                                 move |s| {
                                     s.transition_transform()
                                         .duration(duration)
@@ -2808,6 +2852,7 @@ impl WorkspaceFrame {
         stage: &DrawerStage,
         frame_ref: Rc<RefCell<Self>>,
         revision: ReadSignal<u64>,
+        sheet_drag: Option<(Signal<f32>, Signal<bool>)>,
     ) -> View {
         let sink = self.state.command_sink();
         let locale = self.state.snapshot().locale;
@@ -2817,6 +2862,7 @@ impl WorkspaceFrame {
             changes.get();
             super::navigation_blocked(&guards)
         });
+        let is_sheet = stage.mode == DrawerLayoutMode::BottomSheet;
         let count = stage.segments.len();
         let active_frame = frame_ref.clone();
         let active_index = computed(move || {
@@ -2867,65 +2913,136 @@ impl WorkspaceFrame {
             let title_id = segment.title;
             let id = segment.id;
             let sink = sink.clone();
-            tabs = tabs.child(
-                style::sliding_segment(segment.icon)
-                    .test_id(format!("drawer-tab-{id}").as_str())
-                    .selected(move || active_index.get() == index)
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || blocked.get())
-                    .accessibility_label(move || {
-                        Some(locale.with(|i| i.borrow_mut().tr(title_id, &[])).into())
-                    })
-                    .on_layout(move |bounds: &Bounds<Points>| {
-                        let rect = (bounds.origin.x.0, bounds.size.width.0);
-                        let changed = segment_frames.with_untracked(|frames| {
-                            frames.get(index).copied() != Some(Some(rect))
+            let mut seg = style::sliding_segment(segment.icon)
+                .test_id(format!("drawer-tab-{id}").as_str())
+                .selected(move || active_index.get() == index)
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get())
+                .accessibility_label(move || {
+                    Some(locale.with(|i| i.borrow_mut().tr(title_id, &[])).into())
+                })
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    let rect = (bounds.origin.x.0, bounds.size.width.0);
+                    let changed = segment_frames.with_untracked(|frames| {
+                        frames.get(index).copied() != Some(Some(rect))
+                    });
+                    if changed {
+                        segment_frames.update(|frames| {
+                            if let Some(slot) = frames.get_mut(index) {
+                                *slot = Some(rect);
+                            }
                         });
-                        if changed {
-                            segment_frames.update(|frames| {
-                                if let Some(slot) = frames.get_mut(index) {
-                                    *slot = Some(rect);
-                                }
+                    }
+                })
+                .on_press(move || {
+                    if !blocked.get_untracked() {
+                        if !reduce_motion() && active_index.get_untracked() != index {
+                            animate_layout(nsh_core::LayoutAnimation {
+                                update: Some(LayoutTransition::new(
+                                    LayoutCurve::FittedSpring {
+                                        damping_ratio: motion::TAB_INDICATOR_DAMPING,
+                                    },
+                                    motion::TAB_INDICATOR_MS,
+                                )),
+                                ..nsh_core::LayoutAnimation::default()
                             });
                         }
-                    })
-                    .on_press(move || {
-                        if !blocked.get_untracked() {
-                            if !reduce_motion() && active_index.get_untracked() != index {
-                                animate_layout(nsh_core::LayoutAnimation {
-                                    update: Some(LayoutTransition::new(
-                                        LayoutCurve::FittedSpring {
-                                            damping_ratio: motion::TAB_INDICATOR_DAMPING,
-                                        },
-                                        motion::TAB_INDICATOR_MS,
-                                    )),
-                                    ..nsh_core::LayoutAnimation::default()
-                                });
-                            }
-                            sink(HostCommand::ShowDrawer(id));
-                        }
-                    })
+                        sink(HostCommand::ShowDrawer(id));
+                    }
+                })
+                .child(
+                    text(move || locale.with(|i| i.borrow_mut().tr(title_id, &[])))
+                        .min_w(px(0.0))
+                        .truncate()
+                        .style_when(is_sheet, |s| s.modern_type(typography::MOBILE_SEGMENT)),
+                );
+            if is_sheet {
+                seg = seg.h(px(dimension::MOBILE_TOUCH));
+            }
+            tabs = tabs.child(seg);
+        }
+        let close_sheet = is_sheet.then(|| {
+            let close_sink = sink.clone();
+            nsh_base::button()
+                .test_id("drawer-sheet-close")
+                .flex_none()
+                .w(px(dimension::MOBILE_TOUCH))
+                .h(px(dimension::MOBILE_TOUCH))
+                .items_center()
+                .justify_center()
+                .rounded(px(shape::CONTROL))
+                .text_color(style::color(ColorRole::Muted))
+                .hover(|s| {
+                    s.bg(style::wash_surface())
+                        .text_color(style::color(ColorRole::Text))
+                })
+                .active(|s| s.bg(style::line_border()))
+                .focus_visible(|s| {
+                    s.outline(px(dimension::FOCUS_RING))
+                        .outline_color(style::color(ColorRole::Focus))
+                })
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get())
+                .accessibility_label(move || {
+                    Some(
+                        locale
+                            .with(|i| i.borrow_mut().tr(MessageId::ShellHideInspector, &[]))
+                            .into(),
+                    )
+                })
+                .on_press(move || close_sink(HostCommand::CloseDrawer))
+                .child(
+                    style::icon("close")
+                        .size(px(dimension::ICON))
+                        .accessibility_elements_hidden(true),
+                )
+        });
+        let grabber = sheet_drag.map(|(drag_y, dragging)| {
+            let dismiss_sink = sink.clone();
+            attach_sheet_drag(
+                view()
+                    .test_id("drawer-sheet-grabber")
+                    .flex_none()
+                    .w_full()
+                    .pt(px(7.0))
+                    .pb(px(5.0))
+                    .items_center()
+                    .justify_center()
                     .child(
-                        text(move || locale.with(|i| i.borrow_mut().tr(title_id, &[])))
-                            .min_w(px(0.0))
-                            .truncate(),
+                        view()
+                            .w(px(dimension::MOBILE_SHEET_HANDLE_WIDTH))
+                            .h(px(dimension::MOBILE_SHEET_HANDLE_HEIGHT))
+                            .rounded_full()
+                            .bg(style::line_border())
+                            .accessibility_elements_hidden(true),
                     ),
-            );
+                drag_y,
+                dragging,
+                dismiss_sink,
+            )
+        });
+        let mut header_row = view()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.0))
+            .items_center()
+            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+            .gap(px(space::XS))
+            .child(tabs)
+            .children(close_sheet);
+        if let Some((drag_y, dragging)) = sheet_drag {
+            header_row = attach_sheet_drag(header_row, drag_y, dragging, sink.clone());
         }
         let header = view()
             .flex_col()
             .flex_none()
-            .h(px(dimension::PANE_HEADER))
-            .child(
-                view()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .items_center()
-                    .px(px(dimension::INSPECTOR_HEADER_INSET_X))
-                    .gap(px(dimension::SEGMENTED_GROUP_GAP))
-                    .child(tabs),
-            )
+            .h(px(if is_sheet {
+                dimension::MOBILE_TOUCH + 22.0
+            } else {
+                dimension::PANE_HEADER
+            }))
+            .children(grabber)
+            .child(header_row)
             .child(style::divider());
         let is_overlay = stage.mode.is_overlay();
         let body_key = frame_ref.clone();
@@ -2995,9 +3112,9 @@ impl WorkspaceFrame {
             .style_when(
                 is_overlay && stage.mode == DrawerLayoutMode::BottomSheet,
                 |s| {
-                    s.border_t(px(dimension::BORDER))
+                    s.border(px(dimension::BORDER))
                         .border_color(style::surface_edge(SurfaceRole::Popover))
-                        .rounded_t(px(shape::SHEET))
+                        .rounded(px(shape::SHEET))
                         .shadow(style::canvas_shadows())
                         .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
                 },
@@ -3005,6 +3122,128 @@ impl WorkspaceFrame {
             .child(header)
             .child(body)
     }
+}
+
+pub(super) fn bottom_sheet_height(viewport_height: f32) -> f32 {
+    if !viewport_height.is_finite() || viewport_height <= 0.0 {
+        return 0.0;
+    }
+    (viewport_height * dimension::MOBILE_SHEET_HEIGHT_RATIO)
+        .min(dimension::MOBILE_SHEET_MAX_HEIGHT)
+        .min((viewport_height - 16.0).max(0.0))
+        .max(0.0)
+}
+
+fn attach_sheet_drag(
+    view: View,
+    drag_y: Signal<f32>,
+    dragging: Signal<bool>,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> View {
+    let start_y = Rc::new(Cell::new(0.0_f32));
+    let grant_start = start_y.clone();
+    let move_start = start_y.clone();
+    view.claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+        let delta = request.event.gesture.delta;
+        if delta.y.0 > 7.0 && delta.y.0 > delta.x.0.abs() {
+            request.claim();
+        }
+    }))
+    .keep_touches(true)
+    .on_responder_grant(move |event: &ResponderEvent| {
+        grant_start.set(event.page.y.0);
+        dragging.set(true);
+    })
+    .on_responder_move(move |event: &ResponderEvent| {
+        let dy = (event.page.y.0 - move_start.get()).max(0.0);
+        drag_y.set(dy);
+    })
+    .on_responder_release(move |event: &ResponderEvent| {
+        let dy = (event.page.y.0 - start_y.get()).max(0.0);
+        dragging.set(false);
+        drag_y.set(0.0);
+        if dy > dimension::MOBILE_SHEET_DISMISS_THRESHOLD || event.gesture.vy > 600.0 {
+            sink(HostCommand::CloseDrawer);
+        }
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+        dragging.set(false);
+        drag_y.set(0.0);
+    })
+}
+
+fn attach_mobile_pane_swipe(view: View, frame_ref: Rc<RefCell<WorkspaceFrame>>) -> View {
+    let start_x = Rc::new(Cell::new(0.0_f32));
+    let claim_frame = frame_ref.clone();
+    let grant_start = start_x.clone();
+    let release_frame = frame_ref;
+    view.claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+        let frame = claim_frame.borrow();
+        if !frame.state.snapshot().compact.get_untracked() {
+            return;
+        }
+        let open_count: usize = frame
+            .state
+            .stages()
+            .iter()
+            .map(|stage| stage.leaf_order().len())
+            .sum();
+        if open_count < 2 {
+            return;
+        }
+        let vw = frame.state.viewport()[2];
+        let delta = request.event.gesture.delta;
+        let x0 = request.event.page.x.0 - delta.x.0;
+        if x0 >= dimension::MOBILE_SWIPE_EDGE_GUARD
+            && x0 <= vw - dimension::MOBILE_SWIPE_EDGE_GUARD
+            && delta.x.0.abs() >= 16.0
+            && delta.x.0.abs() >= 2.0 * delta.y.0.abs()
+        {
+            request.claim();
+        }
+    }))
+    .on_responder_grant(move |event: &ResponderEvent| {
+        grant_start.set(event.page.x.0);
+    })
+    .on_responder_release(move |event: &ResponderEvent| {
+        let dx = event.page.x.0 - start_x.get();
+        if dx.abs() < dimension::MOBILE_SWIPE_DISTANCE {
+            return;
+        }
+        let (target, sink) = {
+            let frame = release_frame.borrow();
+            if !frame.state.snapshot().compact.get_untracked() {
+                return;
+            }
+            let flat: Vec<(StageId, LeafId)> = frame
+                .state
+                .stages()
+                .iter()
+                .flat_map(|stage| {
+                    let stage_id = stage.id;
+                    stage.leaf_order().into_iter().map(move |leaf| (stage_id, leaf))
+                })
+                .collect();
+            if flat.len() < 2 {
+                return;
+            }
+            let current = (frame.state.active_stage(), frame.state.active_leaf());
+            let Some(idx) = flat.iter().position(|pair| *pair == current) else {
+                return;
+            };
+            let next_idx = if dx < 0.0 {
+                idx.saturating_add(1).min(flat.len() - 1)
+            } else {
+                idx.saturating_sub(1)
+            };
+            let target = (next_idx != idx).then_some(flat[next_idx]);
+            (target, frame.state.command_sink())
+        };
+        if let Some((stage, leaf)) = target {
+            nsh_core::element::haptic(nsh_core::Haptic::Selection);
+            sink(HostCommand::FocusStageLeaf { stage, leaf });
+        }
+    })
 }
 
 fn drawer_resize_grip(

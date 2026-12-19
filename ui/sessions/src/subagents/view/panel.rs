@@ -443,6 +443,10 @@ impl Panel {
                     .items_start()
                     .flex_1()
                     .h(auto())
+                    .style_when(
+                        style::is_touch_layout,
+                        |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                    )
                     .min_w(px(0.0))
                     .px(px(dimension::AGENT_ROW_INSET_X))
                     .py(px(space::SM))
@@ -540,6 +544,10 @@ impl Panel {
                     },
                 )
                 .h(auto())
+                .style_when(
+                    style::is_touch_layout,
+                    |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                )
                 .py(px(dimension::AGENT_FACT_INSET_Y))
                 .modern_type(typography::AGENT_META)
                 .disabled_style(|s| s.opacity(1.0))

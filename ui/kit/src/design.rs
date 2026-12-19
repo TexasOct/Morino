@@ -731,6 +731,9 @@ pub mod shape {
     pub const MEDIA: f32 = 8.0;
     pub const STOP_MARK: f32 = 2.0;
     pub const PANE: f32 = CARD;
+    pub const MOBILE_PANE: f32 = 18.0;
+    pub const MOBILE_TABS_TRACK: f32 = 15.0;
+    pub const MOBILE_TAB: f32 = 12.0;
     pub const SHEET: f32 = 22.0;
     pub const CODE: f32 = CARD;
     pub const TAB_CLOSE: f32 = 3.75;
@@ -812,9 +815,17 @@ pub mod typography {
         size: 14.5,
         line_height: 23.2,
     };
+    pub const MOBILE_BODY: TypeRole = TypeRole {
+        size: 15.5,
+        line_height: 25.575,
+    };
     pub const USER_MESSAGE: TypeRole = TypeRole {
         size: 13.5,
         line_height: 21.6,
+    };
+    pub const MOBILE_USER_MESSAGE: TypeRole = TypeRole {
+        size: 14.0,
+        line_height: 22.4,
     };
     pub const CODE: TypeRole = TypeRole {
         size: 13.0,
@@ -828,6 +839,10 @@ pub mod typography {
     pub const SEGMENTED: TypeRole = TypeRole {
         size: 12.75,
         line_height: 18.0,
+    };
+    pub const MOBILE_SEGMENT: TypeRole = TypeRole {
+        size: 14.0,
+        line_height: 20.0,
     };
     pub const PROJECT_TITLE: TypeRole = TypeRole {
         size: 13.5,
@@ -856,6 +871,22 @@ pub mod typography {
     pub const COMPOSER: TypeRole = TypeRole {
         size: 14.0,
         line_height: 22.0,
+    };
+    pub const MOBILE_COMPOSER: TypeRole = TypeRole {
+        size: 16.0,
+        line_height: 24.0,
+    };
+    pub const MOBILE_BAR_TITLE: TypeRole = TypeRole {
+        size: 16.0,
+        line_height: 22.0,
+    };
+    pub const MOBILE_BAR_SUBTITLE: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 16.0,
+    };
+    pub const MOBILE_HOST: TypeRole = TypeRole {
+        size: 18.0,
+        line_height: 24.0,
     };
     pub const COMPOSER_HINT: TypeRole = TypeRole {
         size: 11.5,
@@ -997,6 +1028,32 @@ pub mod dimension {
     pub const TOUCH_TARGET: f32 = 36.0;
     /// Minimum hit area for primary phone controls.
     pub const MOBILE_TOUCH: f32 = 44.0;
+    pub const MOBILE_HEADER: f32 = 60.0;
+    pub const MOBILE_HEADER_TYPING: f32 = 56.0;
+    pub const MOBILE_HEADER_SHORT: f32 = 50.0;
+    pub const MOBILE_TABS_HEIGHT: f32 = 52.0;
+    pub const MOBILE_TABS_SHORT: f32 = 50.0;
+    pub const MOBILE_TAB_BUTTON: f32 = 40.0;
+    pub const MOBILE_ADD_CIRCLE: f32 = 34.0;
+    pub const MOBILE_HEADER_ICON: f32 = 21.0;
+    pub const MOBILE_INSET_X: f32 = 6.0;
+    pub const MOBILE_INSET_BOTTOM: f32 = 6.0;
+    pub const MOBILE_READING_INSET_X: f32 = 18.0;
+    pub const MOBILE_PROJECT_ROW: f32 = 48.0;
+    pub const MOBILE_WORKSPACE_ROW: f32 = 60.0;
+    pub const MOBILE_SESSION_ROW: f32 = 46.0;
+    pub const MOBILE_SHEET_MAX_HEIGHT: f32 = 690.0;
+    pub const MOBILE_SHEET_HEIGHT_RATIO: f32 = 0.80;
+    pub const MOBILE_SHEET_INSET: f32 = 5.0;
+    pub const MOBILE_SHEET_HANDLE_WIDTH: f32 = 36.0;
+    pub const MOBILE_SHEET_HANDLE_HEIGHT: f32 = 4.0;
+    pub const MOBILE_SHEET_DISMISS_THRESHOLD: f32 = 55.0;
+    pub const MOBILE_SWIPE_EDGE_GUARD: f32 = 24.0;
+    pub const MOBILE_SWIPE_DISTANCE: f32 = 64.0;
+    pub const MOBILE_COMPOSER_MAX_HEIGHT: f32 = 154.0;
+    pub const MOBILE_COMPOSER_TYPING_MAX: f32 = 104.0;
+    pub const MOBILE_SHELF_TYPING_MAX: f32 = 58.0;
+    pub const MOBILE_SHELF_MAX: f32 = 170.0;
     /// Height of an action in a dense metadata toolbar.
     pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
     /// A product icon drawn inside controls and rows.
@@ -1431,6 +1488,8 @@ pub mod breakpoint {
     // the integration wave switches them to the four Modern breakpoints.
     pub const MEDIUM: f32 = 600.0;
     pub const SHORT_HEIGHT: f32 = 600.0;
+    pub const MOBILE_SHORT_HEIGHT: f32 = 520.0;
+    pub const MOBILE_TYPING_KEYBOARD: f32 = 100.0;
 }
 
 pub mod state {

@@ -340,6 +340,24 @@ impl DaemonPool {
             Command::Connect { id, result } => {
                 self.request_secondary(&id, primary, result);
             }
+            Command::AddPairedAndConnect {
+                draft,
+                expected_backend,
+                result,
+            } => {
+                let saved = ProfileStore::new(primary.client_directory().to_path_buf())
+                    .and_then(|store| store.add_paired(draft, expected_backend))
+                    .map_err(|error| error.to_string());
+                match saved {
+                    Ok((id, catalog)) => {
+                        self.reconcile_catalog(catalog, primary);
+                        self.request_secondary(&id, primary, result);
+                    }
+                    Err(error) => {
+                        let _ = result.try_send(Err(error));
+                    }
+                }
+            }
             #[cfg(feature = "service-tests")]
             Command::AddUrlAndConnect {
                 id,
@@ -537,7 +555,10 @@ impl DaemonPool {
                     .into(),
             );
         }
-        let target = match crate::daemon::DaemonTarget::from_profile_record(&attempted) {
+        let target = match crate::daemon::DaemonTarget::from_profile_record_in(
+            &attempted,
+            primary.client_directory(),
+        ) {
             Ok(target) => target,
             Err(error) => {
                 let message = error.to_string();
@@ -839,86 +860,104 @@ impl DaemonPool {
         primary: &BackendOwner,
         primary_connected: bool,
     ) -> Vec<snapshot::DaemonRow> {
-        use snapshot::{ATTACHED_DAEMON_ROW, LOCAL_DAEMON_ROW};
-        let local = self.primary_is_local(primary);
-        let id = self.startup_profile.clone();
-        let key = if local {
-            LOCAL_DAEMON_ROW
-        } else {
-            id.as_ref().map_or(ATTACHED_DAEMON_ROW, ProfileId::as_str)
-        };
-        let primary_row = snapshot::DaemonRow {
-            id: id.clone(),
-            key: key.to_owned(),
-            label: if local {
-                "Local".into()
+        #[cfg(target_os = "ios")]
+        {
+            let _ = (primary, primary_connected);
+            let mut rows = Vec::with_capacity(self.secondary.len());
+            for sec in &self.secondary {
+                rows.push(
+                    sec.to_row(
+                        self.dials
+                            .iter()
+                            .any(|dial| dial.admission.is_some() && dial.attempted == sec.record),
+                    ),
+                );
+            }
+            return rows;
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            use snapshot::{ATTACHED_DAEMON_ROW, LOCAL_DAEMON_ROW};
+            let local = self.primary_is_local(primary);
+            let id = self.startup_profile.clone();
+            let key = if local {
+                LOCAL_DAEMON_ROW
             } else {
-                self.startup_label
-                    .clone()
-                    .unwrap_or_else(|| "Attached host".into())
-            },
-            primary: true,
-            endpoint: snapshot::DaemonEndpointSummary::Unix {
-                socket: primary
-                    .local_socket()
-                    .map(std::path::Path::to_path_buf)
-                    .unwrap_or_default(),
-            },
-            service: self.primary_cached.service.clone(),
-            hostname: self
-                .primary_cached
-                .host_name
-                .clone()
-                .or_else(|| self.primary_hostname.clone()),
-            verified_backend: self.primary_backend().cloned(),
-            connecting: self.primary_reconnect.active,
-            connected: primary_connected,
-            connect_supported: false,
-            member_feed: self.primary_cached.member_feed,
-            link_health: self.primary_link_health,
-            reconnect: self.primary_reconnect,
-            error: self.primary_error.clone(),
-            registry_version: self.primary_cached.version.clone(),
-            projects: self.primary_cached.projects.clone(),
-            workspaces: self.primary_cached.workspaces.clone(),
-        };
-        let mut rows = Vec::with_capacity(2 + self.secondary.len());
-        if !local {
-            // An explicit attach does not probe or start the default local daemon.
-            rows.push(snapshot::DaemonRow {
-                id: None,
-                key: LOCAL_DAEMON_ROW.to_owned(),
-                label: "Local".to_owned(),
-                primary: false,
-                endpoint: snapshot::DaemonEndpointSummary::Unix {
-                    socket: crate::default_socket_path(),
+                id.as_ref().map_or(ATTACHED_DAEMON_ROW, ProfileId::as_str)
+            };
+            let primary_row = snapshot::DaemonRow {
+                id: id.clone(),
+                key: key.to_owned(),
+                label: if local {
+                    "Local".into()
+                } else {
+                    self.startup_label
+                        .clone()
+                        .unwrap_or_else(|| "Attached host".into())
                 },
-                service: None,
-                hostname: None,
-                verified_backend: None,
-                connecting: false,
-                connected: false,
+                primary: true,
+                endpoint: snapshot::DaemonEndpointSummary::Unix {
+                    socket: primary
+                        .local_socket()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_default(),
+                },
+                service: self.primary_cached.service.clone(),
+                hostname: self
+                    .primary_cached
+                    .host_name
+                    .clone()
+                    .or_else(|| self.primary_hostname.clone()),
+                verified_backend: self.primary_backend().cloned(),
+                connecting: self.primary_reconnect.active,
+                connected: primary_connected,
                 connect_supported: false,
-                member_feed: Default::default(),
-                link_health: None,
-                reconnect: Default::default(),
-                error: None,
-                registry_version: None,
-                projects: vec![],
-                workspaces: vec![],
-            });
+                member_feed: self.primary_cached.member_feed,
+                link_health: self.primary_link_health,
+                reconnect: self.primary_reconnect,
+                error: self.primary_error.clone(),
+                registry_version: self.primary_cached.version.clone(),
+                projects: self.primary_cached.projects.clone(),
+                workspaces: self.primary_cached.workspaces.clone(),
+            };
+            let mut rows = Vec::with_capacity(2 + self.secondary.len());
+            if !local {
+                // An explicit attach does not probe or start the default local daemon.
+                rows.push(snapshot::DaemonRow {
+                    id: None,
+                    key: LOCAL_DAEMON_ROW.to_owned(),
+                    label: "Local".to_owned(),
+                    primary: false,
+                    endpoint: snapshot::DaemonEndpointSummary::Unix {
+                        socket: crate::default_socket_path(),
+                    },
+                    service: None,
+                    hostname: None,
+                    verified_backend: None,
+                    connecting: false,
+                    connected: false,
+                    connect_supported: false,
+                    member_feed: Default::default(),
+                    link_health: None,
+                    reconnect: Default::default(),
+                    error: None,
+                    registry_version: None,
+                    projects: vec![],
+                    workspaces: vec![],
+                });
+            }
+            rows.push(primary_row);
+            for sec in &self.secondary {
+                rows.push(
+                    sec.to_row(
+                        self.dials
+                            .iter()
+                            .any(|dial| dial.admission.is_some() && dial.attempted == sec.record),
+                    ),
+                );
+            }
+            rows
         }
-        rows.push(primary_row);
-        for sec in &self.secondary {
-            rows.push(
-                sec.to_row(
-                    self.dials
-                        .iter()
-                        .any(|dial| dial.admission.is_some() && dial.attempted == sec.record),
-                ),
-            );
-        }
-        rows
     }
 
     pub(in crate::runtime) fn control_for_backend<'a>(
@@ -952,6 +991,19 @@ impl DaemonPool {
             primary.control()
         } else {
             Err("The local daemon connection changed")
+        }
+    }
+
+    pub(in crate::runtime) fn pairing_control_at<'a>(
+        &self,
+        primary: &'a BackendOwner,
+        service: &ServiceId,
+    ) -> Result<&'a ClientControl, &'static str> {
+        if primary.local_socket().is_some() && self.primary_cached.service.as_ref() == Some(service)
+        {
+            primary.control()
+        } else {
+            Err("Host pairing is only available on a connected local daemon")
         }
     }
 

@@ -95,13 +95,20 @@ pub(super) fn install(
     let directory = crate::persistence::preferences::client_directory();
     let local_directory = directory.clone();
     let syntax_directory = directory.join("syntax-resources");
+    #[cfg(not(target_os = "ios"))]
+    let open_remote = crate::persistence::preferences::open_profile_preferences(
+        crate::nsh::process::profile(),
+        directory,
+    );
+    #[cfg(target_os = "ios")]
+    let open_remote = move || -> Result<octarium_client_store::ClientPreferenceStore, String> {
+        let _ = &directory;
+        Err("Remote preferences require a paired host".into())
+    };
     let preferences = Preferences::start_with_local_retry_on(
         crate::async_runtime::runtime(),
         move || crate::persistence::preferences::load_local_preferences(&local_directory),
-        crate::persistence::preferences::open_profile_preferences(
-            crate::nsh::process::profile(),
-            directory,
-        ),
+        open_remote,
     );
     if let Ok(preferences) = &preferences {
         crate::nsh::process::retain_preference_shutdown(preferences.shutdown_handle());
@@ -151,11 +158,11 @@ pub(super) fn install(
     settings.attach_syntax_service(syntax.clone(), Rc::new(syntax::pick_resource));
     let ready = settings.local_ready();
     let activate = settings.clone();
-    // The online phase opens the daemon's preference store. A mobile preview
-    // has no endpoint yet, so the client-global local document is the whole
-    // store: there is nothing to connect and no failure to show.
+    // The online phase opens the daemon's preference store over the local Unix
+    // socket. On iOS, paired remote hosts are added explicitly rather than
+    // dialing a sandbox socket, so local client preferences stay offline here.
     #[cfg(target_os = "ios")]
-    let online = !crate::nsh::process::offline_preview();
+    let online = false;
     #[cfg(target_os = "macos")]
     let online = true;
     effect(move || {

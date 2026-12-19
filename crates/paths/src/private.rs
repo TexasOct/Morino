@@ -99,6 +99,16 @@ fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
     }
     // SAFETY: geteuid has no arguments or side effects.
     let uid = unsafe { libc::geteuid() };
+    // On iOS (including iOS Simulator, where CoreSimulator creates the device
+    // `data/` root with mode 0775), the OS sandbox owns every ancestor above
+    // the app container (`HOME`). Enforce strict ownership and mode checks
+    // starting at the app container root while still verifying every ancestor
+    // resolves to a real directory.
+    #[cfg(target_os = "ios")]
+    let sandbox_root = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|home| path.starts_with(home));
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component);
@@ -120,10 +130,17 @@ fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
         } else {
             metadata
         };
+        #[cfg(target_os = "ios")]
+        let above_ios_sandbox = sandbox_root
+            .as_ref()
+            .is_some_and(|root| root != &prefix && root.starts_with(&prefix));
+        #[cfg(not(target_os = "ios"))]
+        let above_ios_sandbox = false;
         let sticky_root = metadata.uid() == 0 && metadata.mode() & 0o1000 != 0 && prefix != path;
         if !metadata.is_dir()
-            || (metadata.uid() != uid && metadata.uid() != 0)
-            || (metadata.mode() & 0o022 != 0 && !sticky_root)
+            || (!above_ios_sandbox
+                && ((metadata.uid() != uid && metadata.uid() != 0)
+                    || (metadata.mode() & 0o022 != 0 && !sticky_root)))
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

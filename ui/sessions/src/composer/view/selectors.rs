@@ -265,6 +265,11 @@ fn secondary_overflow(state: Composer, copy: Translations) -> impl IntoElement {
                             .w(px(dimension::COMPOSER_ACTION))
                             .h(px(dimension::COMPOSER_ACTION))
                             .min_h(px(dimension::COMPOSER_ACTION))
+                            .style_when(style::is_touch_layout, |s| {
+                                s.w(px(dimension::MOBILE_TOUCH))
+                                    .h(px(dimension::MOBILE_TOUCH))
+                                    .min_h(px(dimension::MOBILE_TOUCH))
+                            })
                             .px(px(0.0))
                             .py(px(0.0))
                             .justify_center()
@@ -820,6 +825,10 @@ fn picker_with_options(
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .min_h(px(dimension::COMPOSER_ACTION))
+        .style_when(style::is_touch_layout, |s| {
+            s.h(px(dimension::MOBILE_TOUCH))
+                .min_h(px(dimension::MOBILE_TOUCH))
+        })
         .px(px(dimension::COMPOSER_PICKER_INSET_X))
         .py(px(dimension::COMPOSER_PICKER_INSET_Y))
         .gap(px(dimension::COMPOSER_PICKER_GAP));

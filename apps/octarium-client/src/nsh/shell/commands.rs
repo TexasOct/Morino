@@ -14,7 +14,16 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
         wake.get();
 
         if current.frame.borrow().state().queued_commands() > 0 {
+            let mut dismiss_fullscreen_sidebar = false;
             current.mutate(|frame| {
+                let before_stage = frame.state().active_stage();
+                let before_leaf = frame.state().active_leaf();
+                let before_selected = frame
+                    .state()
+                    .pane(before_leaf)
+                    .and_then(|pane| pane.selected.clone());
+                let before_drawer = frame.state().drawer_stage().visible;
+                let before_page = frame.state().main_page().cloned();
                 for result in frame.state_mut().drain_commands() {
                     if let Err(error) = result {
                         current
@@ -22,7 +31,29 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                             .publish_at(UiText::verbatim(error.to_string()), FeedbackLevel::Error);
                     }
                 }
+                let after_stage = frame.state().active_stage();
+                let after_leaf = frame.state().active_leaf();
+                let after_selected = frame
+                    .state()
+                    .pane(after_leaf)
+                    .and_then(|pane| pane.selected.clone());
+                let after_drawer = frame.state().drawer_stage().visible;
+                let after_page = frame.state().main_page().cloned();
+                if current.sidebar_mode.get_untracked()
+                    == super::SidebarPresentation::FullScreen
+                    && current.overlay.get_untracked()
+                    && (before_stage != after_stage
+                        || before_leaf != after_leaf
+                        || before_selected != after_selected
+                        || (!before_drawer && after_drawer)
+                        || before_page != after_page)
+                {
+                    dismiss_fullscreen_sidebar = true;
+                }
             });
+            if dismiss_fullscreen_sidebar {
+                current.overlay.set(false);
+            }
         }
     });
 }

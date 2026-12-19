@@ -258,13 +258,38 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .flex_1()
                 .min_h(px(0.0))
                 .style_when(move || active_page.get().is_some(), |s| s.hidden())
+                .child(when(
+                    move || {
+                        sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                            && active_page.get().is_none()
+                    },
+                    {
+                        let host_state = state.clone();
+                        move || {
+                            view()
+                                .test_id("mobile-sidebar-host-row")
+                                .flex_row()
+                                .flex_none()
+                                .items_center()
+                                .h(px(dimension::MOBILE_PROJECT_ROW))
+                                .px(inset)
+                                .modern_type(typography::MOBILE_HOST)
+                                .font_weight(weight::BRAND)
+                                .child(crate::nsh::hosts::host_menu_pill(
+                                    host_state.clone(),
+                                    host_filter,
+                                    copy,
+                                ))
+                        }
+                    },
+                ))
                 .child(
                     view()
                         .flex_none()
                         .pt(px(4.0))
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
-                        .style_when(move || compact.get(), |s| s.pt(px(space::MD)))
+                        .style_when(move || compact.get(), |s| s.pt(px(space::XS)))
                         .child(when(
                             move || visible.get() && active_page.get().is_none(),
                             {
@@ -440,7 +465,13 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     }))
                                     .style_when(
                                         move || compact.get(),
-                                        |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                                        |s| {
+                                            s.min_h(px(if is_project {
+                                                dimension::MOBILE_PROJECT_ROW
+                                            } else {
+                                                dimension::MOBILE_WORKSPACE_ROW
+                                            }))
+                                        },
                                     )
                                     .style_when(move || is_project, |s| s.justify_center())
                                     .flex_col()
@@ -681,11 +712,22 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                             |s| s.hidden(),
                         )
                         .child(style::divider())
-                        .child(sessions_resize_grip(
-                            state.clone(),
-                            sessions_height,
-                            sessions_max_height,
-                            copy,
+                        .child(when(
+                            move || {
+                                sidebar_mode.get()
+                                    != crate::nsh::shell::SidebarPresentation::FullScreen
+                            },
+                            {
+                                let grip_state = state.clone();
+                                move || {
+                                    sessions_resize_grip(
+                                        grip_state.clone(),
+                                        sessions_height,
+                                        sessions_max_height,
+                                        copy,
+                                    )
+                                }
+                            },
                         ))
                         .child(
                             style::quiet_scroll()

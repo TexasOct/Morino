@@ -32,6 +32,39 @@ impl ShellState {
             }
         });
         let release_trigger = self.clone();
+        let back_shell = self.clone();
+        let back_overlay = self.overlay;
+        let back_floating = self.sidebar_overlay;
+        let back_search = self.sidebar_search;
+        nsh_core::element::on_back_press(move || {
+            let has_close_confirm = back_shell.read(|s| s.close_queue().summary().is_some());
+            if has_close_confirm {
+                back_shell.cancel_all_close();
+                return true;
+            }
+            let sidebar_open = back_floating.get_untracked() && back_overlay.get_untracked();
+            if sidebar_open && !back_search.get_untracked().is_empty() {
+                back_search.set(String::new());
+                return true;
+            }
+            let drawer_open = back_shell.read(|s| {
+                let drawer = s.drawer_stage();
+                drawer.visible && drawer.mode.is_overlay() && s.main_page().is_none()
+            });
+            if drawer_open {
+                back_shell.toggle_drawer();
+                return true;
+            }
+            if sidebar_open {
+                back_overlay.set(false);
+                return true;
+            }
+            if back_shell.read(|s| s.main_page().is_some()) {
+                back_shell.close_page();
+                return true;
+            }
+            false
+        });
         effect(move || {
             changes.get();
             let total_covers = occlusion.map(Occlusion::active_count).unwrap_or(0);

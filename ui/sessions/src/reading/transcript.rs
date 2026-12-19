@@ -1922,6 +1922,9 @@ pub fn jump_latest(
         "arrow-down",
     )
     .size(px(dimension::COMPOSER_ACTION))
+    .style_when(octarium_ui_kit::style::is_touch_layout, |s| {
+        s.size(px(dimension::MOBILE_TOUCH))
+    })
     .style_when(
         move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
         |s| s.hidden(),

@@ -277,6 +277,11 @@ impl Routing {
                         | octarium_wire::registry::OPERATION_SET_HOST_NAME
                         | octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS
                         | octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL
+                        | octarium_wire::pairing::OPERATION_PAIRING_BEGIN
+                        | octarium_wire::pairing::OPERATION_PAIRING_STATUS
+                        | octarium_wire::pairing::OPERATION_PAIRING_DECIDE
+                        | octarium_wire::pairing::OPERATION_PAIRING_CANCEL
+                        | octarium_wire::pairing::OPERATION_PAIRING_REVOKE
                 )
             {
                 immediate.send_failed(

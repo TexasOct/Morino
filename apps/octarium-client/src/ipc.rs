@@ -16,10 +16,14 @@ pub use control::{
     PreparedWorkspaceReservation, RegistryCommandObservation, WorkspaceExecutionOriginal,
     WorkspaceReservationOriginal,
 };
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) use dial::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
-pub use dial::connect_local_at;
-pub use dial::{LocalDaemon, hello_for_socket};
+pub(crate) use dial::connect_local_at;
+pub use dial::{
+    CompletedPairing, DiscoveredHost, LocalDaemon, PairInput, default_device_name,
+    discover_nearby_hosts, hello_for_socket, pair_with_host,
+};
 pub use octarium_ui_core::ipc::{Connection, ConnectionError, hello};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,

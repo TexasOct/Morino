@@ -165,6 +165,28 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     }
                                 },
                             ))
+                            .child((startup && connected).then(|| {
+                                let pair_state = state.clone();
+                                with_availability(
+                                    dialog::action("link", Action::Primary)
+                                        .test_id("host-pair-device-button")
+                                        .accessibility_label(move || {
+                                            Some(
+                                                localize(copy, MessageId::NavigatorPairNewDevice)
+                                                    .into(),
+                                            )
+                                        })
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            manager.host_pairing.begin(&pair_state);
+                                            manager.show(Page::PairHost);
+                                        })
+                                        .child(text(move || {
+                                            localize(copy, MessageId::NavigatorPairNewDevice)
+                                        })),
+                                    computed(move || manager.busy.get()),
+                                )
+                            }))
                             .child((startup && !connected && retry.is_some()).then(|| {
                                 connection_action(
                                     copy,
@@ -261,6 +283,13 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 manager
                     .secure_listener
                     .row(state, manager.busy, copy, blocked),
+            );
+        }
+        if matches!(target, HostTarget::Local | HostTarget::Attached) && startup {
+            body = body.child(
+                manager
+                    .host_pairing
+                    .paired_devices_section(state, copy, blocked),
             );
         }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {

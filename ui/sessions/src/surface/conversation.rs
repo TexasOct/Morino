@@ -169,7 +169,14 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let focused = context.host.snapshot.focused;
     let window_foreground = context.host.snapshot.window_foreground;
     let pane_active = computed(move || focused.get() && window_foreground.get());
-    let inset = computed(move || dimension::pane_inset(bounds.get().map_or(0.0, |r| r[2])));
+    let compact = context.host.snapshot.compact;
+    let inset = computed(move || {
+        if compact.get() {
+            dimension::MOBILE_READING_INSET_X
+        } else {
+            dimension::pane_inset(bounds.get().map_or(0.0, |r| r[2]))
+        }
+    });
     let short = computed(move || {
         bounds
             .get()
@@ -551,7 +558,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     },
                     |s| s.hidden(),
                 )
-                .px(move || px(inset.get()))
+                .px(move || px(if compact.get() { 0.0 } else { inset.get() }))
                 .child(panel(
                     host.composer.clone(),
                     view()

@@ -35,7 +35,11 @@ pub fn panel<R: IntoElement>(
     let pane_active = use_context::<super::ComposerPaneActive>();
     let pane_focused = move || pane_active.is_none_or(|active| active.0.get());
     let focused = computed(pane_focused);
-    let context_meter = super::context_meter::meter(state.current(), focused, copy);
+    let mobile_meter_current = state.current();
+    let desktop_meter_current = state.current();
+    let completion_gate = state.clone();
+    let hide_non_completion_shelf =
+        computed(move || style::is_mobile_layout() && !completion_gate.completion_rows().is_empty());
     let reading_action = centered_anchor()
         .child(reading_action)
         .test_id("session-jump-latest-anchor");
@@ -232,7 +236,10 @@ pub fn panel<R: IntoElement>(
                 })
                 .child(add_attachments)
                 .child(settings)
-                .child(context_meter)
+                .child(when(
+                    move || !style::is_mobile_layout(),
+                    move || super::context_meter::meter(desktop_meter_current, focused, copy),
+                ))
                 .child(when(
                     move || stop_visible.get(),
                     move || {
@@ -294,14 +301,29 @@ pub fn panel<R: IntoElement>(
     composer_column()
         .child(reading_controls)
         .child(reading_action)
+        .child(when(style::is_mobile_layout, move || {
+            floating_anchor()
+                .right(px(dimension::MOBILE_READING_INSET_X))
+                .child(super::context_meter::meter(mobile_meter_current, focused, copy))
+        }))
         .child(
             view()
                 .flex_col()
                 .flex_none()
                 .min_w(px(0.0))
                 .on_layout(move |bounds: &Bounds<Points>| record_height(shelf_height, bounds))
-                .child(controls)
-                .child(super::queue::status(queue, available_height, copy))
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_none()
+                        .min_w(px(0.0))
+                        .style_when(
+                            move || hide_non_completion_shelf.get(),
+                            |s| s.hidden(),
+                        )
+                        .child(controls)
+                        .child(super::queue::status(queue, available_height, copy)),
+                )
                 .child(completions),
         )
         .child(editor)
@@ -309,6 +331,7 @@ pub fn panel<R: IntoElement>(
             view()
                 .flex_none()
                 .min_w(px(0.0))
+                .style_when(style::is_mobile_layout, |s| s.hidden())
                 .on_layout(move |bounds: &Bounds<Points>| record_height(footer_height, bounds))
                 .child(
                     text(move || {
@@ -370,9 +393,14 @@ fn centered_anchor() -> nsh_core::element::View {
         .absolute()
         .left(px(0.0))
         .right(px(0.0))
-        .top(px(
-            -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
-        ))
+        .top(move || {
+            let action = if style::is_touch_layout() {
+                dimension::MOBILE_TOUCH
+            } else {
+                dimension::COMPOSER_ACTION
+            };
+            px(-(action + dimension::COMPOSER_WRAP_INSET_TOP))
+        })
         .items_center()
         .justify_center()
         .z_index(1)
@@ -383,9 +411,14 @@ fn floating_anchor() -> nsh_core::element::View {
         .flex_row()
         .flex_none()
         .absolute()
-        .top(px(
-            -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
-        ))
+        .top(move || {
+            let action = if style::is_touch_layout() {
+                dimension::MOBILE_TOUCH
+            } else {
+                dimension::COMPOSER_ACTION
+            };
+            px(-(action + dimension::COMPOSER_WRAP_INSET_TOP))
+        })
         .z_index(1)
 }
 

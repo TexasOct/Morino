@@ -57,13 +57,52 @@ pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewSty
                 .p(px(0.0)),
         );
     } else if user_bubble {
+        let desktop = style::ui_type(typography::USER_MESSAGE);
+        let mobile = style::ui_type(typography::MOBILE_USER_MESSAGE);
         styles.root = part(
             StyleRefinement::default()
                 .w_full()
                 .min_w(px(0.0))
-                .modern_type(typography::USER_MESSAGE)
+                .text_size(move || {
+                    px(if style::is_mobile_layout() {
+                        mobile().size
+                    } else {
+                        desktop().size
+                    })
+                })
+                .line_height(move || {
+                    px(if style::is_mobile_layout() {
+                        mobile().line_height
+                    } else {
+                        desktop().line_height
+                    })
+                })
                 .font_weight(weight::USER_MESSAGE)
                 .text_color(style::color(ColorRole::Text))
+                .gap(px(0.0)),
+        );
+    } else {
+        let desktop = style::ui_type(typography::BODY);
+        let mobile = style::ui_type(typography::MOBILE_BODY);
+        styles.root = part(
+            StyleRefinement::default()
+                .w_full()
+                .min_w(px(0.0))
+                .text_size(move || {
+                    px(if style::is_mobile_layout() {
+                        mobile().size
+                    } else {
+                        desktop().size
+                    })
+                })
+                .line_height(move || {
+                    px(if style::is_mobile_layout() {
+                        mobile().line_height
+                    } else {
+                        desktop().line_height
+                    })
+                })
+                .text_color(style::color(ColorRole::Body))
                 .gap(px(0.0)),
         );
     }

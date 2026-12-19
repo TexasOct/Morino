@@ -59,6 +59,32 @@ pub struct LocalTlsAction {
     pub reply: SyncSender<Result<bool, String>>,
 }
 
+pub struct PairingAction {
+    pub service: ServiceId,
+    pub request: PairingRequest,
+}
+
+pub enum PairingRequest {
+    Begin(SyncSender<Result<octarium_wire::pairing::WirePairingSession, String>>),
+    Status(SyncSender<Result<octarium_wire::pairing::WirePairingStatus, String>>),
+    Decide {
+        request_id: String,
+        approve: bool,
+        reply: SyncSender<Result<octarium_wire::pairing::WirePairingAck, String>>,
+    },
+    Cancel(SyncSender<Result<octarium_wire::pairing::WirePairingAck, String>>),
+    Revoke {
+        device_id: String,
+        reply: SyncSender<Result<octarium_wire::pairing::WirePairingRevokeResult, String>>,
+    },
+}
+
+pub type PairingBeginReply = Receiver<Result<octarium_wire::pairing::WirePairingSession, String>>;
+pub type PairingStatusReply = Receiver<Result<octarium_wire::pairing::WirePairingStatus, String>>;
+pub type PairingAckReply = Receiver<Result<octarium_wire::pairing::WirePairingAck, String>>;
+pub type PairingRevokeReply =
+    Receiver<Result<octarium_wire::pairing::WirePairingRevokeResult, String>>;
+
 pub struct DraftWorktreeJob {
     pub source: WorktreeSource,
     pub reply: SyncSender<Result<Vec<WorktreeBranch>, String>>,
@@ -77,6 +103,7 @@ pub enum WorkspaceCommand<Obs: OriginalObservation + 'static> {
     RemoveProject(RemoveProject),
     ChangeHost(HostAction),
     LocalTls(LocalTlsAction),
+    Pairing(PairingAction),
     Archive(ArchiveAction),
     Rename(RenameQueue<Obs>),
     CreateWorkspace(CreateWorkspaceAction),
@@ -151,6 +178,79 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
                 reply,
             }),
             "Unable to queue secure listener settings",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_begin(&self, service: ServiceId) -> Result<PairingBeginReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::Begin(reply),
+            }),
+            "Unable to queue pairing session",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_status(&self, service: ServiceId) -> Result<PairingStatusReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::Status(reply),
+            }),
+            "Unable to queue pairing status",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_decide(
+        &self,
+        service: ServiceId,
+        request_id: String,
+        approve: bool,
+    ) -> Result<PairingAckReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::Decide {
+                    request_id,
+                    approve,
+                    reply,
+                },
+            }),
+            "Unable to queue pairing decision",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_cancel(&self, service: ServiceId) -> Result<PairingAckReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::Cancel(reply),
+            }),
+            "Unable to queue pairing cancel",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_revoke(
+        &self,
+        service: ServiceId,
+        device_id: String,
+    ) -> Result<PairingRevokeReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::Revoke { device_id, reply },
+            }),
+            "Unable to queue device revocation",
         )?;
         Ok(receiver)
     }
@@ -277,6 +377,7 @@ pub trait WorkspaceRuntimeHost<Obs: OriginalObservation + 'static> {
     fn remove_project(&mut self, action: RemoveProject, workers: &mut WorkspaceWorkers);
     fn change_host(&mut self, action: HostAction);
     fn local_tls(&self, action: LocalTlsAction);
+    fn pairing(&self, action: PairingAction);
     fn workspace_archive(&mut self, action: ArchiveAction, workers: &mut WorkspaceWorkers);
     fn create_workspace(
         &mut self,
@@ -365,6 +466,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                 }
                 WorkspaceCommand::ChangeHost(action) => host.change_host(action),
                 WorkspaceCommand::LocalTls(action) => host.local_tls(action),
+                WorkspaceCommand::Pairing(action) => host.pairing(action),
                 WorkspaceCommand::Archive(action) => {
                     host.workspace_archive(action, &mut self.workers);
                 }
@@ -466,6 +568,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                 WorkspaceCommand::RemoveProject(_)
                 | WorkspaceCommand::ChangeHost(_)
                 | WorkspaceCommand::LocalTls(_)
+                | WorkspaceCommand::Pairing(_)
                 | WorkspaceCommand::Archive(_)
                 | WorkspaceCommand::Rename(_)
                 | WorkspaceCommand::DraftWorktree(_) => {}

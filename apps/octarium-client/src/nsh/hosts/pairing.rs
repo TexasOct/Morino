@@ -1,0 +1,1185 @@
+//! Desktop host pairing view (6-digit code, link copy, approval, revocation)
+//! and mobile/client pairing wizard (UDP discovery, code entry, link paste).
+use std::{
+    cell::{Cell, RefCell},
+    sync::mpsc::{self, Receiver},
+    time::Duration,
+};
+
+use nsh_core::prelude::*;
+use octarium_api::ServiceId;
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_kit::{
+    badge::connection_dot,
+    button::with_availability,
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
+    surface::item_card,
+};
+use octarium_ui_surface::frame::dialog::{self, Action};
+use octarium_ui_workspace::{
+    runtime::{PairingAckReply, PairingBeginReply, PairingRevokeReply, PairingStatusReply},
+    snapshot::DaemonEndpointSummary,
+};
+use octarium_wire::pairing::{
+    PairingPayload, WirePairedDevice, WirePairingSession, WirePendingPair,
+};
+
+use super::manager::{HostManager, take_reply};
+use crate::{
+    ipc::{
+        CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
+        pair_with_host,
+    },
+    nsh::{app::Locale, shell::ShellState},
+    persistence::preferences::client_directory,
+    runtime::WorkspaceHandle,
+};
+
+const STATUS_POLL_TICKS: u8 = 5;
+const COUNTDOWN_TICKS: u8 = 10;
+
+pub(super) fn host_pairing_service(state: &ShellState) -> Option<ServiceId> {
+    state.link.connection.as_ref()?;
+    state.link.model.with_untracked(|model| {
+        model
+            .daemons
+            .iter()
+            .find(|row| {
+                row.primary
+                    && row.connected
+                    && matches!(row.endpoint, DaemonEndpointSummary::Unix { .. })
+            })?
+            .service
+            .clone()
+    })
+}
+
+fn tr(copy: Locale, id: MessageId) -> String {
+    copy.with(|i| i.borrow_mut().tr(id, &[]))
+}
+
+fn tr_args(copy: Locale, id: MessageId, args: &[(&'static str, UiValue)]) -> String {
+    copy.with(|i| i.borrow_mut().tr(id, args))
+}
+
+fn format_code(code: &str) -> String {
+    if code.len() == 6 {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_owned()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HostPairing {
+    service: Signal<Option<ServiceId>>,
+    pub(super) active: Signal<Option<WirePairingSession>>,
+    pub(super) pending: Signal<Option<WirePendingPair>>,
+    pub(super) devices: Signal<Vec<WirePairedDevice>>,
+    remaining_secs: Signal<u64>,
+    pub(super) busy: Signal<bool>,
+    pub(super) error: Signal<Option<String>>,
+    status_ticks: Stored<Cell<u8>>,
+    countdown_ticks: Stored<Cell<u8>>,
+    begin_reply: Stored<RefCell<Option<(PairingBeginReply, ())>>>,
+    status_reply: Stored<RefCell<Option<(PairingStatusReply, ())>>>,
+    decide_reply: Stored<RefCell<Option<(PairingAckReply, ())>>>,
+    cancel_reply: Stored<RefCell<Option<(PairingAckReply, ())>>>,
+    revoke_reply: Stored<RefCell<Option<(PairingRevokeReply, ())>>>,
+}
+
+impl HostPairing {
+    pub(super) fn new() -> Self {
+        Self {
+            service: signal(None),
+            active: signal(None),
+            pending: signal(None),
+            devices: signal(Vec::new()),
+            remaining_secs: signal(0),
+            busy: signal(false),
+            error: signal(None),
+            status_ticks: stored(Cell::new(0)),
+            countdown_ticks: stored(Cell::new(0)),
+            begin_reply: stored(RefCell::new(None)),
+            status_reply: stored(RefCell::new(None)),
+            decide_reply: stored(RefCell::new(None)),
+            cancel_reply: stored(RefCell::new(None)),
+            revoke_reply: stored(RefCell::new(None)),
+        }
+    }
+
+    pub(super) fn begin(self, state: &ShellState) {
+        let Some(service) = host_pairing_service(state) else {
+            self.active.set(None);
+            self.pending.set(None);
+            self.busy.set(false);
+            return;
+        };
+        let Some(handle) = state
+            .link
+            .connection
+            .as_ref()
+            .and_then(|conn| conn.feature::<WorkspaceHandle>())
+        else {
+            return;
+        };
+        self.service.set(Some(service.clone()));
+        self.error.set(None);
+        self.pending.set(None);
+        self.busy.set(true);
+        match handle.pairing_begin(service) {
+            Ok(reply) => {
+                self.begin_reply
+                    .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+            }
+            Err(error) => {
+                self.busy.set(false);
+                self.error.set(Some(error));
+            }
+        }
+    }
+
+    pub(super) fn refresh_status(self, state: &ShellState) {
+        if self.status_reply.with(|slot| slot.borrow().is_some()) {
+            return;
+        }
+        let Some(service) = host_pairing_service(state) else {
+            return;
+        };
+        let Some(handle) = state
+            .link
+            .connection
+            .as_ref()
+            .and_then(|conn| conn.feature::<WorkspaceHandle>())
+        else {
+            return;
+        };
+        self.service.set(Some(service.clone()));
+        if let Ok(reply) = handle.pairing_status(service) {
+            self.status_reply
+                .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+        }
+    }
+
+    pub(super) fn cancel(self, state: &ShellState) {
+        let had_active = self.active.get_untracked().is_some()
+            || self.pending.get_untracked().is_some()
+            || self.begin_reply.with(|slot| slot.borrow().is_some());
+        self.active.set(None);
+        self.pending.set(None);
+        self.remaining_secs.set(0);
+        self.busy.set(false);
+        self.begin_reply.with(|slot| slot.borrow_mut().take());
+        if !had_active {
+            return;
+        }
+        let Some(service) = self
+            .service
+            .get_untracked()
+            .or_else(|| host_pairing_service(state))
+        else {
+            return;
+        };
+        let Some(handle) = state
+            .link
+            .connection
+            .as_ref()
+            .and_then(|conn| conn.feature::<WorkspaceHandle>())
+        else {
+            return;
+        };
+        if let Ok(reply) = handle.pairing_cancel(service) {
+            self.cancel_reply
+                .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+        }
+    }
+
+    fn decide(self, state: &ShellState, request_id: String, approve: bool) {
+        let Some(service) = host_pairing_service(state) else {
+            return;
+        };
+        let Some(handle) = state
+            .link
+            .connection
+            .as_ref()
+            .and_then(|conn| conn.feature::<WorkspaceHandle>())
+        else {
+            return;
+        };
+        self.busy.set(true);
+        self.error.set(None);
+        match handle.pairing_decide(service, request_id, approve) {
+            Ok(reply) => {
+                self.decide_reply
+                    .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+            }
+            Err(error) => {
+                self.busy.set(false);
+                self.error.set(Some(error));
+            }
+        }
+    }
+
+    fn revoke(self, state: &ShellState, device_id: String) {
+        let Some(service) = host_pairing_service(state) else {
+            return;
+        };
+        let Some(handle) = state
+            .link
+            .connection
+            .as_ref()
+            .and_then(|conn| conn.feature::<WorkspaceHandle>())
+        else {
+            return;
+        };
+        self.busy.set(true);
+        self.error.set(None);
+        match handle.pairing_revoke(service, device_id) {
+            Ok(reply) => {
+                self.revoke_reply
+                    .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+            }
+            Err(error) => {
+                self.busy.set(false);
+                self.error.set(Some(error));
+            }
+        }
+    }
+
+    pub(super) fn poll(self, state: &ShellState, copy: Locale, visible: bool) {
+        if let Some((result, ())) = self.begin_reply.with(|slot| take_reply(slot)) {
+            self.busy.set(false);
+            match result {
+                Ok(Ok(session)) => {
+                    self.remaining_secs.set(session.expires_in_secs);
+                    self.active.set(Some(session));
+                    self.pending.set(None);
+                    self.error.set(None);
+                    self.countdown_ticks.with(|c| c.set(0));
+                    self.refresh_status(state);
+                }
+                Ok(Err(error)) => self.error.set(Some(error)),
+                Err(_) => self
+                    .error
+                    .set(Some(tr(copy, MessageId::NavigatorPairUnavailable))),
+            }
+        }
+        if let Some((result, ())) = self.status_reply.with(|slot| take_reply(slot)) {
+            if let Ok(Ok(status)) = result {
+                if let Some(session) = &status.active {
+                    self.remaining_secs.set(session.expires_in_secs);
+                    self.countdown_ticks.with(|c| c.set(0));
+                }
+                self.active.set(status.active);
+                self.pending.set(status.pending);
+                self.devices.set(status.devices);
+            }
+        }
+        if let Some((result, ())) = self.decide_reply.with(|slot| take_reply(slot)) {
+            self.busy.set(false);
+            match result {
+                Ok(Ok(_)) => self.refresh_status(state),
+                Ok(Err(error)) => self.error.set(Some(error)),
+                Err(_) => {}
+            }
+        }
+        let _ = self.cancel_reply.with(|slot| take_reply(slot));
+        if let Some((result, ())) = self.revoke_reply.with(|slot| take_reply(slot)) {
+            self.busy.set(false);
+            match result {
+                Ok(Ok(res)) => {
+                    if res.revoked {
+                        state.notifications.try_publish_at(
+                            UiText::message(MessageId::NavigatorPairDeviceRevoked),
+                            octarium_ui_kit::design::FeedbackLevel::Info,
+                        );
+                    }
+                    self.refresh_status(state);
+                }
+                Ok(Err(error)) => self.error.set(Some(error)),
+                Err(_) => {}
+            }
+        }
+        if !visible {
+            return;
+        }
+        let next_tick = self.status_ticks.with(|c| {
+            let v = c.get().wrapping_add(1);
+            c.set(v);
+            v
+        });
+        if next_tick >= STATUS_POLL_TICKS {
+            self.status_ticks.with(|c| c.set(0));
+            self.refresh_status(state);
+        }
+        let cd_tick = self.countdown_ticks.with(|c| {
+            let v = c.get().wrapping_add(1);
+            c.set(v);
+            v
+        });
+        if cd_tick >= COUNTDOWN_TICKS {
+            self.countdown_ticks.with(|c| c.set(0));
+            let cur = self.remaining_secs.get_untracked();
+            if cur > 0 {
+                self.remaining_secs.set(cur - 1);
+            }
+        }
+    }
+
+    pub(super) fn host_view(
+        self,
+        state: &ShellState,
+        copy: Locale,
+        blocked: impl Fn() -> bool + Copy + 'static,
+        on_back: impl Fn() + Clone + 'static,
+    ) -> View {
+        let has_service = host_pairing_service(state).is_some();
+        let copy_state = state.clone();
+        let regen_state = state.clone();
+        let decide_state = state.clone();
+        let devices_state = state.clone();
+        let mut body = view().flex_col().gap(px(space::MD)).w_full();
+        if !has_service {
+            return body
+                .child(dialog::notice(
+                    "alert-circle",
+                    move || tr(copy, MessageId::NavigatorPairUnavailable),
+                    ColorRole::Muted,
+                ))
+                .child(
+                    dialog::actions().child(with_availability(
+                        dialog::action("arrow-left", Action::Neutral)
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::NavigatorHostBack).into())
+                            })
+                            .disabled(blocked)
+                            .on_press(on_back)
+                            .child(text(move || tr(copy, MessageId::NavigatorHostBack))),
+                        computed(move || self.busy.get()),
+                    )),
+                );
+        }
+        body = body
+            .child(when(
+                move || self.error.get().is_some(),
+                move || {
+                    dialog::notice(
+                        "alert-circle",
+                        move || self.error.get().unwrap_or_default(),
+                        ColorRole::Danger,
+                    )
+                },
+            ))
+            .child(when(
+                move || self.active.get().is_none() && self.busy.get(),
+                move || {
+                    dialog::notice(
+                        "loader-circle",
+                        move || tr(copy, MessageId::NavigatorPairStarting),
+                        ColorRole::Muted,
+                    )
+                },
+            ))
+            .child(when(
+                move || self.active.get().is_some(),
+                move || {
+                    let copy_state = copy_state.clone();
+                    let regen_state = regen_state.clone();
+                    view()
+                        .flex_col()
+                        .gap(px(space::SM))
+                        .p(px(space::LG))
+                        .rounded(px(shape::MEDIA))
+                        .bg(style::neutral(style::surface::BADGE))
+                        .child(
+                            text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
+                                .modern_secondary(),
+                        )
+                        .child(
+                            text(move || {
+                                self.active.with(|s| {
+                                    s.as_ref().map(|s| format_code(&s.code)).unwrap_or_default()
+                                })
+                            })
+                            .test_id("pair-host-code")
+                            .text_size(px(34.0))
+                            .line_height(px(42.0))
+                            .font_weight(weight::STRONG)
+                            .text_color(style::color(ColorRole::Text)),
+                        )
+                        .child(
+                            text(move || {
+                                tr_args(
+                                    copy,
+                                    MessageId::NavigatorPairExpiresIn,
+                                    &[(
+                                        "seconds",
+                                        UiValue::Text(self.remaining_secs.get().to_string()),
+                                    )],
+                                )
+                            })
+                            .modern_secondary(),
+                        )
+                        .child(
+                            text(move || tr(copy, MessageId::NavigatorPairCodeHint))
+                                .modern_secondary(),
+                        )
+                        .child(
+                            dialog::actions()
+                                .child(with_availability(
+                                    dialog::action("copy", Action::Neutral)
+                                        .test_id("pair-host-copy-link")
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            if let Some(uri) = self.active.with_untracked(|s| {
+                                                s.as_ref().map(|s| s.pair_uri.clone())
+                                            }) {
+                                                let _ = nsh_core::element::set_clipboard_text(uri);
+                                                copy_state.notifications.try_publish_at(
+                                                    UiText::message(
+                                                        MessageId::NavigatorPairLinkCopied,
+                                                    ),
+                                                    octarium_ui_kit::design::FeedbackLevel::Info,
+                                                );
+                                            }
+                                        })
+                                        .child(text(move || {
+                                            tr(copy, MessageId::NavigatorPairCopyLink)
+                                        })),
+                                    computed(move || self.busy.get()),
+                                ))
+                                .child(with_availability(
+                                    dialog::action("refresh-cw", Action::Neutral)
+                                        .test_id("pair-host-regenerate")
+                                        .disabled(blocked)
+                                        .on_press(move || self.begin(&regen_state))
+                                        .child(text(move || {
+                                            tr(copy, MessageId::NavigatorPairNewCode)
+                                        })),
+                                    computed(move || self.busy.get()),
+                                )),
+                        )
+                },
+            ))
+            .child(when(
+                move || self.active.get().is_none() && !self.busy.get(),
+                {
+                    let regen_state = state.clone();
+                    move || {
+                        let regen_state = regen_state.clone();
+                        dialog::actions().child(with_availability(
+                            dialog::action("refresh-cw", Action::Primary)
+                                .test_id("pair-host-regenerate")
+                                .disabled(blocked)
+                                .on_press(move || self.begin(&regen_state))
+                                .child(text(move || tr(copy, MessageId::NavigatorPairNewCode))),
+                            computed(move || self.busy.get()),
+                        ))
+                    }
+                },
+            ))
+            .child(when(
+                move || self.pending.get().is_some(),
+                move || {
+                    let allow_state = decide_state.clone();
+                    let decline_state = decide_state.clone();
+                    item_card()
+                        .test_id("pair-host-pending")
+                        .rounded(px(shape::MEDIA))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::tint(ColorRole::Accent, 0.5))
+                        .bg(style::tint(ColorRole::Accent, 0.08))
+                        .flex_col()
+                        .gap(px(space::SM))
+                        .child(
+                            text(move || tr(copy, MessageId::NavigatorPairPendingTitle))
+                                .modern_type(typography::HEADING),
+                        )
+                        .child(
+                            text(move || {
+                                let device = self.pending.with(|p| {
+                                    p.as_ref()
+                                        .map(|p| p.device_name.clone())
+                                        .unwrap_or_default()
+                                });
+                                tr_args(
+                                    copy,
+                                    MessageId::NavigatorPairPendingPrompt,
+                                    &[("device", UiValue::Text(device))],
+                                )
+                            })
+                            .modern_type(typography::PROJECT),
+                        )
+                        .child(
+                            text(move || {
+                                let code = self.pending.with(|p| {
+                                    p.as_ref()
+                                        .map(|p| format_code(&p.verification_code))
+                                        .unwrap_or_default()
+                                });
+                                format!(
+                                    "{}  {}",
+                                    tr(copy, MessageId::NavigatorPairVerifyCode),
+                                    code
+                                )
+                            })
+                            .modern_secondary(),
+                        )
+                        .child(
+                            dialog::actions()
+                                .child(with_availability(
+                                    dialog::action("close", Action::Danger)
+                                        .test_id("pair-host-decline")
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            if let Some(id) = self.pending.with_untracked(|p| {
+                                                p.as_ref().map(|p| p.request_id.clone())
+                                            }) {
+                                                self.decide(&decline_state, id, false);
+                                            }
+                                        })
+                                        .child(text(move || {
+                                            tr(copy, MessageId::NavigatorPairDecline)
+                                        })),
+                                    computed(move || self.busy.get()),
+                                ))
+                                .child(with_availability(
+                                    dialog::action("check", Action::Primary)
+                                        .test_id("pair-host-allow")
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            if let Some(id) = self.pending.with_untracked(|p| {
+                                                p.as_ref().map(|p| p.request_id.clone())
+                                            }) {
+                                                self.decide(&allow_state, id, true);
+                                            }
+                                        })
+                                        .child(text(move || {
+                                            tr(copy, MessageId::NavigatorPairAllow)
+                                        })),
+                                    computed(move || self.busy.get()),
+                                )),
+                        )
+                },
+            ))
+            .child(self.paired_devices_section(&devices_state, copy, blocked))
+            .child(
+                dialog::actions().child(with_availability(
+                    dialog::action("arrow-left", Action::Neutral)
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::NavigatorHostBack).into())
+                        })
+                        .disabled(blocked)
+                        .on_press(on_back)
+                        .child(text(move || tr(copy, MessageId::NavigatorHostBack))),
+                    computed(move || self.busy.get()),
+                )),
+            );
+        body
+    }
+
+    pub(super) fn paired_devices_section(
+        self,
+        state: &ShellState,
+        copy: Locale,
+        blocked: impl Fn() -> bool + Copy + 'static,
+    ) -> View {
+        let state = state.clone();
+        view()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(
+                text(move || tr(copy, MessageId::NavigatorPairDevicesTitle))
+                    .modern_type(typography::HEADING),
+            )
+            .child(dynamic(move || {
+                let devices = self.devices.get();
+                if devices.is_empty() {
+                    return text(move || tr(copy, MessageId::NavigatorPairDevicesEmpty))
+                        .modern_secondary()
+                        .into_element();
+                }
+                let state = state.clone();
+                view()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .children(
+                        devices
+                            .into_iter()
+                            .map(|device| {
+                                let state = state.clone();
+                                let device_id = device.device_id.clone();
+                                let online = device.connected;
+                                item_card()
+                                    .test_id("pair-device-row")
+                                    .rounded(px(shape::MEDIA))
+                                    .border(px(0.0))
+                                    .bg(style::neutral(style::surface::BADGE))
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(space::SM))
+                                    .child(connection_dot(move || online))
+                                    .child(
+                                        view()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .child(
+                                                text(device.device_name)
+                                                    .modern_type(typography::PROJECT)
+                                                    .truncate(),
+                                            )
+                                            .child(
+                                                text(move || {
+                                                    tr(
+                                                        copy,
+                                                        if online {
+                                                            MessageId::NavigatorHostOnline
+                                                        } else {
+                                                            MessageId::NavigatorHostOffline
+                                                        },
+                                                    )
+                                                })
+                                                .modern_secondary(),
+                                            ),
+                                    )
+                                    .child(with_availability(
+                                        dialog::action("close", Action::Danger)
+                                            .test_id("pair-device-revoke")
+                                            .disabled(blocked)
+                                            .on_press(move || {
+                                                self.revoke(&state, device_id.clone());
+                                            })
+                                            .child(text(move || {
+                                                tr(copy, MessageId::NavigatorPairRevoke)
+                                            })),
+                                        computed(move || self.busy.get()),
+                                    ))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .into_element()
+            }))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ClientPairing {
+    hosts: Signal<Vec<DiscoveredHost>>,
+    discovering: Signal<bool>,
+    selected_pin: Signal<Option<String>>,
+    code: Signal<String>,
+    device_name: Signal<String>,
+    link: Signal<String>,
+    waiting_host: Signal<Option<String>>,
+    error: Signal<Option<String>>,
+    discover_rx: Stored<RefCell<Option<Receiver<Vec<DiscoveredHost>>>>>,
+    pair_rx: Stored<RefCell<Option<(String, Receiver<Result<CompletedPairing, String>>)>>>,
+    connect_rx: Stored<RefCell<Option<(String, Receiver<Result<(), String>>)>>>,
+}
+
+impl ClientPairing {
+    pub(super) fn new() -> Self {
+        Self {
+            hosts: signal(Vec::new()),
+            discovering: signal(false),
+            selected_pin: signal(None),
+            code: signal(String::new()),
+            device_name: signal(default_device_name()),
+            link: signal(String::new()),
+            waiting_host: signal(None),
+            error: signal(None),
+            discover_rx: stored(RefCell::new(None)),
+            pair_rx: stored(RefCell::new(None)),
+            connect_rx: stored(RefCell::new(None)),
+        }
+    }
+
+    pub(super) fn reset_and_discover(self) {
+        self.error.set(None);
+        self.waiting_host.set(None);
+        self.code.set(String::new());
+        self.link.set(String::new());
+        self.selected_pin.set(None);
+        if self.device_name.with_untracked(|s| s.trim().is_empty()) {
+            self.device_name.set(default_device_name());
+        }
+        self.pair_rx.with(|slot| slot.borrow_mut().take());
+        self.connect_rx.with(|slot| slot.borrow_mut().take());
+        self.start_discovery();
+    }
+
+    fn start_discovery(self) {
+        if self.discovering.get_untracked() {
+            return;
+        }
+        self.discovering.set(true);
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.discover_rx.with(|slot| *slot.borrow_mut() = Some(rx));
+        std::thread::spawn(move || {
+            let found = discover_nearby_hosts(Duration::from_millis(1200));
+            let _ = tx.send(found);
+        });
+    }
+
+    fn begin_pair(self, input: PairInput, label: String) {
+        self.error.set(None);
+        self.waiting_host.set(Some(label.clone()));
+        let dir = client_directory();
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.pair_rx
+            .with(|slot| *slot.borrow_mut() = Some((label, rx)));
+        std::thread::spawn(move || {
+            let result = pair_with_host(input, &dir);
+            let _ = tx.send(result);
+        });
+    }
+
+    fn submit_code(self, copy: Locale) {
+        if self.waiting_host.get_untracked().is_some() {
+            return;
+        }
+        let hosts = self.hosts.get_untracked();
+        let selected = self
+            .selected_pin
+            .get_untracked()
+            .and_then(|pin| hosts.iter().find(|h| h.pin == pin).cloned())
+            .or_else(|| (hosts.len() == 1).then(|| hosts[0].clone()));
+        let Some(host) = selected else {
+            self.error
+                .set(Some(tr(copy, MessageId::NavigatorPairNoNearbyHosts)));
+            return;
+        };
+        let digits: String = self
+            .code
+            .get_untracked()
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect();
+        if digits.len() != 6 {
+            self.error
+                .set(Some(tr(copy, MessageId::NavigatorPairInvalidCode)));
+            return;
+        }
+        let name = self.device_name.get_untracked();
+        let label = host.host_name.clone();
+        self.begin_pair(
+            PairInput {
+                endpoints: host.endpoints,
+                port: host.port,
+                pin: host.pin,
+                code: Some(digits),
+                token: None,
+                device_name: if name.trim().is_empty() {
+                    default_device_name()
+                } else {
+                    name.trim().to_owned()
+                },
+            },
+            label,
+        );
+    }
+
+    fn submit_link(self, copy: Locale) {
+        if self.waiting_host.get_untracked().is_some() {
+            return;
+        }
+        let raw = self.link.get_untracked();
+        let Ok(payload) = PairingPayload::decode_uri(raw.trim()) else {
+            self.error
+                .set(Some(tr(copy, MessageId::NavigatorPairInvalidLink)));
+            return;
+        };
+        let name = self.device_name.get_untracked();
+        let label = payload.name.clone();
+        self.begin_pair(
+            PairInput {
+                endpoints: payload.endpoints,
+                port: payload.port,
+                pin: payload.pin,
+                code: Some(payload.code),
+                token: Some(payload.token),
+                device_name: if name.trim().is_empty() {
+                    default_device_name()
+                } else {
+                    name.trim().to_owned()
+                },
+            },
+            label,
+        );
+    }
+
+    pub(super) fn poll(self, state: &ShellState, manager: HostManager, copy: Locale) {
+        let discovered = self.discover_rx.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.as_ref()?.try_recv() {
+                Ok(hosts) => {
+                    slot.take();
+                    Some(Some(hosts))
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    slot.take();
+                    Some(None)
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            }
+        });
+        if let Some(result) = discovered {
+            self.discovering.set(false);
+            if let Some(found) = result {
+                if found.len() == 1 && self.selected_pin.get_untracked().is_none() {
+                    self.selected_pin.set(Some(found[0].pin.clone()));
+                } else if let Some(sel) = self.selected_pin.get_untracked()
+                    && !found.iter().any(|h| h.pin == sel)
+                {
+                    self.selected_pin.set(found.first().map(|h| h.pin.clone()));
+                }
+                self.hosts.set(found);
+            }
+        }
+        let paired = self.pair_rx.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.as_ref()?.1.try_recv() {
+                Ok(res) => slot.take().map(|(label, _)| (label, Ok(res))),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    slot.take().map(|(label, _)| (label, Err(())))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            }
+        });
+        if let Some((label, outcome)) = paired {
+            match outcome {
+                Ok(Ok(completed)) => {
+                    let Some(connection) = &state.link.connection else {
+                        self.waiting_host.set(None);
+                        self.error.set(Some("Client connection unavailable".into()));
+                        return;
+                    };
+                    match connection
+                        .add_paired_and_connect(completed.draft, completed.expected_backend)
+                    {
+                        Ok(reply) => {
+                            let host_label = if completed.host_name.trim().is_empty() {
+                                label
+                            } else {
+                                completed.host_name
+                            };
+                            self.connect_rx
+                                .with(|slot| *slot.borrow_mut() = Some((host_label, reply)));
+                        }
+                        Err(error) => {
+                            self.waiting_host.set(None);
+                            self.error.set(Some(error));
+                        }
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.waiting_host.set(None);
+                    self.error.set(Some(error));
+                }
+                Err(()) => {
+                    self.waiting_host.set(None);
+                    self.error
+                        .set(Some("Pairing task exited unexpectedly".into()));
+                }
+            }
+        }
+        let connected = self.connect_rx.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.as_ref()?.1.try_recv() {
+                Ok(res) => slot.take().map(|(label, _)| (label, Ok(res))),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    slot.take().map(|(label, _)| (label, Err(())))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            }
+        });
+        if let Some((label, outcome)) = connected {
+            self.waiting_host.set(None);
+            match outcome {
+                Ok(Ok(())) => {
+                    state.notifications.try_publish_at(
+                        UiText::message(MessageId::NavigatorPairSucceeded)
+                            .with_arg("host", UiValue::Text(label)),
+                        octarium_ui_kit::design::FeedbackLevel::Info,
+                    );
+                    manager.close();
+                }
+                Ok(Err(error)) => {
+                    self.error.set(Some(error.clone()));
+                    state.notifications.try_publish_at(
+                        UiText::verbatim(error),
+                        octarium_ui_kit::design::FeedbackLevel::Error,
+                    );
+                }
+                Err(()) => {
+                    let msg = tr(copy, MessageId::NavigatorHostProfilesUnavailable);
+                    self.error.set(Some(msg.clone()));
+                    state.notifications.try_publish_at(
+                        UiText::verbatim(msg),
+                        octarium_ui_kit::design::FeedbackLevel::Error,
+                    );
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn client_view(
+        self,
+        copy: Locale,
+        name_composing: Signal<bool>,
+        input_composing: Signal<bool>,
+        blocked: impl Fn() -> bool + Copy + 'static,
+        on_back: impl Fn() + Clone + 'static,
+    ) -> View {
+        let waiting = move || self.waiting_host.get().is_some();
+        let disabled = move || blocked() || waiting();
+        let busy = computed(waiting);
+        view()
+            .flex_col()
+            .gap(px(space::MD))
+            .w_full()
+            .child(when(
+                move || self.error.get().is_some(),
+                move || {
+                    dialog::notice(
+                        "alert-circle",
+                        move || self.error.get().unwrap_or_default(),
+                        ColorRole::Danger,
+                    )
+                },
+            ))
+            .child(when(waiting, move || {
+                dialog::notice(
+                    "loader-circle",
+                    move || {
+                        let host = self.waiting_host.get().unwrap_or_default();
+                        tr_args(
+                            copy,
+                            MessageId::NavigatorPairWaitingApproval,
+                            &[("host", UiValue::Text(host))],
+                        )
+                    },
+                    ColorRole::Accent,
+                )
+            }))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(space::SM))
+                    .child(
+                        text(move || tr(copy, MessageId::NavigatorPairNearbyHosts))
+                            .modern_type(typography::HEADING),
+                    )
+                    .child(with_availability(
+                        dialog::action("refresh-cw", Action::Neutral)
+                            .test_id("pair-refresh-nearby")
+                            .disabled(move || disabled() || self.discovering.get())
+                            .on_press(move || self.start_discovery())
+                            .child(text(move || tr(copy, MessageId::NavigatorPairRefresh))),
+                        computed(move || waiting() || self.discovering.get()),
+                    )),
+            )
+            .child(when(
+                move || self.discovering.get() && self.hosts.with(Vec::is_empty),
+                move || {
+                    dialog::notice(
+                        "loader-circle",
+                        move || tr(copy, MessageId::NavigatorPairSearching),
+                        ColorRole::Muted,
+                    )
+                },
+            ))
+            .child(dynamic(move || {
+                let hosts = self.hosts.get();
+                if hosts.is_empty() && !self.discovering.get() {
+                    return text(move || tr(copy, MessageId::NavigatorPairNoNearbyHosts))
+                        .modern_secondary()
+                        .into_element();
+                }
+                view()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .children(
+                        hosts
+                            .into_iter()
+                            .map(|host| {
+                                let pin = host.pin.clone();
+                                let sel_pin = host.pin.clone();
+                                let selected = computed(move || {
+                                    self.selected_pin.get().as_deref() == Some(sel_pin.as_str())
+                                });
+                                let endpoint = host
+                                    .endpoints
+                                    .first()
+                                    .map(|e| format!("{e}:{}", host.port))
+                                    .unwrap_or_default();
+                                item_card()
+                                    .test_id("pair-nearby-host")
+                                    .min_h(px(dimension::MOBILE_TOUCH))
+                                    .rounded(px(shape::MEDIA))
+                                    .border(px(dimension::BORDER))
+                                    .border_color(style::line_border())
+                                    .bg(style::neutral(style::surface::BADGE))
+                                    .style_when(
+                                        move || selected.get(),
+                                        |s| {
+                                            s.border_color(style::color(ColorRole::Accent))
+                                                .bg(style::tint(ColorRole::Accent, 0.1))
+                                        },
+                                    )
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(space::SM))
+                                    .on_press(move || {
+                                        if !waiting() {
+                                            self.selected_pin.set(Some(pin.clone()));
+                                        }
+                                    })
+                                    .child(
+                                        style::icon("server")
+                                            .w(px(dimension::ICON))
+                                            .h(px(dimension::ICON))
+                                            .text_color(style::color(ColorRole::Accent)),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .child(
+                                                text(host.host_name)
+                                                    .modern_type(typography::PROJECT)
+                                                    .truncate(),
+                                            )
+                                            .child(text(endpoint).modern_secondary().truncate()),
+                                    )
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .into_element()
+            }))
+            .child(
+                view()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .child(
+                        text(move || tr(copy, MessageId::NavigatorPairDeviceName))
+                            .modern_secondary(),
+                    )
+                    .child(
+                        dialog::field()
+                            .h(px(dimension::MOBILE_TOUCH))
+                            .label(move || tr(copy, MessageId::NavigatorPairDeviceName))
+                            .value(move || self.device_name.get())
+                            .disabled(disabled)
+                            .disabled_style(|s| s.opacity(1.0))
+                            .on_composition_change(move |e: &Composition| {
+                                name_composing.set(e.composing)
+                            })
+                            .on_blur(move || name_composing.set(false))
+                            .on_change(move |s: &str| self.device_name.set(s.to_owned())),
+                    ),
+            )
+            .child(when(
+                move || self.selected_pin.get().is_some(),
+                move || {
+                    view()
+                        .flex_col()
+                        .gap(px(space::XS))
+                        .child(
+                            text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
+                                .modern_secondary(),
+                        )
+                        .child(
+                            dialog::field()
+                                .test_id("pair-code-input")
+                                .h(px(dimension::MOBILE_TOUCH))
+                                .placeholder(move || {
+                                    tr(copy, MessageId::NavigatorPairCodePlaceholder)
+                                })
+                                .label(move || tr(copy, MessageId::NavigatorPairCodeLabel))
+                                .value(move || self.code.get())
+                                .disabled(disabled)
+                                .disabled_style(|s| s.opacity(1.0))
+                                .on_composition_change(move |e: &Composition| {
+                                    input_composing.set(e.composing)
+                                })
+                                .on_blur(move || input_composing.set(false))
+                                .on_submit(move |_: &str| {
+                                    if !input_composing.get_untracked() {
+                                        self.submit_code(copy);
+                                    }
+                                })
+                                .on_change(move |s: &str| self.code.set(s.to_owned())),
+                        )
+                        .child(
+                            dialog::actions().child(with_availability(
+                                dialog::action("link", Action::Primary)
+                                    .test_id("pair-submit-code")
+                                    .disabled(disabled)
+                                    .on_press(move || self.submit_code(copy))
+                                    .child(text(move || tr(copy, MessageId::NavigatorPairSubmit))),
+                                busy,
+                            )),
+                        )
+                },
+            ))
+            .child(
+                view()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .child(
+                        text(move || tr(copy, MessageId::NavigatorPairLinkHeading))
+                            .modern_type(typography::HEADING),
+                    )
+                    .child(
+                        dialog::field()
+                            .test_id("pair-link-input")
+                            .h(px(dimension::MOBILE_TOUCH))
+                            .placeholder(move || tr(copy, MessageId::NavigatorPairLinkPlaceholder))
+                            .label(move || tr(copy, MessageId::NavigatorPairLinkHeading))
+                            .value(move || self.link.get())
+                            .disabled(disabled)
+                            .disabled_style(|s| s.opacity(1.0))
+                            .on_composition_change(move |e: &Composition| {
+                                input_composing.set(e.composing)
+                            })
+                            .on_blur(move || input_composing.set(false))
+                            .on_submit(move |_: &str| {
+                                if !input_composing.get_untracked() {
+                                    self.submit_link(copy);
+                                }
+                            })
+                            .on_change(move |s: &str| self.link.set(s.to_owned())),
+                    )
+                    .child(
+                        dialog::actions().child(with_availability(
+                            dialog::action("link", Action::Neutral)
+                                .test_id("pair-submit-link")
+                                .disabled(disabled)
+                                .on_press(move || self.submit_link(copy))
+                                .child(text(move || {
+                                    tr(copy, MessageId::NavigatorPairConnectWithLink)
+                                })),
+                            busy,
+                        )),
+                    ),
+            )
+            .child(
+                dialog::actions().child(with_availability(
+                    dialog::action("arrow-left", Action::Neutral)
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::NavigatorHostBack).into())
+                        })
+                        .disabled(blocked)
+                        .on_press(on_back)
+                        .child(text(move || tr(copy, MessageId::NavigatorHostBack))),
+                    busy,
+                )),
+            )
+    }
+}

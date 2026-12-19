@@ -900,7 +900,7 @@ fn sidebar_open_row_button(
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| s.min_h(px(dimension::MOBILE_SESSION_ROW)),
         )
         .flex_row()
         .items_center()

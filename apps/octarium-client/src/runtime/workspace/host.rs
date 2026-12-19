@@ -12,7 +12,7 @@ use octarium_ui_workspace::{
     },
     runtime::{
         ArchiveAction, CreateWorkspaceAction, DraftSettingsResult, DraftWorktreeJob, HostAction,
-        LocalTlsAction, RegistryCapture, WorkspaceRuntimeHost,
+        LocalTlsAction, PairingAction, PairingRequest, RegistryCapture, WorkspaceRuntimeHost,
     },
     snapshot::{HostChange, RemoveProject, Snapshot, Status},
 };
@@ -443,6 +443,46 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     .map_err(detail)
             });
         let _ = action.reply.try_send(result);
+    }
+
+    fn pairing(&self, action: PairingAction) {
+        let control = self
+            .daemons
+            .pairing_control_at(&self.backend, &action.service)
+            .map_err(detail);
+        match action.request {
+            PairingRequest::Begin(reply) => {
+                let _ = reply.try_send(
+                    control.and_then(|c| c.pairing_begin(&action.service).map_err(detail)),
+                );
+            }
+            PairingRequest::Status(reply) => {
+                let _ = reply.try_send(
+                    control.and_then(|c| c.pairing_status(&action.service).map_err(detail)),
+                );
+            }
+            PairingRequest::Decide {
+                request_id,
+                approve,
+                reply,
+            } => {
+                let _ = reply.try_send(control.and_then(|c| {
+                    c.pairing_decide(&action.service, request_id, approve)
+                        .map_err(detail)
+                }));
+            }
+            PairingRequest::Cancel(reply) => {
+                let _ = reply.try_send(
+                    control.and_then(|c| c.pairing_cancel(&action.service).map_err(detail)),
+                );
+            }
+            PairingRequest::Revoke { device_id, reply } => {
+                let _ = reply
+                    .try_send(control.and_then(|c| {
+                        c.pairing_revoke(&action.service, device_id).map_err(detail)
+                    }));
+            }
+        }
     }
 
     fn workspace_archive(

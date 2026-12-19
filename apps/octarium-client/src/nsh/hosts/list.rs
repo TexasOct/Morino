@@ -2,9 +2,10 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::button::with_availability;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, shape, space, typography};
 use octarium_ui_kit::{badge::connection_dot, surface::item_card};
-use octarium_ui_surface::frame::dialog;
+use octarium_ui_surface::frame::dialog::{self, Action};
 
 use super::{
     details::{HostTarget, status},
@@ -47,13 +48,35 @@ pub(super) fn local_row(
             })
             .modern_secondary(),
         )
-        .child(dialog::actions().child(action(
-            copy,
-            MessageId::NavigatorHostDetails,
-            blocked,
-            move || manager.busy.get(),
-            move || manager.inspect(HostTarget::Local),
-        )))
+        .child(
+            dialog::actions()
+                .child(action(
+                    copy,
+                    MessageId::NavigatorHostDetails,
+                    blocked,
+                    move || manager.busy.get(),
+                    move || manager.inspect(HostTarget::Local),
+                ))
+                .child({
+                    let pair_state = state.clone();
+                    with_availability(
+                        dialog::action("link", Action::Primary)
+                            .test_id("host-pair-device-button")
+                            .accessibility_label(move || {
+                                Some(localize(copy, MessageId::NavigatorPairNewDevice).into())
+                            })
+                            .disabled(blocked)
+                            .on_press(move || {
+                                manager.host_pairing.begin(&pair_state);
+                                manager.show(Page::PairHost);
+                            })
+                            .child(text(move || {
+                                localize(copy, MessageId::NavigatorPairNewDevice)
+                            })),
+                        computed(move || manager.busy.get()),
+                    )
+                }),
+        )
 }
 
 pub(super) fn attached_row(
@@ -61,31 +84,65 @@ pub(super) fn attached_row(
     manager: HostManager,
     copy: Locale,
     blocked: impl Fn() -> bool + Copy + 'static,
-) -> Option<View> {
-    let model = state.link.model.get();
-    let row = HostTarget::Attached.row(&model.daemons)?;
-    Some(
-        item_card()
-            .rounded(px(shape::MEDIA))
-            .border(px(0.0))
-            .bg(style::neutral(style::surface::BADGE))
-            .child(
-                text(
-                    row.hostname
-                        .clone()
-                        .unwrap_or_else(|| localize(copy, MessageId::NavigatorHostAttached)),
+) -> impl IntoElement {
+    let model = state.link.model;
+    let has_attached =
+        computed(move || model.with(|m| HostTarget::Attached.row(&m.daemons).is_some()));
+    let state = state.clone();
+    when(
+        move || has_attached.get(),
+        move || {
+            let pair_state = state.clone();
+            item_card()
+                .rounded(px(shape::MEDIA))
+                .border(px(0.0))
+                .bg(style::neutral(style::surface::BADGE))
+                .child(
+                    text(move || {
+                        model.with(|m| {
+                            HostTarget::Attached
+                                .row(&m.daemons)
+                                .and_then(|r| r.hostname.clone())
+                                .unwrap_or_else(|| localize(copy, MessageId::NavigatorHostAttached))
+                        })
+                    })
+                    .modern_type(typography::PROJECT)
+                    .truncate(),
                 )
-                .modern_type(typography::PROJECT)
-                .truncate(),
-            )
-            .child(text(localize(copy, status(Some(row)))).modern_secondary())
-            .child(dialog::actions().child(action(
-                copy,
-                MessageId::NavigatorHostDetails,
-                blocked,
-                move || manager.busy.get(),
-                move || manager.inspect(HostTarget::Attached),
-            ))),
+                .child(
+                    text(move || {
+                        let id = model.with(|m| status(HostTarget::Attached.row(&m.daemons)));
+                        localize(copy, id)
+                    })
+                    .modern_secondary(),
+                )
+                .child(
+                    dialog::actions()
+                        .child(action(
+                            copy,
+                            MessageId::NavigatorHostDetails,
+                            blocked,
+                            move || manager.busy.get(),
+                            move || manager.inspect(HostTarget::Attached),
+                        ))
+                        .child(with_availability(
+                            dialog::action("link", Action::Primary)
+                                .test_id("host-pair-device-button")
+                                .accessibility_label(move || {
+                                    Some(localize(copy, MessageId::NavigatorPairNewDevice).into())
+                                })
+                                .disabled(blocked)
+                                .on_press(move || {
+                                    manager.host_pairing.begin(&pair_state);
+                                    manager.show(Page::PairHost);
+                                })
+                                .child(text(move || {
+                                    localize(copy, MessageId::NavigatorPairNewDevice)
+                                })),
+                            computed(move || manager.busy.get()),
+                        )),
+                )
+        },
     )
 }
 
@@ -189,11 +246,33 @@ pub(super) fn profile_list(
             )
             .into_element()
     })
-    .child(dialog::actions().child(action(
-        copy,
-        MessageId::NavigatorHostAdd,
-        blocked,
-        move || manager.busy.get(),
-        move || manager.show(Page::Add),
-    )))
+    .child(
+        dialog::actions()
+            .child(with_availability(
+                dialog::action("link", Action::Primary)
+                    .test_id("host-manager-pair")
+                    .accessibility_label(move || {
+                        Some(localize(copy, MessageId::NavigatorPairWithHost).into())
+                    })
+                    .disabled(blocked)
+                    .on_press(move || {
+                        manager.client_pairing.reset_and_discover();
+                        manager.show(Page::PairClient);
+                    })
+                    .child(text(move || {
+                        localize(copy, MessageId::NavigatorPairWithHost)
+                    })),
+                computed(move || manager.busy.get()),
+            ))
+            .child(with_availability(
+                dialog::action("plus", Action::Neutral)
+                    .accessibility_label(move || {
+                        Some(localize(copy, MessageId::NavigatorHostAdd).into())
+                    })
+                    .disabled(blocked)
+                    .on_press(move || manager.show(Page::Add))
+                    .child(text(move || localize(copy, MessageId::NavigatorHostAdd))),
+                computed(move || manager.busy.get()),
+            )),
+    )
 }

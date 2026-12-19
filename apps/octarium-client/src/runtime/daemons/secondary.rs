@@ -31,7 +31,7 @@ pub(super) struct SecondaryDaemon {
 
 impl SecondaryDaemon {
     pub(super) fn from_record(record: ProfileRecord, client_directory: &std::path::Path) -> Self {
-        let owner = crate::daemon::DaemonTarget::from_profile_record(&record)
+        let owner = crate::daemon::DaemonTarget::from_profile_record_in(&record, client_directory)
             .ok()
             .map(|target| BackendOwner::new_target(target, client_directory.to_path_buf()));
         let error = if record.configuration.endpoint.is_unsupported() {
@@ -70,10 +70,13 @@ impl SecondaryDaemon {
             ProfileEndpoint::Unix { socket } => snapshot::DaemonEndpointSummary::Unix {
                 socket: socket.clone(),
             },
-            ProfileEndpoint::Remote { host, port, .. } => snapshot::DaemonEndpointSummary::Remote {
-                host: host.clone(),
-                port: *port,
-            },
+            ProfileEndpoint::Remote { host, port, .. }
+            | ProfileEndpoint::PairedTls { host, port, .. } => {
+                snapshot::DaemonEndpointSummary::Remote {
+                    host: host.clone(),
+                    port: *port,
+                }
+            }
             endpoint @ ProfileEndpoint::Url { .. } => {
                 let (_, host, port) = endpoint
                     .remote_tcp()

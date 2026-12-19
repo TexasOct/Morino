@@ -2,8 +2,13 @@
 mod daemon;
 mod local;
 mod local_tls;
+mod pairing;
 pub use daemon::LocalDaemon;
 pub(crate) use local::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use local::connect_local_at;
 pub use local::hello_for_socket;
+pub use pairing::{
+    CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
+    pair_with_host,
+};

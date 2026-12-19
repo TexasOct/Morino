@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ClientControl;
 
+pub(crate) mod credentials;
 pub(crate) mod dial;
 pub(crate) mod link;
 mod storage;
@@ -41,6 +42,14 @@ pub enum ProfileEndpoint {
         host: String,
         port: u16,
         server_pin: Option<String>,
+    },
+    PairedTls {
+        host: String,
+        port: u16,
+        server_pin: String,
+        device_id: String,
+        #[serde(default)]
+        endpoints: Vec<String>,
     },
     Url {
         url: String,
@@ -94,6 +103,7 @@ impl ProfileEndpoint {
                 Some((scheme.to_ascii_lowercase(), host, port))
             }
             Self::Unix { .. }
+            | Self::PairedTls { .. }
             | Self::Remote {
                 server_pin: Some(_),
                 ..
@@ -136,6 +146,21 @@ impl ProfileEndpoint {
                 if let Some(pin) = server_pin {
                     octarium_bootstrap::remote::ServerPin::from_hex(pin)
                         .map_err(|_| ProfileError::Invalid("invalid server SPKI pin"))?;
+                }
+            }
+            Self::PairedTls {
+                host,
+                port,
+                server_pin,
+                device_id,
+                endpoints,
+            } => {
+                validate_remote_host(host, *port)?;
+                octarium_transport::remote_tls::parse_pin_hex(server_pin)
+                    .map_err(|_| ProfileError::Invalid("invalid server SPKI pin"))?;
+                credentials::validate_device_id(device_id).map_err(ProfileError::Invalid)?;
+                for endpoint in endpoints {
+                    validate_remote_host(endpoint, *port)?;
                 }
             }
             Self::Url { url } => {
@@ -389,7 +414,8 @@ impl ProfileStore {
         expected_revision: u64,
         edit: ProfileEdit,
     ) -> Result<ProfileCatalog, ProfileError> {
-        self.change(expected_revision, |catalog, revision| {
+        let mut removed_device_id = None;
+        let catalog = self.change(expected_revision, |catalog, revision| {
             match edit {
                 ProfileEdit::Add { id, configuration } => {
                     if catalog.get(&id).is_some() { return Err(ProfileError::Invalid("profile id already exists")); }
@@ -404,12 +430,86 @@ impl ProfileStore {
                     record.revision = revision;
                 }
                 ProfileEdit::Remove { id } => {
-                    if catalog.get(&id).is_none() { return Err(ProfileError::NotFound); }
-                    catalog.profiles.retain(|p| p.id != id);
+                    let Some(pos) = catalog.profiles.iter().position(|p| p.id == id) else {
+                        return Err(ProfileError::NotFound);
+                    };
+                    let removed = catalog.profiles.remove(pos);
+                    if let ProfileEndpoint::PairedTls { device_id, .. } =
+                        removed.configuration.endpoint
+                    {
+                        removed_device_id = Some(device_id);
+                    }
                 }
             }
             Ok(())
-        })
+        })?;
+        if let Some(device_id) = removed_device_id {
+            let _ = credentials::CredentialStore::new(&self.directory).remove(&device_id);
+        }
+        Ok(catalog)
+    }
+
+    /// Persist a freshly paired remote host and its verified backend identity.
+    /// Re-pairing the same backend or endpoint replaces the previous profile entry
+    /// in place and removes any superseded client credential file after save.
+    pub(crate) fn add_paired(
+        &self,
+        configuration: ProfileDraft,
+        expected_backend: BackendId,
+    ) -> Result<(ProfileId, ProfileCatalog), ProfileError> {
+        configuration.validate()?;
+        let new_device_id = match &configuration.endpoint {
+            ProfileEndpoint::PairedTls { device_id, .. } => device_id.clone(),
+            _ => {
+                return Err(ProfileError::Invalid(
+                    "paired profile requires a paired TLS endpoint",
+                ));
+            }
+        };
+        let _lock = storage::lock(&self.directory)?;
+        let mut catalog = self.load()?;
+        let revision = catalog
+            .revision
+            .checked_add(1)
+            .ok_or(ProfileError::Invalid("profile revision exhausted"))?;
+        let mut superseded_device_id = None;
+        let id = if let Some(existing) = catalog.profiles.iter_mut().find(|p| {
+            p.expected_backend.as_ref() == Some(&expected_backend)
+                || p.configuration.endpoint == configuration.endpoint
+        }) {
+            if let ProfileEndpoint::PairedTls { device_id, .. } = &existing.configuration.endpoint
+                && device_id != &new_device_id
+            {
+                superseded_device_id = Some(device_id.clone());
+            }
+            existing.configuration = configuration;
+            existing.expected_backend = Some(expected_backend);
+            existing.revision = revision;
+            existing.id.clone()
+        } else {
+            let mut suffix = 0;
+            let id = loop {
+                let candidate = ProfileId::parse(format!("pair-{revision}-{suffix}"))?;
+                if catalog.get(&candidate).is_none() {
+                    break candidate;
+                }
+                suffix += 1;
+            };
+            catalog.profiles.push(ProfileRecord {
+                id: id.clone(),
+                revision,
+                configuration,
+                expected_backend: Some(expected_backend),
+            });
+            id
+        };
+        catalog.revision = revision;
+        catalog.validate()?;
+        storage::write(&self.directory, &catalog)?;
+        if let Some(device_id) = superseded_device_id {
+            let _ = credentials::CredentialStore::new(&self.directory).remove(&device_id);
+        }
+        Ok((id, catalog))
     }
     /// Validate the registration used to dial before granting the result authority.
     /// An unrelated edit may advance the catalog without changing this record.
@@ -574,7 +674,7 @@ impl ProfileConnections {
                 "at most 8 daemon connections may be open",
             ));
         }
-        let target = DaemonTarget::from_profile_record(record)?;
+        let target = DaemonTarget::from_profile_record_in(record, &self.store.directory)?;
         let dial::AdmittedConnection { control, service } =
             dial::connect_target(&target, "morino-ui", env!("CARGO_PKG_VERSION"))
                 .map_err(ProfileError::Connection)?;

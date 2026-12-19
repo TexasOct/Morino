@@ -591,8 +591,16 @@ impl Worker {
         // Apply it before the first connect, projection or queued action.
         self.apply_locale();
         let started = Instant::now();
+        #[cfg(not(target_os = "ios"))]
         if let Err(error) = tokio::task::block_in_place(|| self.connect(1)) {
             self.report_failure("connect", error, started.elapsed());
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let _ = started;
+            self.model.connected = false;
+            self.model.error = None;
+            self.model.status = Status::NoWorkspaces;
         }
         tokio::task::block_in_place(|| self.daemons.sync_catalog(&self.backend));
         self.publish();

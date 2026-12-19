@@ -104,7 +104,13 @@ fn status_row(
         .flex_row()
         .items_center()
         .min_w(px(0.0))
-        .h(px(dimension::FILE_TREE_ROW_HEIGHT))
+        .h(move || {
+            px(if style::is_touch_layout() {
+                dimension::MOBILE_TOUCH
+            } else {
+                dimension::FILE_TREE_ROW_HEIGHT
+            })
+        })
         .child(dynamic(move || style::git_tree_guides(row.get().depth)))
         .child(when(move || row.get().directory, {
             move || {

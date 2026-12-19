@@ -144,9 +144,10 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         })?,
         epoch: info.epoch.0,
     };
-    let mut state = DaemonState::new_with_container(owner, info, capabilities, service.clone(), container)
-        .with_store_lock(store_lock)
-        .with_process_host(host_trait);
+    let mut state =
+        DaemonState::new_with_container(owner, info, capabilities, service.clone(), container)
+            .with_store_lock(store_lock)
+            .with_process_host(host_trait);
     if state.pty.is_supervised() {
         let adopted = runtime.block_on(state.pty.adopt_from_supervisor(service));
         if adopted > 0 {

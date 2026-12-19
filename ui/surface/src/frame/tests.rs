@@ -6335,3 +6335,278 @@ fn empty_split_leaf_mounts_placeholder_header_and_add_menu() {
     assert!(ids.contains("pane-placeholder-header"), "ids: {ids:?}");
     assert!(ids.contains("pane-placeholder-add-menu"), "ids: {ids:?}");
 }
+
+#[test]
+fn bottom_sheet_height_scales_and_caps_at_mobile_limit() {
+    assert_eq!(super::workspace::bottom_sheet_height(0.0), 0.0);
+    assert_eq!(super::workspace::bottom_sheet_height(f32::NAN), 0.0);
+    assert_eq!(
+        super::workspace::bottom_sheet_height(844.0),
+        (844.0_f32 * 0.80).min(690.0)
+    );
+    assert_eq!(super::workspace::bottom_sheet_height(1000.0), 690.0);
+    assert_eq!(super::workspace::bottom_sheet_height(100.0), 80.0);
+}
+
+#[test]
+fn bottom_sheet_drawer_mounts_grabber_and_close_button_dismisses() {
+    thread_local! {
+        static CAPTURED: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
+            const { RefCell::new(None) };
+    }
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    #[component]
+    fn SheetFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::RightDrawer,
+                ResourceKey::new("mock.drawer.a", "D"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let drain_frame = frame.clone();
+        CAPTURED.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("test-drain-commands")
+                    .on_press(move || {
+                        let results = drain_frame.borrow_mut().drain_commands();
+                        assert!(results.iter().all(Result::is_ok), "results: {results:?}");
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+    }
+    core.mount_root(&Root::new::<SheetFixture>(|| ()));
+    let mut ids = HashMap::<String, NodeId>::new();
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item
+                && let Some(test_id) = props.test_id
+            {
+                ids.insert(test_id.to_string(), id);
+            }
+        }
+    }
+    assert!(ids.contains_key("drawer-bottom-sheet"), "ids: {ids:?}");
+    assert!(ids.contains_key("drawer-sheet-grabber"), "ids: {ids:?}");
+    let close_id = ids["drawer-sheet-close"];
+    assert!(core.component_event(
+        close_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    let frame = CAPTURED.with(|slot| slot.borrow_mut().take()).expect("frame captured");
+    assert_eq!(frame.borrow().state.queued_commands(), 1);
+    assert!(core.component_event(
+        ids["test-drain-commands"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert!(
+        !frame.borrow().layers.drawer.visible,
+        "close button must close bottom sheet drawer"
+    );
+}
+
+#[test]
+fn hides_compact_header_hides_pane_header_only_in_compact_mode() {
+    thread_local! {
+        static COMPACT_FLAG: Cell<bool> = const { Cell::new(false) };
+    }
+    fn header_height(compact_flag: bool) -> f32 {
+        COMPACT_FLAG.with(|flag| flag.set(compact_flag));
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(402.0), Points(844.0)),
+        );
+        core.set_components(nsh_base::registry());
+        #[component]
+        fn CompactHeaderFixture() -> impl IntoElement {
+            let compact_flag = COMPACT_FLAG.with(Cell::get);
+            let recorder = Rc::new(Recorder::default());
+            let mut reg = PluginRegistry::new();
+            reg.register_provider(Rc::new(provider(
+                &recorder,
+                "mock.compact",
+                SurfaceSlot::Tiling,
+                MountMode::Inline,
+            )))
+            .unwrap();
+            let mut state = FrameState::new(
+                reg,
+                test_snapshot_with_compact(computed(move || compact_flag)),
+                FrameServices::default(),
+                [0.0, 0.0, 402.0, 844.0],
+            );
+            state
+                .open_panel(
+                    SurfaceSlot::Tiling,
+                    ResourceKey::new("mock.compact", "Chat"),
+                    PlacementHint::ActivePane,
+                )
+                .unwrap();
+            crate::frame::WorkspaceFrame::new(state).render()
+        }
+        core.mount_root(&Root::new::<CompactHeaderFixture>(|| ()));
+        let mut header_id = None;
+        let mut height = None;
+        for _ in 0..8 {
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else { continue };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props }
+                        if props.test_id.as_deref() == Some("pane-header") =>
+                    {
+                        header_id = Some(id);
+                    }
+                    MountItem::Frame { id, frame } if Some(id) == header_id => {
+                        height = Some(frame.size.height.0);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        height.expect("pane-header frame")
+    }
+    assert_eq!(header_height(true), 0.0);
+    assert!(header_height(false) > 0.0);
+}
+
+#[test]
+fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
+    thread_local! {
+        static CAPTURED: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
+            const { RefCell::new(None) };
+    }
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    #[component]
+    fn MobileTabsFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "First"),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "Second"),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let drain_frame = frame.clone();
+        CAPTURED.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+                frame,
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("test-drain-commands")
+                    .on_press(move || {
+                        let results = drain_frame.borrow_mut().drain_commands();
+                        assert!(results.iter().all(Result::is_ok), "results: {results:?}");
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+    }
+    core.mount_root(&Root::new::<MobileTabsFixture>(|| ()));
+    let mut tab_ids = Vec::<NodeId>::new();
+    let mut drain_id = None;
+    let mut has_bar = false;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item {
+                match props.test_id.as_deref() {
+                    Some("mobile-tab-bar") => has_bar = true,
+                    Some("mobile-tab-item") => tab_ids.push(id),
+                    Some("test-drain-commands") => drain_id = Some(id),
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(has_bar, "mobile-tab-bar should mount");
+    assert_eq!(tab_ids.len(), 2, "two open stages should appear");
+    let frame = CAPTURED.with(|slot| slot.borrow_mut().take()).expect("frame");
+    let stages_before = frame.borrow().state.stages().len();
+    let panes_before = frame.borrow().state.panes().len();
+    let active_before = frame.borrow().state.active_stage();
+    assert!(core.component_event(
+        tab_ids[0],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    assert!(core.component_event(
+        drain_id.expect("drain button"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_ne!(
+        frame.borrow().state.active_stage(),
+        active_before,
+        "pressing first mobile tab should switch active stage"
+    );
+    assert_eq!(frame.borrow().state.stages().len(), stages_before);
+    assert_eq!(frame.borrow().state.panes().len(), panes_before);
+}

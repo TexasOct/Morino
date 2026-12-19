@@ -8,18 +8,22 @@
 //! returned connection.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use std::path::Path;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use crate::management::LocalProfile;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::management::{Connector, DaemonManager, FailureKind, ManagementError};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use octarium_api::ServiceId;
-use octarium_protocol::ClientIdentity;
+use octarium_protocol::{ClientIdentity, OutputGrant, OutputMessage};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use octarium_transport::TransportError;
-use octarium_transport::{TcpOutputConnector, connect_tcp};
+use octarium_transport::{
+    OutputConnector, OutputLane, TcpOutputConnector, Transport, connect_tcp,
+    remote_tls::{PairedClient, parse_pin_hex},
+};
 
-use super::target::DaemonTarget;
+use super::{credentials::CredentialStore, target::DaemonTarget};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::ipc::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -77,6 +81,105 @@ impl BusinessConnector for RemoteSocketConnector {
         )?;
         crate::logging::connected();
         Ok(connection)
+    }
+}
+
+struct PairedTlsLane(PairedClient);
+
+impl PairedTlsLane {
+    fn dial(&self) -> Result<OutputLane, octarium_transport::TransportError> {
+        use tokio::runtime::{Handle, RuntimeFlavor};
+
+        let client = self.0.clone();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        octarium_ui_core::ipc::async_runtime::io_runtime().spawn(async move {
+            let _ = sender.send(client.connect(Duration::from_secs(4)).await);
+        });
+        let wait = || {
+            receiver
+                .recv()
+                .map_err(|_| octarium_transport::TransportError::Closed)
+        };
+        if Handle::try_current()
+            .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread)
+        {
+            tokio::task::block_in_place(wait)?
+        } else {
+            wait()?
+        }
+    }
+}
+
+impl OutputConnector for PairedTlsLane {
+    fn connect(
+        &self,
+        grant: OutputGrant,
+    ) -> Result<OutputLane, octarium_transport::TransportError> {
+        let frame = OutputMessage::Bind {
+            grant,
+            credential: Vec::new(),
+        }
+        .encode()
+        .map_err(|_| octarium_transport::TransportError::Closed)?;
+        let mut lane = self.dial()?;
+        lane.send(&frame)?;
+        Ok(lane)
+    }
+}
+
+struct PairedTlsConnector {
+    endpoints: Vec<String>,
+    port: u16,
+    server_pin: String,
+    device_id: String,
+    expected_backend: Option<String>,
+    client_directory: PathBuf,
+    identity: ClientIdentity,
+}
+
+impl BusinessConnector for PairedTlsConnector {
+    fn connect(&self) -> Result<BusinessConnection, RemoteError> {
+        let creds = CredentialStore::new(&self.client_directory)
+            .load(&self.device_id)
+            .map_err(|error| {
+                RemoteError::Unauthorized(format!("paired device credentials unavailable: {error}"))
+            })?;
+        let pin = parse_pin_hex(&self.server_pin).map_err(|error| {
+            RemoteError::Unauthorized(format!("invalid pinned server identity: {error}"))
+        })?;
+        let client_cert = B64.decode(creds.client_cert_der_b64.trim()).map_err(|_| {
+            RemoteError::Unauthorized("invalid paired client certificate encoding".into())
+        })?;
+        let client_key = B64
+            .decode(creds.client_key_der_b64.trim())
+            .map_err(|_| RemoteError::Unauthorized("invalid paired client key encoding".into()))?;
+        let paired = PairedClient::new(
+            self.endpoints.clone(),
+            self.port,
+            pin,
+            client_cert,
+            client_key,
+        )
+        .map_err(|error| RemoteError::Transport(octarium_transport::TransportError::Io(error)))?;
+        let lane = Arc::new(PairedTlsLane(paired));
+        let (client, bootstrap) = RemoteClient::connect_lane(
+            lane.dial().map_err(RemoteError::Transport)?,
+            &hello(&self.identity.name, &self.identity.version),
+            Some(lane),
+        )?;
+        if let Some(expected) = self.expected_backend.as_deref()
+            && client.server().backend_id != expected
+        {
+            return Err(RemoteError::Operation(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::WrongBackend,
+                format!(
+                    "paired host is backend {}, expected {expected}",
+                    client.server().backend_id
+                ),
+            )));
+        }
+        crate::logging::connected();
+        Ok(BusinessConnection { client, bootstrap })
     }
 }
 
@@ -269,6 +372,25 @@ pub(crate) fn connect_target(
             client_name,
             client_version,
         )?,
+        DaemonTarget::PairedTls {
+            endpoints,
+            port,
+            server_pin,
+            device_id,
+            expected_backend,
+            client_directory,
+        } => ClientControl::connect_with_connector(Arc::new(PairedTlsConnector {
+            endpoints: endpoints.clone(),
+            port: *port,
+            server_pin: server_pin.clone(),
+            device_id: device_id.clone(),
+            expected_backend: expected_backend.clone(),
+            client_directory: client_directory.clone(),
+            identity: ClientIdentity {
+                name: client_name.to_owned(),
+                version: client_version.to_owned(),
+            },
+        }))?,
     };
     let service = control.daemon_service_id()?;
     Ok(AdmittedConnection { control, service })

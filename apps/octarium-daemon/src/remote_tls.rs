@@ -1,0 +1,1177 @@
+//! Remote TLS 1.3 device pairing, UDP discovery responder, and mTLS device registry.
+//!
+//! Host-side management operations (`host.pairing_*`) are strictly restricted to
+//! authenticated local Unix connections (`can_manage_host`). Paired devices authenticate
+//! exclusively via mTLS client certificates signed by this daemon's persistent client CA,
+//! and revoking a device immediately closes all of its active connections.
+use std::{
+    collections::HashMap,
+    fs::{self, OpenOptions},
+    io,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use octarium_protocol::{OperationRequest, Outcome};
+use octarium_transport::remote_tls::{
+    AcceptedRemote, RemoteAcceptor, RemoteServerIdentity, ServerTlsStream, hex_encode,
+};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::{WireBackendError, WireErrorCode},
+    pairing::{
+        PAIRING_DEFAULT_PORT, PAIRING_DISCOVERY_PORT, PAIRING_DISCOVERY_PROBE,
+        PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse, PairingDiscoveryBeacon,
+        PairingPayload, WirePairedDevice, WirePairingAck, WirePairingDecide, WirePairingRevoke,
+        WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
+        WirePendingPair,
+    },
+};
+use serde::{Deserialize, Serialize};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UdpSocket},
+    sync::{mpsc, oneshot, watch},
+    time::Instant,
+};
+
+use crate::{
+    backend::state::DaemonState,
+    ipc::outcome::{completed, failed},
+};
+
+const PAIRING_TTL: Duration = Duration::from_secs(180);
+const MAX_FAILED_CODE_ATTEMPTS: u8 = 3;
+const MAX_PAIRING_CSR_BYTES: usize = 2048;
+const PAIR_IO_TIMEOUT: Duration = Duration::from_secs(10);
+const DEVICES_FILE: &str = "devices.json";
+
+/// Host-side control handle held on `DaemonState`.
+#[derive(Clone)]
+pub(crate) struct Control(mpsc::Sender<Request>);
+
+impl Control {
+    fn submit<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<Result<T, WireBackendError>>) -> Request,
+    ) -> Result<T, WireBackendError> {
+        let (reply, receipt) = oneshot::channel();
+        self.0.try_send(make(reply)).map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => {
+                WireBackendError::new(WireErrorCode::Busy, "pairing service is busy")
+            }
+            mpsc::error::TrySendError::Closed(_) => unavailable(),
+        })?;
+        receipt.blocking_recv().map_err(|_| unavailable())?
+    }
+}
+
+enum Request {
+    Begin(oneshot::Sender<Result<WirePairingSession, WireBackendError>>),
+    Status(oneshot::Sender<Result<WirePairingStatus, WireBackendError>>),
+    Decide {
+        request_id: String,
+        approve: bool,
+        reply: oneshot::Sender<Result<WirePairingAck, WireBackendError>>,
+    },
+    Cancel(oneshot::Sender<Result<WirePairingAck, WireBackendError>>),
+    Revoke {
+        device_id: String,
+        reply: oneshot::Sender<Result<WirePairingRevokeResult, WireBackendError>>,
+    },
+    SubmitPair {
+        request: PairWireRequest,
+        reply: oneshot::Sender<PairWireResponse>,
+    },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedDevices {
+    #[serde(default)]
+    port: u16,
+    #[serde(default)]
+    devices: Vec<PersistedDevice>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedDevice {
+    device_id: String,
+    device_name: String,
+    fingerprint: String,
+    paired_at_unix: u64,
+}
+
+struct DeviceEntry {
+    record: PersistedDevice,
+    stop: watch::Sender<bool>,
+    connections: Arc<AtomicUsize>,
+}
+
+struct ActivePairingSession {
+    session_id: String,
+    token: String,
+    code: String,
+    pair_uri: String,
+    port: u16,
+    endpoints: Vec<String>,
+    pin: String,
+    host_name: String,
+    expires_at: Instant,
+    failed_attempts: u8,
+    discovery_stop: Option<watch::Sender<bool>>,
+}
+
+impl ActivePairingSession {
+    fn to_wire(&self, now: Instant) -> WirePairingSession {
+        WirePairingSession {
+            schema: WIRE_SCHEMA_VERSION,
+            session_id: self.session_id.clone(),
+            code: self.code.clone(),
+            pair_uri: self.pair_uri.clone(),
+            port: self.port,
+            endpoints: self.endpoints.clone(),
+            pin: self.pin.clone(),
+            host_name: self.host_name.clone(),
+            expires_in_secs: self.expires_at.saturating_duration_since(now).as_secs(),
+        }
+    }
+}
+
+struct PendingPair {
+    request_id: String,
+    device_name: String,
+    verification_code: String,
+    csr_der: Vec<u8>,
+    reply: oneshot::Sender<PairWireResponse>,
+}
+
+/// Incoming socket accepted on the remote TLS listener.
+pub(crate) struct IncomingPeer {
+    pub socket: TcpStream,
+    pub acceptor: RemoteAcceptor,
+    control: mpsc::Sender<Request>,
+    device_registry: DeviceLookup,
+    stop: watch::Receiver<bool>,
+}
+
+/// Shared lookup for admitting verified mTLS business peers without blocking the service loop.
+#[derive(Clone, Default)]
+struct DeviceLookup(
+    Arc<std::sync::Mutex<HashMap<String, (String, watch::Sender<bool>, Arc<AtomicUsize>)>>>,
+);
+
+impl DeviceLookup {
+    fn sync(&self, devices: &HashMap<String, DeviceEntry>) {
+        let mut map = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        map.clear();
+        for entry in devices.values() {
+            map.insert(
+                entry.record.fingerprint.clone(),
+                (
+                    entry.record.device_id.clone(),
+                    entry.stop.clone(),
+                    entry.connections.clone(),
+                ),
+            );
+        }
+    }
+
+    pub(crate) fn admit(&self, fingerprint: &str) -> Option<(watch::Receiver<bool>, ConnGuard)> {
+        let map = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (_, stop, connections) = map.get(fingerprint)?;
+        if *stop.borrow() {
+            return None;
+        }
+        connections.fetch_add(1, Ordering::Relaxed);
+        Some((stop.subscribe(), ConnGuard(connections.clone())))
+    }
+}
+
+pub(crate) struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl IncomingPeer {
+    pub(crate) async fn handshake(
+        self,
+    ) -> Option<(ServerTlsStream<TcpStream>, watch::Receiver<bool>, ConnGuard)> {
+        let mut shutdown = self.stop;
+        let accepted = tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|v| *v) => return None,
+            result = self.acceptor.accept(self.socket) => match result {
+                Ok(accepted) => accepted,
+                Err(_) => return None,
+            }
+        };
+        match accepted {
+            AcceptedRemote::Business {
+                stream,
+                client_fingerprint,
+            } => {
+                let (device_stop, guard) = self.device_registry.admit(&client_fingerprint)?;
+                Some((stream, device_stop, guard))
+            }
+            AcceptedRemote::Pairing { stream } => {
+                let control = self.control;
+                tokio::spawn(async move {
+                    serve_pairing_stream(stream, control).await;
+                });
+                None
+            }
+        }
+    }
+}
+
+async fn serve_pairing_stream(
+    mut stream: ServerTlsStream<TcpStream>,
+    control: mpsc::Sender<Request>,
+) {
+    let read_result = tokio::time::timeout(PAIR_IO_TIMEOUT, async {
+        let mut len_buf = [0u8; 4];
+        stream.read_exact(&mut len_buf).await?;
+        let len = u32::from_be_bytes(len_buf) as usize;
+        if len == 0 || len > PAIRING_MAX_EXCHANGE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid pairing request size",
+            ));
+        }
+        let mut body = vec![0u8; len];
+        stream.read_exact(&mut body).await?;
+        Ok::<Vec<u8>, io::Error>(body)
+    })
+    .await;
+    let Ok(Ok(body)) = read_result else {
+        return;
+    };
+    let Ok(request) = serde_json::from_slice::<PairWireRequest>(&body) else {
+        let _ = write_pair_response(
+            &mut stream,
+            &PairWireResponse::Rejected {
+                reason: "Invalid pairing request".into(),
+            },
+        )
+        .await;
+        return;
+    };
+    let (reply_tx, reply_rx) = oneshot::channel();
+    if control
+        .send(Request::SubmitPair {
+            request,
+            reply: reply_tx,
+        })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let response = match reply_rx.await {
+        Ok(response) => response,
+        Err(_) => PairWireResponse::Rejected {
+            reason: "Pairing session ended".into(),
+        },
+    };
+    let _ = write_pair_response(&mut stream, &response).await;
+}
+
+async fn write_pair_response(
+    stream: &mut ServerTlsStream<TcpStream>,
+    response: &PairWireResponse,
+) -> io::Result<()> {
+    let bytes = serde_json::to_vec(response).map_err(io::Error::other)?;
+    let len = (bytes.len() as u32).to_be_bytes();
+    tokio::time::timeout(PAIR_IO_TIMEOUT, async {
+        stream.write_all(&len).await?;
+        stream.write_all(&bytes).await?;
+        stream.flush().await
+    })
+    .await?
+}
+
+pub(crate) struct Service {
+    dir: PathBuf,
+    backend_id: String,
+    host_name_fn: Arc<dyn Fn() -> String + Send + Sync>,
+    control_tx: mpsc::Sender<Request>,
+    requests: mpsc::Receiver<Request>,
+    identity: Option<Arc<RemoteServerIdentity>>,
+    saved_port: u16,
+    listener: Option<TcpListener>,
+    listener_port: u16,
+    listener_stop: watch::Sender<bool>,
+    accept_after: Instant,
+    devices: HashMap<String, DeviceEntry>,
+    device_lookup: DeviceLookup,
+    active_session: Option<ActivePairingSession>,
+    pending: Option<PendingPair>,
+}
+
+impl Service {
+    pub(crate) fn new(
+        dir: PathBuf,
+        backend_id: String,
+        host_name_fn: Arc<dyn Fn() -> String + Send + Sync>,
+    ) -> (Control, Self) {
+        let (tx, rx) = mpsc::channel(32);
+        let service = Self {
+            dir,
+            backend_id,
+            host_name_fn,
+            control_tx: tx.clone(),
+            requests: rx,
+            identity: None,
+            saved_port: 0,
+            listener: None,
+            listener_port: 0,
+            listener_stop: watch::channel(false).0,
+            accept_after: Instant::now(),
+            devices: HashMap::new(),
+            device_lookup: DeviceLookup::default(),
+            active_session: None,
+            pending: None,
+        };
+        (Control(tx), service)
+    }
+
+    pub(crate) fn restore(&mut self) {
+        if let Err(error) = self.load_devices() {
+            eprintln!("could not load paired devices: {error}");
+            return;
+        }
+        if !self.devices.is_empty()
+            && let Err(error) = self.ensure_listener()
+        {
+            eprintln!("could not restore remote TLS listener: {error}");
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Option<IncomingPeer> {
+        let expiry = self.active_session.as_ref().map(|s| s.expires_at);
+        tokio::select! {
+            biased;
+            Some(request) = self.requests.recv() => {
+                self.apply(request);
+                None
+            }
+            () = async {
+                match expiry {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            }, if expiry.is_some() => {
+                self.expire_session("Pairing expired");
+                None
+            }
+            socket = async {
+                let listener = self.listener.as_ref().expect("listener active");
+                if self.accept_after > Instant::now() {
+                    tokio::time::sleep_until(self.accept_after).await;
+                }
+                listener.accept().await
+            }, if self.listener.is_some() => {
+                match (socket, self.identity.as_ref()) {
+                    (Ok((socket, _)), Some(identity)) => Some(IncomingPeer {
+                        socket,
+                        acceptor: identity.acceptor(),
+                        control: self.control_tx.clone(),
+                        device_registry: self.device_lookup.clone(),
+                        stop: self.listener_stop.subscribe(),
+                    }),
+                    (Err(error), _) => {
+                        eprintln!("remote TLS accept failed: {error}");
+                        self.accept_after = Instant::now() + Duration::from_secs(1);
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            else => std::future::pending().await,
+        }
+    }
+
+    fn load_devices(&mut self) -> io::Result<()> {
+        let path = self.dir.join(DEVICES_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let persisted: PersistedDevices =
+            serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        self.saved_port = persisted.port;
+        self.devices.clear();
+        for record in persisted.devices {
+            self.devices.insert(
+                record.device_id.clone(),
+                DeviceEntry {
+                    record,
+                    stop: watch::channel(false).0,
+                    connections: Arc::new(AtomicUsize::new(0)),
+                },
+            );
+        }
+        self.device_lookup.sync(&self.devices);
+        Ok(())
+    }
+
+    fn save_devices(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        let _ = fs::set_permissions(
+            &self.dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        );
+        let mut devices: Vec<PersistedDevice> = self
+            .devices
+            .values()
+            .map(|entry| entry.record.clone())
+            .collect();
+        devices.sort_by_key(|d| d.paired_at_unix);
+        let persisted = PersistedDevices {
+            port: if self.listener_port != 0 {
+                self.listener_port
+            } else {
+                self.saved_port
+            },
+            devices,
+        };
+        let bytes = serde_json::to_vec_pretty(&persisted).map_err(io::Error::other)?;
+        let tmp = self.dir.join("devices.json.tmp");
+        let _ = fs::remove_file(&tmp);
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        use std::io::Write as _;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, self.dir.join(DEVICES_FILE))?;
+        Ok(())
+    }
+
+    fn ensure_listener(&mut self) -> io::Result<(Arc<RemoteServerIdentity>, u16)> {
+        let identity = if let Some(existing) = &self.identity {
+            existing.clone()
+        } else {
+            let loaded = Arc::new(RemoteServerIdentity::load_or_generate(&self.dir)?);
+            self.identity = Some(loaded.clone());
+            loaded
+        };
+        if self.listener.is_some() && self.listener_port != 0 {
+            return Ok((identity, self.listener_port));
+        }
+        let bind_addr = bind_socket_addr(self.saved_port);
+        let std_listener = std::net::TcpListener::bind(bind_addr).or_else(|_| {
+            let ip = bind_addr.ip();
+            std::net::TcpListener::bind(SocketAddr::new(ip, 0))
+        })?;
+        let port = std_listener.local_addr()?.port();
+        std_listener.set_nonblocking(true)?;
+        self.listener = Some(TcpListener::from_std(std_listener)?);
+        self.listener_port = port;
+        self.saved_port = port;
+        self.listener_stop = watch::channel(false).0;
+        self.accept_after = Instant::now();
+        Ok((identity, port))
+    }
+
+    fn maybe_stop_listener(&mut self) {
+        if self.active_session.is_none() && self.devices.is_empty() {
+            self.listener_stop.send_replace(true);
+            self.listener = None;
+            self.listener_port = 0;
+        }
+    }
+
+    fn expire_session(&mut self, reason: &str) {
+        if let Some(session) = self.active_session.take()
+            && let Some(stop) = session.discovery_stop
+        {
+            stop.send_replace(true);
+        }
+        if let Some(pending) = self.pending.take() {
+            let _ = pending.reply.send(PairWireResponse::Rejected {
+                reason: reason.to_owned(),
+            });
+        }
+        self.maybe_stop_listener();
+    }
+
+    fn apply(&mut self, request: Request) {
+        match request {
+            Request::Begin(reply) => {
+                let _ = reply.send(self.begin());
+            }
+            Request::Status(reply) => {
+                let _ = reply.send(Ok(self.status()));
+            }
+            Request::Decide {
+                request_id,
+                approve,
+                reply,
+            } => {
+                let _ = reply.send(self.decide(&request_id, approve));
+            }
+            Request::Cancel(reply) => {
+                self.expire_session("Pairing canceled");
+                let _ = reply.send(Ok(WirePairingAck {
+                    schema: WIRE_SCHEMA_VERSION,
+                    ok: true,
+                }));
+            }
+            Request::Revoke { device_id, reply } => {
+                let _ = reply.send(self.revoke(&device_id));
+            }
+            Request::SubmitPair { request, reply } => {
+                self.submit_pair(request, reply);
+            }
+        }
+    }
+
+    fn begin(&mut self) -> Result<WirePairingSession, WireBackendError> {
+        self.expire_session("Replaced by a newer pairing session");
+        let (identity, port) = self.ensure_listener().map_err(|error| {
+            eprintln!("could not start pairing listener: {error}");
+            WireBackendError::new(
+                WireErrorCode::WriteFailed,
+                "could not start remote pairing listener",
+            )
+        })?;
+        let session_id = random_hex(12).map_err(|_| unavailable())?;
+        let token = random_hex(16).map_err(|_| unavailable())?;
+        let code = random_six_digits().map_err(|_| unavailable())?;
+        let endpoints = collect_ipv4_endpoints();
+        let pin = identity.pin_hex();
+        let host_name = (self.host_name_fn)();
+        let payload = PairingPayload {
+            v: 1,
+            name: host_name.clone(),
+            endpoints: endpoints.clone(),
+            port,
+            pin: pin.clone(),
+            token: token.clone(),
+            code: code.clone(),
+        };
+        let pair_uri = payload.encode_uri();
+        let discovery_stop = spawn_discovery_responder(PairingDiscoveryBeacon {
+            host_name: host_name.clone(),
+            endpoints: endpoints.clone(),
+            port,
+            pin: pin.clone(),
+        });
+        let now = Instant::now();
+        let session = ActivePairingSession {
+            session_id,
+            token,
+            code,
+            pair_uri,
+            port,
+            endpoints,
+            pin,
+            host_name,
+            expires_at: now + PAIRING_TTL,
+            failed_attempts: 0,
+            discovery_stop: Some(discovery_stop),
+        };
+        let wire = session.to_wire(now);
+        self.active_session = Some(session);
+        Ok(wire)
+    }
+
+    fn status(&mut self) -> WirePairingStatus {
+        let now = Instant::now();
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|session| session.expires_at <= now)
+        {
+            self.expire_session("Pairing expired");
+        }
+        let mut devices: Vec<WirePairedDevice> = self
+            .devices
+            .values()
+            .map(|entry| WirePairedDevice {
+                device_id: entry.record.device_id.clone(),
+                device_name: entry.record.device_name.clone(),
+                fingerprint: entry.record.fingerprint.clone(),
+                paired_at_unix: entry.record.paired_at_unix,
+                connected: entry.connections.load(Ordering::Relaxed) > 0,
+            })
+            .collect();
+        devices.sort_by_key(|d| d.paired_at_unix);
+        WirePairingStatus {
+            schema: WIRE_SCHEMA_VERSION,
+            active: self.active_session.as_ref().map(|s| s.to_wire(now)),
+            pending: self.pending.as_ref().map(|p| WirePendingPair {
+                request_id: p.request_id.clone(),
+                device_name: p.device_name.clone(),
+                verification_code: p.verification_code.clone(),
+            }),
+            devices,
+        }
+    }
+
+    fn submit_pair(&mut self, request: PairWireRequest, reply: oneshot::Sender<PairWireResponse>) {
+        let now = Instant::now();
+        let Some(session) = self.active_session.as_mut() else {
+            let _ = reply.send(PairWireResponse::Rejected {
+                reason: "No active pairing session on host".into(),
+            });
+            return;
+        };
+        if session.expires_at <= now {
+            self.expire_session("Pairing code expired");
+            let _ = reply.send(PairWireResponse::Rejected {
+                reason: "Pairing code expired".into(),
+            });
+            return;
+        }
+        let token_ok = request
+            .token
+            .as_deref()
+            .is_some_and(|t| constant_time_eq_str(t.trim(), &session.token));
+        let normalized_code = request
+            .code
+            .as_deref()
+            .map(|c| c.chars().filter(char::is_ascii_digit).collect::<String>());
+        let code_ok = normalized_code
+            .as_deref()
+            .is_some_and(|c| constant_time_eq_str(c, &session.code));
+        if !token_ok && !code_ok {
+            session.failed_attempts = session.failed_attempts.saturating_add(1);
+            let exhausted = session.failed_attempts >= MAX_FAILED_CODE_ATTEMPTS;
+            if exhausted {
+                self.expire_session("Too many incorrect pairing attempts");
+                let _ = reply.send(PairWireResponse::Rejected {
+                    reason: "Too many incorrect attempts; start a new pairing code on the host"
+                        .into(),
+                });
+            } else {
+                let _ = reply.send(PairWireResponse::Rejected {
+                    reason: "Incorrect pairing code".into(),
+                });
+            }
+            return;
+        }
+        let Ok(csr_der) = B64.decode(request.csr_der_b64.trim()) else {
+            let _ = reply.send(PairWireResponse::Rejected {
+                reason: "Invalid device certificate request".into(),
+            });
+            return;
+        };
+        if csr_der.is_empty() || csr_der.len() > MAX_PAIRING_CSR_BYTES {
+            let _ = reply.send(PairWireResponse::Rejected {
+                reason: "Invalid device certificate request size".into(),
+            });
+            return;
+        }
+        if self.pending.is_some() {
+            let _ = reply.send(PairWireResponse::Rejected {
+                reason: "Another device is already awaiting approval".into(),
+            });
+            return;
+        }
+        let device_name = sanitize_device_name(&request.device_name);
+        let request_id = random_hex(8).unwrap_or_else(|_| "req-1".into());
+        self.pending = Some(PendingPair {
+            request_id,
+            device_name,
+            verification_code: session.code.clone(),
+            csr_der,
+            reply,
+        });
+    }
+
+    fn decide(
+        &mut self,
+        request_id: &str,
+        approve: bool,
+    ) -> Result<WirePairingAck, WireBackendError> {
+        let Some(pending) = self.pending.take() else {
+            return Err(WireBackendError::new(
+                WireErrorCode::NotFound,
+                "no pending pairing request",
+            ));
+        };
+        if pending.request_id != request_id {
+            self.pending = Some(pending);
+            return Err(WireBackendError::new(
+                WireErrorCode::Conflict,
+                "pairing request no longer matches",
+            ));
+        }
+        if !approve {
+            let _ = pending.reply.send(PairWireResponse::Rejected {
+                reason: "Declined on host".into(),
+            });
+            return Ok(WirePairingAck {
+                schema: WIRE_SCHEMA_VERSION,
+                ok: true,
+            });
+        }
+        let Some(session) = self.active_session.as_ref() else {
+            let _ = pending.reply.send(PairWireResponse::Rejected {
+                reason: "Pairing session expired".into(),
+            });
+            return Err(WireBackendError::new(
+                WireErrorCode::Conflict,
+                "pairing session expired",
+            ));
+        };
+        let identity = self.identity.clone().ok_or_else(unavailable)?;
+        let device_id = format!("dev-{}", random_hex(8).map_err(|_| unavailable())?);
+        let (cert_der, fingerprint) = match identity.issue_client_cert(&pending.csr_der, &device_id)
+        {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = pending.reply.send(PairWireResponse::Rejected {
+                    reason: "Host rejected device certificate request".into(),
+                });
+                return Err(WireBackendError::invalid(format!(
+                    "invalid pairing CSR: {error}"
+                )));
+            }
+        };
+        let paired_at_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let record = PersistedDevice {
+            device_id: device_id.clone(),
+            device_name: pending.device_name,
+            fingerprint,
+            paired_at_unix,
+        };
+        self.devices.insert(
+            device_id.clone(),
+            DeviceEntry {
+                record,
+                stop: watch::channel(false).0,
+                connections: Arc::new(AtomicUsize::new(0)),
+            },
+        );
+        self.device_lookup.sync(&self.devices);
+        if let Err(error) = self.save_devices() {
+            self.devices.remove(&device_id);
+            self.device_lookup.sync(&self.devices);
+            let _ = pending.reply.send(PairWireResponse::Rejected {
+                reason: "Host could not save paired device".into(),
+            });
+            return Err(WireBackendError::new(
+                WireErrorCode::WriteFailed,
+                format!("could not persist paired device: {error}"),
+            ));
+        }
+        let response = PairWireResponse::Approved {
+            device_id,
+            host_name: session.host_name.clone(),
+            backend_id: self.backend_id.clone(),
+            server_pin: session.pin.clone(),
+            client_cert_der_b64: B64.encode(&cert_der),
+            endpoints: session.endpoints.clone(),
+            port: session.port,
+        };
+        let _ = pending.reply.send(response);
+        self.expire_session("Pairing complete");
+        Ok(WirePairingAck {
+            schema: WIRE_SCHEMA_VERSION,
+            ok: true,
+        })
+    }
+
+    fn revoke(&mut self, device_id: &str) -> Result<WirePairingRevokeResult, WireBackendError> {
+        let Some(entry) = self.devices.remove(device_id) else {
+            return Ok(WirePairingRevokeResult {
+                schema: WIRE_SCHEMA_VERSION,
+                revoked: false,
+            });
+        };
+        entry.stop.send_replace(true);
+        self.device_lookup.sync(&self.devices);
+        let save_result = self.save_devices();
+        self.maybe_stop_listener();
+        save_result.map_err(|error| {
+            WireBackendError::new(
+                WireErrorCode::WriteFailed,
+                format!("device revoked in memory, but failed to persist: {error}"),
+            )
+        })?;
+        Ok(WirePairingRevokeResult {
+            schema: WIRE_SCHEMA_VERSION,
+            revoked: true,
+        })
+    }
+}
+
+fn spawn_discovery_responder(beacon: PairingDiscoveryBeacon) -> watch::Sender<bool> {
+    let (stop_tx, mut stop_rx) = watch::channel(false);
+    let payload = serde_json::to_vec(&beacon).unwrap_or_default();
+    tokio::spawn(async move {
+        let socket = match UdpSocket::bind(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            PAIRING_DISCOVERY_PORT,
+        ))
+        .await
+        {
+            Ok(socket) => socket,
+            Err(_) => return,
+        };
+        let mut buf = [0u8; 256];
+        loop {
+            tokio::select! {
+                biased;
+                _ = async { let _ = stop_rx.wait_for(|v| *v).await; } => break,
+                result = socket.recv_from(&mut buf) => {
+                    if let Ok((len, peer)) = result
+                        && &buf[..len] == PAIRING_DISCOVERY_PROBE
+                    {
+                        let _ = socket.send_to(&payload, peer).await;
+                    }
+                }
+            }
+        }
+    });
+    stop_tx
+}
+
+fn bind_socket_addr(saved_port: u16) -> SocketAddr {
+    if let Ok(raw) = std::env::var("MORINO_PAIR_BIND")
+        && let Ok(addr) = raw.trim().parse::<SocketAddr>()
+    {
+        return addr;
+    }
+    let port = if saved_port != 0 {
+        saved_port
+    } else {
+        PAIRING_DEFAULT_PORT
+    };
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
+}
+
+fn collect_ipv4_endpoints() -> Vec<String> {
+    let mut out = vec!["127.0.0.1".to_owned()];
+    let mut lan = Vec::new();
+    // SAFETY: getifaddrs allocates a linked list of interface addresses released by freeifaddrs.
+    unsafe {
+        let mut ptr: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ptr) == 0 {
+            let mut cur = ptr;
+            while !cur.is_null() {
+                let ifa = &*cur;
+                if !ifa.ifa_addr.is_null()
+                    && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET
+                    && (ifa.ifa_flags as i32 & libc::IFF_UP) != 0
+                {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                    if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+                        lan.push(ip.to_string());
+                    }
+                }
+                cur = ifa.ifa_next;
+            }
+            libc::freeifaddrs(ptr);
+        }
+    }
+    lan.sort();
+    lan.dedup();
+    out.extend(lan);
+    out
+}
+
+fn sanitize_device_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        "Morino Device".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn random_hex(len_bytes: usize) -> io::Result<String> {
+    let mut buf = vec![0u8; len_bytes];
+    getrandom::fill(&mut buf).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(hex_encode(&buf))
+}
+
+fn random_six_digits() -> io::Result<String> {
+    let mut buf = [0u8; 4];
+    getrandom::fill(&mut buf).map_err(|e| io::Error::other(e.to_string()))?;
+    let n = u32::from_be_bytes(buf) % 1_000_000;
+    Ok(format!("{n:06}"))
+}
+
+fn constant_time_eq_str(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for i in 0..ab.len() {
+        diff |= ab[i] ^ bb[i];
+    }
+    diff == 0
+}
+
+fn unavailable() -> WireBackendError {
+    WireBackendError::unsupported("remote pairing is unavailable on this daemon")
+}
+
+fn control(state: &DaemonState) -> Result<&Control, WireBackendError> {
+    state.remote_tls.as_ref().ok_or_else(unavailable)
+}
+
+pub(crate) fn begin(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
+    else {
+        return failed(WireBackendError::invalid("invalid pairing begin request"));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| control(state)?.submit(Request::Begin))
+    {
+        Ok(session) => completed(&session),
+        Err(error) => failed(error),
+    }
+}
+
+pub(crate) fn status(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
+    else {
+        return failed(WireBackendError::invalid("invalid pairing status request"));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| control(state)?.submit(Request::Status))
+    {
+        Ok(status) => completed(&status),
+        Err(error) => failed(error),
+    }
+}
+
+pub(crate) fn decide(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WirePairingDecide>(request.arguments.clone()) else {
+        return failed(WireBackendError::invalid(
+            "invalid pairing decision request",
+        ));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| {
+            control(state)?.submit(|reply| Request::Decide {
+                request_id: req.request_id,
+                approve: req.approve,
+                reply,
+            })
+        }) {
+        Ok(ack) => completed(&ack),
+        Err(error) => failed(error),
+    }
+}
+
+pub(crate) fn cancel(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
+    else {
+        return failed(WireBackendError::invalid("invalid pairing cancel request"));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| control(state)?.submit(Request::Cancel))
+    {
+        Ok(ack) => completed(&ack),
+        Err(error) => failed(error),
+    }
+}
+
+pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WirePairingRevoke>(request.arguments.clone()) else {
+        return failed(WireBackendError::invalid("invalid pairing revoke request"));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| {
+            control(state)?.submit(|reply| Request::Revoke {
+                device_id: req.device_id,
+                reply,
+            })
+        }) {
+        Ok(result) => completed(&result),
+        Err(error) => failed(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octarium_transport::remote_tls::{
+        ClientKeyPair, PairedClient, connect_pairing, parse_pin_hex,
+    };
+
+    #[tokio::test]
+    async fn begin_pair_approve_connect_and_revoke_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let (control, mut service) = Service::new(
+            dir.path().to_path_buf(),
+            "backend-1".into(),
+            Arc::new(|| "Test Mac".into()),
+        );
+        let service_task = tokio::spawn(async move {
+            loop {
+                if let Some(peer) = service.next().await {
+                    tokio::spawn(async move {
+                        if let Some((_stream, mut stop, _guard)) = peer.handshake().await {
+                            let _ = stop.wait_for(|v| *v).await;
+                        }
+                    });
+                }
+            }
+        });
+        // Start pairing via control channel.
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Begin(tx)).await.unwrap();
+        let session = rx.await.unwrap().unwrap();
+        let pin = parse_pin_hex(&session.pin).unwrap();
+
+        // Client submits 3 wrong codes -> session locks out.
+        for _ in 0..3 {
+            let (_, csr) = ClientKeyPair::generate().unwrap();
+            let (tx, rx) = oneshot::channel();
+            control
+                .0
+                .send(Request::SubmitPair {
+                    request: PairWireRequest {
+                        token: None,
+                        code: Some("000000".into()),
+                        device_name: "Bad".into(),
+                        csr_der_b64: B64.encode(&csr),
+                    },
+                    reply: tx,
+                })
+                .await
+                .unwrap();
+            let resp = rx.await.unwrap();
+            assert!(matches!(resp, PairWireResponse::Rejected { .. }));
+        }
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Status(tx)).await.unwrap();
+        assert!(rx.await.unwrap().unwrap().active.is_none());
+
+        // Start a fresh session and complete valid pairing with code over real TLS.
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Begin(tx)).await.unwrap();
+        let session = rx.await.unwrap().unwrap();
+        let (client_key, csr) = ClientKeyPair::generate().unwrap();
+        let pair_req = PairWireRequest {
+            token: None,
+            code: Some(session.code.clone()),
+            device_name: "iPhone 18 Pro".into(),
+            csr_der_b64: B64.encode(&csr),
+        };
+        let mut tls_pair = connect_pairing(&["127.0.0.1".into()], session.port, pin)
+            .await
+            .unwrap();
+        let body = serde_json::to_vec(&pair_req).unwrap();
+        tls_pair
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        tls_pair.write_all(&body).await.unwrap();
+        tls_pair.flush().await.unwrap();
+
+        // Poll until pending appears on host.
+        let mut attempts = 0usize;
+        let pending = loop {
+            attempts += 1;
+            assert!(attempts < 200, "timed out waiting for pending pair request");
+            let (tx, rx) = oneshot::channel();
+            control.0.send(Request::Status(tx)).await.unwrap();
+            if let Some(p) = rx.await.unwrap().unwrap().pending {
+                break p;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(pending.device_name, "iPhone 18 Pro");
+        assert_eq!(pending.verification_code, session.code);
+
+        // Approve on host.
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Decide {
+                request_id: pending.request_id,
+                approve: true,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().ok);
+
+        // Read approved response on client TLS stream.
+        let mut len_buf = [0u8; 4];
+        tls_pair.read_exact(&mut len_buf).await.unwrap();
+        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+        tls_pair.read_exact(&mut resp_buf).await.unwrap();
+        let PairWireResponse::Approved {
+            device_id,
+            client_cert_der_b64,
+            ..
+        } = serde_json::from_slice(&resp_buf).unwrap()
+        else {
+            panic!("expected Approved");
+        };
+        let client_cert = B64.decode(client_cert_der_b64).unwrap();
+
+        // Connect over business mTLS.
+        let paired_client = PairedClient::new(
+            vec!["127.0.0.1".into()],
+            session.port,
+            pin,
+            client_cert,
+            client_key.key_der(),
+        )
+        .unwrap();
+        let _lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Status(tx)).await.unwrap();
+        let status = rx.await.unwrap().unwrap();
+        assert_eq!(status.devices.len(), 1);
+        assert!(status.devices[0].connected);
+
+        // Revoke device -> list empties and reconnect is refused.
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Revoke {
+                device_id: device_id.clone(),
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().revoked);
+        assert!(paired_client.connect(Duration::from_secs(1)).await.is_err());
+
+        service_task.abort();
+    }
+}

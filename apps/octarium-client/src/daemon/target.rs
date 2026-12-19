@@ -19,6 +19,14 @@ pub(crate) enum DaemonTarget {
         port: u16,
         expected_backend: Option<String>,
     },
+    PairedTls {
+        endpoints: Vec<String>,
+        port: u16,
+        server_pin: String,
+        device_id: String,
+        expected_backend: Option<String>,
+        client_directory: PathBuf,
+    },
     #[cfg(test)]
     Connector(Arc<dyn crate::ipc::BusinessConnector>),
 }
@@ -56,7 +64,15 @@ impl DaemonTarget {
         Self::attach(default_socket_path())
     }
 
+    #[cfg(test)]
     pub(crate) fn from_profile_record(record: &ProfileRecord) -> Result<Self, ProfileError> {
+        Self::from_profile_record_in(record, &crate::persistence::preferences::client_directory())
+    }
+
+    pub(crate) fn from_profile_record_in(
+        record: &ProfileRecord,
+        client_directory: &Path,
+    ) -> Result<Self, ProfileError> {
         let expected_backend = record
             .expected_backend
             .as_ref()
@@ -68,6 +84,31 @@ impl DaemonTarget {
                     profile = profile.with_expected_backend(backend.as_str());
                 }
                 Ok(Self::Local(profile))
+            }
+            ProfileEndpoint::PairedTls {
+                host,
+                port,
+                server_pin,
+                device_id,
+                endpoints,
+            } => {
+                let mut list = Vec::with_capacity(endpoints.len() + 1);
+                for ep in endpoints {
+                    if !ep.trim().is_empty() && !list.contains(ep) {
+                        list.push(ep.clone());
+                    }
+                }
+                if !host.trim().is_empty() && !list.contains(host) {
+                    list.push(host.clone());
+                }
+                Ok(Self::PairedTls {
+                    endpoints: list,
+                    port: *port,
+                    server_pin: server_pin.clone(),
+                    device_id: device_id.clone(),
+                    expected_backend,
+                    client_directory: client_directory.to_path_buf(),
+                })
             }
             endpoint if endpoint.remote_tcp().is_some() => {
                 let (_, host, port) = endpoint.remote_tcp().expect("checked above");
@@ -84,7 +125,7 @@ impl DaemonTarget {
     pub(crate) fn local_socket(&self) -> Option<&Path> {
         match self {
             Self::Local(profile) => Some(profile.socket()),
-            Self::Remote { .. } => None,
+            Self::Remote { .. } | Self::PairedTls { .. } => None,
             #[cfg(test)]
             Self::Connector(_) => None,
         }

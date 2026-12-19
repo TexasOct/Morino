@@ -122,13 +122,17 @@ impl PtyOpener {
         }
         let mut operation = OPERATION_PTY_OPEN;
         let mut lookup_error = None;
-        if restore.is_some_and(|saved| saved.locator().is_none()) {
+        if let Some(saved) = restore {
             match self.lookup_terminal(terminal, Some(kind.into())) {
                 // Any profiled terminal may hold a protocol resume record; the
-                // daemon rejects kinds without one.
+                // daemon rejects kinds without one. Always probe live state
+                // before attempting open/resume so a saved locator never
+                // bypasses an already-running terminal (e.g. after exit to shell).
                 Err(error) if error.code == ErrorCode::NotFound => {
                     lookup_error = Some(error);
-                    operation = OPERATION_PTY_RESUME;
+                    if saved.locator().is_none() {
+                        operation = OPERATION_PTY_RESUME;
+                    }
                 }
                 result => return result,
             }

@@ -916,18 +916,12 @@ fn split_segment(
             move |s| {
                 s.bg(move || {
                     if is_focused_fg() {
-                        style::color(ColorRole::SelectedRow).into()
+                        style::raised_surface()
                     } else {
                         style::wash_surface()
                     }
                 })
-                .border_color(style::line_border())
             },
-        )
-        .style_when(is_focused_fg, |s| s.shadow(style::selected_row_shadows()))
-        .style_when(
-            move || is_focused_fg() && dark(),
-            |s| s.shadow(style::selected_row_shadows_for(true)),
         )
         .style_when(
             move || hovered.get() && !is_focused(),

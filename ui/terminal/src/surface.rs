@@ -24,8 +24,8 @@ use octarium_ui_surface::{
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, GuardKind, GuardLease, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor, PanelInstance,
+        PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
 
@@ -345,6 +345,10 @@ impl Drop for TerminalInstance {
 }
 
 impl PanelInstance for TerminalInstance {
+    fn header_divider(&self) -> PaneHeaderDivider {
+        PaneHeaderDivider::None
+    }
+
     fn mount(&self) -> AnyElement {
         let request = self.request;
         let state = self.state.clone();

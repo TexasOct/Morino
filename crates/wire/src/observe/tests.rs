@@ -588,3 +588,85 @@ fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
     .unwrap();
     assert_eq!(rx.value(), Some(&Baseline::SessionDetail(Box::new(after))));
 }
+
+#[test]
+fn session_detail_accepts_an_oversized_window_only_for_a_provisional_tail() {
+    use octarium_api::snapshots::ReadingWindow;
+    use octarium_domain::{
+        TimelineItem,
+        session::{
+            message::{ContentBlock, MessageRole, NormalizedMessage},
+            projection::ConversationState,
+        },
+    };
+
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("provisional-window"),
+    };
+    let stream = StreamId {
+        service: ServiceId {
+            backend: session.workspace.backend.clone(),
+            epoch: 1,
+        },
+        connection: ConnectionGeneration(nz(1)),
+        subscription: SubscriptionId(nz(1)),
+        interest_generation: InterestGeneration(nz(1)),
+    };
+    let base = octarium_api::snapshots::SessionSnapshot {
+        summary: SessionSummary {
+            id: session.session.clone(),
+            session_file: None,
+            workspace_root: "/tmp".into(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        key: session.clone(),
+        opening: None,
+        generation: None,
+        input_capabilities: None,
+        permissions: vec![],
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 1,
+        transcript: Default::default(),
+        conversation: (&ConversationState::default()).into(),
+        reading_window: None,
+        read_state: Default::default(),
+        settings: Default::default(),
+        runtime: RuntimeState::Idle,
+        queue: vec![],
+        queue_state: None,
+    };
+    let live = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("live".into())],
+        serde_json::Value::Null,
+    ));
+    let mut windowed = base.clone();
+    windowed.conversation.timeline = vec![live.clone(), live.clone(), live.clone()];
+    windowed.reading_window = Some(ReadingWindow {
+        timeline_start: 9,
+        omitted_entries: 9,
+    });
+    assert!(validate_session(&windowed, &stream, &session, nz(2)).is_ok());
+
+    let mut unboxed = windowed.clone();
+    unboxed.reading_window = None;
+    assert!(validate_session(&unboxed, &stream, &session, nz(2)).is_err());
+
+    let mut confirmed = windowed;
+    confirmed.conversation.timeline = vec![
+        TimelineItem::WorkDuration(std::time::Duration::ZERO),
+        TimelineItem::WorkDuration(std::time::Duration::ZERO),
+        TimelineItem::WorkDuration(std::time::Duration::ZERO),
+    ];
+    assert!(validate_session(&confirmed, &stream, &session, nz(2)).is_err());
+}

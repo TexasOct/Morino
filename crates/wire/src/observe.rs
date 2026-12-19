@@ -520,9 +520,15 @@ fn validate_session(
             && lease.service == stream.service
             && Some(lease.generation) == snapshot.generation
     };
+    // A window may exceed the item limit only when it starts at the provisional/
+    // live boundary: confirmed history must stay bounded and pageable, while the
+    // unconfirmed suffix has no page source and must be delivered whole.
+    let exceeds_limit = snapshot.conversation.timeline.len() as u64 > limit.get();
+    let provisional_tail = snapshot.reading_window.is_some()
+        && snapshot.conversation.provisional_timeline_start() == Some(0);
     if snapshot.key != *session
         || snapshot.summary.id != session.session
-        || snapshot.conversation.timeline.len() as u64 > limit.get()
+        || (exceeds_limit && !provisional_tail)
         || snapshot
             .settings
             .confirmed_lease

@@ -20,6 +20,7 @@ mod ipc;
 mod local_tls;
 mod logging;
 mod metadata;
+mod remote_tls;
 
 use anyhow::{Context, Result, anyhow, bail};
 use backend::{
@@ -108,7 +109,28 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let config = StartupConfig::from_environment();
     let store_lock = StoreLock::acquire(&config.metadata_path)
         .inspect_err(|_| logging::start_failed("store_lock"))?;
-    let mut dependencies: RuntimeDependencies = agents::dependencies_on(runtime.handle().clone());
+    let container = std::env::var_os(process_supervisor::CONTAINER_SOCKET_ENV)
+        .or_else(|| std::env::var_os("MORINO_SUPERVISOR_SOCKET"))
+        .filter(|value| !value.is_empty())
+        .map(process_supervisor::container::client::ContainerClient::connect);
+    let process_host = container.as_ref().map(|client| {
+        Arc::new(agents::process_host::SupervisorProcessHost::new(
+            client.clone(),
+            runtime.handle().clone(),
+        ))
+    });
+    if let Some(host) = &process_host {
+        let adoptable = runtime.block_on(host.load_handoff_inventory());
+        if adoptable > 0 {
+            eprintln!("octarium-daemon inventoried {adoptable} live agent(s) from supervisor");
+        }
+    }
+    let host_trait: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>> =
+        process_host
+            .as_ref()
+            .map(|h| Arc::clone(h) as Arc<dyn octarium_agent_protocol::process_host::ProcessHost>);
+    let mut dependencies: RuntimeDependencies =
+        agents::dependencies_on_with_host(runtime.handle().clone(), host_trait.clone());
     if let Some(logger) = logging::logger() {
         dependencies = dependencies.with_logger(logger.clone());
     }
@@ -122,13 +144,32 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         })?,
         epoch: info.epoch.0,
     };
-    let mut state =
-        DaemonState::new(owner, info, capabilities, service).with_store_lock(store_lock);
+    let mut state = DaemonState::new_with_container(owner, info, capabilities, service.clone(), container)
+        .with_store_lock(store_lock)
+        .with_process_host(host_trait);
+    if state.pty.is_supervised() {
+        let adopted = runtime.block_on(state.pty.adopt_from_supervisor(service));
+        if adopted > 0 {
+            eprintln!("octarium-daemon adopted {adopted} live PTY(s) from supervisor");
+        }
+    }
     // Never advertise opt-in TLS when this process also exposes development TCP.
     let mut local_tls = if !listen.unix_only && listen.unix.is_some() && listen.remote.is_none() {
         let (control, listener) =
             local_tls::Service::new(state.data_root().join("secure-listener.enabled"));
         state.local_tls = Some(control);
+        Some(listener)
+    } else {
+        None
+    };
+    let mut remote_tls = if !listen.unix_only {
+        let backend_id = state.info().backend_id.clone();
+        let (control, listener) = remote_tls::Service::new(
+            state.data_root().join("remote-tls"),
+            backend_id,
+            Arc::new(|| metadata::hostname().unwrap_or_else(|| "Morino Host".into())),
+        );
+        state.remote_tls = Some(control);
         Some(listener)
     } else {
         None
@@ -207,6 +248,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         local_policy,
         remote_acceptor,
         local_tls.take(),
+        remote_tls.take(),
         term,
         interrupt,
         &stop,
@@ -260,6 +302,7 @@ impl Connections {
         local_policy: Option<AdmissionPolicy>,
         remote_acceptor: Option<TcpAcceptor>,
         mut local_tls: Option<local_tls::Service>,
+        mut remote_tls: Option<remote_tls::Service>,
         mut term: tokio::signal::unix::Signal,
         mut interrupt: tokio::signal::unix::Signal,
         stop: &watch::Sender<bool>,
@@ -282,6 +325,9 @@ impl Connections {
             })
             .transpose()?;
         if let Some(listener) = &mut local_tls {
+            listener.restore();
+        }
+        if let Some(listener) = &mut remote_tls {
             listener.restore();
         }
         logging::listening(PROTOCOL_VERSION);
@@ -330,6 +376,16 @@ impl Connections {
                         continue;
                     };
                     peers.spawn(self.clone().serve_tls(peer, slot));
+                }
+                peer = async {
+                    remote_tls.as_mut().expect("guarded by branch condition").next().await
+                }, if remote_tls.is_some() => {
+                    let Some(peer) = peer else { continue };
+                    let Ok(slot) = tls_slots.clone().try_acquire_owned() else {
+                        logging::connection_refused(MAX_TLS_CONNECTIONS, MAX_TLS_CONNECTIONS);
+                        continue;
+                    };
+                    peers.spawn(self.clone().serve_paired_tls(peer, slot));
                 }
             }
         }
@@ -381,6 +437,40 @@ impl Connections {
         }
         // The relay (including its socket) was dropped before waiting for
         // leased origin cleanup in the existing frame driver.
+        serving.await;
+    }
+
+    async fn serve_paired_tls(self, peer: remote_tls::IncomingPeer, slot: OwnedSemaphorePermit) {
+        let Some((stream, mut stop, _guard)) = peer.handshake().await else {
+            return;
+        };
+        let (socket, relay) = match octarium_transport::loopback_tls::bridge(stream) {
+            Ok(lane) => lane,
+            Err(error) => {
+                logging::transport_failed(&error.into());
+                return;
+            }
+        };
+        let _slot = slot;
+        let serving = self.serve(socket, AdmissionPolicy::PairedDevice, stop.clone());
+        tokio::pin!(serving);
+        {
+            tokio::pin!(relay);
+            let driver_finished = tokio::select! {
+                biased;
+                _ = stop.wait_for(|stop| *stop) => false,
+                _ = &mut relay => false,
+                _ = &mut serving => true,
+            };
+            if driver_finished {
+                tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|stop| *stop) => (),
+                    _ = tokio::time::timeout(Duration::from_millis(250), &mut relay) => (),
+                }
+                return;
+            }
+        }
         serving.await;
     }
 

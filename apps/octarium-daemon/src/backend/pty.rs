@@ -42,6 +42,7 @@ mod live_osc;
 mod program_status;
 mod replay;
 mod resume_osc;
+mod supervised;
 
 use input::WriteCompletion;
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
@@ -75,11 +76,13 @@ struct Output {
 
 struct Terminal {
     workspace: WorkspaceKey,
-    service: ServiceId,
+    service: Mutex<ServiceId>,
+    service_unbound: AtomicBool,
     identity: Option<String>,
     launch: Option<WirePtyAgent>,
     resume_record: Option<resume_osc::Record>,
     preserve_resume: AtomicBool,
+    handoff: AtomicBool,
     input: mpsc::Sender<Input>,
     close_tx: watch::Sender<bool>,
     closing: AtomicBool,
@@ -100,14 +103,23 @@ struct State {
 pub struct PtyService {
     state: Mutex<State>,
     resume_root: Option<PathBuf>,
+    container: Option<process_supervisor::container::client::ContainerClient>,
 }
 
 impl PtyService {
-    pub(crate) fn with_resume_root(resume_root: PathBuf) -> Self {
+    pub(crate) fn with_resume_root_and_container(
+        resume_root: PathBuf,
+        container: Option<process_supervisor::container::client::ContainerClient>,
+    ) -> Self {
         Self {
             resume_root: Some(resume_root),
+            container,
             state: Mutex::default(),
         }
+    }
+
+    pub(crate) fn is_supervised(&self) -> bool {
+        self.container.is_some()
     }
     pub fn open(
         &self,
@@ -151,7 +163,7 @@ impl PtyService {
                     && terminal.output.lock_or_recover().finished.is_none()
             })
         {
-            if terminal.service != service {
+            if terminal.current_service() != service {
                 return Err(failure(
                     WireErrorCode::StaleService,
                     "terminal identity belongs to another service",
@@ -197,11 +209,13 @@ impl PtyService {
         }
         let terminal = Arc::new(Terminal {
             workspace,
-            service,
+            service: Mutex::new(service),
+            service_unbound: AtomicBool::new(false),
             identity,
             launch,
             resume_record,
             preserve_resume: AtomicBool::new(false),
+            handoff: AtomicBool::new(false),
             input,
             close_tx,
             observers: Mutex::new(Vec::new()),
@@ -218,8 +232,13 @@ impl PtyService {
             agent: Mutex::new(None),
         });
         let owned = terminal.clone();
-        let worker = spawn_terminal_worker(owned, root, size, receive, close_rx, agent)
-            .map_err(io_failure)?;
+        let worker = if let Some(client) = self.container.clone() {
+            let proc_id = supervised::format_proc_id(terminal.current_service().epoch, id);
+            supervised::spawn_worker(owned, client, proc_id, root, size, receive, close_rx, agent)
+        } else {
+            spawn_terminal_worker(owned, root, size, receive, close_rx, agent)
+                .map_err(io_failure)?
+        };
         *terminal.worker.lock_or_recover() = Some(worker);
         state.terminals.insert(id, terminal);
         Ok(id)
@@ -235,7 +254,7 @@ impl PtyService {
             .terminals
             .get(&id)
             .ok_or_else(|| failure(WireErrorCode::NotFound, "PTY is no longer retained"))?;
-        if &terminal.workspace != workspace || &terminal.service != service {
+        if &terminal.workspace != workspace || &terminal.current_service() != service {
             return Err(failure(
                 WireErrorCode::Denied,
                 "PTY belongs to another workspace incarnation",
@@ -275,7 +294,7 @@ impl PtyService {
                     "saved terminal process is no longer running",
                 )
             })?;
-        if terminal.service != *service {
+        if terminal.current_service() != *service {
             return Err(failure(
                 WireErrorCode::StaleService,
                 "terminal identity belongs to another service",
@@ -554,6 +573,138 @@ impl PtyService {
             terminal.close();
         }
     }
+    /// Checkpoint and detach all live supervised PTYs without killing their
+    /// physical child processes in `process-supervisor`.
+    pub fn begin_handoff(&self) {
+        let mut state = self.state.lock_or_recover();
+        state.stopping = true;
+        for terminal in state.terminals.values() {
+            if !terminal.closing.load(Ordering::Acquire) {
+                terminal.preserve_resume.store(true, Ordering::Release);
+                terminal.handoff.store(true, Ordering::Release);
+                let _ = terminal.close_tx.send(true);
+            } else {
+                terminal.close();
+            }
+        }
+    }
+    pub fn drain_handoff(&self, deadline: Instant) -> Result<(), WireBackendError> {
+        self.begin_handoff();
+        let terminals: Vec<_> = self
+            .state
+            .lock_or_recover()
+            .terminals
+            .values()
+            .cloned()
+            .collect();
+        for terminal in terminals {
+            terminal.join_until(deadline)?;
+        }
+        Ok(())
+    }
+    /// Adopt live PTY processes already hosted by `process-supervisor`.
+    /// Waits briefly for each adopted ring buffer to drain into `Output` so
+    /// reconnecting clients observe `gap == false` before the socket binds.
+    pub async fn adopt_from_supervisor(&self, service: ServiceId) -> usize {
+        let Some(client) = self.container.clone() else {
+            return 0;
+        };
+        let Ok(summaries) = client.proc_list().await else {
+            return 0;
+        };
+        let mut adopted = 0usize;
+        let mut ready_waiters = Vec::new();
+        for summary in summaries {
+            if summary.mode_kind != supervised::PTY_CHECKPOINT_KIND {
+                continue;
+            }
+            let Some(cp) = supervised::parse_checkpoint(&summary) else {
+                if !summary.running {
+                    let _ = client.proc_close(&summary.id, 100).await;
+                }
+                continue;
+            };
+            if !summary.running {
+                if let Some(dir) = &cp.shell_dir {
+                    octarium_terminal_agents::ShellIntegration::cleanup_dir(dir);
+                }
+                if let Some(dir) = &cp.hook_dir {
+                    octarium_terminal_agents::PreparedAgent::cleanup_hook_dir(dir);
+                }
+                let _ = client.proc_close(&summary.id, 100).await;
+                continue;
+            }
+            let (Ok(backend), Ok(workspace_id)) = (
+                octarium_api::BackendId::parse(cp.workspace_backend.clone()),
+                octarium_domain::workspace::WorkspaceId::parse(cp.workspace_id.clone()),
+            ) else {
+                continue;
+            };
+            let workspace = WorkspaceKey {
+                backend,
+                workspace: workspace_id,
+            };
+            let id = {
+                let mut state = self.state.lock_or_recover();
+                let Some(next) = state.next.checked_add(1) else {
+                    break;
+                };
+                state.next = next;
+                next
+            };
+            let (input, receive) = mpsc::channel(64);
+            let (close_tx, close_rx) = watch::channel(false);
+            let resume_record = cp.launch.as_ref().and_then(|agent| {
+                resume_osc::Record::for_terminal(
+                    self.resume_root.as_deref()?,
+                    &workspace,
+                    &agent.terminal,
+                )
+            });
+            let terminal = Arc::new(Terminal {
+                workspace,
+                service: Mutex::new(service.clone()),
+                service_unbound: AtomicBool::new(true),
+                identity: cp.identity.clone(),
+                launch: cp.launch.clone(),
+                resume_record,
+                preserve_resume: AtomicBool::new(false),
+                handoff: AtomicBool::new(false),
+                input,
+                close_tx,
+                observers: Mutex::new(Vec::new()),
+                closing: AtomicBool::new(false),
+                output: Mutex::new(Output {
+                    first: 0,
+                    bytes: VecDeque::new(),
+                    replay: replay::Replay::default(),
+                    programs: program_status::ProgramStatus::default(),
+                    status: WirePtyStatus::Starting,
+                    finished: None,
+                }),
+                worker: Mutex::new(None),
+                agent: Mutex::new(None),
+            });
+            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+            let worker = supervised::adopt_worker(
+                terminal.clone(),
+                client.clone(),
+                summary,
+                cp,
+                receive,
+                close_rx,
+                ready_tx,
+            );
+            *terminal.worker.lock_or_recover() = Some(worker);
+            self.state.lock_or_recover().terminals.insert(id, terminal);
+            ready_waiters.push(ready_rx);
+            adopted += 1;
+        }
+        for waiter in ready_waiters {
+            let _ = tokio::time::timeout(Duration::from_millis(250), waiter).await;
+        }
+        adopted
+    }
     pub fn drain(&self, deadline: Instant) -> Result<(), WireBackendError> {
         self.begin_shutdown();
         let terminals: Vec<_> = self
@@ -568,6 +719,23 @@ impl PtyService {
         }
         Ok(())
     }
+    /// Binds supervisor-adopted PTYs for `workspace` to the real `LocalBackend`
+    /// `ServiceId` allocated when that workspace is first acquired after a reload.
+    /// One-shot per adopted terminal: once bound, subsequent workspace incarnations
+    /// remain strictly fenced with `StaleService`.
+    pub(crate) fn rebind_adopted_workspace(&self, workspace: &WorkspaceKey, service: &ServiceId) {
+        let state = self.state.lock_or_recover();
+        for terminal in state.terminals.values() {
+            if &terminal.workspace == workspace
+                && terminal
+                    .service_unbound
+                    .compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                *terminal.service.lock_or_recover() = service.clone();
+            }
+        }
+    }
 }
 impl Drop for PtyService {
     fn drop(&mut self) {
@@ -575,6 +743,10 @@ impl Drop for PtyService {
     }
 }
 impl Terminal {
+    fn current_service(&self) -> ServiceId {
+        self.service.lock_or_recover().clone()
+    }
+
     /// Test hook: the owner is a runtime task rather than a dedicated thread.
     #[cfg(test)]
     fn runs_as_runtime_task(&self) -> bool {
@@ -632,16 +804,13 @@ impl Terminal {
                 // Once selection is observed, even an exact original intent must
                 // not reattach to a different (or explicitly cleared) session.
                 if let Some(locator) = &requested.restore {
-                    return self
-                        .agent
-                        .lock_or_recover()
-                        .as_ref()
-                        .is_some_and(|reporter| {
-                            let snapshot = reporter.snapshot();
-                            snapshot.resume_observed
-                                && snapshot.kind == requested.kind.into()
-                                && snapshot.resume_locator.as_ref() == Some(locator)
-                        });
+                    if let Some(reporter) = self.agent.lock_or_recover().as_ref() {
+                        let snapshot = reporter.snapshot();
+                        if snapshot.resume_observed {
+                            return snapshot.kind == requested.kind.into()
+                                && snapshot.resume_locator.as_ref() == Some(locator);
+                        }
+                    }
                 }
                 initial == requested
             }
@@ -789,6 +958,9 @@ enum Outcome {
 
 /// Publish one terminal's terminal state exactly once, including on unwind.
 fn finish(owned: &Terminal, outcome: Outcome) {
+    if owned.handoff.load(Ordering::Acquire) {
+        return;
+    }
     if let Some(record) = &owned.resume_record
         && !owned.preserve_resume.load(Ordering::Acquire)
         && (owned.closing.load(Ordering::Acquire) || matches!(&outcome, Outcome::Result(Ok(_))))

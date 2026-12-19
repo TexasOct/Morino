@@ -5250,6 +5250,7 @@ dependencies = [
  "octarium-test-support",
  "octarium-transport",
  "octarium-wire",
+ "process-supervisor",
  "rust-pty",
  "serde",
  "serde_json",
@@ -5266,6 +5267,7 @@ dependencies = [
  "libc",
  "octarium-bootstrap",
  "octarium-paths",
+ "process-supervisor",
  "serde",
  "serde_json",
  "tempfile",
@@ -5493,7 +5495,7 @@ dependencies = [
 name = "octarium-supervisor"
 version = "0.1.0"
 dependencies = [
- "octarium-daemon-manager",
+ "process-supervisor",
 ]
 
 [[package]]
@@ -6263,6 +6265,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "process-supervisor"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "libc",
+ "rust-pty",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

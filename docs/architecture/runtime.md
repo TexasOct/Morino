@@ -8,12 +8,18 @@
 | 进程 | 何时启动 | 谁启动 | 生命周期 |
 | --- | --- | --- | --- |
 | `octarium` | 用户启动 | 用户 / Finder | 用户关闭 |
-| `octarium-supervisor` | 首次需要本地 daemon 时 | 客户端，按需 | 独立于 UI；不随 UI 退出 |
-| `octarium-daemon` | 首次需要本地 daemon 时 | supervisor | 由 supervisor 持有 `Child`；崩溃有界重启 |
+| `morino-supervisor` | 首次需要本地 daemon 时，或独立 daemon 服务启动时 | 客户端按需 / `systemd` / `launchd` | 独立于 UI 与 daemon 热升级；持有 `container.sock`（`supervisor.v2`）承载 PTY 与 Agent 子进程 |
+| `morino-daemon` | 首次需要本地 daemon 时，或由 supervisor 拉起 | `morino-supervisor` | 由 supervisor 持有 `Child`；崩溃有界重启；计划内热重启（`reload` / `SIGHUP`）保留在运行 PTY 与 Agent |
 
 一个部署目录（deployment directory）对应一个 supervisor。supervisor 的权限来自它
 自己持有的 `Child` 句柄：PID 文件只是诊断信息，不是 kill/stop 授权。客户端与
 supervisor 之间、客户端与 daemon 之间是两套独立通道，业务请求不会经由 supervisor 转发。
+
+- **纯基础设施边界**：[`crates/process-supervisor`](../../crates/process-supervisor/README.md)（L0，零工作区依赖、无产品标识符）与极简二进制 [`apps/octarium-supervisor`](../../apps/octarium-supervisor/README.md)（`morino-supervisor`，仅依赖 `process-supervisor`）只提供通用 `control.sock` 与冻结的 `supervisor.v2` `container.sock`（`Mode::Pty` 与 `Mode::Pipes`）。业务与协议演进只需升级 `morino-daemon`，supervisor 长期无需更新。
+- **计划内热重启与无感交接**：桌面 OTA 更新完成后（`install_exit.rs`）与独立 daemon 升级（`packaging/daemon/install.sh` 的 `morino-supervisor reload` / `systemd` `ExecReload` / `launchd`）共用同一条 `v1 reload` / `SIGHUP` 热重载路径，不计入 crash-loop 预算。daemon 收到 `SIGTERM` 时冻结全部托管会话（阻断 ACP 退出时的 `$/cancel_request`）、写入 compact checkpoint 并释放连接而不杀子进程；新 daemon 在绑定业务 socket 之前经 `container.sock` 接管：
+  - **PTY（`Mode::Pty`）**：保留 shell/hook 运行时目录、单调游标、`replay_prelude` 与 `program_status`，客户端重连无 VT 重置。
+  - **Session Agent（`Mode::Pipes`）**：经 L1 [`octarium_agent_protocol::process_host`](../../agents/protocol/src/process_host.rs) 接缝覆盖全部四个适配器（`Pi`、`Codex`、`Claude`、`ACP`），接管后保持原 PID 与会话上下文，跳过重复握手。
+  - **异常崩溃安全清理**：若旧 daemon 未经计划内 checkpoint 退出，新 daemon 启动清点时立即回收未标记 `clean_handoff` 的残留管道进程，避免孤儿泄露。
 
 ## 客户端启动
 
@@ -148,7 +154,7 @@ daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一�
 | 会话 | `PrepareSessionClose` → `CommitSessionClose` / `CancelSessionClose` | 准备阶段可能停止正在运行的工作；有 `StopAndClose` / `Cancel` 决策 |
 | 工作区释放 | `PrepareWorkspaceRelease` → `ApproveWorkspaceRelease` → `CommitWorkspaceRelease` | 释放前校验租约；已归档工作区拒绝新的会话 |
 | 工作区移除 | `PrepareWorkspaceRelease` + `RemoveWorkspace` | 先释放执行权，再删除注册 |
-| 进程退出 | supervisor 收到子进程退出 | 有界重启：60 秒窗口内最多 3 次；超过就保持 stopped 并记录原因 |
+| 进程退出 | supervisor 收到子进程退出 | 计划内 `reload` / `SIGHUP` 保留托管 PTY/Agent 且不耗预算；非计划退出有界重启：60 秒窗口内最多 3 次；超过就保持 stopped 并记录原因 |
 
 生命周期策略集中在 `octarium_api::Capabilities::LocalLifetimePolicy`：空闲宽限 5 秒、
 停止超时 10 秒、设置写入截止 30 秒、持久化合并 300 毫秒、finalization 2 秒。这些是

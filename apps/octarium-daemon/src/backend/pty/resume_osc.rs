@@ -150,6 +150,10 @@ impl Token {
         Some(Self(URL_SAFE_NO_PAD.encode(bytes)))
     }
 
+    pub(super) fn from_raw(raw: String) -> Option<Self> {
+        (!raw.is_empty() && raw.len() <= 128).then_some(Self(raw))
+    }
+
     pub(super) fn as_str(&self) -> &str {
         &self.0
     }

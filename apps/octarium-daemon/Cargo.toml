@@ -31,6 +31,7 @@ octarium-sync.workspace            = true
 octarium-terminal-agents.workspace = true
 octarium-transport.workspace       = true
 octarium-wire.workspace            = true
+process-supervisor                 = { workspace = true, features = ["client"] }
 rust-pty.workspace                 = true
 serde.workspace                    = true
 serde_json.workspace               = true
@@ -41,4 +42,5 @@ vte.workspace                      = true
 [dev-dependencies]
 alacritty_terminal.workspace    = true
 octarium-test-support.workspace = true
+process-supervisor              = { workspace = true, features = ["host"] }
 tempfile.workspace              = true

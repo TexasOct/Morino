@@ -43,6 +43,11 @@ impl Write {
             completion.finish(InputResult::NotAdmitted);
         }
     }
+    pub(super) fn take_bytes_and_finish(mut self) -> (Vec<u8>, Option<WriteCompletion>) {
+        let bytes = std::mem::take(&mut self.bytes);
+        let completion = self.completion.take();
+        (bytes, completion)
+    }
 }
 
 #[derive(Default)]

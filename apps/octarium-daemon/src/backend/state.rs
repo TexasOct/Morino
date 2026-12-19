@@ -58,6 +58,7 @@ const PENDING_CANCEL_TTL: Duration = Duration::from_secs(30);
 /// The single owner of backend execution for this process.
 pub struct DaemonState {
     pub(crate) local_tls: Option<crate::local_tls::Control>,
+    pub(crate) remote_tls: Option<crate::remote_tls::Control>,
     info: BackendInfo,
     service: ServiceId,
     capabilities: WireCapabilities,
@@ -106,6 +107,7 @@ pub struct DaemonState {
     // An IPC job may still be in a blocking phase at the shutdown deadline.
     // Keep the store locked for as long as that job owns daemon state.
     store_lock: Option<super::host::lock::StoreLock>,
+    process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
 }
 
 #[cfg(unix)]
@@ -166,20 +168,35 @@ fn lease_denied(ticket: u64) -> WireWorkspacePoll {
 }
 
 impl DaemonState {
+    #[cfg(test)]
     pub fn new(
         owner: LocalBackendOwner,
         info: BackendInfo,
         capabilities: WireCapabilities,
         service: ServiceId,
     ) -> Self {
+        Self::new_with_container(owner, info, capabilities, service, None)
+    }
+
+    pub fn new_with_container(
+        owner: LocalBackendOwner,
+        info: BackendInfo,
+        capabilities: WireCapabilities,
+        service: ServiceId,
+        container: Option<process_supervisor::container::client::ContainerClient>,
+    ) -> Self {
         #[cfg(unix)]
         let file_operations = octarium_store::persistence::FileOperationJournal::new(
             owner.paths().root().join("daemon-file-operations-v1"),
             owner.backend_id().clone(),
         );
-        let pty = PtyService::with_resume_root(owner.paths().root().join("daemon-pty-resume-v1"));
+        let pty = PtyService::with_resume_root_and_container(
+            owner.paths().root().join("daemon-pty-resume-v1"),
+            container,
+        );
         Self {
             local_tls: None,
+            remote_tls: None,
             info,
             service,
             capabilities,
@@ -210,11 +227,20 @@ impl DaemonState {
             history_page_owners: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
             store_lock: None,
+            process_host: None,
         }
     }
 
     pub(crate) fn with_store_lock(mut self, lock: super::host::lock::StoreLock) -> Self {
         self.store_lock = Some(lock);
+        self
+    }
+
+    pub(crate) fn with_process_host(
+        mut self,
+        process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+    ) -> Self {
+        self.process_host = process_host;
         self
     }
 
@@ -419,32 +445,39 @@ impl DaemonState {
                         };
                     }
                 };
-                let mut workspaces = self.workspaces.lock_or_recover();
-                let mut tickets = self.tickets.lock_or_recover();
-                if let Some(slot) = workspaces.get(&workspace) {
-                    if slot.ticket != ticket {
+                let mut promoted = false;
+                let allowed = {
+                    let mut workspaces = self.workspaces.lock_or_recover();
+                    let mut tickets = self.tickets.lock_or_recover();
+                    if let Some(slot) = workspaces.get(&workspace) {
+                        if slot.ticket != ticket {
+                            return lease_denied(ticket);
+                        }
+                        // A second poll observes the first promotion, without
+                        // replacing its owners or restoring a withdrawn origin.
+                    } else if let Some(entry) = tickets.remove(&ticket) {
+                        workspaces.insert(
+                            workspace.clone(),
+                            WorkspaceSlot {
+                                handle,
+                                ticket,
+                                token,
+                                owners: entry.owners,
+                                release: None,
+                                release_revision: 0,
+                                active_file_creates: 0,
+                            },
+                        );
+                        promoted = true;
+                    } else {
                         return lease_denied(ticket);
                     }
-                    // A second poll observes the first promotion, without
-                    // replacing its owners or restoring a withdrawn origin.
-                } else if let Some(entry) = tickets.remove(&ticket) {
-                    workspaces.insert(
-                        workspace.clone(),
-                        WorkspaceSlot {
-                            handle,
-                            ticket,
-                            token,
-                            owners: entry.owners,
-                            release: None,
-                            release_revision: 0,
-                            active_file_creates: 0,
-                        },
-                    );
-                } else {
-                    return lease_denied(ticket);
+                    origin.is_none_or(|origin| workspaces[&workspace].owners.contains_key(&origin))
+                };
+                if promoted {
+                    self.pty.rebind_adopted_workspace(&workspace, &service);
                 }
-                if origin.is_some_and(|origin| !workspaces[&workspace].owners.contains_key(&origin))
-                {
+                if !allowed {
                     return lease_denied(ticket);
                 }
                 WireWorkspacePoll::Ready {
@@ -1436,7 +1469,16 @@ impl DaemonState {
         }
         self.outputs.shutdown();
         self.git.begin_shutdown();
-        self.pty.begin_shutdown();
+        if self.pty.is_supervised() {
+            self.pty.begin_handoff();
+        } else {
+            self.pty.begin_shutdown();
+        }
+        if let Some(host) = &self.process_host {
+            // Freeze and checkpoint supervised agent stdio handles BEFORE
+            // `owner.begin_shutdown` triggers agent `stop()` calls.
+            host.begin_handoff();
+        }
         self.files.shutdown();
     }
 
@@ -1451,7 +1493,12 @@ impl DaemonState {
     pub fn shutdown(&self) -> Result<(), WireBackendError> {
         self.begin_shutdown();
         self.quiesce(Duration::from_secs(5));
-        self.pty.drain(Instant::now() + Duration::from_secs(2))?;
+        if self.pty.is_supervised() {
+            self.pty
+                .drain_handoff(Instant::now() + Duration::from_secs(3))?;
+        } else {
+            self.pty.drain(Instant::now() + Duration::from_secs(2))?;
+        }
         let mut owner = self.owner.lock_or_recover();
         owner
             .begin_shutdown(Duration::from_secs(10))

@@ -75,17 +75,28 @@ impl AgentProfile for Profile {
         false
     }
 }
-struct Factory(AcpAgentConfig, Catalog, Option<tokio::runtime::Handle>);
+struct Factory(
+    AcpAgentConfig,
+    Catalog,
+    Option<tokio::runtime::Handle>,
+    Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        let host = AcpHost::with_catalog(self.0.clone(), self.1.clone());
-        match &self.2 {
-            Some(runtime) => Box::new(host.with_runtime(runtime.clone())),
-            None => Box::new(host),
+        let mut host = AcpHost::with_catalog(self.0.clone(), self.1.clone());
+        if let Some(runtime) = &self.2 {
+            host = host.with_runtime(runtime.clone());
         }
+        if let Some(process_host) = &self.3 {
+            host = host.with_process_host(Arc::clone(process_host));
+        }
+        Box::new(host)
     }
 }
-pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentRegistration {
+pub(crate) fn registration_on(
+    runtime: Option<tokio::runtime::Handle>,
+    process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
+) -> AgentRegistration {
     let config = AcpAgentConfig::new(
         std::env::var_os("MORINO_AGY_PATH")
             .map(std::path::PathBuf::from)
@@ -95,7 +106,7 @@ pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentR
     let catalog = Catalog::new(PRODUCT, config.clone());
     AgentRegistration::new(
         Arc::new(Profile),
-        Arc::new(Factory(config, catalog.clone(), runtime)),
+        Arc::new(Factory(config, catalog.clone(), runtime, process_host)),
     )
     .with_catalog(Arc::new(catalog))
 }

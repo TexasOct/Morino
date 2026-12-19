@@ -42,5 +42,14 @@ pub(super) fn commit_staged_update(staged: nsh_updater::install::Staged) -> Resu
         reset_install_state();
         return Err(error.to_string());
     }
+    // Best-effort hot reload so the running daemon picks up the updated bundle
+    // binary while `morino-supervisor` keeps live PTYs and agents alive.
+    let state_dir = std::path::PathBuf::from(octarium_paths::UserPaths::discover().data())
+        .join("manager/local");
+    if let Err(error) = octarium_daemon_manager::reload_deployment(&state_dir)
+        && error.kind() != octarium_daemon_manager::FailureKind::Unavailable
+    {
+        eprintln!("OTA daemon reload skipped: {error}");
+    }
     Ok(())
 }

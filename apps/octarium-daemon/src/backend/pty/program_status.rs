@@ -44,6 +44,17 @@ impl ProgramStatus {
         self.records.clear();
     }
 
+    pub(super) fn snapshot(&self) -> Vec<WireProgramStatus> {
+        self.records.iter().cloned().collect()
+    }
+
+    pub(super) fn restore(&mut self, records: Vec<WireProgramStatus>) {
+        self.records.clear();
+        for record in records.into_iter().take(MAX_RECORDS) {
+            self.records.push_back(record);
+        }
+    }
+
     pub(super) fn clear_foreground_agents(&mut self) -> bool {
         let previous = self.records.len();
         self.records.retain(|record| {

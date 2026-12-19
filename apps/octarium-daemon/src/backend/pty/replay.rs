@@ -99,6 +99,11 @@ impl Replay {
             self.parser.advance(&mut self.state, &[byte]);
         }
     }
+    pub(super) fn seed_prelude(&mut self, prelude: &[u8]) {
+        if !prelude.is_empty() {
+            self.evict(prelude);
+        }
+    }
     pub(super) fn prelude(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         for (&mode, &enabled) in &self.state.modes {

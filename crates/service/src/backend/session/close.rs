@@ -276,12 +276,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
-        self.schedule_runtime_history_cache_save(id);
-        self.state.history.last_cached_fingerprints.remove(id);
-        self.state
-            .history
-            .history_needs_full_reconciliation
-            .remove(id);
+        self.schedule_durable_history_save(id);
+        self.state.history.durable_fingerprints.remove(id);
+        self.state.history.live_coalescer.remove(id);
         self.state.history.deferred_history_reads.remove(id);
         self.state.history.history_refresh.remove(id);
         self.state.history.history_recovery.remove(id);

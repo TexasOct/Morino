@@ -47,10 +47,25 @@ pub(in crate::backend) struct RetainedOpening {
     catalog_context: u64,
     pub(in crate::backend) source_revision: u64,
     history_loading: bool,
-    pub(in crate::backend) cold: Option<ColdHistory>,
+    pub(in crate::backend) reading: Option<ColdReadingState>,
+    pub(in crate::backend) needs_full_reconciliation: bool,
     transitioned: bool,
     pub(in crate::backend) history_error: Option<BackendError>,
     deferred_catalog_diagnostics: Vec<String>,
+}
+
+pub(in crate::backend) enum ColdReadingState {
+    NativeIndex(ColdHistory),
+    DurableWindow(octarium_api::snapshots::ReadingWindow),
+}
+
+impl ColdReadingState {
+    pub(in crate::backend) fn window(&self) -> octarium_api::snapshots::ReadingWindow {
+        match self {
+            Self::NativeIndex(cold) => cold.window,
+            Self::DurableWindow(window) => *window,
+        }
+    }
 }
 
 pub(in crate::backend) struct ColdHistory {
@@ -82,11 +97,13 @@ enum Pending {
 
 enum Outcome {
     PageCleanup,
-    CachedRuntimeHistory(
-        SessionKey,
-        octarium_agent_protocol::NativeSessionRef,
-        Box<octarium_domain::session::history::HistoryBatch>,
-    ),
+    DurableRuntimeHistory {
+        key: SessionKey,
+        native: octarium_agent_protocol::NativeSessionRef,
+        batch: Box<octarium_domain::session::history::HistoryBatch>,
+        reading_window: Option<octarium_api::snapshots::ReadingWindow>,
+        meta_epoch: u64,
+    },
     Preview(u64, Result<QueryResult, BackendError>),
     Project(u64, Result<QueryResult, BackendError>),
     WorkspaceSearch(u64, Result<QueryResult, BackendError>),

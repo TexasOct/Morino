@@ -156,7 +156,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let anchor_id = match anchor {
             PageAnchor::Hint(anchor) | PageAnchor::Required(anchor) => anchor,
         };
-        let retained_fallback =
+        let durable_page_context =
             (before.is_none() && catalog.requires_runtime_history(&key.session)).then(|| {
                 self.state
                     .sessions
@@ -165,12 +165,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .map(|resource| {
                         let conversation = resource.conversation();
                         (
-                            crate::backend::history::retained::snapshot_confirmed_entries(
+                            crate::backend::history::durable_pages::snapshot_confirmed_entries(
                                 conversation,
                                 crate::backend::history::pages::INDEX_RECORDS,
                             ),
                             anchor_id.is_some_and(|anchor| {
-                                crate::backend::history::retained::provisional_tail_anchor(
+                                crate::backend::history::durable_pages::provisional_tail_anchor(
                                     conversation,
                                     anchor,
                                 )
@@ -223,7 +223,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             },
         );
         let tx = self.state.sessions.opening.tx.clone();
-        let runtime_cache = self.state.history.runtime_cache.clone();
+        let durable_history = self.state.history.durable_history.clone();
+        let durable_flusher = self.state.history.durable_writer.flusher();
+        let has_durable_window = matches!(
+            self.state
+                .sessions
+                .opening
+                .sessions
+                .get(&fence.key.session)
+                .and_then(|opening| opening.reading.as_ref()),
+            Some(super::ColdReadingState::DurableWindow(_))
+        );
+        let confirmed_leaf_id = durable_page_context
+            .as_ref()
+            .and_then(|(entries, _)| entries.last().and_then(|entry| entry.id.clone()));
         self.state
             .services
             .runtime
@@ -235,27 +248,43 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             Err(octarium_agent_protocol::HistoryPageError::Catalog(
                                 octarium_agent_protocol::AgentCatalogError::Unsupported,
                             )) => {
-                                if let Some((entries, provisional_anchor)) = retained_fallback {
-                                    let entries = if !entries.is_empty() {
-                                        entries
-                                    } else if let Ok(Some(cached)) = runtime_cache
-                                        .load(&fence.key.session, &fence.native.locator)
-                                        && !cached.entries.is_empty()
+                                if let Some((entries, provisional_anchor)) = durable_page_context {
+                                    durable_flusher.flush_session(&fence.key.session);
+                                    let mut meta = durable_history
+                                        .read_meta(&fence.key.session, &fence.native.locator)
+                                        .ok()
+                                        .flatten();
+                                    let needs_sync = !entries.is_empty()
+                                        && !has_durable_window
+                                        && meta.as_ref().is_none_or(|m| {
+                                            m.entry_count < entries.len()
+                                                || m.leaf_id != confirmed_leaf_id
+                                        });
+                                    if needs_sync {
+                                        let truncated = entries
+                                            .first()
+                                            .is_some_and(|entry| entry.parent_id.is_some());
+                                        if let Ok(synced) = durable_history.replace_full(
+                                            &fence.key.session,
+                                            &fence.native.locator,
+                                            0,
+                                            confirmed_leaf_id.clone(),
+                                            &entries,
+                                            truncated,
+                                        ) {
+                                            meta = Some(synced);
+                                        }
+                                    }
+                                    if let Some(meta) = meta
+                                        && meta.entry_count > 0
                                     {
-                                        cached.entries
-                                    } else {
-                                        entries
-                                    };
-                                    // An empty retained snapshot has no page port: it is a
-                                    // capability answer, not an anchor miss. Serving an
-                                    // empty source would turn a strict anchored tail open
-                                    // into `AnchorNotFound`, which the UI must show as a
-                                    // retryable read failure.
-                                    if !entries.is_empty() {
                                         return Ok(Box::new(
-                                            crate::backend::history::retained::RetainedHistoryPageSource::new(
-                                                entries,
+                                            crate::backend::history::durable_pages::DiskBackedHistoryPageSource::new(
+                                                durable_history,
+                                                fence.key.session.clone(),
+                                                fence.native.locator.clone(),
                                                 catalog.clone(),
+                                                meta.epoch,
                                             )
                                             .with_provisional_tail_anchor(provisional_anchor),
                                         ));
@@ -287,7 +316,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn prune_history_pages(&mut self, all: bool) {
         if all {
             for opening in self.state.sessions.opening.sessions.values_mut() {
-                opening.cold = None;
+                opening.reading = None;
             }
         }
         let now = std::time::Instant::now();

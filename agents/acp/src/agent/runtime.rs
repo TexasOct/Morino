@@ -1378,6 +1378,7 @@ impl SessionHost {
         let native = run.native.clone();
         let load_supported = run.stream.supports_load_session();
         let resume_supported = run.stream.supports_resume_session();
+        let adopted_live_process = run.stream.adopted_live_process();
         let history_replay = load_supported && !run.stream.resumed_without_replay();
         self.retained_native = Some((request.session, native.clone()));
         self.retired = None;
@@ -1388,7 +1389,7 @@ impl SessionHost {
                 SessionRecoverySupport {
                     exact_native_load: load_supported || resume_supported,
                     history_replay,
-                    live_reattach: false,
+                    live_reattach: adopted_live_process,
                 },
             ),
         )

@@ -6,15 +6,15 @@ use crate::domain::SessionId;
 /// history from a runtime.
 pub(in crate::backend) struct HistoryState {
     pub(in crate::backend) pages: crate::backend::history::pages::PageReaders,
-    pub(in crate::backend) runtime_cache: octarium_store::persistence::HistoryCacheStore,
-    pub(in crate::backend) cache_writer: crate::backend::history::cache::RuntimeHistoryCacheWriter,
-    pub(in crate::backend) last_cached_fingerprints:
-        HashMap<SessionId, crate::backend::history::cache::CacheFingerprint>,
+    pub(in crate::backend) durable_history: octarium_store::persistence::DurableHistoryStore,
+    pub(in crate::backend) durable_writer:
+        crate::backend::history::durable_writer::DurableHistoryWriter,
+    pub(in crate::backend) durable_fingerprints:
+        HashMap<SessionId, crate::backend::history::durable_writer::DurableHistoryFingerprint>,
+    pub(in crate::backend) live_coalescer:
+        crate::backend::history::coalescer::LiveStreamCoalescer,
     pub(in crate::backend) history_refresh: std::collections::HashSet<SessionId>,
     pub(in crate::backend) history_recovery: std::collections::HashSet<SessionId>,
-    /// Sessions whose retained history came from cold cache hydration and must
-    /// reconcile from `HistoryAnchor::Head` on the next authoritative read.
-    pub(in crate::backend) history_needs_full_reconciliation: std::collections::HashSet<SessionId>,
     pub(in crate::backend) deferred_history_reads:
         HashMap<SessionId, crate::backend::history::DeferredHistoryRead>,
     /// Exact per-request source identity of accepted history commands.

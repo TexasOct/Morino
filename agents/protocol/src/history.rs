@@ -20,6 +20,7 @@ use crate::{AgentCatalogError, RecordedSelection};
 pub struct HistoryPageLimits {
     max_entries: usize,
     byte_budget: Option<(usize, usize)>,
+    whole_turns: bool,
 }
 impl HistoryPageLimits {
     pub const MAX_ENTRIES: usize = 512;
@@ -31,6 +32,7 @@ impl HistoryPageLimits {
         Ok(Self {
             max_entries: entries,
             byte_budget: None,
+            whole_turns: false,
         })
     }
 
@@ -48,6 +50,17 @@ impl HistoryPageLimits {
         Ok(self)
     }
 
+    /// Expand a backward page boundary slightly earlier to start on a user turn
+    /// boundary when the source tracks turn starts.
+    pub fn with_whole_turns(mut self, whole_turns: bool) -> Self {
+        self.whole_turns = whole_turns;
+        self
+    }
+
+    pub fn whole_turns(self) -> bool {
+        self.whole_turns
+    }
+
     /// `(maximum returned source bytes, maximum scanned source bytes)`.
     pub fn byte_budget(self) -> Option<(usize, usize)> {
         self.byte_budget
@@ -62,6 +75,7 @@ impl Default for HistoryPageLimits {
         Self {
             max_entries: Self::MAX_ENTRIES,
             byte_budget: None,
+            whole_turns: false,
         }
     }
 }
@@ -288,6 +302,17 @@ pub trait HistoryPageSource: Send {
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
         let _ = (anchor, limits);
+        Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
+    }
+
+    /// Forward catch-up page strictly newer than `after`. Sources that only
+    /// support backward paging keep the default `Unsupported`.
+    fn read_after(
+        &mut self,
+        after: &HistoryContinuation,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let _ = (after, limits);
         Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
     }
 }

@@ -264,7 +264,7 @@ pub fn divider() -> View {
         )
 }
 
-fn reading_edge_fade(id: &'static str, height: f32, inset: f32, bottom: bool) -> View {
+fn reading_edge_fade(id: &'static str, height: f32, bottom: bool) -> View {
     let base = view()
         .test_id(id)
         .absolute()
@@ -274,9 +274,9 @@ fn reading_edge_fade(id: &'static str, height: f32, inset: f32, bottom: bool) ->
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true);
     let anchored = if bottom {
-        base.bottom(px(inset)).bg_linear_to_t()
+        base.bottom(px(0.0)).bg_linear_to_t()
     } else {
-        base.top(px(inset)).bg_linear_to_b()
+        base.top(px(0.0)).bg_linear_to_b()
     };
     anchored
         .gradient_from(surfaces::canvas_fade_from())
@@ -292,26 +292,9 @@ fn reading_edge_fade(id: &'static str, height: f32, inset: f32, bottom: bool) ->
 /// `sublayerTransform` shifts the mask during live scroll and blanks the
 /// viewport, while on GPUI Fast it repaints clipped opacity bands per frame.
 pub fn reading_edge_fades() -> [View; 2] {
-    reading_edge_fades_inset(0.0)
-}
-
-/// Reading edge fades anchored to a content viewport inset from its wrapper.
-/// The fade starts at the viewport edge rather than inside the surrounding
-/// padding, so inset content (such as the terminal grid) dissolves visibly.
-pub fn reading_edge_fades_inset(inset: f32) -> [View; 2] {
     [
-        reading_edge_fade(
-            "reading-fade-top",
-            dimension::READING_FADE_TOP,
-            inset,
-            false,
-        ),
-        reading_edge_fade(
-            "reading-fade-bottom",
-            dimension::READING_FADE_BOTTOM,
-            inset,
-            true,
-        ),
+        reading_edge_fade("reading-fade-top", dimension::READING_FADE_TOP, false),
+        reading_edge_fade("reading-fade-bottom", dimension::READING_FADE_BOTTOM, true),
     ]
 }
 

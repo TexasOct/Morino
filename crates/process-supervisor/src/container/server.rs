@@ -223,12 +223,12 @@ async fn handle_connection(
 async fn serve_attach(
     proc: Arc<HostedProc>,
     mut cursor: u64,
-    mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut write_half: tokio::net::unix::OwnedWriteHalf,
 ) -> io::Result<()> {
     let mut stderr_seen = 0u64;
     let mut exit_sent = false;
-    let mut line = String::new();
+    let mut lines = reader.lines();
 
     loop {
         loop {
@@ -274,13 +274,12 @@ async fn serve_attach(
         }
 
         let notified = proc.output_notify.notified();
-        line.clear();
         tokio::select! {
             () = notified => {}
-            read_res = reader.read_line(&mut line) => {
+            read_res = lines.next_line() => {
                 match read_res {
-                    Ok(0) | Err(_) => return Ok(()),
-                    Ok(_) => {
+                    Ok(None) | Err(_) => return Ok(()),
+                    Ok(Some(line)) => {
                         let Ok(frame) = serde_json::from_str::<ClientFrame>(&line) else {
                             continue;
                         };

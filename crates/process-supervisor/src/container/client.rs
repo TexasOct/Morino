@@ -7,7 +7,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde::de::DeserializeOwned;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     net::UnixStream,
 };
 
@@ -200,7 +200,7 @@ impl ContainerClient {
         Ok((
             summary,
             AttachedStream {
-                reader,
+                lines: reader.lines(),
                 writer: w,
             },
         ))
@@ -208,7 +208,7 @@ impl ContainerClient {
 }
 
 pub struct AttachedStream {
-    reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    lines: Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
     writer: tokio::net::unix::OwnedWriteHalf,
 }
 
@@ -226,9 +226,7 @@ pub enum AttachedEvent {
 impl AttachedStream {
     pub fn split(self) -> (AttachedReader, AttachedWriter) {
         (
-            AttachedReader {
-                reader: self.reader,
-            },
+            AttachedReader { lines: self.lines },
             AttachedWriter {
                 writer: self.writer,
             },
@@ -236,7 +234,7 @@ impl AttachedStream {
     }
 
     pub async fn recv(&mut self) -> Result<Option<AttachedEvent>, ClientError> {
-        recv_frame(&mut self.reader).await
+        recv_frame(&mut self.lines).await
     }
 
     async fn send(&mut self, frame: &ClientFrame) -> Result<(), ClientError> {
@@ -280,12 +278,19 @@ impl AttachedStream {
 }
 
 pub struct AttachedReader {
-    reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    lines: Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
 }
 
 impl AttachedReader {
+    #[cfg(test)]
+    pub(super) fn from_read_half(read_half: tokio::net::unix::OwnedReadHalf) -> Self {
+        Self {
+            lines: BufReader::new(read_half).lines(),
+        }
+    }
+
     pub async fn recv(&mut self) -> Result<Option<AttachedEvent>, ClientError> {
-        recv_frame(&mut self.reader).await
+        recv_frame(&mut self.lines).await
     }
 }
 
@@ -314,13 +319,11 @@ impl AttachedWriter {
 }
 
 async fn recv_frame(
-    reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
+    lines: &mut Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
 ) -> Result<Option<AttachedEvent>, ClientError> {
-    let mut line = String::new();
-    let n = reader.read_line(&mut line).await?;
-    if n == 0 {
+    let Some(line) = lines.next_line().await? else {
         return Ok(None);
-    }
+    };
     let frame: ServerFrame = serde_json::from_str(&line).map_err(|e| ClientError {
         code: "decode".to_owned(),
         detail: e.to_string(),

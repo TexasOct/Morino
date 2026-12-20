@@ -125,8 +125,20 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     octarium_ui_kit::scope::provide_scope(octarium_ui_kit::scope::UiScope::default());
     state.bind_overlays();
     let foreground = state.window_foreground;
+    let flush_state = state.clone();
+    let prev_lifecycle = std::cell::Cell::new(nsh_core::element::lifecycle());
     effect(move || {
-        let active = nsh_core::element::lifecycle() == nsh_core::platform::Lifecycle::Active
+        let phase = nsh_core::element::lifecycle();
+        let was_active = prev_lifecycle.replace(phase) == nsh_core::platform::Lifecycle::Active;
+        if was_active
+            && matches!(
+                phase,
+                nsh_core::platform::Lifecycle::Inactive | nsh_core::platform::Lifecycle::Background
+            )
+        {
+            flush_state.flush_persistence();
+        }
+        let active = phase == nsh_core::platform::Lifecycle::Active
             && nsh_core::element::desktop::window_state()
                 .is_none_or(|window| window.focused && window.visible && !window.minimized);
         if foreground.get_untracked() != active {
@@ -519,7 +531,13 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     let copy = installed.copy;
     let host = AppHost::new(installed.settings.clone());
     installed.register_services(&host);
-    let presentation = super::process::presentation_store().ok();
+    let presentation = match super::process::presentation_store() {
+        Ok(store) => Some(store),
+        Err(error) => {
+            eprintln!("Presentation store unavailable: {error}");
+            None
+        }
+    };
     if let Some(store) = &presentation {
         host.register_service(Rc::new(octarium_ui_files::surface::FileViewerStateService(
             std::sync::Arc::new(octarium_ui_files::runtime::ClientFileViewerStateStore(
@@ -1804,7 +1822,8 @@ mod tests {
         };
 
         // Disconnected phone: title above subtitle, search hidden, tools stays visible until sidebar opens.
-        let mut offline = Harness::phone(&Root::new::<OfflineShell>(|| ()), 402., 874., insets, 0.0);
+        let mut offline =
+            Harness::phone(&Root::new::<OfflineShell>(|| ()), 402., 874., insets, 0.0);
         let offline_title = offline
             .core
             .measure(offline.ids["mobile-header-title"])
@@ -1863,5 +1882,529 @@ mod tests {
                 "{id} must hide while full-screen sidebar is open"
             );
         }
+    }
+
+    fn touch_path(app: &Harness, mut id: nsh_core::NodeId) -> Vec<nsh_core::NodeId> {
+        let mut path = vec![id];
+        while let Some(&parent) = app.parents.get(&id) {
+            path.push(parent);
+            id = parent;
+        }
+        path
+    }
+
+    fn dispatch_touch(
+        app: &mut Harness,
+        phase: nsh_core::TouchPhase,
+        target: nsh_core::NodeId,
+        path: &[nsh_core::NodeId],
+        page_x: f32,
+        page_y: f32,
+        timestamp: f64,
+        activated: Option<nsh_core::NodeId>,
+    ) {
+        let payload = nsh_core::EventPayload::Touch(Box::new(nsh_core::TouchEvent {
+            phase,
+            timestamp,
+            modifiers: Default::default(),
+            activated,
+            points: vec![nsh_core::TouchPoint {
+                id: 1,
+                target,
+                path: if phase == nsh_core::TouchPhase::Start {
+                    path.to_vec()
+                } else {
+                    Vec::new()
+                },
+                page: point(px(page_x), px(page_y)),
+                location: point(px(8.0), px(8.0)),
+                changed: true,
+                pointer_type: nsh_core::PointerType::Touch,
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                coalesced: Vec::new(),
+                eraser: false,
+                barrel: false,
+            }],
+        }));
+        app.core
+            .component_event(nsh_core::ROOT_ID, nsh_core::EventKind::Touch, &payload);
+        app.settle();
+    }
+
+    fn touch_drag_node(
+        app: &mut Harness,
+        target: nsh_core::NodeId,
+        to_y: f32,
+        activated: Option<nsh_core::NodeId>,
+    ) {
+        let measured = app.core.measure(target).expect("measure drag target");
+        let start_x = measured.page.x.0 + measured.frame.size.width.0 * 0.5;
+        let start_y = measured.page.y.0 + measured.frame.size.height.0 * 0.5;
+        let path = touch_path(app, target);
+        dispatch_touch(
+            app,
+            nsh_core::TouchPhase::Start,
+            target,
+            &path,
+            start_x,
+            start_y,
+            0.0,
+            None,
+        );
+        let dir = if to_y >= start_y { 1.0 } else { -1.0 };
+        dispatch_touch(
+            app,
+            nsh_core::TouchPhase::Move,
+            target,
+            &path,
+            start_x,
+            start_y + dir * 10.0,
+            16.0,
+            activated,
+        );
+        dispatch_touch(
+            app,
+            nsh_core::TouchPhase::Move,
+            target,
+            &path,
+            start_x,
+            to_y,
+            32.0,
+            None,
+        );
+        dispatch_touch(
+            app,
+            nsh_core::TouchPhase::End,
+            target,
+            &path,
+            start_x,
+            to_y,
+            48.0,
+            None,
+        );
+    }
+
+    fn multi_daemon_reorder_fixture() -> (
+        Snapshot,
+        octarium_api::BackendId,
+        octarium_api::BackendId,
+        octarium_domain::workspace::ProjectId,
+        octarium_domain::workspace::ProjectId,
+        octarium_domain::workspace::ProjectId,
+        octarium_api::WorkspaceKey,
+        octarium_api::WorkspaceKey,
+        octarium_api::WorkspaceKey,
+        octarium_api::WorkspaceKey,
+    ) {
+        use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+        use octarium_domain::workspace::{ProjectId, WorkspaceId};
+        use octarium_ui_workspace::snapshot::{
+            DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow,
+            WorkspaceRow,
+        };
+
+        let primary_backend = BackendId::parse("local").unwrap();
+        let secondary_backend = BackendId::parse("remote").unwrap();
+        let primary_service = ServiceId {
+            backend: primary_backend.clone(),
+            epoch: 1,
+        };
+        let secondary_service = ServiceId {
+            backend: secondary_backend.clone(),
+            epoch: 2,
+        };
+        let v_primary = RegistryVersion {
+            generation: "g-1".into(),
+            revision: 1,
+        };
+        let v_secondary = RegistryVersion {
+            generation: "g-2".into(),
+            revision: 1,
+        };
+        let p_alpha = ProjectId::from_persisted_path(std::path::Path::new("/tmp/alpha")).unwrap();
+        let p_beta = ProjectId::from_persisted_path(std::path::Path::new("/tmp/beta")).unwrap();
+        let p_sec = ProjectId::from_persisted_path(std::path::Path::new("/tmp/sec")).unwrap();
+        let ws_a1 = WorkspaceKey {
+            backend: primary_backend.clone(),
+            workspace: WorkspaceId::parse("ws-a1").unwrap(),
+        };
+        let ws_a2 = WorkspaceKey {
+            backend: primary_backend.clone(),
+            workspace: WorkspaceId::parse("ws-a2").unwrap(),
+        };
+        let ws_s1 = WorkspaceKey {
+            backend: secondary_backend.clone(),
+            workspace: WorkspaceId::parse("ws-s1").unwrap(),
+        };
+        let ws_s2 = WorkspaceKey {
+            backend: secondary_backend.clone(),
+            workspace: WorkspaceId::parse("ws-s2").unwrap(),
+        };
+        let primary_projects = vec![
+            ProjectRow {
+                id: p_alpha.clone(),
+                title: "Project Alpha".into(),
+                archived: false,
+                version: Some(v_primary.clone()),
+            },
+            ProjectRow {
+                id: p_beta.clone(),
+                title: "Project Beta".into(),
+                archived: false,
+                version: Some(v_primary.clone()),
+            },
+        ];
+        let primary_workspaces = vec![
+            WorkspaceRow {
+                key: ws_a1.clone(),
+                title: "WS A1".into(),
+                project: "Project Alpha".into(),
+                project_id: p_alpha.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: ws_a2.clone(),
+                title: "WS A2".into(),
+                project: "Project Alpha".into(),
+                project_id: p_alpha.clone(),
+                checkout: None,
+                naming: None,
+            },
+        ];
+        let secondary_projects = vec![ProjectRow {
+            id: p_sec.clone(),
+            title: "Sec Project".into(),
+            archived: false,
+            version: Some(v_secondary.clone()),
+        }];
+        let secondary_workspaces = vec![
+            WorkspaceRow {
+                key: ws_s1.clone(),
+                title: "Sec WS 1".into(),
+                project: "Sec Project".into(),
+                project_id: p_sec.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: ws_s2.clone(),
+                title: "Sec WS 2".into(),
+                project: "Sec Project".into(),
+                project_id: p_sec.clone(),
+                checkout: None,
+                naming: None,
+            },
+        ];
+
+        let mut snap = Snapshot::connecting(1);
+        snap.connected = true;
+        snap.status = Status::Observing;
+        snap.registry_request = Some(1);
+        snap.registry_service = Some(primary_service.clone());
+        snap.registry_version = Some(v_primary.clone());
+        snap.selected = Some(ws_a1.clone());
+        snap.projects = primary_projects.clone();
+        snap.workspaces = primary_workspaces.clone();
+        snap.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: std::path::PathBuf::from("/tmp/local.sock"),
+                },
+                service: Some(primary_service),
+                hostname: Some("local".into()),
+                verified_backend: Some(primary_backend.clone()),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: Some(v_primary),
+                projects: primary_projects,
+                workspaces: primary_workspaces,
+            },
+            DaemonRow {
+                id: None,
+                key: "remote".into(),
+                label: "Remote".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "127.0.0.1".into(),
+                    port: 9443,
+                },
+                service: Some(secondary_service),
+                hostname: Some("remote".into()),
+                verified_backend: Some(secondary_backend.clone()),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: Some(v_secondary),
+                projects: secondary_projects,
+                workspaces: secondary_workspaces,
+            },
+        ];
+        (
+            snap,
+            primary_backend,
+            secondary_backend,
+            p_alpha,
+            p_beta,
+            p_sec,
+            ws_a1,
+            ws_a2,
+            ws_s1,
+            ws_s2,
+        )
+    }
+
+    thread_local! {
+        static TEST_STORE: RefCell<Option<octarium_ui_core::store::ClientStore>> =
+            const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn ReorderShell() -> impl IntoElement {
+        nsh_core::element::set_tokens(style::tokens());
+        let snap = TEST_SNAPSHOT.with(|slot| slot.borrow().clone().expect("reorder snapshot"));
+        let store = TEST_STORE.with(|slot| slot.borrow().clone().expect("reorder store"));
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
+        )
+        .read_only();
+        let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+        let state = ShellState::with_presentation(
+            copy,
+            crate::nsh::shell::notifications::WindowNotifications::new(),
+            AppHost::new(settings),
+            Some(store),
+            |_, snapshot| {
+                let model = signal(snap);
+                snapshot.connected = computed(move || model.with(|m| m.connected));
+                snapshot.workspace_id = computed(move || {
+                    model.with(|m| {
+                        m.selected
+                            .as_ref()
+                            .and_then(|key| serde_json::to_string(key).ok())
+                    })
+                });
+                (
+                    ClientLink {
+                        model,
+                        connection: None,
+                    },
+                    None,
+                )
+            },
+        );
+        surface_shell(state, copy)
+    }
+
+    fn sidebar_text_y(app: &Harness, needle: &str) -> f32 {
+        let nav = app.ids["workspace-navigation"];
+        let id = *app
+            .texts
+            .iter()
+            .find(|&(id, t)| {
+                if t.as_str() != needle {
+                    return false;
+                }
+                let mut cur = *id;
+                while let Some(&parent) = app.parents.get(&cur) {
+                    if parent == nav {
+                        return true;
+                    }
+                    cur = parent;
+                }
+                false
+            })
+            .unwrap_or_else(|| panic!("sidebar text not found: {needle}"))
+            .0;
+        app.core.measure(id).unwrap().page.y.0
+    }
+
+    fn label_starting_with(app: &Harness, prefix: &str) -> nsh_core::NodeId {
+        *app.labels
+            .iter()
+            .find(|(label, _)| label.starts_with(prefix))
+            .unwrap_or_else(|| panic!("label starting with {prefix:?} not found"))
+            .1
+    }
+
+    #[test]
+    fn sidebar_desktop_drag_reorders_projects_and_workspaces_across_daemons() {
+        use octarium_ui_core::store::{ClientStore, ProjectKey, Selector};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
+        let (snap, primary, secondary, p_alpha, p_beta, p_sec, ws_a1, ws_a2, ws_s1, ws_s2) =
+            multi_daemon_reorder_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        TEST_STORE.with(|slot| *slot.borrow_mut() = Some(store.clone()));
+
+        let mut app = Harness::without_motion(&Root::new::<ReorderShell>(|| ()), 1180., 780.);
+
+        // 1. Reorder projects: drag Project Beta above Project Alpha.
+        let alpha_y = app
+            .core
+            .measure(app.labels["Project Alpha"])
+            .unwrap()
+            .page
+            .y
+            .0;
+        let beta_btn = app.labels["Project Beta"];
+        touch_drag_node(&mut app, beta_btn, alpha_y + 2.0, None);
+        assert_eq!(
+            store
+                .read(&Selector::project_order(primary.clone()))
+                .value
+                .projects,
+            vec![p_beta.clone(), p_alpha.clone()]
+        );
+        assert!(sidebar_text_y(&app, "Project Beta") < sidebar_text_y(&app, "Project Alpha"));
+
+        // 2. Reorder primary daemon workspaces: drag WS A2 above WS A1.
+        let a1_btn = label_starting_with(&app, "WS A1 ·");
+        let a2_btn = label_starting_with(&app, "WS A2 ·");
+        let a1_y = app.core.measure(a1_btn).unwrap().page.y.0;
+        touch_drag_node(&mut app, a2_btn, a1_y + 2.0, None);
+        assert_eq!(
+            store
+                .read(&Selector::order(ProjectKey {
+                    backend: primary,
+                    project: p_alpha,
+                }))
+                .value
+                .workspaces,
+            vec![ws_a2.workspace, ws_a1.workspace]
+        );
+        assert!(sidebar_text_y(&app, "WS A2") < sidebar_text_y(&app, "WS A1"));
+
+        // 3. Reorder secondary daemon workspaces: drag Sec WS 2 above Sec WS 1.
+        let s1_btn = label_starting_with(&app, "Sec WS 1 ·");
+        let s2_btn = label_starting_with(&app, "Sec WS 2 ·");
+        let s1_y = app.core.measure(s1_btn).unwrap().page.y.0;
+        touch_drag_node(&mut app, s2_btn, s1_y + 2.0, None);
+        assert_eq!(
+            store
+                .read(&Selector::order(ProjectKey {
+                    backend: secondary,
+                    project: p_sec,
+                }))
+                .value
+                .workspaces,
+            vec![ws_s2.workspace, ws_s1.workspace]
+        );
+        assert!(sidebar_text_y(&app, "Sec WS 2") < sidebar_text_y(&app, "Sec WS 1"));
+    }
+
+    #[test]
+    fn sidebar_mobile_drag_handle_reorders_without_stealing_row_scroll() {
+        use octarium_ui_core::store::{ClientStore, ProjectKey, Selector};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
+        let (snap, primary, _, p_alpha, p_beta, _, ws_a1, ws_a2, _, _) =
+            multi_daemon_reorder_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        TEST_STORE.with(|slot| *slot.borrow_mut() = Some(store.clone()));
+
+        let insets = nsh_core::EdgeInsets {
+            top: Points(59.0),
+            right: Points(0.0),
+            bottom: Points(34.0),
+            left: Points(0.0),
+        };
+        let mut app = Harness::phone(&Root::new::<ReorderShell>(|| ()), 402., 874., insets, 0.0);
+        press_test_id(&mut app, "mobile-workspace-trigger");
+
+        // Dragging the row body vertically must NOT reorder on mobile (preserves UIScrollView scroll).
+        let alpha_y = app
+            .core
+            .measure(app.labels["Project Alpha"])
+            .unwrap()
+            .page
+            .y
+            .0;
+        let beta_btn = app.labels["Project Beta"];
+        touch_drag_node(&mut app, beta_btn, alpha_y + 2.0, None);
+        assert!(
+            store
+                .read(&Selector::project_order(primary.clone()))
+                .value
+                .projects
+                .is_empty()
+        );
+
+        let find_handle = |app: &Harness, row_y: f32| -> (nsh_core::NodeId, nsh_core::NodeId) {
+            let is_handle_box = |node: nsh_core::NodeId| {
+                app.core.measure(node).is_some_and(|m| {
+                    m.frame.size.width.0 == 32.0
+                        && m.frame.size.height.0 == dimension::MOBILE_TOUCH
+                        && (m.page.y.0 - row_y).abs() < 24.0
+                })
+            };
+            app.frames
+                .keys()
+                .copied()
+                .find_map(|node| {
+                    if !is_handle_box(node) {
+                        return None;
+                    }
+                    let parent = *app.parents.get(&node)?;
+                    is_handle_box(parent).then_some((node, parent))
+                })
+                .expect("drag handle and pan owner")
+        };
+
+        // 1. Reorder projects via mobile drag handle.
+        let beta_row_y = app
+            .core
+            .measure(app.labels["Project Beta"])
+            .unwrap()
+            .page
+            .y
+            .0;
+        let (handle_node, pan_owner) = find_handle(&app, beta_row_y);
+        touch_drag_node(&mut app, handle_node, alpha_y + 2.0, Some(pan_owner));
+        assert_eq!(
+            store
+                .read(&Selector::project_order(primary.clone()))
+                .value
+                .projects,
+            vec![p_beta, p_alpha.clone()]
+        );
+        assert!(sidebar_text_y(&app, "Project Beta") < sidebar_text_y(&app, "Project Alpha"));
+
+        // 2. Reorder workspaces via mobile drag handle.
+        let a1_btn = label_starting_with(&app, "WS A1 ·");
+        let a2_btn = label_starting_with(&app, "WS A2 ·");
+        let a1_y = app.core.measure(a1_btn).unwrap().page.y.0;
+        let a2_y = app.core.measure(a2_btn).unwrap().page.y.0;
+        let (ws_handle, ws_pan_owner) = find_handle(&app, a2_y);
+        touch_drag_node(&mut app, ws_handle, a1_y + 2.0, Some(ws_pan_owner));
+        assert_eq!(
+            store
+                .read(&Selector::order(ProjectKey {
+                    backend: primary,
+                    project: p_alpha,
+                }))
+                .value
+                .workspaces,
+            vec![ws_a2.workspace, ws_a1.workspace]
+        );
+        assert!(sidebar_text_y(&app, "WS A2") < sidebar_text_y(&app, "WS A1"));
     }
 }

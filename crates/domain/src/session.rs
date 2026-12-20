@@ -14,6 +14,7 @@ pub mod projection;
 pub mod prompt;
 pub mod provenance;
 pub mod queue;
+pub mod reading;
 pub mod settings;
 pub mod subagents;
 pub mod tool;

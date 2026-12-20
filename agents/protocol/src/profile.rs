@@ -18,6 +18,16 @@ pub enum SettingsDiscovery {
     Session,
 }
 
+/// Three-state runtime attach contract (plus file-backed native history).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AttachHistoryMode {
+    #[default]
+    NativeFileBacked,
+    FullReplay,
+    NoReplayResume,
+    AdoptedLiveProcess,
+}
+
 /// Static or negotiated capability to recover an existing native session without
 /// fabricating a fresh replacement conversation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +51,18 @@ impl SessionRecoverySupport {
 
     pub const fn supports_exact_recovery(self) -> bool {
         self.exact_native_load || self.live_reattach
+    }
+
+    pub const fn attach_history_mode(self) -> AttachHistoryMode {
+        if self.live_reattach {
+            AttachHistoryMode::AdoptedLiveProcess
+        } else if self.exact_native_load && self.history_replay {
+            AttachHistoryMode::FullReplay
+        } else if self.exact_native_load {
+            AttachHistoryMode::NoReplayResume
+        } else {
+            AttachHistoryMode::NativeFileBacked
+        }
     }
 }
 

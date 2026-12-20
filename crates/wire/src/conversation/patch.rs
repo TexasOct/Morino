@@ -445,6 +445,12 @@ conversation_fields! {
     pending_history_updates: Vec<WireSessionEntry>
         => |value| Ok(value.iter().map(Into::into).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());
+    durable_view: octarium_domain::HistoryView
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
+    live_revision: octarium_domain::LiveRevision
+        => |value| Ok(*value),
+        |value| Ok(value);
     observation_watermark: u64
         => |value| Ok(*value),
         |value| Ok(value);

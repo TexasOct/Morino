@@ -242,6 +242,10 @@ pub struct WireConversationSnapshot {
     pub hidden_live_messages: Vec<WireNormalizedMessage>,
     pub pending_appended_entries: Vec<WireSessionEntry>,
     pub pending_history_updates: Vec<WireSessionEntry>,
+    #[serde(default)]
+    pub durable_view: octarium_domain::HistoryView,
+    #[serde(default)]
+    pub live_revision: octarium_domain::LiveRevision,
     pub observation_watermark: u64,
 }
 
@@ -323,6 +327,8 @@ impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
                 .iter()
                 .map(Into::into)
                 .collect(),
+            durable_view: value.durable_view.clone(),
+            live_revision: value.live_revision,
             observation_watermark: value.observation_watermark,
         })
     }
@@ -390,6 +396,8 @@ impl TryFrom<WireConversationSnapshot>
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            durable_view: value.durable_view,
+            live_revision: value.live_revision,
             observation_watermark: value.observation_watermark,
         })
     }

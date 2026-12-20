@@ -212,3 +212,84 @@ fn a_fresh_grid_replays_only_after_its_geometry_matches_the_controller() {
         None
     );
 }
+
+#[test]
+fn edge_fades_anchor_to_whole_row_viewport_without_vertical_padding() {
+    use std::collections::HashMap;
+
+    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
+    use octarium_ui_kit::{design::dimension, style::reading_edge_fades};
+
+    use super::super::presentation::GRID_INSET;
+
+    #[component]
+    fn TerminalFadeHarness() -> impl IntoElement {
+        let pane_height = 170.0_f32;
+        let line_height = 16.0_f32;
+        let rows = (pane_height / line_height).floor() as u32;
+        let rem = remainder_height(pane_height, rows, line_height, 1.0);
+        view()
+            .flex_col()
+            .w(px(300.0))
+            .h(px(pane_height))
+            .px(px(GRID_INSET))
+            .child(
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .w_full()
+                    .min_h(px(0.0))
+                    .child(
+                        view()
+                            .test_id("whole-row-viewport")
+                            .relative()
+                            .flex_1()
+                            .w_full()
+                            .min_h(px(0.0))
+                            .children(reading_edge_fades()),
+                    )
+                    .child(view().flex_none().h(px(rem))),
+            )
+    }
+
+    let size = nsh_core::Size::new(px(300.0), px(170.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<TerminalFadeHarness>(|| ()));
+
+    let mut ids: HashMap<String, NodeId> = HashMap::new();
+    let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
+    for _ in 0..4 {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::Frame { id, frame } => {
+                        frames.insert(id, frame);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let viewport = frames[&ids["whole-row-viewport"]];
+    let top = frames[&ids["reading-fade-top"]];
+    let bottom = frames[&ids["reading-fade-bottom"]];
+
+    assert_eq!(viewport.origin.y.0, 0.0);
+    assert_eq!(viewport.size.height.0, 160.0);
+    assert_eq!(top.origin.y.0, 0.0);
+    assert_eq!(top.size.height.0, dimension::READING_FADE_TOP);
+    assert_eq!(
+        bottom.origin.y.0,
+        160.0 - dimension::READING_FADE_BOTTOM
+    );
+    assert_eq!(bottom.size.height.0, dimension::READING_FADE_BOTTOM);
+    assert_eq!(bottom.origin.y.0 + bottom.size.height.0, 160.0);
+}

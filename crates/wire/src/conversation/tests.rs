@@ -123,6 +123,8 @@ fn snapshot_with_history(history_entries: Vec<WireEntryMetadata>) -> WireConvers
         hidden_live_messages: Vec::new(),
         pending_appended_entries: Vec::new(),
         pending_history_updates: Vec::new(),
+        durable_view: Default::default(),
+        live_revision: Default::default(),
         observation_watermark: 0,
     }
 }

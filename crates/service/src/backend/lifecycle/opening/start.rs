@@ -555,7 +555,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 catalog_context: 0,
                 source_revision: revision,
                 history_loading: false,
-                cold: None,
+                reading: None,
+                needs_full_reconciliation: false,
                 transitioned: false,
                 history_error: None,
                 deferred_catalog_diagnostics: Vec::new(),
@@ -638,12 +639,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             && self
                 .state
                 .history
-                .runtime_cache
+                .durable_history
                 .exists(&key.session, &native)
             && let Ok(catalog) = self.state.services.runtime.session_catalog(&key.session)
             && let Ok(mut producer) = self.state.sessions.opening.producer()
         {
-            let runtime_cache = self.state.history.runtime_cache.clone();
+            const COLD_TAIL_HYDRATION_ENTRIES: usize = 1024;
+            let durable_history = self.state.history.durable_history.clone();
             let tx = self.state.sessions.opening.tx.clone();
             let job_key = key.clone();
             self.state
@@ -651,11 +653,29 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .runtime
                 .opening_workers()
                 .spawn(Box::new(move || {
-                    let outcome = match runtime_cache.load(&job_key.session, &native) {
-                        Ok(Some(cached)) if !cached.entries.is_empty() => {
-                            match catalog.retained_history(&cached.entries, cached.leaf_id) {
+                    let outcome = match durable_history.read_tail_window(
+                        &job_key.session,
+                        &native,
+                        COLD_TAIL_HYDRATION_ENTRIES,
+                    ) {
+                        Ok(Some(tail)) if !tail.entries.is_empty() => {
+                            let omitted = tail.omitted_entries;
+                            let reading_window = (omitted > 0).then_some(
+                                octarium_api::snapshots::ReadingWindow {
+                                    timeline_start: omitted as u64,
+                                    omitted_entries: omitted as u64,
+                                },
+                            );
+                            let meta_epoch = tail.meta.epoch;
+                            match catalog.retained_history(&tail.entries, tail.meta.leaf_id) {
                                 Ok(batch) if !batch.entries.is_empty() => {
-                                    Outcome::CachedRuntimeHistory(job_key, native, Box::new(batch))
+                                    Outcome::DurableRuntimeHistory {
+                                        key: job_key,
+                                        native,
+                                        batch: Box::new(batch),
+                                        reading_window,
+                                        meta_epoch,
+                                    }
                                 }
                                 _ => Outcome::PageCleanup,
                             }

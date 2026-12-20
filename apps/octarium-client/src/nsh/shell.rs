@@ -147,10 +147,9 @@ impl ShellState {
             }
         });
         let scope = snapshot.workspace_id;
-        let initial_layouts = store
+        let (initial_active_workspace, initial_layouts) = store
             .as_ref()
             .and_then(|store| store.load_all().ok())
-            .map(|(_, map)| map)
             .unwrap_or_default();
         let writer = store.as_ref().map(SurfaceLayoutStore::writer);
         let frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
@@ -203,7 +202,14 @@ impl ShellState {
             host_filter,
         };
 
-        layout::install_effects(&shell, scope, initial_layouts, empty, writer);
+        layout::install_effects(
+            &shell,
+            scope,
+            initial_active_workspace,
+            initial_layouts,
+            empty,
+            writer,
+        );
         commands::install_command_drain(&shell, wake);
         closing::install_poller(&shell);
 

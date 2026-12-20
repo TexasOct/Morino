@@ -1109,7 +1109,8 @@ impl Grid {
                     .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
                     .child(pictures)
                     .child(terminal)
-                    .child(overlay),
+                    .child(overlay)
+                    .children(octarium_ui_kit::style::reading_edge_fades()),
             )
             .child(view().flex_none().h(remainder))
             .into_element()

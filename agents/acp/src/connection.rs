@@ -180,6 +180,7 @@ pub struct AcpConnection {
     initialized: InitializeResponse,
     session_response: NewSessionResponse,
     resumed_without_replay: bool,
+    adopted_live_process: bool,
     startup_history: Mutex<crate::storage::ReplayCapture>,
     commands: async_channel::Sender<Command>,
     cancel: async_channel::Sender<()>,
@@ -368,11 +369,18 @@ impl AcpConnection {
             }
         };
         match outcome {
-            Ok(Ok((initialized, session_response, history, resumed_without_replay))) => Ok(Self {
+            Ok(Ok((
+                initialized,
+                session_response,
+                history,
+                resumed_without_replay,
+                adopted_live_process,
+            ))) => Ok(Self {
                 session_id: session_response.session_id.clone(),
                 initialized,
                 session_response,
                 resumed_without_replay,
+                adopted_live_process,
                 startup_history: Mutex::new(history),
                 commands,
                 cancel,
@@ -479,6 +487,10 @@ impl AcpConnection {
 
     pub(crate) fn resumed_without_replay(&self) -> bool {
         self.resumed_without_replay
+    }
+
+    pub(crate) fn adopted_live_process(&self) -> bool {
+        self.adopted_live_process
     }
 
     /// Budget for the adapter's simple text/image content array, not the RPC

@@ -64,7 +64,7 @@ pub(crate) fn run() -> ExitCode {
     )
     .report();
     super::tray::clear();
-    let _ = crate::nsh::process::finish_preferences(false);
+    let _ = crate::nsh::process::finish_preferences();
     startup::release_desktop_resources();
     code
 }

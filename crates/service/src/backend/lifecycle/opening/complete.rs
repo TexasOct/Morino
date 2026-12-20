@@ -6,7 +6,7 @@
 use octarium_agent_protocol::ModelCatalog as OfflineSettings;
 use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 
-use super::{ColdHistory, LoadedHistory, Outcome, Pending, session_error};
+use super::{ColdHistory, ColdReadingState, LoadedHistory, Outcome, Pending, session_error};
 use crate::backend::LocalBackendWorker;
 use crate::domain::HistoryApplyMode;
 use crate::domain::HistoryEffect;
@@ -71,9 +71,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .open_epochs
             .insert(id.clone(), incarnation);
         opening.transitioned = true;
-        // A tail window belongs to the superseded incarnation; neither its
+        // A native tail window belongs to the superseded incarnation; neither its
         // snapshot facts nor its exact reads may survive the transition.
-        opening.cold = None;
+        // A durable runtime window remains active until authoritative Full history arrives.
+        if matches!(opening.reading, Some(ColdReadingState::NativeIndex(_))) {
+            opening.reading = None;
+        }
         if opening.history_loading {
             opening.history_loading = false;
             opening.history_error = Some(session_error(
@@ -100,7 +103,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             match outcome.outcome {
                 Outcome::PageCleanup => {}
-                Outcome::CachedRuntimeHistory(key, native, batch) => {
+                Outcome::DurableRuntimeHistory {
+                    key,
+                    native,
+                    batch,
+                    reading_window,
+                    meta_epoch,
+                } => {
                     let can_apply =
                         self.state
                             .sessions
@@ -139,29 +148,31 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             resource.set_observed_name(name);
                         }
                         let confirmed =
-                            crate::backend::history::retained::snapshot_confirmed_entries(
+                            crate::backend::history::durable_pages::snapshot_confirmed_entries(
                                 resource.conversation(),
                                 crate::backend::history::pages::INDEX_RECORDS,
                             );
                         let leaf_id = resource.conversation().leaf_id.clone();
                         let after_sources = resource.transcript_revision().sources;
                         if !confirmed.is_empty() {
-                            self.state.history.last_cached_fingerprints.insert(
+                            self.state.history.durable_fingerprints.insert(
                                 key.session.clone(),
-                                crate::backend::history::cache::CacheFingerprint::from_entries(
-                                    leaf_id, &confirmed,
+                                crate::backend::history::durable_writer::DurableHistoryFingerprint::from_entries(
+                                    leaf_id,
+                                    &confirmed,
+                                    Some(meta_epoch),
+                                    reading_window.is_some(),
                                 ),
                             );
                         }
-                        self.state
-                            .history
-                            .history_needs_full_reconciliation
-                            .insert(key.session.clone());
                         if let Some(opening) =
                             self.state.sessions.opening.sessions.get_mut(&key.session)
-                            && opening.source_revision == before_sources
                         {
-                            opening.source_revision = after_sources;
+                            opening.reading = reading_window.map(ColdReadingState::DurableWindow);
+                            opening.needs_full_reconciliation = true;
+                            if opening.source_revision == before_sources {
+                                opening.source_revision = after_sources;
+                            }
                         }
                         changed.push(key.session);
                     }
@@ -403,7 +414,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         .opening
                                         .sessions
                                         .get(&key.session)
-                                        .and_then(|opening| opening.cold.as_ref())
+                                        .and_then(|opening| match opening.reading.as_ref() {
+                                            Some(ColdReadingState::NativeIndex(cold)) => Some(cold),
+                                            _ => None,
+                                        })
                                         .map(|cold| cold.selection.clone())
                                         .unwrap_or_default();
                                     (batch, HistoryApplyMode::Full, selection, None)
@@ -474,7 +488,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 .get_mut(&key.session)
                                 .expect("opening");
                             opening.source_revision = resource.transcript_revision().sources;
-                            opening.cold = cold;
+                            opening.reading = cold.map(ColdReadingState::NativeIndex);
                         }
                         Err(error) => {
                             let detail = error.detail.clone();

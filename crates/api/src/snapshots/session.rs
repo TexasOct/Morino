@@ -188,6 +188,8 @@ impl SessionSnapshot {
             current_thinking_level,
             context_tokens,
             usage,
+            durable_view,
+            live_revision,
             observation_watermark
         );
         // Retain a contiguous suffix by item count only for confirmed history.
@@ -233,7 +235,28 @@ impl SessionSnapshot {
                 TimelineItem::Marker(marker) => marker
                     .id
                     .strip_suffix(":model")
-                    .or_else(|| marker.id.strip_suffix(":thinking")),
+                    .or_else(|| marker.id.strip_suffix(":thinking"))
+                    .or_else(|| {
+                        (marker.source
+                            == octarium_domain::session::conversation::TimelineSource::History)
+                            .then(|| {
+                                source
+                                    .pending_appended_entries
+                                    .iter()
+                                    .chain(&source.pending_history_updates)
+                                    .map(|entry| &entry.meta)
+                                    .chain(&source.history_entries)
+                                    .find_map(|entry| {
+                                        let id = entry.id.as_deref()?;
+                                        marker
+                                            .id
+                                            .strip_prefix(id)
+                                            .and_then(|rest| rest.strip_prefix(':'))
+                                            .map(|_| id)
+                                    })
+                            })
+                            .flatten()
+                    }),
                 TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
                 _ => None,
             })

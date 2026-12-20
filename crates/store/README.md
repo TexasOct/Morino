@@ -16,7 +16,7 @@ store: generations, activation manifest, migration and recovery.
 | `persistence/drafts/` | file drafts scoped to backend, workspace, and optional owning session (`redb` 5 `GenerationDraftStore` + legacy fallback/reader) |
 | `persistence/preferences.rs` | client preference custody and the one writer |
 | `persistence/file_operations/` | file-create original-operations journal |
-| `persistence/history_cache.rs` | disposable daemon-side cold-start cache for runtime-history sessions |
+| `persistence/durable_history.rs` | disposable `redb`-backed append-only indexed history store for runtime-history sessions |
 | `workspaces/` | project/workspace registry, dock snapshot, mount, restore, switch |
 | `files/` | workspace file service, tree, watch, instrumented editor resources |
 

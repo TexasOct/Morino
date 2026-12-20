@@ -133,6 +133,7 @@ struct PagedSession {
     next_older: Option<String>,
     tail_available: bool,
     tail_anchor: Option<String>,
+    observed_reading_start: Option<u64>,
     /// The initial strict tail anchor could not be placed by the source, so the
     /// one silent retry reads the tail without an anchor. Provisional live
     /// entries are absent from saved history until the runtime confirms them.
@@ -428,6 +429,7 @@ impl PagedSession {
             next_older: None,
             tail_available: false,
             tail_anchor: None,
+            observed_reading_start: None,
             tail_unanchored: false,
             stale: false,
             confirmed_history_ready: false,
@@ -1514,6 +1516,7 @@ impl HistoryPager {
                     session.pages = 0;
                     session.next_older = None;
                     session.tail_unanchored = false;
+                    session.observed_reading_start = None;
                     session.revision = session.revision.saturating_add(1);
                     session.join = HistoryJoin::NoBoundary;
                     session.jump_pending = true;
@@ -1822,6 +1825,17 @@ impl HistoryPager {
                 .latest
                 .as_ref()
                 .is_some_and(|latest| !session.same_recovery_source(latest));
+        let prev_tail = window::absorbed_tail(&session.entries, &session.parked)
+            .and_then(|entry| Some((entry.meta.id.clone()?, entry.meta.parent_id.clone())));
+        let expected_tail_growth = match &prev_tail {
+            Some((id, parent)) => published
+                .iter()
+                .position(|entry| {
+                    entry.meta.id.as_deref() == Some(id.as_str()) && entry.meta.parent_id == *parent
+                })
+                .map_or(0, |pos| published.len().saturating_sub(pos + 1)),
+            None => published.len(),
+        };
         let absorption = if changed_source {
             session.recovery = Recovery::Unavailable;
             window::Absorption::Detached
@@ -1848,6 +1862,27 @@ impl HistoryPager {
             }
             absorbed
         };
+        let tail_growth = if absorption == window::Absorption::Joined {
+            expected_tail_growth
+        } else {
+            0
+        };
+        let current_reading_start = snapshot.reading_window.map(|window| window.timeline_start);
+        if session.pages > 0
+            && session.next_older.is_none()
+            && !session.stale
+            && !session.pages_unsupported
+            && session
+                .entries
+                .first()
+                .is_some_and(|entry| entry.meta.parent_id.is_some())
+            && let (Some(prev_start), Some(next_start)) =
+                (session.observed_reading_start, current_reading_start)
+            && next_start > prev_start.saturating_add(tail_growth as u64)
+        {
+            session.stale = true;
+        }
+        session.observed_reading_start = current_reading_start;
         if absorption == window::Absorption::Joined {
             session.chain = session.chain.saturating_add(1);
             session.recovery = Recovery::Idle;
@@ -2077,6 +2112,7 @@ fn reopen_newer(
         session.tail_detached = false;
         session.next_older = None;
         session.tail_unanchored = false;
+        session.observed_reading_start = None;
         session.view = None;
         session.pages = 0;
         session.stale = false;

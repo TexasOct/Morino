@@ -730,6 +730,39 @@ fn unsupported_before_confirmed_history_clears_once_confirmed_history_arrives() 
 }
 
 #[test]
+fn expanded_authoritative_reading_window_rearms_cold_cache_eof_on_same_incarnation() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+
+    let mut initial = paging_snapshot(&key);
+    initial.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 10,
+        omitted_entries: 10,
+    });
+    pager.project(&key, &service, &initial);
+
+    let lane = pager.sessions.get_mut(&key).unwrap();
+    lane.pages = 1;
+    lane.next_older = None;
+    lane.stale = false;
+    lane.entries = vec![entry("e500", Some("e499")), entry("e501", Some("e500"))];
+    assert!(!lane.has_older());
+
+    // Authoritative history expands from 12 entries to 502 entries on the same
+    // opening incarnation with zero new live tail entries.
+    let mut expanded = initial.clone();
+    expanded.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 500,
+        omitted_entries: 500,
+    });
+    pager.project(&key, &service, &expanded);
+
+    let lane = pager.sessions.get(&key).unwrap();
+    assert!(lane.stale);
+    assert!(lane.has_older());
+}
+
+#[test]
 fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
     use std::time::{Duration, Instant};
 

@@ -12,6 +12,9 @@ pub(in crate::backend) struct HistoryState {
         HashMap<SessionId, crate::backend::history::cache::CacheFingerprint>,
     pub(in crate::backend) history_refresh: std::collections::HashSet<SessionId>,
     pub(in crate::backend) history_recovery: std::collections::HashSet<SessionId>,
+    /// Sessions whose retained history came from cold cache hydration and must
+    /// reconcile from `HistoryAnchor::Head` on the next authoritative read.
+    pub(in crate::backend) history_needs_full_reconciliation: std::collections::HashSet<SessionId>,
     pub(in crate::backend) deferred_history_reads:
         HashMap<SessionId, crate::backend::history::DeferredHistoryRead>,
     /// Exact per-request source identity of accepted history commands.

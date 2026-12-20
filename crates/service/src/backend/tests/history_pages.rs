@@ -1903,3 +1903,409 @@ fn runtime_history_with_only_provisional_entries_answers_unsupported_when_attach
         ));
     }
 }
+
+#[test]
+fn truncated_cold_cache_forces_head_reconciliation_and_pages_back_to_root() {
+    use octarium_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, ResponsePayload,
+        SessionOperation,
+    };
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(octarium_agents::test_support::Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: octarium_agents::test_support::Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace: Arc::clone(&trace),
+        },
+        runtime_history: true,
+    });
+    let mut h = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    let key = h.session_key("saved");
+    let locator = octarium_agent_protocol::NativeSessionRef::opaque("acp", "saved");
+    h.worker
+        .state
+        .services
+        .registry
+        .admit_native_sessions(
+            &h.workspace.workspace,
+            vec![(
+                key.session.clone(),
+                octarium_agent_protocol::AgentKey::new("acp"),
+                octarium_agent_protocol::NativeSessionIdentity::new(
+                    key.session.clone(),
+                    locator.clone(),
+                ),
+            )],
+        )
+        .unwrap();
+
+    // Seed a truncated cache suffix (entries 550..600 where entry 550 still links to e-549).
+    let full = runtime_history_batch(600);
+    let suffix_meta: Vec<_> = full.entries[550..].iter().map(|e| e.meta.clone()).collect();
+    h.worker
+        .state
+        .history
+        .runtime_cache
+        .save(&key.session, &locator, Some("e-599".into()), &suffix_meta)
+        .unwrap();
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    run_jobs(&mut h);
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        50
+    );
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .last_entry_id
+            .as_deref(),
+        Some("e-599")
+    );
+    assert!(
+        h.worker
+            .state
+            .history
+            .history_needs_full_reconciliation
+            .contains(&key.session)
+    );
+
+    // Attach runtime and trigger refresh_settings_history: must request Head, not After("e599").
+    let attach = h
+        .backend
+        .command(Command::EnsureSessionRuntime {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    h.settle_start(&key.session);
+    assert!(matches!(
+        attach.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let generation = h.worker.attached_generation(&key).unwrap();
+    let commands_before = h.trace.lock().unwrap().commands.len();
+    h.worker.refresh_settings_history(&key.session);
+    let req = {
+        let trace_guard = h.trace.lock().unwrap();
+        let read_cmd = trace_guard.commands[commands_before..]
+            .iter()
+            .find(|(_, _, payload)| payload["type"] == "get_entries")
+            .expect("expected get_entries command");
+        assert!(
+            read_cmd.2.get("after").is_none() && read_cmd.2.get("since").is_none(),
+            "truncated cold cache must reconcile from Head, got: {}",
+            read_cmd.2
+        );
+        read_cmd.1.clone()
+    };
+
+    // Runtime replies with all 600 entries.
+    h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(req),
+            command: Some(SessionOperation::ReadHistory),
+            success: true,
+            error: None,
+            payload: ResponsePayload::History(Some(full)),
+            selection_metadata: None,
+            output: None,
+        })),
+    });
+    h.worker.state.services.runtime.request_poll();
+    run_jobs(&mut h);
+    h.worker
+        .state
+        .services
+        .runtime
+        .drain(Duration::from_secs(5));
+    h.worker.inner.pump();
+
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        600
+    );
+    assert!(
+        !h.worker
+            .state
+            .history
+            .history_needs_full_reconciliation
+            .contains(&key.session)
+    );
+
+    // Paging reaches e0.
+    let mut cursor = None;
+    let mut oldest = None;
+    for _ in 0..8 {
+        let page_req = h
+            .backend
+            .query(Query::SessionHistoryPage {
+                session: key.clone(),
+                before: cursor,
+                anchor: None,
+                strict_anchor: false,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        run_jobs(&mut h);
+        let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) =
+            page_req.try_poll().unwrap()
+        else {
+            panic!("expected retained history page");
+        };
+        if let Some(first) = page.entries.first().and_then(|e| e.meta.id.clone()) {
+            oldest = Some(first);
+        }
+        cursor = page.next_older.clone();
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(oldest.as_deref(), Some("e-0"));
+}
+
+#[test]
+fn cached_runtime_history_preserved_when_runtime_resumes_without_replay() {
+    use octarium_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, ResponsePayload,
+        SessionOperation, SessionRecoverySupport,
+    };
+    use octarium_domain::session::history::HistoryBatch;
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(octarium_agents::test_support::Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: octarium_agents::test_support::Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace: Arc::clone(&trace),
+        },
+        runtime_history: true,
+    });
+    let mut h = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    h.worker
+        .state
+        .services
+        .runtime
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .negotiated_recovery = Some(SessionRecoverySupport {
+        exact_native_load: true,
+        history_replay: false,
+        live_reattach: false,
+    });
+    let key = h.session_key("saved");
+    let locator = octarium_agent_protocol::NativeSessionRef::opaque("acp", "saved");
+    h.worker
+        .state
+        .services
+        .registry
+        .admit_native_sessions(
+            &h.workspace.workspace,
+            vec![(
+                key.session.clone(),
+                octarium_agent_protocol::AgentKey::new("acp"),
+                octarium_agent_protocol::NativeSessionIdentity::new(
+                    key.session.clone(),
+                    locator.clone(),
+                ),
+            )],
+        )
+        .unwrap();
+    let full = runtime_history_batch(20);
+    let suffix_meta: Vec<_> = full.entries[10..].iter().map(|e| e.meta.clone()).collect();
+    h.worker
+        .state
+        .history
+        .runtime_cache
+        .save(&key.session, &locator, Some("e-19".into()), &suffix_meta)
+        .unwrap();
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    run_jobs(&mut h);
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        10
+    );
+
+    let attach = h
+        .backend
+        .command(Command::EnsureSessionRuntime {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    h.settle_start(&key.session);
+    assert!(matches!(
+        attach.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let generation = h.worker.attached_generation(&key).unwrap();
+    // Follow the real initial attach path: reply to get_state so projection.rs
+    // issues get_entries with matching settings.context and op.history_done == false.
+    let state_req = h.issued("get_state");
+    h.reply(
+        &key,
+        generation,
+        &state_req,
+        true,
+        Some(effective_state(&key, "low")),
+    );
+    let levels_req = h
+        .trace
+        .lock()
+        .unwrap()
+        .commands
+        .iter()
+        .rev()
+        .find(|(_, _, payload)| payload["type"] == "get_available_thinking_levels")
+        .map(|(_, id, _)| id.clone());
+    if let Some(levels_req) = levels_req {
+        h.reply(
+            &key,
+            generation,
+            &levels_req,
+            true,
+            Some(serde_json::json!({"levels":["off","low","high"]})),
+        );
+    }
+    let req = h.issued("get_entries");
+    h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(req),
+            command: Some(SessionOperation::ReadHistory),
+            success: true,
+            error: None,
+            payload: ResponsePayload::History(Some(HistoryBatch {
+                entries: Vec::new(),
+                leaf_id: None,
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            })),
+            selection_metadata: None,
+            output: None,
+        })),
+    });
+    h.worker.state.services.runtime.request_poll();
+    run_jobs(&mut h);
+    h.worker
+        .state
+        .services
+        .runtime
+        .drain(Duration::from_secs(5));
+    h.worker.inner.pump();
+
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        10,
+        "cached history must be preserved when runtime resumes without replay"
+    );
+    assert!(
+        h.worker
+            .state
+            .history
+            .history_needs_full_reconciliation
+            .contains(&key.session),
+        "needs_full_reconciliation remains set until an authoritative replay arrives"
+    );
+
+    // Subsequent post-turn ReadHistory returning only a new live turn entry must
+    // append incrementally rather than wiping the 10 preserved cached entries.
+    let commands_before = h.trace.lock().unwrap().commands.len();
+    h.worker.refresh_settings_history(&key.session);
+    let follow_req = h.trace.lock().unwrap().commands[commands_before..]
+        .iter()
+        .find(|(_, _, payload)| payload["type"] == "get_entries")
+        .expect("expected post-turn get_entries command")
+        .1
+        .clone();
+    h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(follow_req),
+            command: Some(SessionOperation::ReadHistory),
+            success: true,
+            error: None,
+            payload: ResponsePayload::History(Some(HistoryBatch {
+                entries: vec![make_runtime_entry(
+                    "e-live-1",
+                    Some("e-19"),
+                    "new live reply",
+                )],
+                leaf_id: Some("e-live-1".into()),
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            })),
+            selection_metadata: None,
+            output: None,
+        })),
+    });
+    h.worker.state.services.runtime.request_poll();
+    run_jobs(&mut h);
+    h.worker
+        .state
+        .services
+        .runtime
+        .drain(Duration::from_secs(5));
+    h.worker.inner.pump();
+
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        11,
+        "new live turn on a no-replay runtime must append rather than wipe cached history"
+    );
+    assert!(
+        h.worker
+            .state
+            .history
+            .history_needs_full_reconciliation
+            .contains(&key.session),
+        "no-replay incremental append must keep needs_full_reconciliation set"
+    );
+}

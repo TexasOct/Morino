@@ -467,6 +467,17 @@ fn startup_timeout_closes_the_owned_sdk_connection() {
 }
 
 #[test]
+fn active_replay_extends_startup_timeout_beyond_single_idle_window() {
+    let mut options = SessionOptions::new(std::env::current_dir().unwrap());
+    options.resume = Some(SessionId::new("fixture-session"));
+    options.startup_timeout = Duration::from_millis(300);
+    let mut connection = AcpConnection::connect(config("history-slow-replay"), options)
+        .expect("steady replay notifications must extend the startup deadline");
+    assert_eq!(connection.session_id(), &SessionId::new("fixture-session"));
+    connection.shutdown(Duration::from_secs(3)).unwrap();
+}
+
+#[test]
 fn shutdown_wakes_and_finishes_the_pending_receipt_before_closed() {
     let mut connection = open("cancel");
     let (wake_tx, wake_rx) = std::sync::mpsc::channel();

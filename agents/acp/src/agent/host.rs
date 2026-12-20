@@ -152,6 +152,9 @@ impl AgentRuntimeHost for AcpHost {
         if let Some(runtime) = &self.runtime {
             host = host.with_runtime(runtime.clone());
         }
+        if let Some(process_host) = &self.process_host {
+            host = host.with_process_host(std::sync::Arc::clone(process_host));
+        }
         host.set_event_ready_wake(self.wake.clone());
         host.set_permission_consumer(self.permission_consumer.clone());
         if let Some(context) = self.identities.get(&request.session) {

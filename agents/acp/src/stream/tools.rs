@@ -145,7 +145,6 @@ impl StreamProjection {
             call.status,
             acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
         );
-        let raw = serde_json::to_value(&call).map_err(|_| StreamError::InvalidContent)?;
         let mut blocks = Vec::new();
         for value in &call.content {
             if let acp::ToolCallContent::Terminal(terminal) = value
@@ -263,7 +262,7 @@ impl StreamProjection {
                     arguments: call.raw_input.clone().unwrap_or(Value::Null).into(),
                     argument_buffer: String::new(),
                 }],
-                raw.clone(),
+                compact_tool_metadata(&call),
             );
             message.producer_message_id = Some(call_key.clone());
             message.state = if self.replaying {
@@ -275,7 +274,11 @@ impl StreamProjection {
                 .tool_presentations
                 .insert(id.clone(), presentation.clone());
             events.push(self.entry(call_key, message));
-            let mut message = NormalizedMessage::new(MessageRole::ToolResult, blocks, raw);
+            let mut message = NormalizedMessage::new(
+                MessageRole::ToolResult,
+                blocks,
+                compact_tool_result_raw(&call),
+            );
             message.producer_message_id = Some(result_key.clone());
             message.state = Some(state);
             message.tool_call_id = Some(id);
@@ -297,6 +300,28 @@ impl StreamProjection {
         self.save_tool(&source_id, &tool)?;
         Ok(events)
     }
+}
+
+fn compact_tool_metadata(call: &acp::ToolCall) -> Value {
+    json!({
+        "protocol": "acp",
+        "toolCallId": call.tool_call_id,
+        "kind": call.kind,
+        "title": call.title,
+        "status": call.status,
+        "locations": call.locations,
+    })
+}
+
+fn compact_tool_result_raw(call: &acp::ToolCall) -> Value {
+    let mut value = compact_tool_metadata(call);
+    if let Some(output) = &call.raw_output
+        && serde_json::to_vec(output).is_ok_and(|bytes| bytes.len() <= 4096)
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("rawOutput".into(), output.clone());
+    }
+    value
 }
 
 /// Codex ACP's synthetic review identity, not a title or approval heuristic.

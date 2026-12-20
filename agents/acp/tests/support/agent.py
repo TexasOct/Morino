@@ -195,7 +195,13 @@ for line in sys.stdin:
             session = requested_session
         else:
             assert requested_session == session
-        if mode == "history-large-record":
+        if mode == "history-slow-replay":
+            for index in range(5):
+                time.sleep(0.12)
+                update({"sessionUpdate": "agent_message_chunk", "messageId": f"slow-{index}",
+                        "content": {"type": "text", "text": f"chunk {index}"}})
+            result(request_id, {"configOptions": configuration()})
+        elif mode == "history-large-record":
             update({"sessionUpdate": "user_message_chunk", "messageId": "user-0",
                     "content": {"type": "text", "text": "large history question"}})
             update({"sessionUpdate": "agent_message_chunk", "messageId": "answer-0",

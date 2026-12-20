@@ -812,6 +812,51 @@ mod tests {
         }
 
         #[test]
+        fn large_tool_replay_compacts_raw_metadata_while_preserving_blocks_and_arguments() {
+            let large_output = "o".repeat(200 * 1024);
+            let large_input = "i".repeat(64 * 1024);
+            let values = vec![json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "big-tool",
+                "title": "Run big command",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": { "command": large_input },
+                "content": [{ "type": "content", "content": { "type": "text", "text": large_output } }],
+                "rawOutput": { "stdout": large_output }
+            })];
+            let mut projection =
+                StreamProjection::new(acp::SessionId::new("native"), "compact-tool".into());
+            let (batch, _) = projection
+                .replay(updates(values), "authority".into())
+                .unwrap();
+            assert_eq!(batch.entries.len(), 2);
+            let octarium_domain::session::history::SessionEntryKind::Message(call_msg) =
+                &batch.entries[0].kind
+            else {
+                panic!("expected tool call entry");
+            };
+            let octarium_domain::session::history::SessionEntryKind::Message(result_msg) =
+                &batch.entries[1].kind
+            else {
+                panic!("expected tool result entry");
+            };
+            assert!(call_msg.raw.value().get("rawInput").is_none());
+            assert!(call_msg.raw.value().get("rawOutput").is_none());
+            assert!(call_msg.raw.value().get("content").is_none());
+            assert!(result_msg.raw.value().get("rawOutput").is_none());
+            assert!(result_msg.raw.value().get("content").is_none());
+            assert!(call_msg.raw.json_len() < 1024);
+            assert!(result_msg.raw.json_len() < 1024);
+            assert!(matches!(
+                &call_msg.blocks[0],
+                ContentBlock::ToolCall { arguments, .. }
+                    if arguments.value()["command"].as_str().map(str::len) == Some(64 * 1024)
+            ));
+            assert_eq!(result_msg.plain_text().len(), 200 * 1024);
+        }
+
+        #[test]
         fn benign_trailing_updates_and_late_tool_metadata_are_ignored_without_poisoning_stream() {
             let directory = tempfile::tempdir().unwrap();
             let config = AcpAgentConfig::new("python3").args([

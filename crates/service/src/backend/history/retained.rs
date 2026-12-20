@@ -11,6 +11,12 @@ use octarium_domain::{
     session::history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
 };
 
+/// Soft page payload cap for unbudgeted scroll reads so pages stay well below
+/// the UI window budget while still permitting a single large entry.
+const DEFAULT_PAGE_SOURCE_BYTES: usize = 4 * 1024 * 1024;
+/// Hard single-entry cap for unbudgeted scroll reads.
+const DEFAULT_SINGLE_ENTRY_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// Captures an immutable snapshot of confirmed message entries for bounded page
 /// reads. Control records and entries without a pagination body stay out.
 pub(in crate::backend) fn snapshot_confirmed_entries(
@@ -135,12 +141,18 @@ impl RetainedHistoryPageSource {
             let entry_bytes = self.entries[next_idx].raw.json_len().max(1);
             let next_scanned = scanned_bytes.saturating_add(entry_bytes);
             let next_source = source_bytes.saturating_add(entry_bytes);
-            if let Some((returned_limit, scanned_limit)) = budget
-                && (next_scanned > scanned_limit || next_source > returned_limit)
-            {
-                if start_idx == end_idx {
+            if let Some((returned_limit, scanned_limit)) = budget {
+                if next_scanned > scanned_limit || next_source > returned_limit {
+                    if start_idx == end_idx {
+                        return Err(HistoryPageError::OversizedEntry);
+                    }
+                    break;
+                }
+            } else if start_idx == end_idx {
+                if entry_bytes > DEFAULT_SINGLE_ENTRY_MAX_BYTES {
                     return Err(HistoryPageError::OversizedEntry);
                 }
+            } else if next_source > DEFAULT_PAGE_SOURCE_BYTES {
                 break;
             }
             scanned_bytes = next_scanned;
@@ -572,5 +584,68 @@ mod tests {
                 .iter()
                 .any(|e| e.meta.id.as_deref() == Some("e1"))
         );
+    }
+
+    #[test]
+    fn unbudgeted_reads_apply_default_soft_byte_cap_without_rejecting_single_large_entry() {
+        let large_5m = "x".repeat(5 * 1024 * 1024);
+        let medium_2m = "m".repeat(2 * 1024 * 1024);
+        let metas = vec![
+            EntryMeta::new(Some("e0".into()), None, None, json!({"text": medium_2m})),
+            EntryMeta::new(
+                Some("e1".into()),
+                Some("e0".into()),
+                None,
+                json!({"text": medium_2m}),
+            ),
+            EntryMeta::new(
+                Some("e2".into()),
+                Some("e1".into()),
+                None,
+                json!({"text": medium_2m}),
+            ),
+            EntryMeta::new(
+                Some("e3".into()),
+                Some("e2".into()),
+                None,
+                json!({"text": large_5m}),
+            ),
+        ];
+        let mut source = RetainedHistoryPageSource::new(metas, Arc::new(TestCatalog));
+
+        // Tail entry > 4 MiB soft cap is still served as a 1-entry page.
+        let page1 = source.read(None, HistoryPageLimits::default()).unwrap();
+        assert_eq!(
+            page1
+                .entries
+                .iter()
+                .filter_map(|e| e.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e3"]
+        );
+        assert!(page1.next_older.is_some());
+
+        // Subsequent unbudgeted page stops at record boundary under 4 MiB soft cap.
+        let page2 = source
+            .read(page1.next_older.as_ref(), HistoryPageLimits::default())
+            .unwrap();
+        assert_eq!(
+            page2
+                .entries
+                .iter()
+                .filter_map(|e| e.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e2"]
+        );
+        assert!(page2.next_older.is_some());
+
+        // Explicit caller byte budget remains strict.
+        let strict = HistoryPageLimits::default()
+            .with_byte_budget(4 * 1024 * 1024, 4 * 1024 * 1024)
+            .unwrap();
+        assert!(matches!(
+            source.read(None, strict),
+            Err(HistoryPageError::OversizedEntry)
+        ));
     }
 }

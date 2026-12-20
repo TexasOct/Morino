@@ -383,6 +383,8 @@ pub(crate) struct DriverChannels {
     pub fatal: async_channel::Receiver<String>,
     pub ready: mpsc::SyncSender<Result<StartupResponse, StartupFailure>>,
     pub shared: Shared,
+    pub startup_activity_ms: Arc<AtomicU64>,
+    pub started_at: std::time::Instant,
 }
 
 pub(crate) async fn run(
@@ -397,6 +399,8 @@ pub(crate) async fn run(
         fatal,
         ready,
         shared,
+        startup_activity_ms,
+        started_at,
     } = channels;
     let updates = shared.clone();
     // Replay precedes the load response and spills to storage, outside the live
@@ -566,6 +570,8 @@ pub(crate) async fn run(
                         history
                             .push(&update)
                             .map_err(|detail| updates.fail(&detail))?;
+                        let elapsed = started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                        startup_activity_ms.store(elapsed, Ordering::Release);
                         return Ok(());
                     }
                 }
@@ -669,7 +675,13 @@ pub(crate) async fn run(
                     if let Ok(mut replay_guard) = replay_complete.lock() {
                         *replay_guard = None;
                     }
-                    (adopted_init, adopted_session, crate::storage::ReplayCapture::default(), false)
+                    shared.emit(Event::SessionStarted(Box::new(adopted_session.clone())), 0)?;
+                    (
+                        adopted_init,
+                        adopted_session,
+                        crate::storage::ReplayCapture::default(),
+                        true,
+                    )
                 } else {
             let initialized = futures_lite::future::race(
                 async {

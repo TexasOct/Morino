@@ -368,12 +368,51 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.state.history.history_refresh.insert(id.clone());
             return;
         }
-        let since = self
+        let requires_runtime_history = self
             .state
-            .sessions
-            .sessions
-            .get(id)
-            .and_then(|r| r.conversation().last_entry_id.clone());
+            .services
+            .runtime
+            .session_catalog(id)
+            .is_ok_and(|catalog| catalog.requires_runtime_history(id));
+        let no_replay_runtime = self
+            .state
+            .services
+            .runtime
+            .negotiated_recovery(id)
+            .is_some_and(|r| r.exact_native_load && !r.history_replay);
+        let force_full = if no_replay_runtime {
+            self.state.sessions.sessions.get(id).is_some_and(|r| {
+                r.settings
+                    .operation
+                    .as_ref()
+                    .is_some_and(|op| !op.history_done)
+            })
+        } else {
+            self.state
+                .history
+                .history_needs_full_reconciliation
+                .contains(id)
+                || (requires_runtime_history
+                    && self.state.sessions.sessions.get(id).is_some_and(|r| {
+                        r.settings
+                            .operation
+                            .as_ref()
+                            .is_some_and(|op| !op.history_done)
+                            || r.conversation()
+                                .history_entries
+                                .first()
+                                .is_some_and(|entry| entry.parent_id.is_some())
+                    }))
+        };
+        let since = if force_full {
+            None
+        } else {
+            self.state
+                .sessions
+                .sessions
+                .get(id)
+                .and_then(|r| r.conversation().last_entry_id.clone())
+        };
         let command = SessionIntent::ReadHistory {
             anchor: since
                 .map(HistoryAnchor::After)
@@ -828,6 +867,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.finish_settings_read(id);
                     self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
                 } else {
+                    let no_replay_append = self
+                        .state
+                        .services
+                        .runtime
+                        .negotiated_recovery(id)
+                        .is_some_and(|r| r.exact_native_load && !r.history_replay)
+                        && self
+                            .state
+                            .sessions
+                            .get(id)
+                            .is_some_and(|r| !r.conversation().history_entries.is_empty());
+                    let mode = if no_replay_append {
+                        HistoryApplyMode::Incremental
+                    } else if recovering || !receipt.cursor {
+                        HistoryApplyMode::Full
+                    } else {
+                        HistoryApplyMode::Incremental
+                    };
                     if let Some(resource) = self.state.sessions.get_mut(id) {
                         for entry in &batch.entries {
                             if let crate::domain::session::history::SessionEntryKind::Message(
@@ -837,11 +894,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 resource.cache_first_message(message);
                             }
                         }
-                        let mode = if recovering || !receipt.cursor {
-                            HistoryApplyMode::Full
-                        } else {
-                            HistoryApplyMode::Incremental
-                        };
                         for effect in resource.apply_labeled_history_batch(batch, mode) {
                             match effect {
                                 HistoryEffect::SessionName(name) => {
@@ -855,6 +907,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         {
                             op.history_done = true;
                         }
+                    }
+                    if mode == HistoryApplyMode::Full {
+                        self.state
+                            .history
+                            .history_needs_full_reconciliation
+                            .remove(id);
                     }
                     self.finish_settings_read(id);
                     self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);

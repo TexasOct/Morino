@@ -5,7 +5,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use agent_client_protocol::{
@@ -306,6 +306,10 @@ impl AcpConnection {
         let terminal = closed.clone();
         let exiting = shared.clone();
         let timeout = options.startup_timeout;
+        let is_resuming = options.resume.is_some();
+        let startup_activity_ms = Arc::new(AtomicU64::new(0));
+        let started_at = Instant::now();
+        let driver_activity_ms = Arc::clone(&startup_activity_ms);
         let done = Arc::new((Mutex::new(false), Condvar::new()));
         let task_done = Arc::clone(&done);
         let handle = runtime.spawn(async move {
@@ -326,13 +330,44 @@ impl AcpConnection {
                     fatal: fatal_rx,
                     ready: ready_tx,
                     shared,
+                    startup_activity_ms: driver_activity_ms,
+                    started_at,
                 },
             )
             .await;
             cleanup.result = Some(result);
         });
         let worker = AsyncTaskHandle { handle, done };
-        match ready_rx.recv_timeout(timeout) {
+        let outcome = if !is_resuming {
+            ready_rx.recv_timeout(timeout)
+        } else {
+            let hard_ceiling = if timeout < Duration::from_secs(5) {
+                timeout.saturating_mul(4)
+            } else {
+                timeout.saturating_mul(4).max(Duration::from_secs(180))
+            };
+            let hard_deadline = started_at + hard_ceiling;
+            loop {
+                let last_ms = startup_activity_ms.load(Ordering::Acquire);
+                let idle_deadline = started_at + Duration::from_millis(last_ms) + timeout;
+                let effective_deadline = idle_deadline.min(hard_deadline);
+                let wait = effective_deadline.saturating_duration_since(Instant::now());
+                match ready_rx.recv_timeout(wait) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let updated_ms = startup_activity_ms.load(Ordering::Acquire);
+                        let updated_deadline =
+                            (started_at + Duration::from_millis(updated_ms) + timeout)
+                                .min(hard_deadline);
+                        if updated_ms > last_ms && Instant::now() < updated_deadline {
+                            continue;
+                        }
+                        break Err(mpsc::RecvTimeoutError::Timeout);
+                    }
+                    other => break other,
+                }
+            }
+        };
+        match outcome {
             Ok(Ok((initialized, session_response, history, resumed_without_replay))) => Ok(Self {
                 session_id: session_response.session_id.clone(),
                 initialized,

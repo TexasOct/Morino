@@ -153,6 +153,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 ),
                             );
                         }
+                        self.state
+                            .history
+                            .history_needs_full_reconciliation
+                            .insert(key.session.clone());
                         if let Some(opening) =
                             self.state.sessions.opening.sessions.get_mut(&key.session)
                             && opening.source_revision == before_sources

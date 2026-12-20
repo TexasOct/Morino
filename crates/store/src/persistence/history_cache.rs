@@ -20,14 +20,15 @@ use serde::{Deserialize, Serialize};
 
 pub const RUNTIME_HISTORY_CACHE_DIR_NAME: &str = "runtime-history-cache";
 pub const HISTORY_CACHE_VERSION: u32 = 1;
-pub const MAX_CACHE_ENTRIES: usize = 16_384;
-pub const MAX_CACHE_FILE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_CACHE_ENTRIES: usize = 32_768;
+pub const MAX_CACHE_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_CACHE_FILES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CachedRuntimeHistory {
     pub leaf_id: Option<String>,
     pub entries: Vec<EntryMeta>,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +59,8 @@ struct CachedRuntimeHistoryDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     leaf_id: Option<String>,
     entries: Vec<CachedEntryMeta>,
+    #[serde(default)]
+    truncated: bool,
 }
 
 impl HistoryCacheStore {
@@ -135,7 +138,7 @@ impl HistoryCacheStore {
         {
             return Ok(None);
         }
-        let entries = doc
+        let entries: Vec<EntryMeta> = doc
             .entries
             .into_iter()
             .map(|item| {
@@ -144,9 +147,12 @@ impl HistoryCacheStore {
                 meta
             })
             .collect();
+        let truncated =
+            doc.truncated || entries.first().is_some_and(|meta| meta.parent_id.is_some());
         Ok(Some(CachedRuntimeHistory {
             leaf_id: doc.leaf_id,
             entries,
+            truncated,
         }))
     }
 
@@ -161,6 +167,7 @@ impl HistoryCacheStore {
             return Ok(());
         }
         let start = entries.len().saturating_sub(MAX_CACHE_ENTRIES);
+        let mut truncated = start > 0;
         let mut slice = &entries[start..];
         let bytes = loop {
             if slice.is_empty() {
@@ -181,6 +188,7 @@ impl HistoryCacheStore {
                         canonical_kind: meta.canonical_kind,
                     })
                     .collect(),
+                truncated,
             };
             let encoded = serde_json::to_vec(&doc)
                 .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))?;
@@ -192,6 +200,7 @@ impl HistoryCacheStore {
             }
             let drop_count = (slice.len() / 4).max(1);
             slice = &slice[drop_count..];
+            truncated = true;
         };
 
         super::base::private_directory(&self.root)
@@ -292,6 +301,7 @@ mod tests {
 
         let loaded = store.load(&session, &locator).unwrap().unwrap();
         assert_eq!(loaded.leaf_id.as_deref(), Some("e2"));
+        assert!(!loaded.truncated);
         assert_eq!(loaded.entries.len(), 2);
         assert_eq!(loaded.entries[0].id.as_deref(), Some("e1"));
         assert_eq!(loaded.entries[1].parent_id.as_deref(), Some("e1"));
@@ -351,6 +361,7 @@ mod tests {
             .save(&session, &locator, Some("e3".into()), &entries)
             .unwrap();
         let loaded = store.load(&session, &locator).unwrap().unwrap();
+        assert!(loaded.truncated);
         assert!(!loaded.entries.is_empty());
         assert!(loaded.entries.len() < 3);
         assert_eq!(loaded.entries.last().unwrap().id.as_deref(), Some("e3"));

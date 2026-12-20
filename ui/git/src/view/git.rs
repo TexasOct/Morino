@@ -297,10 +297,32 @@ pub fn git_panel_localized(
         }
     });
     let feedback = use_context::<crate::view::GitFeedback>();
+    let link_state = use_context::<crate::view::GitLinkState>();
+    let reconnect = use_context::<crate::view::GitReconnect>();
     let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
+        let request_kind = intent.action.request_kind();
         let result = admit(intent);
         if let (Some(feedback), Err(error)) = (&feedback, &result) {
-            (feedback.0)(UiText::verbatim(error.clone()), FeedbackLevel::Error);
+            let phase = link_state
+                .map(|state| state.0.get_untracked())
+                .unwrap_or(octarium_ui_surface::plugin::LinkPhase::Connected);
+            match octarium_ui_surface::plugin::evaluate_error_text(request_kind, error, phase) {
+                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                    if let Some(reconnect) = &reconnect {
+                        (reconnect.0)();
+                    }
+                }
+                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                    if let Some(reconnect) = &reconnect {
+                        (reconnect.0)();
+                    }
+                    (feedback.0)(text, FeedbackLevel::Error);
+                }
+                octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                    (feedback.0)(text, FeedbackLevel::Error);
+                }
+            }
         }
         result
     });

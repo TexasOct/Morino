@@ -8,7 +8,6 @@ use octarium_api::git::{
     GitChange, GitCommitFile, GitCommitTarget, GitDiffSide, GitGraphFilter, GitGraphQuery,
     GitRepository, GitWorktreeDiffRequest,
 };
-use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::style::{self, dimension};
 
@@ -136,6 +135,8 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
         model.with(|m| (m.scope.as_ref() == Some(&tile.scope)).then_some(tile))
     });
     let feedback = use_context::<crate::view::GitFeedback>();
+    let link_state = use_context::<crate::view::GitLinkState>();
+    let reconnect = use_context::<crate::view::GitReconnect>();
     let read: Rc<dyn Fn(GitAction)> = {
         let submit = submit.clone();
         Rc::new(move |action| {
@@ -143,13 +144,34 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                 return;
             };
             let generation = model.with_untracked(|m| m.generation);
+            let request_kind = action.request_kind();
             if let Err(error) = submit(GitIntent {
                 scope: tile.scope,
                 generation,
                 action,
             }) && let Some(feedback) = &feedback
             {
-                (feedback.0)(UiText::verbatim(error), FeedbackLevel::Error);
+                let phase = link_state
+                    .map(|state| state.0.get_untracked())
+                    .unwrap_or(octarium_ui_surface::plugin::LinkPhase::Connected);
+                match octarium_ui_surface::plugin::evaluate_error_text(request_kind, &error, phase)
+                {
+                    octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                    octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                        if let Some(reconnect) = &reconnect {
+                            (reconnect.0)();
+                        }
+                    }
+                    octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                        if let Some(reconnect) = &reconnect {
+                            (reconnect.0)();
+                        }
+                        (feedback.0)(text, FeedbackLevel::Error);
+                    }
+                    octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                        (feedback.0)(text, FeedbackLevel::Error);
+                    }
+                }
             }
         })
     };

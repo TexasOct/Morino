@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspacePanelPayload};
-use octarium_ui_surface::{frame::LeafId, plugin::PendingRpc};
+use octarium_ui_surface::{
+    frame::LeafId,
+    plugin::{LinkPhase, PendingRpc},
+};
 
 /// The last loaded URL of each browser tab, keyed by workspace and tab id.
 pub type BrowserUrls = HashMap<(WorkspaceKey, BrowserTabId), BrowserUrl>;
@@ -99,6 +102,8 @@ pub struct BrowserApi {
     pub should_save_url: std::rc::Rc<dyn Fn(&BrowserTabId) -> bool>,
     pub open_browser_at: std::rc::Rc<dyn Fn(LeafId, Option<BrowserUrl>)>,
     pub request_links: RequestLinks,
+    pub link_phase: Memo<LinkPhase>,
+    pub request_reconnect: std::rc::Rc<dyn Fn()>,
 }
 
 impl BrowserApi {

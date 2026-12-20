@@ -6,7 +6,7 @@ use octarium_api::{
     WorkspaceKey, commands::SessionInitialState, snapshots::ProjectAgentSettings,
     workspace::drafts::WorkspaceDraftTarget,
 };
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{design::FeedbackLevel, style};
 use octarium_ui_surface::plugin::{HostBridge, HostCommand};
 
@@ -204,17 +204,30 @@ impl Controls {
             };
             if *last_failure.borrow() != next {
                 if let Some(reason) = &next {
-                    let message = format!(
-                        "{} · {}",
-                        copy.with(|i| i
-                            .borrow_mut()
-                            .tr(MessageId::WorkspaceDraftDiscoveryUnavailable, &[],)),
-                        reason
-                    );
-                    notify.dispatch(HostCommand::ShowToast {
-                        message: UiText::verbatim(message),
-                        level: FeedbackLevel::Error,
-                    });
+                    let phase = notify.snapshot.link_phase.get_untracked();
+                    match octarium_ui_surface::plugin::evaluate_error_text(
+                        octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                        reason,
+                        phase,
+                    ) {
+                        octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                        octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                            notify.dispatch(HostCommand::RequestReconnect);
+                        }
+                        octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                            notify.dispatch(HostCommand::RequestReconnect);
+                            notify.dispatch(HostCommand::ShowToast {
+                                message,
+                                level: FeedbackLevel::Error,
+                            });
+                        }
+                        octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                            notify.dispatch(HostCommand::ShowToast {
+                                message,
+                                level: FeedbackLevel::Error,
+                            });
+                        }
+                    }
                 }
                 *last_failure.borrow_mut() = next;
             }

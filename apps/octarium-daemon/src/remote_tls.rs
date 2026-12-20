@@ -314,6 +314,7 @@ pub(crate) struct Service {
     listener_port: u16,
     listener_stop: watch::Sender<bool>,
     accept_after: Instant,
+    restore_retry_at: Option<Instant>,
     devices: HashMap<String, DeviceEntry>,
     device_lookup: DeviceLookup,
     active_session: Option<ActivePairingSession>,
@@ -339,6 +340,7 @@ impl Service {
             listener_port: 0,
             listener_stop: watch::channel(false).0,
             accept_after: Instant::now(),
+            restore_retry_at: None,
             devices: HashMap::new(),
             device_lookup: DeviceLookup::default(),
             active_session: None,
@@ -352,15 +354,21 @@ impl Service {
             eprintln!("could not load paired devices: {error}");
             return;
         }
-        if !self.devices.is_empty()
-            && let Err(error) = self.ensure_listener()
-        {
-            eprintln!("could not restore remote TLS listener: {error}");
+        if !self.devices.is_empty() {
+            if let Err(error) = self.ensure_listener() {
+                eprintln!("could not restore remote TLS listener: {error}; retrying");
+                self.restore_retry_at = Some(Instant::now() + Duration::from_secs(2));
+            } else {
+                self.restore_retry_at = None;
+            }
         }
     }
 
     pub(crate) async fn next(&mut self) -> Option<IncomingPeer> {
         let expiry = self.active_session.as_ref().map(|s| s.expires_at);
+        let retry_restore = self
+            .restore_retry_at
+            .filter(|_| self.listener.is_none() && !self.devices.is_empty());
         tokio::select! {
             biased;
             Some(request) = self.requests.recv() => {
@@ -376,6 +384,20 @@ impl Service {
                 self.expire_session("Pairing expired");
                 None
             }
+            () = async {
+                match retry_restore {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            }, if retry_restore.is_some() => {
+                if let Err(error) = self.ensure_listener() {
+                    eprintln!("remote TLS listener restore retry failed: {error}");
+                    self.restore_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                } else {
+                    self.restore_retry_at = None;
+                }
+                None
+            }
             socket = async {
                 let listener = self.listener.as_ref().expect("listener active");
                 if self.accept_after > Instant::now() {
@@ -384,13 +406,16 @@ impl Service {
                 listener.accept().await
             }, if self.listener.is_some() => {
                 match (socket, self.identity.as_ref()) {
-                    (Ok((socket, _)), Some(identity)) => Some(IncomingPeer {
-                        socket,
-                        acceptor: identity.acceptor(),
-                        control: self.control_tx.clone(),
-                        device_registry: self.device_lookup.clone(),
-                        stop: self.listener_stop.subscribe(),
-                    }),
+                    (Ok((socket, _)), Some(identity)) => {
+                        octarium_transport::remote_tls::configure_tcp_keepalive(&socket);
+                        Some(IncomingPeer {
+                            socket,
+                            acceptor: identity.acceptor(),
+                            control: self.control_tx.clone(),
+                            device_registry: self.device_lookup.clone(),
+                            stop: self.listener_stop.subscribe(),
+                        })
+                    }
                     (Err(error), _) => {
                         eprintln!("remote TLS accept failed: {error}");
                         self.accept_after = Instant::now() + Duration::from_secs(1);
@@ -475,16 +500,13 @@ impl Service {
         if self.listener.is_some() && self.listener_port != 0 {
             return Ok((identity, self.listener_port));
         }
-        let bind_addr = bind_socket_addr(self.saved_port);
-        let std_listener = std::net::TcpListener::bind(bind_addr).or_else(|_| {
-            let ip = bind_addr.ip();
-            std::net::TcpListener::bind(SocketAddr::new(ip, 0))
-        })?;
+        let std_listener = bind_remote_listener(self.saved_port, !self.devices.is_empty())?;
         let port = std_listener.local_addr()?.port();
         std_listener.set_nonblocking(true)?;
         self.listener = Some(TcpListener::from_std(std_listener)?);
         self.listener_port = port;
         self.saved_port = port;
+        self.restore_retry_at = None;
         self.listener_stop = watch::channel(false).0;
         self.accept_after = Instant::now();
         Ok((identity, port))
@@ -848,6 +870,33 @@ fn spawn_discovery_responder(beacon: PairingDiscoveryBeacon) -> watch::Sender<bo
     stop_tx
 }
 
+fn bind_remote_listener(saved_port: u16, has_devices: bool) -> io::Result<std::net::TcpListener> {
+    let bind_addr = bind_socket_addr(saved_port);
+    let mut last_err = None;
+    let attempts = if saved_port != 0 { 20 } else { 1 };
+    for attempt in 0..attempts {
+        match std::net::TcpListener::bind(bind_addr) {
+            Ok(listener) => return Ok(listener),
+            Err(error) if saved_port != 0 && error.kind() == io::ErrorKind::AddrInUse => {
+                last_err = Some(error);
+                if attempt + 1 < attempts {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            Err(error) => {
+                last_err = Some(error);
+                break;
+            }
+        }
+    }
+    if has_devices && saved_port != 0 {
+        return Err(last_err.unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::AddrInUse, "saved pairing port unavailable")
+        }));
+    }
+    std::net::TcpListener::bind(SocketAddr::new(bind_addr.ip(), 0))
+}
+
 fn bind_socket_addr(saved_port: u16) -> SocketAddr {
     if let Ok(raw) = std::env::var("MORINO_PAIR_BIND")
         && let Ok(addr) = raw.trim().parse::<SocketAddr>()
@@ -891,6 +940,11 @@ fn collect_endpoints_with(advertise_hosts: Option<&str>, mut lan_ips: Vec<String
     out
 }
 
+fn is_virtual_bridge_interface(name: &str) -> bool {
+    const PREFIXES: &[&str] = &["docker", "virbr", "br-", "veth", "podman", "cni", "flannel"];
+    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
 fn collect_ipv4_endpoints() -> Vec<String> {
     let mut lan = Vec::new();
     // SAFETY: getifaddrs allocates a linked list of interface addresses released by freeifaddrs.
@@ -900,7 +954,13 @@ fn collect_ipv4_endpoints() -> Vec<String> {
             let mut cur = ptr;
             while !cur.is_null() {
                 let ifa = &*cur;
-                if !ifa.ifa_addr.is_null()
+                let iface_name = if !ifa.ifa_name.is_null() {
+                    std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy()
+                } else {
+                    std::borrow::Cow::Borrowed("")
+                };
+                if !is_virtual_bridge_interface(&iface_name)
+                    && !ifa.ifa_addr.is_null()
                     && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET
                     && (ifa.ifa_flags as i32 & libc::IFF_UP) != 0
                 {
@@ -1230,6 +1290,46 @@ mod tests {
         let loopback_last = collect_endpoints_with(None, vec!["172.16.0.9".into()]);
         assert_eq!(loopback_last, vec!["172.16.0.9", "127.0.0.1"]);
         assert_eq!(collect_endpoints_with(None, Vec::new()), vec!["127.0.0.1"]);
+    }
+
+    #[test]
+    fn virtual_bridge_interfaces_are_filtered_while_lan_and_vpn_stay() {
+        for iface in [
+            "docker0",
+            "virbr0",
+            "br-abc123",
+            "veth0123",
+            "podman0",
+            "cni0",
+            "flannel.1",
+        ] {
+            assert!(is_virtual_bridge_interface(iface), "expected skip: {iface}");
+        }
+        for iface in [
+            "en0",
+            "eth0",
+            "wlan0",
+            "wlp3s0",
+            "utun4",
+            "tailscale0",
+            "wg0",
+        ] {
+            assert!(
+                !is_virtual_bridge_interface(iface),
+                "expected keep: {iface}"
+            );
+        }
+    }
+
+    #[test]
+    fn bind_remote_listener_preserves_saved_port_when_paired_devices_exist() {
+        let occupant = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let occupied_port = occupant.local_addr().unwrap().port();
+        let err = bind_remote_listener(occupied_port, true).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+
+        let fallback = bind_remote_listener(occupied_port, false).unwrap();
+        assert_ne!(fallback.local_addr().unwrap().port(), occupied_port);
     }
 
     #[tokio::test]

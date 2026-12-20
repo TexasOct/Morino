@@ -146,11 +146,15 @@ impl Worker {
                 .clone()
                 .filter(|key| key.backend == backend)
                 && self.observation.is_none()
-                && self.model.status == Status::ObservationUnavailable
+                && matches!(
+                    self.model.status,
+                    Status::ObservationUnavailable | Status::OpeningWorkspace
+                )
             {
                 let request = self.model.request;
                 if self.request.load(Ordering::Acquire) == request
-                    && let Err(error) = self.begin_select(request, key, None, Vec::new())
+                    && let Err(error) =
+                        self.begin_select(request, key, None, self.retained_hints.clone())
                 {
                     self.report_failure("reconnect", error, Duration::ZERO);
                 }
@@ -309,7 +313,7 @@ impl Worker {
             {
                 // Reacquire the same workspace without clearing its retained
                 // readings; the new observation replaces them atomically.
-                self.begin_select(request, key, None, Vec::new())?;
+                self.begin_select(request, key, None, self.retained_hints.clone())?;
             } else {
                 self.model.selected = None;
                 self.model.status = if self.model.workspaces.is_empty() {

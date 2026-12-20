@@ -157,6 +157,29 @@ impl DaemonPool {
         }
     }
 
+    pub(in crate::runtime) fn probe_backend_now(&mut self, backend: &BackendId) {
+        let now = Instant::now();
+        if let Some(sec) = self
+            .secondary
+            .iter_mut()
+            .find(|sec| sec.backend_id() == Some(backend))
+        {
+            let in_flight = self
+                .dials
+                .iter()
+                .any(|dial| dial.admission.is_some() && dial.attempted.id == sec.record.id);
+            if !sec.connected
+                && !sec.explicitly_disconnected
+                && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                && !sec.record.configuration.endpoint.is_unsupported()
+                && !in_flight
+            {
+                sec.reconnect.retry_now(now);
+                self.dirty = true;
+            }
+        }
+    }
+
     pub(in crate::runtime) fn apply_primary_to_model(&self, model: &mut Snapshot) -> bool {
         let Some(service) = &self.primary_cached.service else {
             return false;
@@ -225,7 +248,7 @@ impl DaemonPool {
             .map(|sec| sec.record.id.clone())
             .collect();
         for id in ids {
-            let _ = self.start_secondary(&id, primary, None, false);
+            let _ = self.start_secondary(&id, primary, None, true);
         }
     }
 
@@ -382,6 +405,24 @@ impl DaemonPool {
                     sec.disconnect(true);
                     sec.error = None;
                     self.dirty = true;
+                }
+            }
+            Command::ProbeOffline => {
+                let now = Instant::now();
+                for sec in &mut self.secondary {
+                    let in_flight = self
+                        .dials
+                        .iter()
+                        .any(|dial| dial.admission.is_some() && dial.attempted.id == sec.record.id);
+                    if !sec.connected
+                        && !sec.explicitly_disconnected
+                        && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                        && !sec.record.configuration.endpoint.is_unsupported()
+                        && !in_flight
+                    {
+                        sec.reconnect.retry_now(now);
+                        self.dirty = true;
+                    }
                 }
             }
             #[cfg(any(test, feature = "service-tests"))]
@@ -686,8 +727,11 @@ impl DaemonPool {
     fn record_dial_failure(&mut self, index: usize, error: &str, reconnect: bool) {
         let sec = &mut self.secondary[index];
         sec.error = Some(error.to_owned());
-        if reconnect && !sec.explicitly_disconnected {
-            sec.reconnect.schedule(Instant::now());
+        if (reconnect || sec.record.expected_backend.is_some())
+            && !sec.explicitly_disconnected
+            && error != ProfileError::Conflict.to_string()
+        {
+            sec.reconnect.schedule_keepalive(Instant::now());
         }
         self.dirty = true;
     }

@@ -10,7 +10,6 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::UiText;
 use octarium_ui_core::store::{
     Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
 };
@@ -1024,9 +1023,51 @@ impl Targets {
             }
             result => {
                 if let Err(error) = result {
-                    cx.state
-                        .notifications
-                        .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
+                    let phase = cx.state.link.model.with_untracked(|m| {
+                        match octarium_ui_workspace::hosts::selected_link_phase(m) {
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
+                                octarium_ui_surface::plugin::LinkPhase::Connected
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
+                                octarium_ui_surface::plugin::LinkPhase::Syncing
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
+                                octarium_ui_surface::plugin::LinkPhase::Connecting
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
+                                octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
+                            | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                                octarium_ui_surface::plugin::LinkPhase::Disconnected
+                            }
+                        }
+                    });
+                    match octarium_ui_surface::plugin::evaluate_error_text(
+                        octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                        &error,
+                        phase,
+                    ) {
+                        octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                        octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                            if let Some(connection) = &cx.state.link.connection {
+                                connection.probe_offline_daemons();
+                            }
+                        }
+                        octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                            if let Some(connection) = &cx.state.link.connection {
+                                connection.probe_offline_daemons();
+                            }
+                            cx.state
+                                .notifications
+                                .try_publish_at(text, FeedbackLevel::Error);
+                        }
+                        octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                            cx.state
+                                .notifications
+                                .try_publish_at(text, FeedbackLevel::Error);
+                        }
+                    }
                 }
                 self.schedule_return_settle(flight.scope, flight.row.target, true);
             }

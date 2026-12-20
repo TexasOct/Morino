@@ -118,7 +118,11 @@ impl FileBrowser {
                                 *stream_error = None;
                                 interest.clear();
                             }
-                            Err(error) => *stream_error = Some(error),
+                            Err(error) => {
+                                if !octarium_ui_surface::plugin::is_link_failure_text(&error) {
+                                    *stream_error = Some(error);
+                                }
+                            }
                         }
                     }
                     if intent.scope != actor_scope {
@@ -153,7 +157,9 @@ impl FileBrowser {
                             }
                         }
                         Err(error) => {
-                            *stream_error = Some(error);
+                            if !octarium_ui_surface::plugin::is_link_failure_text(&error) {
+                                *stream_error = Some(error);
+                            }
                             *replica = None;
                         }
                     }

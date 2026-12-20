@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use nsh_core::{keymap::When, prelude::*};
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::{
     badge::host_dot,
@@ -138,11 +138,50 @@ fn send(
     }
     if let Some(connection) = &state.link.connection
         && let Some(workspace) = connection.feature::<WorkspaceHandle>()
-        && let Err(error) = workspace.workspace_archive(request, service, change)
+        && let Err(error) = workspace.workspace_archive(request, service, change.clone())
     {
-        state
-            .notifications
-            .try_publish_at(UiText::verbatim(error.clone()), FeedbackLevel::Error);
+        let kind = if change.is_none() {
+            octarium_ui_surface::plugin::RequestKind::BackgroundRead
+        } else {
+            octarium_ui_surface::plugin::RequestKind::Mutation
+        };
+        let phase = state.link.model.with_untracked(|m| {
+            match octarium_ui_workspace::hosts::selected_link_phase(m) {
+                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
+                    octarium_ui_surface::plugin::LinkPhase::Connected
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
+                    octarium_ui_surface::plugin::LinkPhase::Syncing
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
+                    octarium_ui_surface::plugin::LinkPhase::Connecting
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
+                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
+                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                    octarium_ui_surface::plugin::LinkPhase::Disconnected
+                }
+            }
+        });
+        match octarium_ui_surface::plugin::evaluate_error_text(kind, &error, phase) {
+            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                connection.probe_offline_daemons();
+            }
+            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                connection.probe_offline_daemons();
+                state
+                    .notifications
+                    .try_publish_at(text, FeedbackLevel::Error);
+            }
+            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                state
+                    .notifications
+                    .try_publish_at(text, FeedbackLevel::Error);
+            }
+        }
         state.link.model.update(|m| m.error = Some(error));
     }
 }
@@ -164,6 +203,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
     };
     let model = state.link.model;
     let notifications = state.notifications;
+    let effect_connection = state.link.connection.clone();
     let reported = RefCell::new(None::<String>);
     effect(move || {
         let next = model
@@ -171,7 +211,48 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
             .filter(|e| !e.is_empty());
         if *reported.borrow() != next {
             if let Some(error) = &next {
-                notifications.try_publish_at(UiText::verbatim(error.clone()), FeedbackLevel::Error);
+                let phase =
+                    model.with_untracked(
+                        |m| match octarium_ui_workspace::hosts::selected_link_phase(m) {
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
+                                octarium_ui_surface::plugin::LinkPhase::Connected
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
+                                octarium_ui_surface::plugin::LinkPhase::Syncing
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
+                                octarium_ui_surface::plugin::LinkPhase::Connecting
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
+                                octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
+                            | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                                octarium_ui_surface::plugin::LinkPhase::Disconnected
+                            }
+                        },
+                    );
+                match octarium_ui_surface::plugin::evaluate_error_text(
+                    octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                    error,
+                    phase,
+                ) {
+                    octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                    octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                        if let Some(connection) = &effect_connection {
+                            connection.probe_offline_daemons();
+                        }
+                    }
+                    octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                        if let Some(connection) = &effect_connection {
+                            connection.probe_offline_daemons();
+                        }
+                        notifications.try_publish_at(text, FeedbackLevel::Error);
+                    }
+                    octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                        notifications.try_publish_at(text, FeedbackLevel::Error);
+                    }
+                }
             }
             *reported.borrow_mut() = next;
         }

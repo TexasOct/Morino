@@ -60,9 +60,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         computed(move || scope.get().workspace.is_some() || snapshot_workspace.get().is_some());
     let has_service = computed(move || {
         let current = scope.get();
-        host.snapshot.connected.get()
-            && current.workspace.is_some()
-            && current.service.is_some()
+        host.snapshot.connected.get() && current.workspace.is_some() && current.service.is_some()
     });
     let has_handle = state.handle.is_some();
     let drafts_busy = state.drafts.busy;
@@ -162,10 +160,8 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                     }
                 }
                 let mut ordered_stages: Vec<StageId> = Vec::new();
-                let mut by_stage: std::collections::HashMap<
-                    StageId,
-                    Vec<(OpenSidebarItem, bool)>,
-                > = std::collections::HashMap::new();
+                let mut by_stage: std::collections::HashMap<StageId, Vec<(OpenSidebarItem, bool)>> =
+                    std::collections::HashMap::new();
                 for p in &stage_list {
                     if !ordered_stages.contains(&p.stage_id) {
                         ordered_stages.push(p.stage_id);
@@ -264,15 +260,15 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                 .filter(|row| row.key.workspace == workspace)
                 .filter(|row| {
                     let res = identity::resource(&row.key);
-                    !open_set.iter().any(|(item, _)| item == &res)
-                        && !tucked_set.contains(&res)
+                    !open_set.iter().any(|(item, _)| item == &res) && !tucked_set.contains(&res)
                 })
                 .map(|row| row.key.clone())
                 .collect::<Vec<_>>()
         })
     });
 
-    let total_empty = computed(move || open_entries.get().is_empty() && history_keys.get().is_empty());
+    let total_empty =
+        computed(move || open_entries.get().is_empty() && history_keys.get().is_empty());
 
     let create_state = state.clone();
     let create_host = host.clone();
@@ -338,7 +334,11 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             .child(each(
                 move || vec![opening.get()],
                 |opening| *opening,
-                move |_, _| fit_menu_body(height).children((build_rows)(copy, blocked)).into_element(),
+                move |_, _| {
+                    fit_menu_body(height)
+                        .children((build_rows)(copy, blocked))
+                        .into_element()
+                },
             ))
             .into_element()
     } else {
@@ -388,10 +388,35 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             None,
                             |_, _| {},
                         ) {
-                            create_host.dispatch(HostCommand::ShowToast {
-                                message: octarium_i18n::message::UiText::verbatim(error),
-                                level: FeedbackLevel::Error,
-                            });
+                            create_state.awaiting_placement.set(None);
+                            let phase = create_host.snapshot.link_phase.get_untracked();
+                            match octarium_ui_surface::plugin::evaluate_error_text(
+                                octarium_ui_surface::plugin::RequestKind::Mutation,
+                                &error,
+                                phase,
+                            ) {
+                                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                    create_host.dispatch(HostCommand::RequestReconnect);
+                                }
+                                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(
+                                    message,
+                                ) => {
+                                    create_host.dispatch(HostCommand::RequestReconnect);
+                                    create_host.dispatch(HostCommand::ShowToast {
+                                        message,
+                                        level: FeedbackLevel::Error,
+                                    });
+                                }
+                                octarium_ui_surface::plugin::FailureDisposition::Notify(
+                                    message,
+                                ) => {
+                                    create_host.dispatch(HostCommand::ShowToast {
+                                        message,
+                                        level: FeedbackLevel::Error,
+                                    });
+                                }
+                            }
                         }
                     }),
             )
@@ -435,7 +460,9 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .child(each(
             move || open_entries.get(),
             |entry| match entry {
-                OpenSidebarEntry::SplitGroup { stage_id, items } => (Some(*stage_id), items.clone(), None),
+                OpenSidebarEntry::SplitGroup { stage_id, items } => {
+                    (Some(*stage_id), items.clone(), None)
+                }
                 OpenSidebarEntry::Single(item) => (None, Vec::new(), Some(item.clone())),
             },
             move |entry, _| {
@@ -478,9 +505,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                         let group_ref = element_ref();
                         let group_items = items
                             .iter()
-                            .filter_map(|item| {
-                                Some((item.resource(), item.leaf()?))
-                            })
+                            .filter_map(|item| Some((item.resource(), item.leaf()?)))
                             .collect::<Vec<_>>();
                         let stage_index = items
                             .first()
@@ -602,11 +627,7 @@ fn compute_placement(
     })
 }
 
-fn dispatch_row_press(
-    host: &HostBridge,
-    resource: &ResourceKey,
-    placement: SessionPlacement,
-) {
+fn dispatch_row_press(host: &HostBridge, resource: &ResourceKey, placement: SessionPlacement) {
     match placement {
         SessionPlacement::Tucked => {
             host.dispatch(HostCommand::RestoreTucked(resource.clone()));
@@ -706,9 +727,10 @@ fn session_row(
             }
         }
         if has_draft.get() {
-            parts.push(
-                copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorSessionStateDraft, &[])),
-            );
+            parts.push(copy.with(|i| {
+                i.borrow_mut()
+                    .tr(MessageId::NavigatorSessionStateDraft, &[])
+            }));
         }
         if let Some(place_msg) = placement_label(placement.get()) {
             parts.push(copy.with(|i| i.borrow_mut().tr(place_msg, &[])));
@@ -717,7 +739,8 @@ fn session_row(
     });
 
     let drag_spec = drag.map(|(drag, placement)| drag.row_spec(resource.clone(), placement, title));
-    let light_visible = computed(move || awaiting_perm.get() || status.get() != StatusLight::Normal);
+    let light_visible =
+        computed(move || awaiting_perm.get() || status.get() != StatusLight::Normal);
     let light_indicator = move || {
         view()
             .flex_none()
@@ -771,11 +794,9 @@ fn external_panel_row(
 
     let title_res = resource.clone();
     let title_summary = summary.as_ref().map(|s| s.title);
-    let title = computed(move || {
-        title_summary.map_or_else(|| title_res.key.clone(), |title| title.get())
-    });
-    let drag_spec =
-        drag.map(|(drag, placement)| drag.row_spec(resource.clone(), placement, title));
+    let title =
+        computed(move || title_summary.map_or_else(|| title_res.key.clone(), |title| title.get()));
+    let drag_spec = drag.map(|(drag, placement)| drag.row_spec(resource.clone(), placement, title));
 
     let decoration = summary.as_ref().map(|s| s.sidebar_decoration.clone());
     let leading_icon = dynamic(move || {
@@ -809,12 +830,8 @@ fn external_panel_row(
     let a11y_res = resource.clone();
     let base_a11y = summary.as_ref().map(|s| s.accessibility);
     let a11y = computed(move || {
-        let mut parts = vec![
-            base_a11y.map_or_else(|| a11y_res.key.clone(), |label| label.get()),
-        ];
-        if !renders_status
-            && let Some(status_memo) = status
-        {
+        let mut parts = vec![base_a11y.map_or_else(|| a11y_res.key.clone(), |label| label.get())];
+        if !renders_status && let Some(status_memo) = status {
             let s = status_memo.get();
             if s != StatusLight::Normal {
                 let status_str = copy.with(|i| i.borrow_mut().tr(status_message(s), &[]));

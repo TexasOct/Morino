@@ -246,10 +246,30 @@ impl PanelProvider for SessionProvider {
             crate::window::create_session(handle, workspace, state.awaiting_create, None, |_, _| {})
         {
             state.awaiting_placement.set(None);
-            host.dispatch(HostCommand::ShowToast {
-                message: UiText::verbatim(error),
-                level: FeedbackLevel::Error,
-            });
+            let phase = host.snapshot.link_phase.get_untracked();
+            match octarium_ui_surface::plugin::evaluate_error_text(
+                octarium_ui_surface::plugin::RequestKind::Mutation,
+                &error,
+                phase,
+            ) {
+                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                    host.dispatch(HostCommand::RequestReconnect);
+                }
+                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                    host.dispatch(HostCommand::RequestReconnect);
+                    host.dispatch(HostCommand::ShowToast {
+                        message,
+                        level: FeedbackLevel::Error,
+                    });
+                }
+                octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                    host.dispatch(HostCommand::ShowToast {
+                        message,
+                        level: FeedbackLevel::Error,
+                    });
+                }
+            }
         }
     }
 

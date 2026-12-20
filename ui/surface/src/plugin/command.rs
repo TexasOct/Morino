@@ -132,4 +132,5 @@ pub enum HostCommand {
         level: FeedbackLevel,
     },
     RequestModal(ModalRequest),
+    RequestReconnect,
 }

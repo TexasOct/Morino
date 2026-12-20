@@ -112,12 +112,38 @@ impl ConversationContext {
                                 )
                             }),
                             publish_error: Rc::new(move |message| {
-                                feedback.dispatch(
-                                    octarium_ui_surface::plugin::HostCommand::ShowToast {
-                                        message: octarium_i18n::message::UiText::verbatim(message),
-                                        level: octarium_ui_kit::design::FeedbackLevel::Error,
-                                    },
-                                );
+                                let phase = feedback.snapshot.link_phase.get_untracked();
+                                match octarium_ui_surface::plugin::evaluate_error_text(
+                                    octarium_ui_surface::plugin::RequestKind::BackgroundRead,
+                                    &message,
+                                    phase,
+                                ) {
+                                    octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                                    octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                        feedback.dispatch(
+                                            octarium_ui_surface::plugin::HostCommand::RequestReconnect,
+                                        );
+                                    }
+                                    octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                                        feedback.dispatch(
+                                            octarium_ui_surface::plugin::HostCommand::RequestReconnect,
+                                        );
+                                        feedback.dispatch(
+                                            octarium_ui_surface::plugin::HostCommand::ShowToast {
+                                                message: text,
+                                                level: octarium_ui_kit::design::FeedbackLevel::Error,
+                                            },
+                                        );
+                                    }
+                                    octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                                        feedback.dispatch(
+                                            octarium_ui_surface::plugin::HostCommand::ShowToast {
+                                                message: text,
+                                                level: octarium_ui_kit::design::FeedbackLevel::Error,
+                                            },
+                                        );
+                                    }
+                                }
                             }),
                             composition_ended: Rc::new(|_| {}),
                             render: Some(Rc::new(move |text| {
@@ -189,6 +215,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     );
     let reading_visible = context.host.snapshot.visible;
     let connected = context.host.snapshot.connected;
+    let link_phase = context.host.snapshot.link_phase;
     let store = context.binding.window.store;
     let model = context.binding.scope;
     let focus_key = context.key.clone();
@@ -420,7 +447,9 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             }
         })
         .child(when(
-            move || session.get().is_none() && !connected.get(),
+            move || {
+                session.get().is_none() && !connected.get() && !link_phase.get().is_recovering()
+            },
             move || {
                 let connect =
                     use_context::<octarium_ui_surface::frame::dialog::ConnectHostTrigger>();
@@ -461,12 +490,20 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         ))
         .child(when(
             move || {
-                (connected.get() && session.get().is_none())
+                (session.get().is_none() && (connected.get() || link_phase.get().is_recovering()))
                     || (waiting_for_detail.get() && preview.get().is_none())
             },
             move || {
                 octarium_ui_kit::surface::loading_state(move || {
-                    copy.with(|i| i.borrow_mut().tr(MessageId::SessionReadingLoading, &[]))
+                    let id = if !connected.get() && link_phase.get().is_recovering() {
+                        link_phase
+                            .get()
+                            .panel_notice_message()
+                            .unwrap_or(MessageId::ShellReconnecting)
+                    } else {
+                        MessageId::SessionReadingLoading
+                    };
+                    copy.with(|i| i.borrow_mut().tr(id, &[]))
                 })
             },
         ))

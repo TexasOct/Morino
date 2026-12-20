@@ -56,6 +56,23 @@ impl WindowNotifications {
         if message.is_empty() {
             return;
         }
+        let duplicate = self.manager.with(|m| {
+            m.iter().any(|(id, content, _)| {
+                matches!(id, ToastId::Message(_))
+                    && content.level == level
+                    && content.message == message
+            })
+        }) || self.pending.with(|pending| {
+            pending
+                .borrow()
+                .iter()
+                .any(|(queued_message, queued_level)| {
+                    *queued_level == level && *queued_message == message
+                })
+        });
+        if duplicate {
+            return;
+        }
         let queued = self.manager.with(|m| {
             m.iter()
                 .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
@@ -278,4 +295,42 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                     .into_element()
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octarium_i18n::message::MessageId;
+
+    #[test]
+    fn publish_at_deduplicates_identical_visible_and_pending_toasts() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let notifications = WindowNotifications::new();
+        let same = UiText::message(MessageId::RequestErrorDisconnected);
+        notifications.publish_at(same.clone(), FeedbackLevel::Error);
+        notifications.publish_at(same.clone(), FeedbackLevel::Error);
+        let count = notifications.manager.with(|m| {
+            m.iter()
+                .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
+                .count()
+        });
+        assert_eq!(count, 1);
+
+        let a = UiText::verbatim("Error A");
+        let b = UiText::verbatim("Error B");
+        let c = UiText::verbatim("Error C");
+        notifications.publish_at(a, FeedbackLevel::Error);
+        notifications.publish_at(b, FeedbackLevel::Error);
+        notifications.publish_at(c.clone(), FeedbackLevel::Error);
+        notifications.publish_at(c, FeedbackLevel::Error);
+        let visible_count = notifications.manager.with(|m| {
+            m.iter()
+                .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
+                .count()
+        });
+        assert_eq!(visible_count, 3);
+        let pending_count = notifications.pending.with(|p| p.borrow().len());
+        assert_eq!(pending_count, 1);
+    }
 }

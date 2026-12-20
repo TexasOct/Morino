@@ -8,6 +8,7 @@ use octarium_ui_kit::button::with_availability;
 use octarium_ui_kit::style::{ModernStyled, typography};
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_workspace::{
+    hosts::{HostConnectionPhase, host_connection_phase},
     runtime::HostReply,
     snapshot::{
         ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, HostChange, LOCAL_DAEMON_ROW,
@@ -602,12 +603,19 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
     }
 }
 
-pub(super) fn status(row: Option<&DaemonRow>) -> MessageId {
-    if row.is_some_and(|r| r.connected) {
-        MessageId::NavigatorHostOnline
-    } else if row.is_some_and(|r| r.connecting) {
-        MessageId::NavigatorHostConnecting
-    } else {
-        MessageId::NavigatorHostOffline
+pub(super) fn phase_message(phase: HostConnectionPhase) -> MessageId {
+    match phase {
+        HostConnectionPhase::Connected => MessageId::NavigatorHostOnline,
+        HostConnectionPhase::Syncing => MessageId::NavigatorHostObservationUnavailable,
+        HostConnectionPhase::Connecting => MessageId::NavigatorHostConnecting,
+        HostConnectionPhase::Reconnecting => MessageId::NavigatorHostReconnecting,
+        HostConnectionPhase::Disconnected => MessageId::NavigatorHostOffline,
+        HostConnectionPhase::Unsupported => MessageId::NavigatorHostUnsupported,
     }
+}
+
+pub(super) fn status(row: Option<&DaemonRow>) -> MessageId {
+    row.map_or(MessageId::NavigatorHostOffline, |row| {
+        phase_message(host_connection_phase(row, false))
+    })
 }

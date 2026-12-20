@@ -20,6 +20,9 @@ const FORBIDDEN_TERMS: &[&str] = &[
 ];
 
 pub(crate) fn contains_internal_jargon(text: &str) -> bool {
+    if octarium_ui_surface::plugin::contains_internal_jargon(text) {
+        return true;
+    }
     let lower = text.to_ascii_lowercase();
     FORBIDDEN_TERMS.iter().any(|term| lower.contains(term))
 }
@@ -262,5 +265,13 @@ mod tests {
             sanitize_error_detail(ErrorCode::StaleGeneration, "generation mismatch"),
             "The session state changed. Please try again."
         );
+    }
+
+    #[test]
+    fn shared_transport_jargon_never_leaks_from_session_errors() {
+        let raw = "the daemon lane failed: transport io failed: tls handshake eof";
+        assert!(contains_internal_jargon(raw));
+        let sanitized = sanitize_error_detail(ErrorCode::Rejected, raw);
+        assert!(!contains_internal_jargon(&sanitized));
     }
 }

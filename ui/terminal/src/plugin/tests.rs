@@ -226,6 +226,32 @@ fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
     let fresh = handle.current().expect("fresh binding");
     assert_eq!(fresh.request, 12);
 
+    // LinkLost revokes current transport authority for the workspace and prepares a fresh binding on reconnect.
+    feature.event(
+        WorkerEvent::ScopeDetached {
+            scope: &fresh_attach,
+            reason: DetachReason::LinkLost,
+        },
+        &mut host,
+    );
+    assert!(handle.current().is_none());
+
+    env.request.store(13, Ordering::Release);
+    host.request = 13;
+    let link_reattach = ScopeAttachment {
+        request: 13,
+        ..attachment
+    };
+    feature.event(
+        WorkerEvent::ScopeAttached {
+            scope: &link_reattach,
+        },
+        &mut host,
+    );
+    let reattached = handle.current().expect("link-lost reattach binding");
+    assert_eq!(reattached.request, 13);
+    assert_eq!(reattached.authority_request, 13);
+
     feature.event(WorkerEvent::Archived { key: &workspace }, &mut host);
     feature.event(WorkerEvent::Shutdown, &mut host);
     assert!(handle.current().is_none());

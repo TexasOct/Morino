@@ -333,11 +333,16 @@ pub(super) fn profile_list(
                                                             );
                                                             let status_label = localize(
                                                                 copy,
-                                                                if online.get() {
-                                                                    MessageId::NavigatorHostOnline
-                                                                } else {
-                                                                    MessageId::NavigatorHostOffline
-                                                                },
+                                                                model.with(|m| {
+                                                                    status(m.daemons.iter().find(
+                                                                        |row| {
+                                                                            row.id.as_ref()
+                                                                                == Some(
+                                                                                    &subtitle_profile,
+                                                                                )
+                                                                        },
+                                                                    ))
+                                                                }),
                                                             );
                                                             match addr {
                                                                 Some(addr) => format!(

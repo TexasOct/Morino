@@ -106,12 +106,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     });
     let search_state = state.clone();
     let search_proj = projection.clone();
-    let on_pick_project: Rc<dyn Fn(octarium_domain::workspace::ProjectId)> =
-        Rc::new(move |id| {
-            let mut proj = search_proj.borrow_mut();
-            proj.expand(&id);
-            disclosure_revision.update(|rev| *rev += 1);
-        });
+    let on_pick_project: Rc<dyn Fn(octarium_domain::workspace::ProjectId)> = Rc::new(move |id| {
+        let mut proj = search_proj.borrow_mut();
+        proj.expand(&id);
+        disclosure_revision.update(|rev| *rev += 1);
+    });
 
     let row_state = state.clone();
     let rows_proj = projection.clone();
@@ -349,12 +348,27 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     tr(copy, MessageId::NavigatorEmptyProjects),
                                 )
                             } else {
-                                directory_empty(
-                                    compact.get(),
-                                    "triangle-alert",
-                                    tr(copy, MessageId::ShellNotConnected),
-                                    tr(copy, MessageId::NavigatorNotConnectedHint),
-                                )
+                                let phase = model.with(|m| {
+                                    octarium_ui_workspace::hosts::selected_link_phase(m)
+                                });
+                                let (icon, heading, detail) = match phase {
+                                    octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => (
+                                        "refresh-cw",
+                                        tr(copy, MessageId::ShellReconnecting),
+                                        String::new(),
+                                    ),
+                                    octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => (
+                                        "loader",
+                                        tr(copy, MessageId::NavigatorHostConnecting),
+                                        String::new(),
+                                    ),
+                                    _ => (
+                                        "triangle-alert",
+                                        tr(copy, MessageId::ShellNotConnected),
+                                        tr(copy, MessageId::NavigatorNotConnectedHint),
+                                    ),
+                                };
+                                directory_empty(compact.get(), icon, heading, detail)
                             }
                         })
                     },

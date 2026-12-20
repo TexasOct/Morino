@@ -3,8 +3,85 @@
 use octarium_api::BackendId;
 
 use crate::snapshot::{
-    DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, Snapshot, Status,
+    ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
+    Snapshot, Status,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HostConnectionPhase {
+    Connected,
+    Syncing,
+    Connecting,
+    Reconnecting,
+    Disconnected,
+    Unsupported,
+}
+
+pub fn host_connection_phase(
+    row: &DaemonRow,
+    observation_unavailable: bool,
+) -> HostConnectionPhase {
+    if row.connected {
+        if observation_unavailable {
+            HostConnectionPhase::Syncing
+        } else {
+            HostConnectionPhase::Connected
+        }
+    } else if !row.connect_supported
+        && row.key != LOCAL_DAEMON_ROW
+        && row.key != ATTACHED_DAEMON_ROW
+        && row.verified_backend.is_none()
+    {
+        HostConnectionPhase::Unsupported
+    } else if row.reconnect.active
+        || (row.connecting && (row.verified_backend.is_some() || row.service.is_some()))
+    {
+        HostConnectionPhase::Reconnecting
+    } else if row.connecting {
+        HostConnectionPhase::Connecting
+    } else {
+        HostConnectionPhase::Disconnected
+    }
+}
+
+pub fn selected_link_phase(model: &Snapshot) -> HostConnectionPhase {
+    if let Some(key) = model.selected.as_ref()
+        && let Some(row) = model.daemons.iter().find(|row| {
+            row.service
+                .as_ref()
+                .is_some_and(|service| service.backend == key.backend)
+                || row.verified_backend.as_ref() == Some(&key.backend)
+        })
+    {
+        if row.connected {
+            return if model.status == Status::ObservationUnavailable {
+                HostConnectionPhase::Syncing
+            } else {
+                HostConnectionPhase::Connected
+            };
+        }
+        let phase = host_connection_phase(row, false);
+        if phase == HostConnectionPhase::Disconnected && row.primary && model.reconnect.active {
+            return HostConnectionPhase::Reconnecting;
+        }
+        return phase;
+    }
+    if model.connected {
+        if model.status == Status::ObservationUnavailable {
+            HostConnectionPhase::Syncing
+        } else {
+            HostConnectionPhase::Connected
+        }
+    } else if model.reconnect.active {
+        HostConnectionPhase::Reconnecting
+    } else if matches!(model.status, Status::Connecting | Status::OpeningWorkspace)
+        && model.error.is_none()
+    {
+        HostConnectionPhase::Connecting
+    } else {
+        HostConnectionPhase::Disconnected
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostMenuEntry {
@@ -17,6 +94,7 @@ pub struct HostMenuEntry {
     pub verified: bool,
     pub observation_unavailable: bool,
     pub activity_stale: bool,
+    pub phase: HostConnectionPhase,
     pub action: Option<HostMenuAction>,
     pub workspaces: usize,
 }
@@ -62,6 +140,17 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
             verified: false,
             observation_unavailable: false,
             activity_stale: false,
+            phase: if model.connected {
+                HostConnectionPhase::Connected
+            } else if model.reconnect.active {
+                HostConnectionPhase::Reconnecting
+            } else if matches!(model.status, Status::Connecting | Status::OpeningWorkspace)
+                && model.error.is_none()
+            {
+                HostConnectionPhase::Connecting
+            } else {
+                HostConnectionPhase::Disconnected
+            },
             action: None,
             workspaces: model.workspaces.len(),
         }];
@@ -77,6 +166,13 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
             } else {
                 row.workspaces.len()
             };
+            let observation_unavailable = row.connected
+                && model.status == Status::ObservationUnavailable
+                && model.selected.as_ref().is_some_and(|key| {
+                    row.service
+                        .as_ref()
+                        .is_some_and(|service| service.backend == key.backend)
+                });
             HostMenuEntry {
                 idx,
                 key: row.key.clone(),
@@ -89,14 +185,11 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
                 online: row.connected,
                 connecting: row.connecting,
                 verified: row.verified_backend.is_some(),
-                observation_unavailable: row.connected
-                    && model.status == Status::ObservationUnavailable
-                    && model.selected.as_ref().is_some_and(|key| {
-                        row.service
-                            .as_ref()
-                            .is_some_and(|service| service.backend == key.backend)
-                    }),
-                activity_stale: row.member_feed == MemberFeedState::Stale,
+                observation_unavailable,
+                activity_stale: row.connected
+                    && !observation_unavailable
+                    && row.member_feed == MemberFeedState::Stale,
+                phase: host_connection_phase(row, observation_unavailable),
                 action: profile_action(row),
                 workspaces,
             }
@@ -255,11 +348,15 @@ mod tests {
         assert_eq!(entries.len(), 4);
         assert_eq!(entries[0].action, None);
         assert!(entries[0].observation_unavailable);
-        assert!(entries[0].activity_stale);
+        assert!(!entries[0].activity_stale);
+        assert_eq!(entries[0].phase, HostConnectionPhase::Syncing);
         assert_eq!(entries[0].workspaces, 1);
         assert_eq!(entries[1].action, Some(HostMenuAction::Connect));
+        assert_eq!(entries[1].phase, HostConnectionPhase::Disconnected);
         assert_eq!(entries[2].action, Some(HostMenuAction::Retry));
+        assert_eq!(entries[2].phase, HostConnectionPhase::Disconnected);
         assert_eq!(entries[3].action, Some(HostMenuAction::Disconnect));
+        assert_eq!(entries[3].phase, HostConnectionPhase::Connected);
 
         let offline = offline_hosts(&model);
         assert_eq!(offline.len(), 2);
@@ -273,5 +370,57 @@ mod tests {
         );
         assert_eq!(offline[1].label, "retry.local");
         assert_eq!(offline[1].backend, Some(backend_connect));
+    }
+
+    #[test]
+    fn host_connection_phase_and_selected_link_phase_cover_all_states() {
+        let backend_remote = BackendId::parse("b-remote").unwrap();
+        let mut model = Snapshot::connecting(2);
+        model.connected = false;
+        assert_eq!(selected_link_phase(&model), HostConnectionPhase::Connecting);
+
+        model.reconnect.active = true;
+        assert_eq!(
+            selected_link_phase(&model),
+            HostConnectionPhase::Reconnecting
+        );
+
+        let mut disconnected_stale = daemon_row("disc", false, false);
+        disconnected_stale.member_feed = MemberFeedState::Stale;
+        let mut connected_stale = daemon_row("live-stale", false, true);
+        connected_stale.member_feed = MemberFeedState::Stale;
+        let mut connecting = daemon_row("dial", false, false);
+        connecting.connecting = true;
+        let mut reconnecting = daemon_row("redial", false, false);
+        reconnecting.connecting = true;
+        reconnecting.verified_backend = Some(backend_remote.clone());
+        let mut unsupported = daemon_row("unsup", false, false);
+        unsupported.connect_supported = false;
+
+        model.daemons = vec![
+            disconnected_stale,
+            connected_stale,
+            connecting,
+            reconnecting,
+            unsupported,
+        ];
+        let entries = host_menu_entries(&model, "Fallback");
+        assert_eq!(entries[0].phase, HostConnectionPhase::Disconnected);
+        assert!(!entries[0].activity_stale);
+        assert_eq!(entries[1].phase, HostConnectionPhase::Connected);
+        assert!(entries[1].activity_stale);
+        assert_eq!(entries[2].phase, HostConnectionPhase::Connecting);
+        assert_eq!(entries[3].phase, HostConnectionPhase::Reconnecting);
+        assert_eq!(entries[4].phase, HostConnectionPhase::Unsupported);
+
+        model.reconnect.active = false;
+        model.selected = Some(WorkspaceKey {
+            backend: backend_remote,
+            workspace: WorkspaceId::parse("w-r").unwrap(),
+        });
+        assert_eq!(
+            selected_link_phase(&model),
+            HostConnectionPhase::Reconnecting
+        );
     }
 }

@@ -143,9 +143,8 @@ fn row_context_captures_once_and_never_retargets_changed_metadata() {
             m.files.tree.as_mut().unwrap().children[0].is_symlink = true;
         })
     });
-    let stale = ui.target(
-        "Copy relative path · Unavailable: the captured resource or workspace is no longer current",
-    );
+    let stale =
+        ui.target("Copy relative path · This file or workspace changed. Refresh and try again.");
     assert!(ui.accessibility[&stale].state.disabled);
     ui.press(stale);
     assert_eq!(clipboard.text(), None);

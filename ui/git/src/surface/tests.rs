@@ -25,6 +25,7 @@ fn snapshot() -> HostSnapshot {
         compact: computed(|| false),
         single_pane: computed(|| false),
         connected: computed(|| true),
+        link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
         visible: computed(|| true),
         focused: computed(|| true),
         window_foreground: computed(|| true),

@@ -152,6 +152,13 @@ fn HeaderFixture() -> impl IntoElement {
         head: computed(move || head.get()),
         changed_paths: computed(move || count.get()),
         connected: computed(move || connected.get()),
+        link_phase: computed(move || {
+            if connected.get() {
+                octarium_ui_surface::plugin::LinkPhase::Connected
+            } else {
+                octarium_ui_surface::plugin::LinkPhase::Disconnected
+            }
+        }),
         composing: computed(|| false),
         blocked: computed(|| false),
         activate: Rc::new(|| HEADER_ACTIVATIONS.with(|slot| *slot.borrow_mut() += 1)),
@@ -1449,9 +1456,9 @@ fn git_header_badge_distinguishes_detached_unborn_disconnected_and_plain() {
         let connected = HEADER_CONNECTED.with(|slot| slot.borrow().unwrap());
         connected.set(false);
     });
-    assert!(ui.has("Not connected"));
+    assert!(ui.has("Disconnected"));
     ui.set_header_width(560.0);
-    assert!(!ui.has("Not connected"));
+    assert!(!ui.has("Disconnected"));
 }
 
 #[test]

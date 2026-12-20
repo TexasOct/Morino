@@ -15,7 +15,10 @@ use octarium_ui_kit::{
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
     surface::item_card,
 };
-use octarium_ui_surface::frame::dialog::{self, Action};
+use octarium_ui_surface::{
+    frame::dialog::{self, Action},
+    plugin::{LinkPhase, format_user_error_text},
+};
 use octarium_ui_workspace::runtime::{
     PairingAckReply, PairingBeginReply, PairingRevokeReply, PairingStatusReply,
 };
@@ -80,31 +83,6 @@ fn format_code(code: &str) -> String {
         format!("{} {}", &code[..3], &code[3..])
     } else {
         code.to_owned()
-    }
-}
-
-fn clean_error_message(raw: &str) -> String {
-    let trimmed = raw
-        .trim()
-        .strip_prefix("the daemon refused the operation:")
-        .unwrap_or(raw)
-        .trim();
-    let stripped = match trimmed.split_once(": ") {
-        Some((code, rest))
-            if !code.is_empty()
-                && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !rest.trim().is_empty() =>
-        {
-            rest.trim()
-        }
-        _ => trimmed,
-    };
-    let mut chars = stripped.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_lowercase() => {
-            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
-        }
-        _ => stripped.to_owned(),
     }
 }
 
@@ -512,7 +490,11 @@ impl HostPairing {
                 move || {
                     dialog::notice(
                         "alert-circle",
-                        move || clean_error_message(&self.error.get().unwrap_or_default()),
+                        move || {
+                            let raw = self.error.get().unwrap_or_default();
+                            let formatted = format_user_error_text(&raw, LinkPhase::Disconnected);
+                            copy.with(|i| i.borrow_mut().render(&formatted))
+                        },
                         ColorRole::Danger,
                     )
                 },
@@ -1193,19 +1175,11 @@ impl ClientPairing {
                     manager.close();
                 }
                 Ok(Err(error)) => {
-                    self.error.set(Some(error.clone()));
-                    state.notifications.try_publish_at(
-                        UiText::verbatim(error),
-                        octarium_ui_kit::design::FeedbackLevel::Error,
-                    );
+                    self.error.set(Some(error));
                 }
                 Err(()) => {
                     let msg = tr(copy, MessageId::NavigatorHostProfilesUnavailable);
-                    self.error.set(Some(msg.clone()));
-                    state.notifications.try_publish_at(
-                        UiText::verbatim(msg),
-                        octarium_ui_kit::design::FeedbackLevel::Error,
-                    );
+                    self.error.set(Some(msg));
                 }
             }
         }
@@ -1232,7 +1206,11 @@ impl ClientPairing {
                 move || {
                     dialog::notice(
                         "alert-circle",
-                        move || clean_error_message(&self.error.get().unwrap_or_default()),
+                        move || {
+                            let raw = self.error.get().unwrap_or_default();
+                            let formatted = format_user_error_text(&raw, LinkPhase::Disconnected);
+                            copy.with(|i| i.borrow_mut().render(&formatted))
+                        },
                         ColorRole::Danger,
                     )
                 },

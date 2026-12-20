@@ -478,3 +478,228 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
             .any(|row| row.primary && row.projects.iter().any(|p| p.id == project_id))
     );
 }
+
+#[test]
+fn startup_sync_catalog_failure_schedules_keepalive_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let id = ProfileId::parse("missing-host").unwrap();
+    let backend = BackendId::parse("missing-backend").unwrap();
+    let added = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: id.clone(),
+                configuration: ProfileDraft {
+                    label: "Missing".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("does-not-exist.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added.get(&id).unwrap(), &backend)
+        .unwrap();
+    let mut primary = BackendOwner::new(
+        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    let mut pool = DaemonPool::default();
+    pool.sync_catalog(&primary);
+    settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+    let sec = &pool.secondary[0];
+    assert!(!sec.connected);
+    assert!(sec.reconnect.next_at.is_some());
+    assert!(!sec.reconnect.exhausted);
+    assert_eq!(sec.reconnect.attempts, 1);
+}
+
+#[test]
+fn secondary_keepalive_never_exhausts_and_explicit_disconnect_stops_it() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let id = ProfileId::parse("offline-host").unwrap();
+    let backend = BackendId::parse("offline-backend").unwrap();
+    let added = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: id.clone(),
+                configuration: ProfileDraft {
+                    label: "Offline".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("missing.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added.get(&id).unwrap(), &backend)
+        .unwrap();
+    let mut primary = BackendOwner::new(
+        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    let mut pool = DaemonPool::default();
+    pool.sync_catalog(&primary);
+    settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+    for _ in 1..12 {
+        pool.secondary[0].reconnect.next_at = Some(Instant::now());
+        let mut model = Snapshot::connecting(1);
+        pool.poll(
+            &mut primary,
+            None,
+            &ReconnectState::default(),
+            None,
+            &mut model,
+            Waker::noop(),
+        );
+        settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+    }
+    assert!(!pool.secondary[0].reconnect.exhausted);
+    assert!(pool.secondary[0].reconnect.next_at.is_some());
+    assert_eq!(pool.secondary[0].reconnect.attempts, 12);
+
+    pool.handle_command(Command::Disconnect { id }, &primary);
+    assert!(pool.secondary[0].explicitly_disconnected);
+    assert!(pool.secondary[0].reconnect.next_at.is_none());
+}
+
+#[test]
+fn probe_offline_accelerates_verified_secondary_and_skips_explicit_disconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let auto_id = ProfileId::parse("auto-host").unwrap();
+    let manual_id = ProfileId::parse("manual-host").unwrap();
+    let auto_backend = BackendId::parse("auto-backend").unwrap();
+    let manual_backend = BackendId::parse("manual-backend").unwrap();
+    let added = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: auto_id.clone(),
+                configuration: ProfileDraft {
+                    label: "Auto".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("auto.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added.get(&auto_id).unwrap(), &auto_backend)
+        .unwrap();
+    let cat = store.load().unwrap();
+    let added2 = store
+        .edit(
+            cat.revision,
+            ProfileEdit::Add {
+                id: manual_id.clone(),
+                configuration: ProfileDraft {
+                    label: "Manual".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("manual.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added2.get(&manual_id).unwrap(), &manual_backend)
+        .unwrap();
+
+    let mut primary = BackendOwner::new(
+        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    let mut pool = DaemonPool::default();
+    pool.sync_catalog(&primary);
+    settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+    let future = Instant::now() + Duration::from_secs(30);
+    pool.secondary[0].reconnect.next_at = Some(future);
+    pool.secondary[1].disconnect(true);
+    pool.handle_command(Command::ProbeOffline, &primary);
+    let now = Instant::now();
+    assert!(
+        pool.secondary[0]
+            .reconnect
+            .next_at
+            .is_some_and(|at| at <= now)
+    );
+    assert!(pool.secondary[1].reconnect.next_at.is_none());
+}
+
+#[test]
+fn probe_backend_now_wakes_only_matching_offline_verified_secondary() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let id = ProfileId::parse("remote-host").unwrap();
+    let backend = BackendId::parse("remote-backend").unwrap();
+    let other_backend = BackendId::parse("other-backend").unwrap();
+    let added = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: id.clone(),
+                configuration: ProfileDraft {
+                    label: "Remote".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("remote.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added.get(&id).unwrap(), &backend)
+        .unwrap();
+    let mut primary = BackendOwner::new(
+        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    let mut pool = DaemonPool::default();
+    pool.sync_catalog(&primary);
+    settle_pool_until(&mut pool, &mut primary, |pool| pool.dials.is_empty());
+
+    let future = Instant::now() + Duration::from_secs(30);
+    pool.secondary[0].reconnect.next_at = Some(future);
+    pool.probe_backend_now(&other_backend);
+    assert_eq!(pool.secondary[0].reconnect.next_at, Some(future));
+
+    pool.probe_backend_now(&backend);
+    let now = Instant::now();
+    assert!(
+        pool.secondary[0]
+            .reconnect
+            .next_at
+            .is_some_and(|at| at <= now)
+    );
+}
+
+#[test]
+fn observation_lost_schedules_keepalive_retry_and_preserves_hints() {
+    let mut worker = crate::runtime::tests::worker();
+    let workspace = octarium_api::WorkspaceKey {
+        backend: BackendId::parse("remote-b").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::new(),
+    };
+    let hint = octarium_api::SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("sess-1"),
+    };
+    worker.model.selected = Some(workspace);
+    worker.retained_hints = vec![hint.clone()];
+    worker.observation_lost("observation stream interrupted".into());
+    assert_eq!(worker.model.status, Status::ObservationUnavailable);
+    assert!(worker.observation_retry.next_at.is_some());
+    assert!(!worker.observation_retry.exhausted);
+    assert_eq!(worker.retained_hints, vec![hint]);
+}

@@ -370,7 +370,7 @@ class DaemonInstallerTests(unittest.TestCase):
         unit = self.home / ".config/systemd/user/morino-daemon.service"
         self.assertEqual(unit.stat().st_mode & 0o777, 0o644)
         self.assertIn(
-            "ExecStart=%h/.local/bin/morino-supervisor --state-dir %t/morino-daemon/sup --endpoint %t/morino-daemon/daemon.sock --worker %h/.local/bin/morino-daemon --autostart -- --unix-only --listen %t/morino-daemon/daemon.sock",
+            "ExecStart=%h/.local/bin/morino-supervisor --state-dir %t/morino-daemon/sup --endpoint %t/morino-daemon/daemon.sock --worker %h/.local/bin/morino-daemon --autostart -- --listen %t/morino-daemon/daemon.sock",
             unit.read_text(),
         )
         self.assertEqual(env_path.read_text(), "# custom\nMORINO_PI_PATH=/opt/pi\n")
@@ -394,7 +394,7 @@ class DaemonInstallerTests(unittest.TestCase):
         arguments = parsed["ProgramArguments"]
         self.assertEqual(arguments[0], str(self.home / ".local/bin/morino-supervisor"))
         self.assertIn(str(self.home / ".local/bin/morino-daemon"), arguments)
-        self.assertIn("--unix-only", arguments)
+        self.assertNotIn("--unix-only", arguments)
         self.assertEqual(
             parsed["EnvironmentVariables"]["MORINO_UI_DATA_DIR"],
             str(self.home / ".morino-standalone/data"),

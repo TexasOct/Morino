@@ -26,7 +26,7 @@ use octarium_ui_kit::{
 };
 use octarium_ui_surface::{
     frame::dialog,
-    plugin::{GuardKind, GuardLease},
+    plugin::{GuardKind, GuardLease, LinkPhase, format_user_error_text, is_link_failure_text},
 };
 use octarium_ui_workspace::{
     runtime::{HostBrowseReply, HostCloneRepoReply, HostCreateDirReply},
@@ -177,29 +177,9 @@ fn resolve_typed_path(raw: &str, home: Option<&std::path::Path>) -> Option<PathB
         .then(|| PathBuf::from(trimmed))
 }
 
-fn clean_error_message(raw: &str) -> String {
-    let trimmed = raw
-        .trim()
-        .strip_prefix("the daemon refused the operation:")
-        .unwrap_or(raw)
-        .trim();
-    let stripped = match trimmed.split_once(": ") {
-        Some((code, rest))
-            if !code.is_empty()
-                && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !rest.trim().is_empty() =>
-        {
-            rest.trim()
-        }
-        _ => trimmed,
-    };
-    let mut chars = stripped.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_lowercase() => {
-            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
-        }
-        _ => stripped.to_owned(),
-    }
+fn format_dialog_error(copy: Locale, raw: &str) -> String {
+    let formatted = format_user_error_text(raw, LinkPhase::Disconnected);
+    copy.with(|i| i.borrow_mut().render(&formatted))
 }
 
 fn keycap(child: impl IntoElement) -> View {
@@ -374,14 +354,18 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     }
                     Err(error) => {
                         entries.set(Vec::new());
-                        let friendly = if error.to_lowercase().contains("unsupported")
+                        if is_link_failure_text(&error) {
+                            if let Some(connection) = &poll_state.link.connection {
+                                connection.probe_offline_daemons();
+                            }
+                            browse_error.set(Some(tr(copy, T::ShellReconnecting)));
+                        } else if error.to_lowercase().contains("unsupported")
                             || error.to_lowercase().contains("does not serve")
                         {
-                            tr(copy, T::AddProjectBrowseUnsupported)
+                            browse_error.set(Some(tr(copy, T::AddProjectBrowseUnsupported)));
                         } else {
-                            clean_error_message(&error)
-                        };
-                        browse_error.set(Some(friendly));
+                            browse_error.set(Some(format_dialog_error(copy, &error)));
+                        }
                     }
                 }
             }
@@ -428,7 +412,12 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     }
                     Err(error) => {
                         browse_loading.set(false);
-                        browse_error.set(Some(error));
+                        if is_link_failure_text(&error) {
+                            connection.probe_offline_daemons();
+                            browse_error.set(Some(tr(copy, T::ShellReconnecting)));
+                        } else {
+                            browse_error.set(Some(format_dialog_error(copy, &error)));
+                        }
                     }
                 }
                 return;
@@ -452,13 +441,50 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         }
                         Err(error) => {
                             let _ = browse_loading.try_set(false);
-                            let _ = browse_error.try_set(Some(error));
+                            if is_link_failure_text(&error) {
+                                connection.probe_offline_daemons();
+                                let _ = browse_error.try_set(Some(tr(copy, T::ShellReconnecting)));
+                            } else {
+                                let _ =
+                                    browse_error.try_set(Some(format_dialog_error(copy, &error)));
+                            }
                         }
                     }
                 });
             });
         })
     };
+
+    let last_browsed_service = stored(RefCell::new(None::<ServiceId>));
+    {
+        let state = state.clone();
+        let trigger_browse = trigger_browse.clone();
+        effect(move || {
+            if !dialog_state.open.get() {
+                last_browsed_service.with(|slot| slot.borrow_mut().take());
+                return;
+            }
+            let preferred = selected_host_key.get();
+            let hosts = connected_hosts(&state);
+            let active_service =
+                resolve_active_host(&hosts, preferred.as_deref()).map(|host| host.service);
+            let Some(service) = active_service else {
+                last_browsed_service.with(|slot| slot.borrow_mut().take());
+                return;
+            };
+            let already_browsed =
+                last_browsed_service.with(|slot| slot.borrow().as_ref() == Some(&service));
+            let already_fetching = active_browse.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|(_, inflight, _)| inflight == &service)
+            });
+            if !already_browsed && !already_fetching {
+                last_browsed_service.with(|slot| *slot.borrow_mut() = Some(service));
+                trigger_browse(search.get_untracked(), 0);
+            }
+        });
+    }
 
     let scrim = region(move || dialog_state.open.get());
     let card = region(move || dialog_state.open.get());
@@ -683,8 +709,11 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 }
                                 Ok(false) => dialog_state.close(),
                                 Err(reason) => {
-                                    let _ =
-                                        submit_error.try_set(Some(clean_error_message(&reason)));
+                                    if is_link_failure_text(&reason) {
+                                        connection.probe_offline_daemons();
+                                    }
+                                    let _ = submit_error
+                                        .try_set(Some(format_dialog_error(copy, &reason)));
                                 }
                             }
                         });
@@ -828,8 +857,12 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             }
                                             Ok(false) => dialog_state.close(),
                                             Err(reason) => {
-                                                let _ = submit_error
-                                                    .try_set(Some(clean_error_message(&reason)));
+                                                if is_link_failure_text(&reason) {
+                                                    connection.probe_offline_daemons();
+                                                }
+                                                let _ = submit_error.try_set(Some(
+                                                    format_dialog_error(copy, &reason),
+                                                ));
                                             }
                                         }
                                     });
@@ -837,7 +870,10 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             }
                             Err(error) => {
                                 pending.set(false);
-                                submit_error.set(Some(clean_error_message(&error)));
+                                if is_link_failure_text(&error) {
+                                    connection.probe_offline_daemons();
+                                }
+                                submit_error.set(Some(format_dialog_error(copy, &error)));
                             }
                         }
                     }
@@ -947,8 +983,12 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             }
                                             Ok(false) => dialog_state.close(),
                                             Err(reason) => {
-                                                let _ = submit_error
-                                                    .try_set(Some(clean_error_message(&reason)));
+                                                if is_link_failure_text(&reason) {
+                                                    connection.probe_offline_daemons();
+                                                }
+                                                let _ = submit_error.try_set(Some(
+                                                    format_dialog_error(copy, &reason),
+                                                ));
                                             }
                                         }
                                     });
@@ -956,7 +996,10 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             }
                             Err(error) => {
                                 pending.set(false);
-                                submit_error.set(Some(clean_error_message(&error)));
+                                if is_link_failure_text(&error) {
+                                    connection.probe_offline_daemons();
+                                }
+                                submit_error.set(Some(format_dialog_error(copy, &error)));
                             }
                         }
                     }
@@ -1392,11 +1435,24 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     .child(when(
                         move || browse_error.get().is_some(),
                         move || {
-                            dialog::notice(
-                                "alert-circle",
-                                move || browse_error.get().unwrap_or_default(),
-                                ColorRole::Danger,
-                            )
+                            dynamic(move || {
+                                let reconnecting = tr(copy, T::ShellReconnecting);
+                                let is_reconnecting =
+                                    browse_error.get().is_some_and(|msg| msg == reconnecting);
+                                dialog::notice(
+                                    if is_reconnecting {
+                                        "refresh-cw"
+                                    } else {
+                                        "alert-circle"
+                                    },
+                                    move || browse_error.get().unwrap_or_default(),
+                                    if is_reconnecting {
+                                        ColorRole::Muted
+                                    } else {
+                                        ColorRole::Danger
+                                    },
+                                )
+                            })
                         },
                     ))
                     .child(

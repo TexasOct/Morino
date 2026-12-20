@@ -50,6 +50,7 @@ pub(crate) struct GitHeader {
     /// Number of unique changed paths, `None` while unknown.
     pub changed_paths: Memo<Option<usize>>,
     pub connected: Memo<bool>,
+    pub link_phase: Memo<octarium_ui_surface::plugin::LinkPhase>,
     pub composing: Memo<bool>,
     pub blocked: Memo<bool>,
     /// Focus this tile's pane through the frame's generic focus command.
@@ -278,10 +279,7 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
                         .h(px(17.0))
                         .px(px(4.0))
                         .rounded(px(5.0))
-                        .style_when(
-                            move || selected.get(),
-                            |s| s.bg(style::selection_surface()),
-                        )
+                        .style_when(move || selected.get(), |s| s.bg(style::selection_surface()))
                         .style_when(move || !selected.get(), |s| s.bg(style::wash_surface()))
                         .child(
                             text(count_text)
@@ -486,12 +484,22 @@ pub(crate) fn badge(header: GitHeader) -> AnyElement {
         width > 0.0 && width < WORKTREE_HIDE_BREAKPOINT
     });
     let connected = header.connected;
+    let link_phase = header.link_phase;
     let summary = header.summary;
     let head = header.head;
     let copy = header.copy;
     let branch_label = computed(move || {
         if !connected.get() {
-            return Some(tr(copy, MessageId::ShellNotConnected));
+            let id = match link_phase.get() {
+                octarium_ui_surface::plugin::LinkPhase::Reconnecting => {
+                    MessageId::NavigatorHostReconnecting
+                }
+                octarium_ui_surface::plugin::LinkPhase::Connecting => {
+                    MessageId::NavigatorHostConnecting
+                }
+                _ => MessageId::ShellNotConnected,
+            };
+            return Some(tr(copy, id));
         }
         let summary = summary.get()?;
         Some(match summary.branch {

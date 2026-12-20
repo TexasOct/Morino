@@ -19,7 +19,10 @@ use octarium_i18n::{I18n, message::MessageId as T};
 use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, typography,
 };
-use octarium_ui_workspace::snapshot::Status;
+use octarium_ui_workspace::{
+    hosts::{HostConnectionPhase, selected_link_phase},
+    snapshot::Status,
+};
 
 use super::{
     hosts,
@@ -144,6 +147,11 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             )
         {
             flush_state.flush_persistence();
+        } else if !was_active
+            && phase == nsh_core::platform::Lifecycle::Active
+            && let Some(connection) = &flush_state.link.connection
+        {
+            connection.probe_offline_daemons();
         }
         let active = phase == nsh_core::platform::Lifecycle::Active
             && nsh_core::element::desktop::window_state()
@@ -355,9 +363,14 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                         let loading = computed(move || {
                                             model.with(|m| {
                                                 matches!(
+                                                    selected_link_phase(m),
+                                                    HostConnectionPhase::Connecting
+                                                        | HostConnectionPhase::Reconnecting
+                                                        | HostConnectionPhase::Syncing
+                                                ) || (matches!(
                                                     m.status,
                                                     Status::Connecting | Status::OpeningWorkspace
-                                                ) && m.error.is_none()
+                                                ) && m.error.is_none())
                                             })
                                         });
                                         view()
@@ -390,12 +403,23 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                     octarium_ui_kit::surface::loading_state(move || {
                                                         tr(
                                                             copy,
-                                                            if model.with(|m| m.selected.is_some())
-                                                            {
-                                                                T::StatusOpeningWorkspace
-                                                            } else {
-                                                                T::NavigatorHostConnecting
-                                                            },
+                                                            model.with(|m| {
+                                                                match selected_link_phase(m) {
+                                                                    HostConnectionPhase::Reconnecting => {
+                                                                        T::ShellReconnecting
+                                                                    }
+                                                                    HostConnectionPhase::Syncing => {
+                                                                        T::ShellSyncing
+                                                                    }
+                                                                    HostConnectionPhase::Connecting => {
+                                                                        T::NavigatorHostConnecting
+                                                                    }
+                                                                    _ if m.selected.is_some() => {
+                                                                        T::StatusOpeningWorkspace
+                                                                    }
+                                                                    _ => T::NavigatorHostConnecting,
+                                                                }
+                                                            }),
                                                         )
                                                     })
                                                 },
@@ -446,19 +470,17 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                             move || {
                                                                 model.with(|m| {
                                                                     match m.error.as_deref() {
-                                                                        Some(err)
-                                                                            if !m.connected
-                                                                                && (err.starts_with("the daemon connection ended")
-                                                                                    || err.contains("transport is closed")
-                                                                                    || err.contains("connection reset")
-                                                                                    || err.to_ascii_lowercase().contains("unexpected eof")) =>
-                                                                        {
-                                                                            tr(
-                                                                                copy,
-                                                                                T::NavigatorHostConnectionClosed,
-                                                                            )
+                                                                        Some(err) => {
+                                                                            let formatted = octarium_ui_surface::plugin::format_user_error_text(
+                                                                                err,
+                                                                                if selected_link_phase(m) == HostConnectionPhase::Reconnecting {
+                                                                                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                                                                                } else {
+                                                                                    octarium_ui_surface::plugin::LinkPhase::Disconnected
+                                                                                },
+                                                                            );
+                                                                            copy.with(|i| i.borrow_mut().render(&formatted))
                                                                         }
-                                                                        Some(err) => err.to_owned(),
                                                                         None => tr(
                                                                             copy,
                                                                             if !m.connected {

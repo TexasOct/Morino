@@ -140,8 +140,10 @@ impl SecondaryDaemon {
             last_round_trip: self.link_health.and_then(|h| h.last_round_trip),
         });
         self.error = Some(reason);
-        if self.cached.service.is_some() && !self.explicitly_disconnected {
-            self.reconnect.schedule(Instant::now());
+        if (self.cached.service.is_some() || self.record.expected_backend.is_some())
+            && !self.explicitly_disconnected
+        {
+            self.reconnect.schedule_keepalive(Instant::now());
         }
     }
 }

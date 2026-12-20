@@ -23,6 +23,7 @@ use crate::{
         guard::{GuardArbitrator, GuardKind, GuardLease},
         native::NativeHost,
         request::RequestBus,
+        request_policy::LinkPhase,
         service::ServiceContainer,
         worker::WorkerRegistry,
     },
@@ -72,6 +73,7 @@ pub struct HostSnapshot {
     pub single_pane: Memo<bool>,
     pub keyboard_visible: Memo<bool>,
     pub connected: Memo<bool>,
+    pub link_phase: Memo<LinkPhase>,
     pub visible: Memo<bool>,
     pub focused: Memo<bool>,
     pub window_foreground: Memo<bool>,
@@ -123,12 +125,7 @@ pub struct OpenPanelSummary {
 #[derive(Clone)]
 pub struct AddMenuService {
     pub has_entries: Rc<dyn Fn() -> bool>,
-    pub build_rows: Rc<
-        dyn Fn(
-            ReadSignal<Rc<RefCell<I18n>>>,
-            Memo<bool>,
-        ) -> Vec<AnyElement>,
-    >,
+    pub build_rows: Rc<dyn Fn(ReadSignal<Rc<RefCell<I18n>>>, Memo<bool>) -> Vec<AnyElement>>,
 }
 
 impl HostSnapshot {
@@ -139,6 +136,7 @@ impl HostSnapshot {
             single_pane: nsh_core::prelude::computed(|| false),
             keyboard_visible: nsh_core::prelude::computed(|| false),
             connected: nsh_core::prelude::computed(|| true),
+            link_phase: nsh_core::prelude::computed(|| LinkPhase::Connected),
             visible: nsh_core::prelude::computed(|| true),
             focused: nsh_core::prelude::computed(|| true),
             window_foreground: nsh_core::prelude::computed(|| true),
@@ -320,7 +318,11 @@ impl HostBridge {
 
     /// Look up neutral tab presentation for a currently open sidebar-listed panel.
     pub fn open_panel_summary(&self, resource: &ResourceKey) -> Option<OpenPanelSummary> {
-        self.dependencies.open_panels.borrow().get(resource).cloned()
+        self.dependencies
+            .open_panels
+            .borrow()
+            .get(resource)
+            .cloned()
     }
 }
 
@@ -358,6 +360,7 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
         single_pane: computed(|| false),
         keyboard_visible: computed(|| false),
         connected: computed(|| true),
+        link_phase: computed(|| LinkPhase::Connected),
         visible: computed(|| true),
         focused: computed(|| true),
         window_foreground: computed(|| true),

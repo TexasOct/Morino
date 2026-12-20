@@ -823,6 +823,8 @@ messages! {
     ShellAddTab,
     ShellTerminalProfiles,
     ShellNotConnected,
+    ShellReconnecting,
+    ShellSyncing,
     ShellReconnect,
     ShellShowInspector,
     ShellHideInspector,
@@ -958,6 +960,7 @@ messages! {
     NavigatorHostSaved,
     NavigatorHostVerified,
     NavigatorHostConnecting,
+    NavigatorHostReconnecting,
     NavigatorHostObservationUnavailable,
     NavigatorHostActivityStale,
     NavigatorHostUnsupported,
@@ -1590,6 +1593,21 @@ messages! {
     SubagentsNoSteps,
     SubagentsObservation,
     SubagentsProtocolUnavailable,
+
+    // Unified request errors
+    RequestErrorReconnecting,
+    RequestErrorDisconnected,
+    RequestErrorUncertainOutcome,
+    RequestErrorStateChanged,
+    RequestErrorBusy,
+    RequestErrorTimeout,
+    RequestErrorUnauthorized,
+    RequestErrorNotFound,
+    RequestErrorUnsupported,
+    RequestErrorConflict,
+    RequestErrorStorageFailed,
+    RequestErrorCancelled,
+    RequestErrorRejected,
 }
 
 #[derive(Clone, Debug, PartialEq)]

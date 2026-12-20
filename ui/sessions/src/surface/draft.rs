@@ -24,7 +24,7 @@ use crate::{
 };
 use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::MessageId;
 use octarium_ui_core::runtime::scope::ScopeStamp;
 use octarium_ui_kit::{design::FeedbackLevel, style};
 use octarium_ui_surface::plugin::{GuardKind, HostBridge, HostCommand};
@@ -409,11 +409,31 @@ fn editor(
                     && editor.ready_for_send(text)
             })
     });
-    let error = Rc::new(move |message| {
-        host.dispatch(HostCommand::ShowToast {
-            message: UiText::verbatim(message),
-            level: FeedbackLevel::Error,
-        })
+    let error = Rc::new(move |message: String| {
+        let phase = host.snapshot.link_phase.get_untracked();
+        match octarium_ui_surface::plugin::evaluate_error_text(
+            octarium_ui_surface::plugin::RequestKind::Mutation,
+            &message,
+            phase,
+        ) {
+            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                host.dispatch(HostCommand::RequestReconnect);
+            }
+            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                host.dispatch(HostCommand::RequestReconnect);
+                host.dispatch(HostCommand::ShowToast {
+                    message: text,
+                    level: FeedbackLevel::Error,
+                });
+            }
+            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                host.dispatch(HostCommand::ShowToast {
+                    message: text,
+                    level: FeedbackLevel::Error,
+                });
+            }
+        }
     });
     let send = {
         let state = state.clone();

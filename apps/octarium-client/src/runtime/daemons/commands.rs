@@ -30,6 +30,7 @@ pub(in crate::runtime) enum Command {
     Disconnect {
         id: ProfileId,
     },
+    ProbeOffline,
     #[cfg(any(test, feature = "service-tests"))]
     Reload,
     LoadProfiles {
@@ -72,6 +73,18 @@ fn mailbox_command(command: Command) -> PaneIntent {
 
 impl Worker {
     fn dispatch_daemon_command(&mut self, command: Command) {
+        if matches!(&command, Command::ProbeOffline) {
+            let now = std::time::Instant::now();
+            if !self.model.connected
+                && (self.reconnect.next_at.is_some() || self.reconnect.exhausted)
+            {
+                self.reconnect.retry_now(now);
+                self.model.reconnect = self.reconnect.snapshot();
+            }
+            if self.observation_retry.next_at.is_some() {
+                self.observation_retry.retry_now(now);
+            }
+        }
         let active_disconnect = match &command {
             Command::Disconnect { id } => self
                 .model
@@ -193,6 +206,16 @@ impl Connection {
             .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
         self.wake_worker();
         Ok(())
+    }
+
+    pub(crate) fn probe_offline_daemons(&self) {
+        if self
+            .panes
+            .try_send(mailbox_command(Command::ProbeOffline))
+            .is_ok()
+        {
+            self.wake_worker();
+        }
     }
 
     #[cfg(feature = "service-tests")]

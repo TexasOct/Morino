@@ -179,6 +179,11 @@ fn browser_api(state: BrowserWindowState, host: &HostBridge) -> BrowserApi {
             let params = serde_json::json!({ "workspace": workspace, "action": action });
             Some(daemon.call("browser.links", params))
         }),
+        link_phase: host.snapshot.link_phase,
+        request_reconnect: {
+            let host = host.clone();
+            Rc::new(move || host.dispatch(HostCommand::RequestReconnect))
+        },
     }
 }
 
@@ -357,6 +362,7 @@ mod tests {
             single_pane: computed(|| false),
             keyboard_visible: computed(|| false),
             connected: computed(|| true),
+            link_phase: computed(|| octarium_ui_surface::plugin::LinkPhase::Connected),
             visible: computed(|| true),
             focused: computed(|| true),
             window_foreground: computed(|| true),

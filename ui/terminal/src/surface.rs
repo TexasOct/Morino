@@ -178,10 +178,30 @@ impl PanelProvider for TerminalProvider {
         };
         let state = shared_state(&self.state);
         if let Err(error) = state.open_terminal(&host, agent, placement) {
-            host.dispatch(HostCommand::ShowToast {
-                message: UiText::verbatim(error),
-                level: FeedbackLevel::Error,
-            });
+            let phase = host.snapshot.link_phase.get_untracked();
+            match octarium_ui_surface::plugin::evaluate_error_text(
+                octarium_ui_surface::plugin::RequestKind::Mutation,
+                &error,
+                phase,
+            ) {
+                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                    host.dispatch(HostCommand::RequestReconnect);
+                }
+                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                    host.dispatch(HostCommand::RequestReconnect);
+                    host.dispatch(HostCommand::ShowToast {
+                        message,
+                        level: FeedbackLevel::Error,
+                    });
+                }
+                octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                    host.dispatch(HostCommand::ShowToast {
+                        message,
+                        level: FeedbackLevel::Error,
+                    });
+                }
+            }
         }
     }
 
@@ -481,10 +501,30 @@ impl PanelInstance for TerminalInstance {
                                         && last_failure.get() != Some(failure.id)
                                     {
                                         last_failure.set(Some(failure.id));
-                                        toast_host.dispatch(HostCommand::ShowToast {
-                                            message: UiText::verbatim(failure.message),
-                                            level: FeedbackLevel::Error,
-                                        });
+                                        let phase = toast_host.snapshot.link_phase.get_untracked();
+                                        match octarium_ui_surface::plugin::evaluate_error_text(
+                                            octarium_ui_surface::plugin::RequestKind::Mutation,
+                                            &failure.message,
+                                            phase,
+                                        ) {
+                                            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                                            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                                toast_host.dispatch(HostCommand::RequestReconnect);
+                                            }
+                                            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(message) => {
+                                                toast_host.dispatch(HostCommand::RequestReconnect);
+                                                toast_host.dispatch(HostCommand::ShowToast {
+                                                    message,
+                                                    level: FeedbackLevel::Error,
+                                                });
+                                            }
+                                            octarium_ui_surface::plugin::FailureDisposition::Notify(message) => {
+                                                toast_host.dispatch(HostCommand::ShowToast {
+                                                    message,
+                                                    level: FeedbackLevel::Error,
+                                                });
+                                            }
+                                        }
                                     }
                                 });
                             }),

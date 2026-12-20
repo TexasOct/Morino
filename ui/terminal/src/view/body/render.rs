@@ -160,7 +160,9 @@ pub fn terminal_body(
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .p(px(super::super::presentation::GRID_INSET))
+                .pt(px(super::super::presentation::GRID_INSET))
+                .px(px(super::super::presentation::GRID_INSET))
+                .pb(px(super::super::presentation::GRID_INSET_BOTTOM))
                 .child(grid.view())
                 .child(when(
                     move || touch_keys.get() && show_grid.get(),
@@ -581,8 +583,9 @@ pub fn terminal_body(
                 .min_h(px(0.0))
                 .style_when(move || !show_grid.get(), |s| s.hidden())
                 .child(grid)
-                .children(octarium_ui_kit::style::reading_edge_fades_inset(
+                .children(octarium_ui_kit::style::reading_edge_fades_insets(
                     super::super::presentation::GRID_INSET,
+                    super::super::presentation::GRID_INSET_BOTTOM,
                 )),
         )
         .child(notice)

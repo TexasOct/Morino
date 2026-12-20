@@ -299,17 +299,17 @@ pub fn reading_edge_fades() -> [View; 2] {
 /// The fade starts at the viewport edge rather than inside the surrounding
 /// padding, so inset content (such as the terminal grid) dissolves visibly.
 pub fn reading_edge_fades_inset(inset: f32) -> [View; 2] {
+    reading_edge_fades_insets(inset, inset)
+}
+
+/// Reading edge fades anchored to asymmetric top and bottom viewport insets.
+pub fn reading_edge_fades_insets(top: f32, bottom: f32) -> [View; 2] {
     [
-        reading_edge_fade(
-            "reading-fade-top",
-            dimension::READING_FADE_TOP,
-            inset,
-            false,
-        ),
+        reading_edge_fade("reading-fade-top", dimension::READING_FADE_TOP, top, false),
         reading_edge_fade(
             "reading-fade-bottom",
             dimension::READING_FADE_BOTTOM,
-            inset,
+            bottom,
             true,
         ),
     ]

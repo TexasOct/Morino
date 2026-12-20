@@ -396,9 +396,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             })
         } else {
             self.state
-                .history
-                .history_needs_full_reconciliation
-                .contains(id)
+                .sessions
+                .opening
+                .sessions
+                .get(id)
+                .is_some_and(|opening| opening.needs_full_reconciliation)
                 || (requires_runtime_history
                     && self.state.sessions.sessions.get(id).is_some_and(|r| {
                         r.settings
@@ -919,17 +921,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         }
                     }
                     if mode == HistoryApplyMode::Full {
-                        self.state
-                            .history
-                            .history_needs_full_reconciliation
-                            .remove(id);
-                        if let Some(opening) = self.state.sessions.opening.sessions.get_mut(id)
-                            && matches!(
+                        if let Some(opening) = self.state.sessions.opening.sessions.get_mut(id) {
+                            opening.needs_full_reconciliation = false;
+                            if matches!(
                                 opening.reading,
                                 Some(crate::backend::lifecycle::ColdReadingState::DurableWindow(_))
-                            )
-                        {
-                            opening.reading = None;
+                            ) {
+                                opening.reading = None;
+                            }
                         }
                     }
                     self.finish_settings_read(id);

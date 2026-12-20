@@ -48,6 +48,7 @@ pub(in crate::backend) struct RetainedOpening {
     pub(in crate::backend) source_revision: u64,
     history_loading: bool,
     pub(in crate::backend) reading: Option<ColdReadingState>,
+    pub(in crate::backend) needs_full_reconciliation: bool,
     transitioned: bool,
     pub(in crate::backend) history_error: Option<BackendError>,
     deferred_catalog_diagnostics: Vec<String>,

@@ -16,16 +16,6 @@ use octarium_store::persistence::DurableHistoryStore;
 
 use crate::backend::LocalBackendWorker;
 
-pub(in crate::backend) fn entry_is_turn_start(meta: &EntryMeta) -> bool {
-    let raw = meta.raw.value();
-    raw.get("role").and_then(|v| v.as_str()) == Some("user")
-        || raw
-            .get("message")
-            .and_then(|m| m.get("role"))
-            .and_then(|v| v.as_str())
-            == Some("user")
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::backend) struct DurableHistoryFingerprint {
     pub leaf_id: Option<String>,
@@ -57,14 +47,12 @@ impl DurableHistoryFingerprint {
 enum PendingWriteKind {
     Replace {
         entries: Vec<EntryMeta>,
-        turn_starts: Vec<bool>,
         truncated: bool,
     },
     Append {
         expected_epoch: Option<u64>,
         entries: Vec<EntryMeta>,
-        turn_starts: Vec<bool>,
-        fallback_full: Option<(Vec<EntryMeta>, Vec<bool>, bool)>,
+        fallback_full: Option<(Vec<EntryMeta>, bool)>,
     },
 }
 
@@ -131,22 +119,16 @@ impl DurableHistoryWriter {
         locator: NativeSessionRef,
         leaf_id: Option<String>,
         entries: Vec<EntryMeta>,
-        turn_starts: Vec<bool>,
         truncated: bool,
     ) {
         self.enqueue_write(PendingDurableWrite {
             session_id,
             locator,
             leaf_id,
-            kind: PendingWriteKind::Replace {
-                entries,
-                turn_starts,
-                truncated,
-            },
+            kind: PendingWriteKind::Replace { entries, truncated },
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::backend) fn enqueue_append(
         &self,
         session_id: SessionId,
@@ -154,8 +136,7 @@ impl DurableHistoryWriter {
         leaf_id: Option<String>,
         expected_epoch: Option<u64>,
         entries: Vec<EntryMeta>,
-        turn_starts: Vec<bool>,
-        fallback_full: Option<(Vec<EntryMeta>, Vec<bool>, bool)>,
+        fallback_full: Option<(Vec<EntryMeta>, bool)>,
     ) {
         self.enqueue_write(PendingDurableWrite {
             session_id,
@@ -164,7 +145,6 @@ impl DurableHistoryWriter {
             kind: PendingWriteKind::Append {
                 expected_epoch,
                 entries,
-                turn_starts,
                 fallback_full,
             },
         });
@@ -185,7 +165,6 @@ impl DurableHistoryWriter {
             PendingWriteKind::Append {
                 expected_epoch,
                 entries,
-                turn_starts,
                 fallback_full,
             } => {
                 if let Some(existing) = state.pending.get_mut(&session_id)
@@ -195,23 +174,19 @@ impl DurableHistoryWriter {
                     match &mut existing.kind {
                         PendingWriteKind::Replace {
                             entries: prev_entries,
-                            turn_starts: prev_turns,
                             ..
                         } => {
                             prev_entries.extend(entries);
-                            prev_turns.extend(turn_starts);
                         }
                         PendingWriteKind::Append {
                             expected_epoch: prev_epoch,
                             entries: prev_entries,
-                            turn_starts: prev_turns,
                             fallback_full: prev_fallback,
                         } => {
                             if prev_epoch.is_none() {
                                 *prev_epoch = expected_epoch;
                             }
                             prev_entries.extend(entries);
-                            prev_turns.extend(turn_starts);
                             if fallback_full.is_some() {
                                 *prev_fallback = fallback_full;
                             }
@@ -227,7 +202,6 @@ impl DurableHistoryWriter {
                             kind: PendingWriteKind::Append {
                                 expected_epoch,
                                 entries,
-                                turn_starts,
                                 fallback_full,
                             },
                         },
@@ -309,25 +283,19 @@ fn writer_loop(store: DurableHistoryStore, inner: Arc<(Mutex<WriterState>, Condv
         };
         let finished_id = write.session_id.clone();
         match write.kind {
-            PendingWriteKind::Replace {
-                entries,
-                turn_starts,
-                truncated,
-            } => {
+            PendingWriteKind::Replace { entries, truncated } => {
                 let _ = store.replace_full(
                     &write.session_id,
                     &write.locator,
                     0,
                     write.leaf_id,
                     &entries,
-                    &turn_starts,
                     truncated,
                 );
             }
             PendingWriteKind::Append {
                 expected_epoch,
                 entries,
-                turn_starts,
                 fallback_full,
             } => {
                 let appended = store.append_committed(
@@ -337,10 +305,9 @@ fn writer_loop(store: DurableHistoryStore, inner: Arc<(Mutex<WriterState>, Condv
                     0,
                     write.leaf_id.clone(),
                     &entries,
-                    &turn_starts,
                 );
                 if matches!(appended, Ok(None))
-                    && let Some((all, turns, truncated)) = fallback_full
+                    && let Some((all, truncated)) = fallback_full
                 {
                     let _ = store.replace_full(
                         &write.session_id,
@@ -348,7 +315,6 @@ fn writer_loop(store: DurableHistoryStore, inner: Arc<(Mutex<WriterState>, Condv
                         0,
                         write.leaf_id,
                         &all,
-                        &turns,
                         truncated,
                     );
                 }
@@ -391,7 +357,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.sessions.get(id) else {
             return;
         };
-        let entries = crate::backend::history::retained::snapshot_confirmed_entries(
+        let entries = crate::backend::history::durable_pages::snapshot_confirmed_entries(
             resource.conversation(),
             crate::backend::history::pages::INDEX_RECORDS,
         );
@@ -420,12 +386,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if is_suffix_extension {
             let prev = prev.expect("checked suffix extension");
             let suffix = entries[prev.count..].to_vec();
-            let suffix_turns: Vec<bool> = suffix.iter().map(entry_is_turn_start).collect();
             let truncated = entries.first().is_some_and(|entry| entry.parent_id.is_some());
-            let fallback_full = (!prev.window_prefix_omitted).then(|| {
-                let all_turns: Vec<bool> = entries.iter().map(entry_is_turn_start).collect();
-                (entries, all_turns, truncated)
-            });
+            let fallback_full = (!prev.window_prefix_omitted).then_some((entries, truncated));
             self.state.history.durable_fingerprints.insert(
                 id.clone(),
                 DurableHistoryFingerprint {
@@ -443,7 +405,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 leaf_id,
                 prev.persisted_epoch,
                 suffix,
-                suffix_turns,
                 fallback_full,
             );
             return;
@@ -458,7 +419,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Do not overwrite a deeper durable store with a shallower truncated slice.
             return;
         }
-        let turn_starts: Vec<bool> = entries.iter().map(entry_is_turn_start).collect();
         self.state.history.durable_fingerprints.insert(
             id.clone(),
             DurableHistoryFingerprint::from_entries(leaf_id.clone(), &entries, None, false),
@@ -468,7 +428,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             locator,
             leaf_id,
             entries,
-            turn_starts,
             truncated,
         );
     }

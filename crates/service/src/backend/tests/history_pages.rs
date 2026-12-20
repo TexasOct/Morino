@@ -1943,7 +1943,6 @@ fn truncated_cold_cache_forces_head_reconciliation_and_pages_back_to_root() {
     // Seed a truncated cache suffix (entries 550..600 where entry 550 still links to e-549).
     let full = runtime_history_batch(600);
     let suffix_meta: Vec<_> = full.entries[550..].iter().map(|e| e.meta.clone()).collect();
-    let turn_starts = vec![false; suffix_meta.len()];
     h.worker
         .state
         .history
@@ -1954,7 +1953,6 @@ fn truncated_cold_cache_forces_head_reconciliation_and_pages_back_to_root() {
             0,
             Some("e-599".into()),
             &suffix_meta,
-            &turn_starts,
             true,
         )
         .unwrap();
@@ -1988,9 +1986,11 @@ fn truncated_cold_cache_forces_head_reconciliation_and_pages_back_to_root() {
     assert!(
         h.worker
             .state
-            .history
-            .history_needs_full_reconciliation
-            .contains(&key.session)
+            .sessions
+            .opening
+            .sessions
+            .get(&key.session)
+            .is_some_and(|opening| opening.needs_full_reconciliation)
     );
 
     // Attach runtime and trigger refresh_settings_history: must request Head, not After("e599").
@@ -2057,9 +2057,11 @@ fn truncated_cold_cache_forces_head_reconciliation_and_pages_back_to_root() {
     assert!(
         !h.worker
             .state
-            .history
-            .history_needs_full_reconciliation
-            .contains(&key.session)
+            .sessions
+            .opening
+            .sessions
+            .get(&key.session)
+            .is_some_and(|opening| opening.needs_full_reconciliation)
     );
 
     // Paging reaches e0.
@@ -2143,7 +2145,6 @@ fn cached_runtime_history_preserved_when_runtime_resumes_without_replay() {
         .unwrap();
     let full = runtime_history_batch(20);
     let suffix_meta: Vec<_> = full.entries[10..].iter().map(|e| e.meta.clone()).collect();
-    let turn_starts = vec![false; suffix_meta.len()];
     h.worker
         .state
         .history
@@ -2154,7 +2155,6 @@ fn cached_runtime_history_preserved_when_runtime_resumes_without_replay() {
             0,
             Some("e-19".into()),
             &suffix_meta,
-            &turn_starts,
             true,
         )
         .unwrap();
@@ -2261,9 +2261,11 @@ fn cached_runtime_history_preserved_when_runtime_resumes_without_replay() {
     assert!(
         h.worker
             .state
-            .history
-            .history_needs_full_reconciliation
-            .contains(&key.session),
+            .sessions
+            .opening
+            .sessions
+            .get(&key.session)
+            .is_some_and(|opening| opening.needs_full_reconciliation),
         "needs_full_reconciliation remains set until an authoritative replay arrives"
     );
 
@@ -2321,9 +2323,11 @@ fn cached_runtime_history_preserved_when_runtime_resumes_without_replay() {
     assert!(
         h.worker
             .state
-            .history
-            .history_needs_full_reconciliation
-            .contains(&key.session),
+            .sessions
+            .opening
+            .sessions
+            .get(&key.session)
+            .is_some_and(|opening| opening.needs_full_reconciliation),
         "no-replay incremental append must keep needs_full_reconciliation set"
     );
 }
@@ -2362,7 +2366,6 @@ fn durable_history_cold_reopen_hydrates_bounded_tail_and_pages_to_root_from_disk
 
     let full = runtime_history_batch(1500);
     let metas: Vec<_> = full.entries.iter().map(|e| e.meta.clone()).collect();
-    let turns = vec![false; metas.len()];
     h.worker
         .state
         .history
@@ -2373,7 +2376,6 @@ fn durable_history_cold_reopen_hydrates_bounded_tail_and_pages_to_root_from_disk
             0,
             Some("e-1499".into()),
             &metas,
-            &turns,
             false,
         )
         .unwrap();
@@ -2507,7 +2509,6 @@ fn durable_history_incremental_append_preserves_epoch_and_omitted_prefix() {
 
     let full = runtime_history_batch(1500);
     let metas: Vec<_> = full.entries.iter().map(|e| e.meta.clone()).collect();
-    let turns = vec![false; metas.len()];
     let seeded = h
         .worker
         .state
@@ -2519,7 +2520,6 @@ fn durable_history_incremental_append_preserves_epoch_and_omitted_prefix() {
             0,
             Some("e-1499".into()),
             &metas,
-            &turns,
             false,
         )
         .unwrap();
@@ -2673,6 +2673,6 @@ fn durable_history_incremental_append_preserves_epoch_and_omitted_prefix() {
             .durable_history
             .locate_entry(&key.session, &locator, "e-0")
             .unwrap(),
-        Some((1, 1))
+        Some(octarium_domain::HistoryCursor::new(1, 1))
     );
 }

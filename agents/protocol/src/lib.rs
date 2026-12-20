@@ -65,7 +65,7 @@ pub use model::{
 pub use observation::{AgentObservation, ObservationOrigin};
 pub use octarium_domain::session::model::ThinkingLevel;
 pub use profile::{
-    AgentProfile, AttachHistoryMode, SessionRecoverySupport, SettingsDiscovery, SettlementPolicy,
+    AgentProfile, AttachHistoryMode, SessionRecoverySupport, SettingsDiscovery,
     ToolDisplayProfile, ToolMatcher, ToolRule, WorkspaceReservationInputPolicy,
 };
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};

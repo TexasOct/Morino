@@ -18,14 +18,6 @@ pub enum SettingsDiscovery {
     Session,
 }
 
-/// How provisional/live output is retired against durable history.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SettlementPolicy {
-    ImmediateNativeAppend,
-    #[default]
-    HistoryReadReceipt,
-}
-
 /// Three-state runtime attach contract (plus file-backed native history).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AttachHistoryMode {
@@ -161,11 +153,6 @@ pub trait AgentProfile: Send + Sync {
     /// acceptance suitable for first-turn prompt naming.
     fn prompt_acceptance_is_authoritative(&self) -> bool {
         true
-    }
-
-    /// Settlement contract for retiring live preview slots against durable history.
-    fn settlement_policy(&self) -> SettlementPolicy {
-        SettlementPolicy::HistoryReadReceipt
     }
 }
 

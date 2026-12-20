@@ -134,8 +134,18 @@ struct StoredEntryRecord {
     source_bytes: usize,
 }
 
+fn entry_is_turn_start(meta: &EntryMeta) -> bool {
+    let raw = meta.raw.value();
+    raw.get("role").and_then(|v| v.as_str()) == Some("user")
+        || raw
+            .get("message")
+            .and_then(|m| m.get("role"))
+            .and_then(|v| v.as_str())
+            == Some("user")
+}
+
 impl StoredEntryRecord {
-    fn from_meta(meta: &EntryMeta, turn_start: bool) -> (Self, Vec<u8>) {
+    fn from_meta(meta: &EntryMeta) -> (Self, Vec<u8>) {
         let source_bytes = meta.raw.value().to_string().len();
         let record = Self {
             id: meta.id.clone(),
@@ -143,7 +153,7 @@ impl StoredEntryRecord {
             timestamp: meta.timestamp.clone(),
             raw: meta.raw.clone(),
             canonical_kind: meta.canonical_kind,
-            turn_start,
+            turn_start: entry_is_turn_start(meta),
             source_bytes,
         };
         let encoded = serde_json::to_vec(&record).unwrap_or_default();
@@ -238,7 +248,6 @@ impl DurableHistoryStore {
         source_epoch: u64,
         leaf_id: Option<String>,
         entries: &[EntryMeta],
-        turn_starts: &[bool],
         truncated: bool,
     ) -> Result<DurableHistoryMeta, BackendError> {
         super::base::private_directory(&self.root)
@@ -259,11 +268,6 @@ impl DurableHistoryStore {
 
         let start = entries.len().saturating_sub(MAX_DURABLE_HISTORY_ENTRIES);
         let slice = &entries[start..];
-        let turn_slice = if turn_starts.len() == entries.len() {
-            &turn_starts[start..]
-        } else {
-            &[]
-        };
         let final_truncated = truncated
             || start > 0
             || slice.first().is_some_and(|meta| meta.parent_id.is_some());
@@ -292,8 +296,7 @@ impl DurableHistoryStore {
                     first_seq = seq;
                 }
                 through_seq = seq;
-                let turn_start = turn_slice.get(offset).copied().unwrap_or(false);
-                let (_, encoded) = StoredEntryRecord::from_meta(meta, turn_start);
+                let (_, encoded) = StoredEntryRecord::from_meta(meta);
                 entries_table
                     .insert(seq, encoded.as_slice())
                     .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
@@ -346,7 +349,6 @@ impl DurableHistoryStore {
         source_epoch: u64,
         leaf_id: Option<String>,
         entries: &[EntryMeta],
-        turn_starts: &[bool],
     ) -> Result<Option<DurableHistoryMeta>, BackendError> {
         let path = self.entry_path(session_id, locator)?;
         let Ok(Some(db)) = super::base::kv::open_existing(&path) else {
@@ -379,7 +381,7 @@ impl DurableHistoryStore {
             let mut id_table = write_txn
                 .open_table(ID_INDEX_TABLE)
                 .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
-            for (offset, entry) in entries.iter().enumerate() {
+            for entry in entries {
                 if let Some(id) = entry.id.as_deref().filter(|id| !id.is_empty())
                     && id_table
                         .get(id)
@@ -396,8 +398,7 @@ impl DurableHistoryStore {
                 }
                 meta.through_seq = seq;
                 meta.entry_count = meta.entry_count.saturating_add(1);
-                let turn_start = turn_starts.get(offset).copied().unwrap_or(false);
-                let (_, encoded) = StoredEntryRecord::from_meta(entry, turn_start);
+                let (_, encoded) = StoredEntryRecord::from_meta(entry);
                 entries_table
                     .insert(seq, encoded.as_slice())
                     .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
@@ -715,13 +716,13 @@ impl DurableHistoryStore {
         }
     }
 
-    /// Resolve an entry ID to `(epoch, seq)` in O(log N).
+    /// Resolve an entry ID to its [`HistoryCursor`] in O(log N).
     pub fn locate_entry(
         &self,
         session_id: &SessionId,
         locator: &NativeSessionRef,
         entry_id: &str,
-    ) -> Result<Option<(u64, u64)>, BackendError> {
+    ) -> Result<Option<octarium_domain::HistoryCursor>, BackendError> {
         let path = self.entry_path(session_id, locator)?;
         let Ok(Some(db)) = super::base::kv::open_existing(&path) else {
             return Ok(None);
@@ -738,7 +739,10 @@ impl DurableHistoryStore {
         let Ok(Some(seq)) = id_table.get(entry_id) else {
             return Ok(None);
         };
-        Ok(Some((meta.epoch, seq.value())))
+        Ok(Some(octarium_domain::HistoryCursor::new(
+            meta.epoch,
+            seq.value(),
+        )))
     }
 
     /// Return the native entry ID immediately preceding `before_seq` in O(log N).
@@ -850,8 +854,14 @@ fn read_page_from_table(
                 let mut extra = Vec::new();
                 let mut extra_source = 0usize;
                 let mut extra_scanned = 0usize;
-                if let Ok(range) = entries_table.range(..walkback_seq) {
-                    for item in range.rev().take(MAX_WHOLE_TURN_EXTRA_ENTRIES) {
+                let walkback_limit = MAX_WHOLE_TURN_EXTRA_ENTRIES.min(
+                    octarium_agent_protocol::HistoryPageLimits::MAX_ENTRIES
+                        .saturating_sub(collected.len()),
+                );
+                if walkback_limit > 0
+                    && let Ok(range) = entries_table.range(..walkback_seq)
+                {
+                    for item in range.rev().take(walkback_limit) {
                         let Ok((key, value)) = item else {
                             break;
                         };
@@ -1066,9 +1076,8 @@ mod tests {
                 sample_meta(&format!("e-{i}"), parent.as_deref(), "body")
             })
             .collect();
-        let turn_starts = vec![true, false, false, true, false];
         let meta = store
-            .replace_full(&session, &loc, 1, Some("e-4".into()), &entries, &turn_starts, false)
+            .replace_full(&session, &loc, 1, Some("e-4".into()), &entries, false)
             .unwrap();
         assert_eq!(meta.epoch, 1);
         assert_eq!(meta.entry_count, 5);
@@ -1080,15 +1089,7 @@ mod tests {
             sample_meta("e-6", Some("e-5"), "new-6"),
         ];
         let appended = store
-            .append_committed(
-                &session,
-                &loc,
-                Some(1),
-                2,
-                Some("e-6".into()),
-                &extra,
-                &[false, true, false],
-            )
+            .append_committed(&session, &loc, Some(1), 2, Some("e-6".into()), &extra)
             .unwrap()
             .unwrap();
         assert_eq!(appended.epoch, 1);
@@ -1126,7 +1127,7 @@ mod tests {
         assert_eq!(store.locate_entry(&session, &loc, "e-6").unwrap(), None);
 
         let replaced = store
-            .replace_full(&session, &loc, 3, Some("e-0".into()), &entries[..1], &[true], false)
+            .replace_full(&session, &loc, 3, Some("e-0".into()), &entries[..1], false)
             .unwrap();
         assert_eq!(replaced.epoch, 2);
         assert!(matches!(
@@ -1142,16 +1143,25 @@ mod tests {
         let session = SessionId::new("s-2");
         let loc = locator("n-2");
 
+        let user_meta = |id: &str, parent: Option<&str>, text: &str| {
+            let mut meta = EntryMeta::new(
+                Some(id.to_owned()),
+                parent.map(str::to_owned),
+                Some("2026-12-20T00:00:00Z".into()),
+                HistoryRaw::compact(json!({"role": "user", "text": text})),
+            );
+            meta.canonical_kind = CanonicalEntryKind::Message;
+            meta
+        };
         let entries = vec![
-            sample_meta("e-0", None, "u0"),
+            user_meta("e-0", None, "u0"),
             sample_meta("e-1", Some("e-0"), "a0"),
             sample_meta("e-2", Some("e-1"), "t0"),
-            sample_meta("e-3", Some("e-2"), "u1"),
+            user_meta("e-3", Some("e-2"), "u1"),
             sample_meta("e-4", Some("e-3"), "a1"),
         ];
-        let turn_starts = vec![true, false, false, true, false];
         store
-            .replace_full(&session, &loc, 1, Some("e-4".into()), &entries, &turn_starts, false)
+            .replace_full(&session, &loc, 1, Some("e-4".into()), &entries, false)
             .unwrap();
 
         let tail_query = DurablePageQuery {
@@ -1174,7 +1184,7 @@ mod tests {
 
         let big_entry = vec![sample_meta("big", None, &"x".repeat(4096))];
         store
-            .replace_full(&session, &loc, 2, Some("big".into()), &big_entry, &[true], false)
+            .replace_full(&session, &loc, 2, Some("big".into()), &big_entry, false)
             .unwrap();
         let strict_query = DurablePageQuery {
             expected_epoch: Some(2),
@@ -1231,7 +1241,6 @@ mod tests {
                     1,
                     Some("e-0".into()),
                     &[sample_meta("e-0", None, "ok")],
-                    &[true],
                     false,
                 )
                 .unwrap();
@@ -1256,9 +1265,8 @@ mod tests {
                 sample_meta(&format!("e-{i}"), parent.as_deref(), "ok")
             })
             .collect();
-        let turn_starts: Vec<bool> = (0..100).map(|i| i % 5 == 0).collect();
         store
-            .replace_full(&session, &loc, 1, Some("e-99".into()), &entries, &turn_starts, false)
+            .replace_full(&session, &loc, 1, Some("e-99".into()), &entries, false)
             .unwrap();
 
         let tail = store.read_tail_window(&session, &loc, 20).unwrap().unwrap();

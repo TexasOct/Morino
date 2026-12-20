@@ -7,7 +7,7 @@ use octarium_agent_protocol::{
     HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionRef,
 };
 use octarium_domain::{
-    ConversationState, SessionId,
+    ConversationState, HistoryCursor, SessionId,
     session::{
         history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
         reading::{HistoryPageBudgetMode, HistoryPageDirection},
@@ -139,13 +139,17 @@ impl DiskBackedHistoryPageSource {
     }
 
     fn encode_continuation(&self, seq: u64) -> Result<HistoryContinuation, HistoryPageError> {
+        let cursor = HistoryCursor::new(self.pinned_epoch, seq);
         let mut payload = [0u8; 16];
-        payload[..8].copy_from_slice(&self.pinned_epoch.to_be_bytes());
-        payload[8..].copy_from_slice(&seq.to_be_bytes());
+        payload[..8].copy_from_slice(&cursor.epoch.to_be_bytes());
+        payload[8..].copy_from_slice(&cursor.seq.to_be_bytes());
         self.scope.continuation(&payload)
     }
 
-    fn decode_continuation(&self, cursor: &HistoryContinuation) -> Result<u64, HistoryPageError> {
+    fn decode_continuation(
+        &self,
+        cursor: &HistoryContinuation,
+    ) -> Result<HistoryCursor, HistoryPageError> {
         let payload = self.scope.resolve(cursor)?;
         if payload.len() != 16 {
             return Err(HistoryPageError::InvalidContinuation);
@@ -154,15 +158,17 @@ impl DiskBackedHistoryPageSource {
         let mut seq_bytes = [0u8; 8];
         epoch_bytes.copy_from_slice(&payload[..8]);
         seq_bytes.copy_from_slice(&payload[8..]);
-        let epoch = u64::from_be_bytes(epoch_bytes);
-        let seq = u64::from_be_bytes(seq_bytes);
-        if epoch != self.pinned_epoch {
+        let decoded = HistoryCursor::new(
+            u64::from_be_bytes(epoch_bytes),
+            u64::from_be_bytes(seq_bytes),
+        );
+        if decoded.epoch != self.pinned_epoch {
             return Err(HistoryPageError::ResetRequired);
         }
-        if seq == 0 {
+        if decoded.seq == 0 {
             return Err(HistoryPageError::InvalidContinuation);
         }
-        Ok(seq)
+        Ok(decoded)
     }
 
     fn materialize_page(&self, page: DurablePageResult) -> Result<HistoryPage, HistoryPageError> {
@@ -274,7 +280,7 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
         let (direction, cursor_seq) = match before {
             Some(cursor) => (
                 HistoryPageDirection::Before,
-                Some(self.decode_continuation(cursor)?),
+                Some(self.decode_continuation(cursor)?.seq),
             ),
             None => (HistoryPageDirection::Tail, None),
         };
@@ -329,15 +335,15 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
             .locate_entry(&self.session_id, &self.locator, anchor)
             .map_err(|_| HistoryPageError::InvalidRecord)?;
         match located {
-            Some((epoch, seq)) => {
-                if epoch != self.pinned_epoch {
+            Some(cursor) => {
+                if cursor.epoch != self.pinned_epoch {
                     return Err(HistoryPageError::ResetRequired);
                 }
                 let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
                 let query = DurablePageQuery {
                     expected_epoch: Some(self.pinned_epoch),
                     direction: HistoryPageDirection::Before,
-                    cursor_seq: Some(seq),
+                    cursor_seq: Some(cursor.seq),
                     max_entries: limits.max_entries(),
                     budget_mode,
                     max_source_bytes,
@@ -356,12 +362,12 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
         after: &HistoryContinuation,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let cursor_seq = self.decode_continuation(after)?;
+        let cursor = self.decode_continuation(after)?;
         let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
         let query = DurablePageQuery {
             expected_epoch: Some(self.pinned_epoch),
             direction: HistoryPageDirection::After,
-            cursor_seq: Some(cursor_seq),
+            cursor_seq: Some(cursor.seq),
             max_entries: limits.max_entries(),
             budget_mode,
             max_source_bytes,
@@ -474,7 +480,6 @@ mod tests {
 
     fn seed_source(
         metas: &[EntryMeta],
-        turns: &[bool],
         provisional_tail_anchor: bool,
     ) -> (tempfile::TempDir, DurableHistoryStore, DiskBackedHistoryPageSource) {
         let dir = tempfile::tempdir().unwrap();
@@ -483,7 +488,7 @@ mod tests {
         let locator = NativeSessionRef::opaque("test-acp", "disk-n");
         let leaf = metas.last().and_then(|meta| meta.id.clone());
         let meta = store
-            .replace_full(&session, &locator, 1, leaf, metas, turns, false)
+            .replace_full(&session, &locator, 1, leaf, metas, false)
             .unwrap();
         let source = DiskBackedHistoryPageSource::new(
             store.clone(),
@@ -561,9 +566,8 @@ mod tests {
         assert!(!provisional_tail_anchor(&conversation, "missing"));
 
         let entries = snapshot_confirmed_entries(&conversation, 100);
-        let turns = vec![true; entries.len()];
         let limits = HistoryPageLimits::new(10).unwrap();
-        let (_dir1, _store1, mut source) = seed_source(&entries, &turns, true);
+        let (_dir1, _store1, mut source) = seed_source(&entries, true);
         let page = source.read_tail_before("live-1", limits).unwrap();
         assert_eq!(
             page.entries
@@ -578,7 +582,7 @@ mod tests {
             Err(HistoryPageError::AnchorNotFound)
         ));
 
-        let (_dir2, _store2, mut strict) = seed_source(&entries, &turns, false);
+        let (_dir2, _store2, mut strict) = seed_source(&entries, false);
         assert!(matches!(
             strict.read_tail_before("live-1", limits),
             Err(HistoryPageError::AnchorNotFound)
@@ -610,8 +614,7 @@ mod tests {
                 json!({"text": large_5m}),
             ),
         ];
-        let turns = vec![true, false, false, false];
-        let (_dir, _store, mut source) = seed_source(&metas, &turns, false);
+        let (_dir, _store, mut source) = seed_source(&metas, false);
 
         // Tail entry > 4 MiB soft cap is still served as a 1-entry page.
         let page1 = source.read(None, HistoryPageLimits::default()).unwrap();
@@ -667,17 +670,8 @@ mod tests {
                 )
             })
             .collect();
-        let turns: Vec<bool> = (0..6).map(|i| i % 2 == 0).collect();
         let meta = store
-            .replace_full(
-                &session,
-                &locator,
-                1,
-                Some("e5".into()),
-                &metas,
-                &turns,
-                false,
-            )
+            .replace_full(&session, &locator, 1, Some("e5".into()), &metas, false)
             .unwrap();
 
         let mut source = DiskBackedHistoryPageSource::new(
@@ -768,7 +762,6 @@ mod tests {
                 2,
                 Some("e0".into()),
                 &metas[..1],
-                &[true],
                 false,
             )
             .unwrap();

@@ -156,7 +156,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let anchor_id = match anchor {
             PageAnchor::Hint(anchor) | PageAnchor::Required(anchor) => anchor,
         };
-        let retained_fallback =
+        let durable_page_context =
             (before.is_none() && catalog.requires_runtime_history(&key.session)).then(|| {
                 self.state
                     .sessions
@@ -165,12 +165,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .map(|resource| {
                         let conversation = resource.conversation();
                         (
-                            crate::backend::history::retained::snapshot_confirmed_entries(
+                            crate::backend::history::durable_pages::snapshot_confirmed_entries(
                                 conversation,
                                 crate::backend::history::pages::INDEX_RECORDS,
                             ),
                             anchor_id.is_some_and(|anchor| {
-                                crate::backend::history::retained::provisional_tail_anchor(
+                                crate::backend::history::durable_pages::provisional_tail_anchor(
                                     conversation,
                                     anchor,
                                 )
@@ -234,7 +234,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .and_then(|opening| opening.reading.as_ref()),
             Some(super::ColdReadingState::DurableWindow(_))
         );
-        let confirmed_leaf_id = retained_fallback
+        let confirmed_leaf_id = durable_page_context
             .as_ref()
             .and_then(|(entries, _)| entries.last().and_then(|entry| entry.id.clone()));
         self.state
@@ -248,7 +248,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             Err(octarium_agent_protocol::HistoryPageError::Catalog(
                                 octarium_agent_protocol::AgentCatalogError::Unsupported,
                             )) => {
-                                if let Some((entries, provisional_anchor)) = retained_fallback {
+                                if let Some((entries, provisional_anchor)) = durable_page_context {
                                     durable_flusher.flush_session(&fence.key.session);
                                     let mut meta = durable_history
                                         .read_meta(&fence.key.session, &fence.native.locator)
@@ -261,12 +261,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                                 || m.leaf_id != confirmed_leaf_id
                                         });
                                     if needs_sync {
-                                        let turn_starts: Vec<bool> = entries
-                                            .iter()
-                                            .map(
-                                                crate::backend::history::durable_writer::entry_is_turn_start,
-                                            )
-                                            .collect();
                                         let truncated = entries
                                             .first()
                                             .is_some_and(|entry| entry.parent_id.is_some());
@@ -276,7 +270,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                             0,
                                             confirmed_leaf_id.clone(),
                                             &entries,
-                                            &turn_starts,
                                             truncated,
                                         ) {
                                             meta = Some(synced);
@@ -286,7 +279,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         && meta.entry_count > 0
                                     {
                                         return Ok(Box::new(
-                                            crate::backend::history::retained::DiskBackedHistoryPageSource::new(
+                                            crate::backend::history::durable_pages::DiskBackedHistoryPageSource::new(
                                                 durable_history,
                                                 fence.key.session.clone(),
                                                 fence.native.locator.clone(),

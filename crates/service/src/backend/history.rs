@@ -6,7 +6,7 @@ mod catchup;
 pub(in crate::backend) mod pages;
 mod preview;
 mod reads;
-pub(in crate::backend) mod retained;
+pub(in crate::backend) mod durable_pages;
 mod source;
 
 pub(in crate::backend) use preview::read_preview;

@@ -935,7 +935,7 @@ fn ended_message_paired_with_appended_entry_confirms_history_before_retained_pag
         reads_before + 1,
         "a paired provisional append still needs one history confirmation"
     );
-    let confirmed = crate::backend::history::retained::snapshot_confirmed_entries(
+    let confirmed = crate::backend::history::durable_pages::snapshot_confirmed_entries(
         h.worker.state.sessions.sessions[&key.session].conversation(),
         1024,
     );
@@ -975,7 +975,7 @@ fn ended_message_paired_with_appended_entry_confirms_history_before_retained_pag
         "the confirmation adopts the exact appended entry"
     );
     assert!(
-        crate::backend::history::retained::snapshot_confirmed_entries(conversation, 1024)
+        crate::backend::history::durable_pages::snapshot_confirmed_entries(conversation, 1024)
             .iter()
             .any(|meta| meta.id.as_deref() == Some("acp-msg-1")),
         "retained paging now includes the confirmed entry"

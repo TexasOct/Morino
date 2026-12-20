@@ -914,6 +914,8 @@ impl ReadJob {
             limits = limits
                 .with_byte_budget(4 * 1024 * 1024, 8 * 1024 * 1024)
                 .expect("valid bookmark page limits");
+        } else {
+            limits = limits.with_whole_turns(true);
         }
         let page = match (
             before.as_ref(),

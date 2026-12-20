@@ -148,7 +148,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             resource.set_observed_name(name);
                         }
                         let confirmed =
-                            crate::backend::history::retained::snapshot_confirmed_entries(
+                            crate::backend::history::durable_pages::snapshot_confirmed_entries(
                                 resource.conversation(),
                                 crate::backend::history::pages::INDEX_RECORDS,
                             );
@@ -165,14 +165,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 ),
                             );
                         }
-                        self.state
-                            .history
-                            .history_needs_full_reconciliation
-                            .insert(key.session.clone());
                         if let Some(opening) =
                             self.state.sessions.opening.sessions.get_mut(&key.session)
                         {
                             opening.reading = reading_window.map(ColdReadingState::DurableWindow);
+                            opening.needs_full_reconciliation = true;
                             if opening.source_revision == before_sources {
                                 opening.source_revision = after_sources;
                             }

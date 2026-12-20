@@ -556,6 +556,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 source_revision: revision,
                 history_loading: false,
                 reading: None,
+                needs_full_reconciliation: false,
                 transitioned: false,
                 history_error: None,
                 deferred_catalog_diagnostics: Vec::new(),

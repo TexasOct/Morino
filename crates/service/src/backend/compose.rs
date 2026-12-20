@@ -142,7 +142,6 @@ impl LocalBackend {
                 live_coalescer: crate::backend::history::coalescer::LiveStreamCoalescer::new(),
                 history_refresh: Default::default(),
                 history_recovery: Default::default(),
-                history_needs_full_reconciliation: Default::default(),
                 deferred_history_reads: HashMap::new(),
                 accepted_history_reads: HashMap::new(),
                 history_probe_offset: 0,

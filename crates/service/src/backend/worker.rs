@@ -270,7 +270,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let mut history_probes = 8;
         let mut history_scan = 64;
         let mut ended_history_checks: Vec<(SessionId, u64)> = Vec::new();
-        let mut cache_save_sessions: Vec<SessionId> = Vec::new();
+        let mut durable_save_sessions: Vec<SessionId> = Vec::new();
         let mut delta_only_changed: Vec<SessionId> = Vec::new();
         while let Some(event) =
             self.take_admitted_runtime_event(&mut history_probes, &mut history_scan)
@@ -434,9 +434,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     ended_history_checks.push((id.clone(), generation));
                                 }
                                 if (settled || history_updated)
-                                    && !cache_save_sessions.contains(&id)
+                                    && !durable_save_sessions.contains(&id)
                                 {
-                                    cache_save_sessions.push(id.clone());
+                                    durable_save_sessions.push(id.clone());
                                 }
                             }
                             if extension_arrived
@@ -543,7 +543,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         for (id, generation) in ended_history_checks {
             self.observe_ended_history(&id, generation);
         }
-        for id in cache_save_sessions {
+        for id in durable_save_sessions {
             self.schedule_durable_history_save(&id);
         }
         self.finish_queue_response_drains();

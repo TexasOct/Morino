@@ -71,13 +71,6 @@ impl SlotId {
     }
 }
 
-/// Identity of an attached runtime generation and attempt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct LiveId {
-    pub generation: u64,
-    pub attempt_id: u64,
-}
-
 /// Revision stamp for generation-fenced live projection state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LiveRevision {

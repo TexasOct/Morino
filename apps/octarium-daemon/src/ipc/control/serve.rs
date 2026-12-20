@@ -53,6 +53,11 @@ pub(crate) async fn serve(
         origin,
         session,
         can_manage_host: matches!(policy, crate::ipc::auth::AdmissionPolicy::LocalToken(_)),
+        can_manage_pairing: matches!(
+            policy,
+            crate::ipc::auth::AdmissionPolicy::LocalToken(_)
+                | crate::ipc::auth::AdmissionPolicy::PairedDevice
+        ),
         authenticated: !matches!(policy, crate::ipc::auth::AdmissionPolicy::RemoteNoAuth),
         tasks: tasks.clone(),
         writer: writer.clone(),
@@ -123,6 +128,7 @@ struct Routing {
     origin: Arc<Origin>,
     session: Session,
     can_manage_host: bool,
+    can_manage_pairing: bool,
     authenticated: bool,
     tasks: IpcTasks,
     writer: Writer,
@@ -259,13 +265,19 @@ impl Routing {
         };
         if let Some(request) = request.filter(|_| !immediate.is_closed()) {
             if !self.authenticated
-                && request.name.as_str() == octarium_wire::workspace::browser_links::OPERATION
+                && matches!(
+                    request.name.as_str(),
+                    octarium_wire::workspace::browser_links::OPERATION
+                        | octarium_wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES
+                        | octarium_wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY
+                        | octarium_wire::host_paths::OPERATION_HOST_CLONE_REPOSITORY
+                )
             {
                 immediate.send_failed(
                     request.id,
                     WireBackendError::new(
                         WireErrorCode::Denied,
-                        "workspace links require an authenticated connection",
+                        "this action requires an authenticated connection",
                     ),
                 );
                 return Ok(None);
@@ -277,7 +289,21 @@ impl Routing {
                         | octarium_wire::registry::OPERATION_SET_HOST_NAME
                         | octarium_wire::local_tls::OPERATION_LOCAL_TLS_SETTINGS
                         | octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL
-                        | octarium_wire::pairing::OPERATION_PAIRING_BEGIN
+                )
+            {
+                immediate.send_failed(
+                    request.id,
+                    WireBackendError::new(
+                        WireErrorCode::Rejected,
+                        "this action requires an authenticated local connection",
+                    ),
+                );
+                return Ok(None);
+            }
+            if !self.can_manage_pairing
+                && matches!(
+                    request.name.as_str(),
+                    octarium_wire::pairing::OPERATION_PAIRING_BEGIN
                         | octarium_wire::pairing::OPERATION_PAIRING_STATUS
                         | octarium_wire::pairing::OPERATION_PAIRING_DECIDE
                         | octarium_wire::pairing::OPERATION_PAIRING_CANCEL
@@ -288,7 +314,7 @@ impl Routing {
                     request.id,
                     WireBackendError::new(
                         WireErrorCode::Rejected,
-                        "this action requires an authenticated local connection",
+                        "pairing management requires an authenticated local or paired device connection",
                     ),
                 );
                 return Ok(None);

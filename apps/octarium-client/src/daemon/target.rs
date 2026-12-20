@@ -134,6 +134,40 @@ impl DaemonTarget {
     pub(crate) fn is_default_local_socket(&self) -> bool {
         self.local_socket() == Some(default_socket_path().as_path())
     }
+
+    pub(crate) fn supports_host_pairing(&self) -> bool {
+        matches!(self, Self::Local(_) | Self::PairedTls { .. })
+    }
+
+    pub(crate) fn endpoint_summary(
+        &self,
+    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+        match self {
+            Self::Local(profile) => octarium_ui_workspace::snapshot::DaemonEndpointSummary::Unix {
+                socket: profile.socket().to_path_buf(),
+            },
+            Self::Remote { host, port, .. } => {
+                octarium_ui_workspace::snapshot::DaemonEndpointSummary::Remote {
+                    host: host.clone(),
+                    port: *port,
+                }
+            }
+            Self::PairedTls {
+                endpoints,
+                port,
+                device_id,
+                ..
+            } => octarium_ui_workspace::snapshot::DaemonEndpointSummary::PairedTls {
+                host: endpoints.first().cloned().unwrap_or_default(),
+                port: *port,
+                device_id: device_id.clone(),
+            },
+            #[cfg(test)]
+            Self::Connector(_) => octarium_ui_workspace::snapshot::DaemonEndpointSummary::Unix {
+                socket: std::path::PathBuf::new(),
+            },
+        }
+    }
 }
 
 /// The socket a daemon started without `--listen` binds.

@@ -12,7 +12,8 @@ use octarium_ui_workspace::{
     },
     runtime::{
         ArchiveAction, CreateWorkspaceAction, DraftSettingsResult, DraftWorktreeJob, HostAction,
-        LocalTlsAction, PairingAction, PairingRequest, RegistryCapture, WorkspaceRuntimeHost,
+        HostPathsAction, HostPathsRequest, LocalTlsAction, PairingAction, PairingRequest,
+        RegistryCapture, WorkspaceRuntimeHost,
     },
     snapshot::{HostChange, RemoveProject, Snapshot, Status},
 };
@@ -483,6 +484,67 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     }));
             }
         }
+    }
+
+    fn host_paths(&self, action: HostPathsAction) {
+        let control = match self
+            .daemons
+            .control_for_service(&self.backend, &action.service)
+        {
+            Ok(control) => control.clone(),
+            Err(error) => {
+                let msg = error.to_owned();
+                match action.request {
+                    HostPathsRequest::Browse { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    HostPathsRequest::CreateDirectory { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    HostPathsRequest::CloneRepository { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                }
+                return;
+            }
+        };
+        let service = action.service;
+        async_runtime::spawn_blocking(move || match action.request {
+            HostPathsRequest::Browse {
+                query,
+                limit,
+                reply,
+            } => {
+                let _ = reply.try_send(
+                    control
+                        .host_browse_directories(&service, query, limit)
+                        .map_err(detail),
+                );
+            }
+            HostPathsRequest::CreateDirectory {
+                parent,
+                name,
+                reply,
+            } => {
+                let _ = reply.try_send(
+                    control
+                        .host_create_directory(&service, parent, name)
+                        .map_err(detail),
+                );
+            }
+            HostPathsRequest::CloneRepository {
+                url,
+                parent,
+                folder_name,
+                reply,
+            } => {
+                let _ = reply.try_send(
+                    control
+                        .host_clone_repository(&service, url, parent, folder_name)
+                        .map_err(detail),
+                );
+            }
+        });
     }
 
     fn workspace_archive(

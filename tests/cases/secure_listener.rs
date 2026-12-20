@@ -91,6 +91,9 @@ fn secure_listener_is_opt_in_live_and_persists_only_the_choice() {
     assert!(
         matches!(encrypted.local_tls_settings(&service, Some(false)), Err(RemoteError::Operation(error)) if error.code == ErrorCode::Rejected)
     );
+    assert!(
+        matches!(encrypted.pairing_begin(&service), Err(RemoteError::Operation(error)) if error.code == ErrorCode::Rejected)
+    );
     assert!(unix.local_tls_settings(&service, Some(true)).unwrap());
     assert!(
         encrypted.registry_snapshot_at(&service).is_ok(),
@@ -362,7 +365,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
             m.daemon_for_backend(&ws_initial.backend)
                 .is_some_and(|row| {
                     row.connected
-                        && matches!(row.endpoint, DaemonEndpointSummary::Remote { .. })
+                        && matches!(row.endpoint, DaemonEndpointSummary::PairedTls { .. })
                         && row.projects.len() == 1
                         && row.workspaces.len() == 1
                         && row.workspaces[0].key == ws_initial
@@ -418,18 +421,136 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         .to_string()
         .contains("requires an authenticated local connection")
     );
-    let admin_err = lane.client().call::<serde_json::Value>(
-        OPERATION_PAIRING_BEGIN,
-        serde_json::to_value(WirePairingServiceRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            service: (&paired_service).into(),
-        })
-        .unwrap(),
-    );
+    // An already-paired mTLS client CAN manage pairing on the remote host
+    // (begin/status/decide/revoke), enabling Mac -> remote host -> phone pairing.
+    let nested_session: octarium_wire::pairing::WirePairingSession = lane
+        .client()
+        .call(
+            OPERATION_PAIRING_BEGIN,
+            serde_json::to_value(WirePairingServiceRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&paired_service).into(),
+            })
+            .unwrap(),
+        )
+        .expect("paired device must be allowed to begin pairing on remote host");
+    let nested_dir = dir.path().join("nested-client");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    let nested_input = PairInput {
+        endpoints: vec!["127.0.0.1".into()],
+        port: nested_session.port,
+        pin: nested_session.pin.clone(),
+        code: Some(nested_session.code.clone()),
+        token: None,
+        device_name: "Phone via Mac".into(),
+    };
+    let nested_pair_dir = nested_dir.clone();
+    let nested_thread = thread::spawn(move || pair_with_host(nested_input, &nested_pair_dir));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let nested_request_id = loop {
+        let status: octarium_wire::pairing::WirePairingStatus = lane
+            .client()
+            .call(
+                octarium_wire::pairing::OPERATION_PAIRING_STATUS,
+                serde_json::to_value(WirePairingServiceRequest {
+                    schema: WIRE_SCHEMA_VERSION,
+                    service: (&paired_service).into(),
+                })
+                .unwrap(),
+            )
+            .expect("paired device must be allowed to poll pairing status");
+        if let Some(pending) = status
+            .pending
+            .iter()
+            .find(|p| p.device_name == "Phone via Mac")
+        {
+            break pending.request_id.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "nested pairing request timed out"
+        );
+        thread::sleep(Duration::from_millis(25));
+    };
+    let ack: octarium_wire::pairing::WirePairingAck = lane
+        .client()
+        .call(
+            octarium_wire::pairing::OPERATION_PAIRING_DECIDE,
+            serde_json::to_value(octarium_wire::pairing::WirePairingDecide {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&paired_service).into(),
+                request_id: nested_request_id,
+                approve: true,
+            })
+            .unwrap(),
+        )
+        .expect("paired device must be allowed to approve nested pairing");
+    assert!(ack.ok);
+    let nested_completed = nested_thread
+        .join()
+        .expect("nested pair thread panicked")
+        .expect("nested pairing failed");
+    let nested_device_id = match &nested_completed.draft.endpoint {
+        ProfileEndpoint::PairedTls { device_id, .. } => device_id.clone(),
+        other => panic!("expected PairedTls endpoint, got {other:?}"),
+    };
+    let revoked: octarium_wire::pairing::WirePairingRevokeResult = lane
+        .client()
+        .call(
+            octarium_wire::pairing::OPERATION_PAIRING_REVOKE,
+            serde_json::to_value(octarium_wire::pairing::WirePairingRevoke {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&paired_service).into(),
+                device_id: nested_device_id,
+            })
+            .unwrap(),
+        )
+        .expect("paired device must be allowed to revoke another device");
+    assert!(revoked.revoked);
+
+    // Directory proxy over PairedTls: browse, create folder, and verify listing.
+    let browse_parent = format!("{}/", project_root.parent().unwrap().display());
+    let browsed: octarium_wire::host_paths::WireHostBrowseDirectoriesResult = lane
+        .client()
+        .call(
+            octarium_wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES,
+            serde_json::to_value(
+                octarium_wire::host_paths::WireHostBrowseDirectoriesRequest {
+                    schema: WIRE_SCHEMA_VERSION,
+                    service: (&paired_service).into(),
+                    query: browse_parent.clone(),
+                    limit: 20,
+                },
+            )
+            .unwrap(),
+        )
+        .expect("browse directories over PairedTls");
     assert!(
-        matches!(admin_err, Err(RemoteError::Operation(ref e)) if e.code == ErrorCode::Rejected),
-        "expected host pairing begin over PairedTls to be rejected, got {admin_err:?}"
+        browsed
+            .entries
+            .iter()
+            .any(|e| e.path.as_path() == project_root.as_path()),
+        "expected project root in browse entries: {:?}",
+        browsed.entries
     );
+    let created_dir: octarium_wire::host_paths::WireHostCreateDirectoryResult = lane
+        .client()
+        .call(
+            octarium_wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY,
+            serde_json::to_value(octarium_wire::host_paths::WireHostCreateDirectoryRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&paired_service).into(),
+                parent: project_root
+                    .parent()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                name: "paired-new-project".into(),
+            })
+            .unwrap(),
+        )
+        .expect("create directory over PairedTls");
+    assert!(created_dir.path.as_path().is_dir());
 
     // Create a second workspace directly from the paired client and switch between them.
     let created = connection

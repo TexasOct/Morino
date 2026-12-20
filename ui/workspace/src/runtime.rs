@@ -85,6 +85,38 @@ pub type PairingAckReply = Receiver<Result<octarium_wire::pairing::WirePairingAc
 pub type PairingRevokeReply =
     Receiver<Result<octarium_wire::pairing::WirePairingRevokeResult, String>>;
 
+pub struct HostPathsAction {
+    pub service: ServiceId,
+    pub request: HostPathsRequest,
+}
+
+pub enum HostPathsRequest {
+    Browse {
+        query: String,
+        limit: u32,
+        reply:
+            SyncSender<Result<octarium_wire::host_paths::WireHostBrowseDirectoriesResult, String>>,
+    },
+    CreateDirectory {
+        parent: String,
+        name: String,
+        reply: SyncSender<Result<octarium_wire::host_paths::WireHostCreateDirectoryResult, String>>,
+    },
+    CloneRepository {
+        url: String,
+        parent: String,
+        folder_name: Option<String>,
+        reply: SyncSender<Result<octarium_wire::host_paths::WireHostCloneRepositoryResult, String>>,
+    },
+}
+
+pub type HostBrowseReply =
+    Receiver<Result<octarium_wire::host_paths::WireHostBrowseDirectoriesResult, String>>;
+pub type HostCreateDirReply =
+    Receiver<Result<octarium_wire::host_paths::WireHostCreateDirectoryResult, String>>;
+pub type HostCloneRepoReply =
+    Receiver<Result<octarium_wire::host_paths::WireHostCloneRepositoryResult, String>>;
+
 pub struct DraftWorktreeJob {
     pub source: WorktreeSource,
     pub reply: SyncSender<Result<Vec<WorktreeBranch>, String>>,
@@ -104,6 +136,7 @@ pub enum WorkspaceCommand<Obs: OriginalObservation + 'static> {
     ChangeHost(HostAction),
     LocalTls(LocalTlsAction),
     Pairing(PairingAction),
+    HostPaths(HostPathsAction),
     Archive(ArchiveAction),
     Rename(RenameQueue<Obs>),
     CreateWorkspace(CreateWorkspaceAction),
@@ -255,6 +288,71 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         Ok(receiver)
     }
 
+    pub fn host_browse_directories(
+        &self,
+        service: ServiceId,
+        query: String,
+        limit: u32,
+    ) -> Result<HostBrowseReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostPaths(HostPathsAction {
+                service,
+                request: HostPathsRequest::Browse {
+                    query,
+                    limit,
+                    reply,
+                },
+            }),
+            "Unable to queue directory lookup",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_create_directory(
+        &self,
+        service: ServiceId,
+        parent: String,
+        name: String,
+    ) -> Result<HostCreateDirReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostPaths(HostPathsAction {
+                service,
+                request: HostPathsRequest::CreateDirectory {
+                    parent,
+                    name,
+                    reply,
+                },
+            }),
+            "Unable to queue folder creation",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_clone_repository(
+        &self,
+        service: ServiceId,
+        url: String,
+        parent: String,
+        folder_name: Option<String>,
+    ) -> Result<HostCloneRepoReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostPaths(HostPathsAction {
+                service,
+                request: HostPathsRequest::CloneRepository {
+                    url,
+                    parent,
+                    folder_name,
+                    reply,
+                },
+            }),
+            "Unable to queue repository clone",
+        )?;
+        Ok(receiver)
+    }
+
     pub fn workspace_archive(
         &self,
         request: u64,
@@ -378,6 +476,7 @@ pub trait WorkspaceRuntimeHost<Obs: OriginalObservation + 'static> {
     fn change_host(&mut self, action: HostAction);
     fn local_tls(&self, action: LocalTlsAction);
     fn pairing(&self, action: PairingAction);
+    fn host_paths(&self, action: HostPathsAction);
     fn workspace_archive(&mut self, action: ArchiveAction, workers: &mut WorkspaceWorkers);
     fn create_workspace(
         &mut self,
@@ -467,6 +566,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                 WorkspaceCommand::ChangeHost(action) => host.change_host(action),
                 WorkspaceCommand::LocalTls(action) => host.local_tls(action),
                 WorkspaceCommand::Pairing(action) => host.pairing(action),
+                WorkspaceCommand::HostPaths(action) => host.host_paths(action),
                 WorkspaceCommand::Archive(action) => {
                     host.workspace_archive(action, &mut self.workers);
                 }
@@ -569,6 +669,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                 | WorkspaceCommand::ChangeHost(_)
                 | WorkspaceCommand::LocalTls(_)
                 | WorkspaceCommand::Pairing(_)
+                | WorkspaceCommand::HostPaths(_)
                 | WorkspaceCommand::Archive(_)
                 | WorkspaceCommand::Rename(_)
                 | WorkspaceCommand::DraftWorktree(_) => {}

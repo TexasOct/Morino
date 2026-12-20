@@ -146,6 +146,16 @@ impl BackendOwner {
         self.link.is_default_local_socket()
     }
 
+    pub(in crate::runtime) fn supports_host_pairing(&self) -> bool {
+        self.link.supports_host_pairing()
+    }
+
+    pub(in crate::runtime) fn endpoint_summary(
+        &self,
+    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+        self.link.endpoint_summary()
+    }
+
     pub(in crate::runtime) fn link_health(&self) -> Option<crate::LinkHealthSnapshot> {
         self.link.link_health()
     }

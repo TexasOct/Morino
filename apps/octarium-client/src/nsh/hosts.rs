@@ -60,21 +60,29 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
         set_interval(std::time::Duration::from_millis(100), move || {
             manager.poll(|| tr(MessageId::NavigatorHostProfilesUnavailable));
             let open = manager.open.get_untracked();
-            let (local_visible, pair_host_visible, pair_client_visible) =
+            let (local_visible, pair_target, pair_client_visible) =
                 manager.page.with_untracked(|page| {
-                    (
-                        open && matches!(
-                            page,
-                            Page::Details(HostTarget::Local | HostTarget::Attached)
-                        ),
-                        open && matches!(page, Page::PairHost),
-                        open && matches!(page, Page::PairClient),
-                    )
+                    if !open {
+                        return (false, None, false);
+                    }
+                    match page {
+                        Page::Details(target) => {
+                            let local = matches!(target, HostTarget::Local | HostTarget::Attached);
+                            let pair =
+                                crate::nsh::hosts::pairing::host_pairing_service(&state, target)
+                                    .is_some()
+                                    .then(|| target.clone());
+                            (local, pair, false)
+                        }
+                        Page::PairHost { target, .. } => (false, Some(target.clone()), false),
+                        Page::PairClient => (false, None, true),
+                        _ => (false, None, false),
+                    }
                 });
             manager.secure_listener.poll(&state, local_visible);
             manager
                 .host_pairing
-                .poll(&state, copy, local_visible || pair_host_visible);
+                .poll(&state, copy, pair_target.as_ref());
             if pair_client_visible {
                 manager.client_pairing.poll(&state, manager, copy);
             }
@@ -127,7 +135,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     Page::Add => MessageId::NavigatorHostAdd,
                     Page::Edit(_) => MessageId::NavigatorHostEdit,
                     Page::Remove(_) => MessageId::NavigatorHostDelete,
-                    Page::PairHost => MessageId::NavigatorPairNewDevice,
+                    Page::PairHost { .. } => MessageId::NavigatorPairNewDevice,
                     Page::PairClient => MessageId::NavigatorPairWithHost,
                 })
             };
@@ -264,15 +272,24 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                 project,
                                                 name_composing,
                                             ),
-                                            Page::PairHost => {
+                                            Page::PairHost {
+                                                target,
+                                                return_to_details,
+                                            } => {
                                                 let back_state = form_state.clone();
+                                                let back_target = target.clone();
                                                 manager.host_pairing.host_view(
                                                     &form_state,
+                                                    target,
                                                     copy,
                                                     blocked,
                                                     move || {
                                                         manager.host_pairing.cancel(&back_state);
-                                                        manager.show(Page::List);
+                                                        if return_to_details {
+                                                            manager.inspect(back_target.clone());
+                                                        } else {
+                                                            manager.show(Page::List);
+                                                        }
                                                     },
                                                 )
                                             }

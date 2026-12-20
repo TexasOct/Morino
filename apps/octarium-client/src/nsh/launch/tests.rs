@@ -95,10 +95,7 @@ fn help_is_safe_for_both_flag_spellings() {
 
 #[test]
 fn macos_and_nsh_runner_flags_are_ignored() {
-    assert_eq!(
-        plan(&["-psn_0_12345"]),
-        Ok(Launch::Normal { socket: None })
-    );
+    assert_eq!(plan(&["-psn_0_12345"]), Ok(Launch::Normal { socket: None }));
     assert_eq!(
         plan(&["-ApplePersistenceIgnoreState", "YES", "--fps"]),
         Ok(Launch::Normal { socket: None })
@@ -118,6 +115,17 @@ fn macos_and_nsh_runner_flags_are_ignored() {
         plan(&["-ApplePersistenceIgnoreState", "YES", "daemons", "list"]),
         Ok(Launch::Daemons(_))
     ));
+    assert_eq!(
+        plan(&[
+            "-NSShowAppCentricOpenPanelInsteadOfUntitledFile",
+            "NO",
+            "-ApplePersistenceIgnoreState",
+            "YES",
+            "-AppleWindowTabbingMode",
+            "manual",
+        ]),
+        Ok(Launch::Normal { socket: None })
+    );
 }
 
 #[test]

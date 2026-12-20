@@ -16,15 +16,18 @@ use octarium_ui_kit::{
     surface::item_card,
 };
 use octarium_ui_surface::frame::dialog::{self, Action};
-use octarium_ui_workspace::{
-    runtime::{PairingAckReply, PairingBeginReply, PairingRevokeReply, PairingStatusReply},
-    snapshot::DaemonEndpointSummary,
+use octarium_ui_workspace::runtime::{
+    PairingAckReply, PairingBeginReply, PairingRevokeReply, PairingStatusReply,
+};
+
+use super::{
+    details::HostTarget,
+    manager::{HostManager, take_reply},
 };
 use octarium_wire::pairing::{
     PairingPayload, WirePairedDevice, WirePairingSession, WirePendingPair,
 };
 
-use super::manager::{HostManager, take_reply};
 use crate::{
     ipc::{
         CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
@@ -38,19 +41,29 @@ use crate::{
 const STATUS_POLL_TICKS: u8 = 5;
 const COUNTDOWN_TICKS: u8 = 10;
 
-pub(super) fn host_pairing_service(state: &ShellState) -> Option<ServiceId> {
+pub(super) fn host_pairing_service(state: &ShellState, target: &HostTarget) -> Option<ServiceId> {
     state.link.connection.as_ref()?;
     state.link.model.with_untracked(|model| {
-        model
-            .daemons
-            .iter()
-            .find(|row| {
-                row.primary
-                    && row.connected
-                    && matches!(row.endpoint, DaemonEndpointSummary::Unix { .. })
-            })?
-            .service
+        let row = target.row(&model.daemons)?;
+        if !row.connected || !row.endpoint.supports_host_pairing() {
+            return None;
+        }
+        row.service.clone()
+    })
+}
+
+fn host_pairing_info(state: &ShellState, target: &HostTarget) -> (String, Option<String>) {
+    state.link.model.with(|model| {
+        let Some(row) = target.row(&model.daemons) else {
+            return (String::new(), None);
+        };
+        let name = row
+            .hostname
             .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| row.label.clone());
+        let current_device_id = row.endpoint.paired_device_id().map(str::to_owned);
+        (name, current_device_id)
     })
 }
 
@@ -70,8 +83,34 @@ fn format_code(code: &str) -> String {
     }
 }
 
+fn clean_error_message(raw: &str) -> String {
+    let trimmed = raw
+        .trim()
+        .strip_prefix("the daemon refused the operation:")
+        .unwrap_or(raw)
+        .trim();
+    let stripped = match trimmed.split_once(": ") {
+        Some((code, rest))
+            if !code.is_empty()
+                && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !rest.trim().is_empty() =>
+        {
+            rest.trim()
+        }
+        _ => trimmed,
+    };
+    let mut chars = stripped.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => stripped.to_owned(),
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct HostPairing {
+    target: Signal<Option<HostTarget>>,
     service: Signal<Option<ServiceId>>,
     pub(super) active: Signal<Option<WirePairingSession>>,
     pub(super) pending: Signal<Option<WirePendingPair>>,
@@ -79,18 +118,20 @@ pub(super) struct HostPairing {
     remaining_secs: Signal<u64>,
     pub(super) busy: Signal<bool>,
     pub(super) error: Signal<Option<String>>,
+    confirm_self_revoke: Signal<bool>,
     status_ticks: Stored<Cell<u8>>,
     countdown_ticks: Stored<Cell<u8>>,
-    begin_reply: Stored<RefCell<Option<(PairingBeginReply, ())>>>,
-    status_reply: Stored<RefCell<Option<(PairingStatusReply, ())>>>,
-    decide_reply: Stored<RefCell<Option<(PairingAckReply, ())>>>,
+    begin_reply: Stored<RefCell<Option<(PairingBeginReply, ServiceId)>>>,
+    status_reply: Stored<RefCell<Option<(PairingStatusReply, ServiceId)>>>,
+    decide_reply: Stored<RefCell<Option<(PairingAckReply, ServiceId)>>>,
     cancel_reply: Stored<RefCell<Option<(PairingAckReply, ())>>>,
-    revoke_reply: Stored<RefCell<Option<(PairingRevokeReply, ())>>>,
+    revoke_reply: Stored<RefCell<Option<(PairingRevokeReply, ServiceId)>>>,
 }
 
 impl HostPairing {
     pub(super) fn new() -> Self {
         Self {
+            target: signal(None),
             service: signal(None),
             active: signal(None),
             pending: signal(None),
@@ -98,6 +139,7 @@ impl HostPairing {
             remaining_secs: signal(0),
             busy: signal(false),
             error: signal(None),
+            confirm_self_revoke: signal(false),
             status_ticks: stored(Cell::new(0)),
             countdown_ticks: stored(Cell::new(0)),
             begin_reply: stored(RefCell::new(None)),
@@ -108,8 +150,31 @@ impl HostPairing {
         }
     }
 
-    pub(super) fn begin(self, state: &ShellState) {
-        let Some(service) = host_pairing_service(state) else {
+    fn reset_state(self) {
+        self.active.set(None);
+        self.pending.set(None);
+        self.devices.set(Vec::new());
+        self.remaining_secs.set(0);
+        self.error.set(None);
+        self.busy.set(false);
+        self.confirm_self_revoke.set(false);
+        self.begin_reply.with(|slot| slot.borrow_mut().take());
+        self.status_reply.with(|slot| slot.borrow_mut().take());
+        self.decide_reply.with(|slot| slot.borrow_mut().take());
+        self.revoke_reply.with(|slot| slot.borrow_mut().take());
+        self.status_ticks.with(|c| c.set(0));
+        self.countdown_ticks.with(|c| c.set(0));
+    }
+
+    pub(super) fn begin(self, state: &ShellState, target: HostTarget) {
+        let same_target = self.target.get_untracked().as_ref() == Some(&target);
+        if !same_target {
+            self.cancel(state);
+            self.reset_state();
+        }
+        let Some(service) = host_pairing_service(state, &target) else {
+            self.target.set(Some(target));
+            self.service.set(None);
             self.active.set(None);
             self.pending.set(None);
             self.busy.set(false);
@@ -123,14 +188,16 @@ impl HostPairing {
         else {
             return;
         };
+        self.target.set(Some(target));
         self.service.set(Some(service.clone()));
         self.error.set(None);
         self.pending.set(None);
+        self.confirm_self_revoke.set(false);
         self.busy.set(true);
-        match handle.pairing_begin(service) {
+        match handle.pairing_begin(service.clone()) {
             Ok(reply) => {
                 self.begin_reply
-                    .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+                    .with(|slot| *slot.borrow_mut() = Some((reply, service)));
             }
             Err(error) => {
                 self.busy.set(false);
@@ -139,11 +206,16 @@ impl HostPairing {
         }
     }
 
-    pub(super) fn refresh_status(self, state: &ShellState) {
-        if self.status_reply.with(|slot| slot.borrow().is_some()) {
+    pub(super) fn refresh_status(self, state: &ShellState, target: &HostTarget) {
+        let same_target = self.target.get_untracked().as_ref() == Some(target);
+        if !same_target {
+            self.reset_state();
+            self.target.set(Some(target.clone()));
+        } else if self.status_reply.with(|slot| slot.borrow().is_some()) {
             return;
         }
-        let Some(service) = host_pairing_service(state) else {
+        let Some(service) = host_pairing_service(state, target) else {
+            self.service.set(None);
             return;
         };
         let Some(handle) = state
@@ -155,9 +227,9 @@ impl HostPairing {
             return;
         };
         self.service.set(Some(service.clone()));
-        if let Ok(reply) = handle.pairing_status(service) {
+        if let Ok(reply) = handle.pairing_status(service.clone()) {
             self.status_reply
-                .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+                .with(|slot| *slot.borrow_mut() = Some((reply, service)));
         }
     }
 
@@ -169,15 +241,15 @@ impl HostPairing {
         self.pending.set(None);
         self.remaining_secs.set(0);
         self.busy.set(false);
+        self.confirm_self_revoke.set(false);
         self.begin_reply.with(|slot| slot.borrow_mut().take());
         if !had_active {
             return;
         }
-        let Some(service) = self
-            .service
-            .get_untracked()
-            .or_else(|| host_pairing_service(state))
-        else {
+        let Some(service) = self.service.get_untracked().or_else(|| {
+            let target = self.target.get_untracked()?;
+            host_pairing_service(state, &target)
+        }) else {
             return;
         };
         let Some(handle) = state
@@ -194,8 +266,18 @@ impl HostPairing {
         }
     }
 
+    fn current_service(self, state: &ShellState) -> Option<ServiceId> {
+        let target = self.target.get_untracked();
+        if let Some(target) = target.as_ref()
+            && let Some(service) = host_pairing_service(state, target)
+        {
+            return Some(service);
+        }
+        self.service.get_untracked()
+    }
+
     fn decide(self, state: &ShellState, request_id: String, approve: bool) {
-        let Some(service) = host_pairing_service(state) else {
+        let Some(service) = self.current_service(state) else {
             return;
         };
         let Some(handle) = state
@@ -208,10 +290,10 @@ impl HostPairing {
         };
         self.busy.set(true);
         self.error.set(None);
-        match handle.pairing_decide(service, request_id, approve) {
+        match handle.pairing_decide(service.clone(), request_id, approve) {
             Ok(reply) => {
                 self.decide_reply
-                    .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+                    .with(|slot| *slot.borrow_mut() = Some((reply, service)));
             }
             Err(error) => {
                 self.busy.set(false);
@@ -221,7 +303,7 @@ impl HostPairing {
     }
 
     fn revoke(self, state: &ShellState, device_id: String) {
-        let Some(service) = host_pairing_service(state) else {
+        let Some(service) = self.current_service(state) else {
             return;
         };
         let Some(handle) = state
@@ -234,10 +316,11 @@ impl HostPairing {
         };
         self.busy.set(true);
         self.error.set(None);
-        match handle.pairing_revoke(service, device_id) {
+        self.confirm_self_revoke.set(false);
+        match handle.pairing_revoke(service.clone(), device_id) {
             Ok(reply) => {
                 self.revoke_reply
-                    .with(|slot| *slot.borrow_mut() = Some((reply, ())));
+                    .with(|slot| *slot.borrow_mut() = Some((reply, service)));
             }
             Err(error) => {
                 self.busy.set(false);
@@ -246,8 +329,23 @@ impl HostPairing {
         }
     }
 
-    pub(super) fn poll(self, state: &ShellState, copy: Locale, visible: bool) {
-        if let Some((result, ())) = self.begin_reply.with(|slot| take_reply(slot)) {
+    pub(super) fn poll(
+        self,
+        state: &ShellState,
+        copy: Locale,
+        visible_target: Option<&HostTarget>,
+    ) {
+        if let Some(target) = visible_target
+            && self.target.get_untracked().as_ref() != Some(target)
+        {
+            self.reset_state();
+            self.target.set(Some(target.clone()));
+            self.refresh_status(state, target);
+        }
+        let current = self.service.get_untracked();
+        if let Some((result, reply_service)) = self.begin_reply.with(|slot| take_reply(slot))
+            && current.as_ref() == Some(&reply_service)
+        {
             self.busy.set(false);
             match result {
                 Ok(Ok(session)) => {
@@ -256,7 +354,9 @@ impl HostPairing {
                     self.pending.set(None);
                     self.error.set(None);
                     self.countdown_ticks.with(|c| c.set(0));
-                    self.refresh_status(state);
+                    if let Some(target) = visible_target {
+                        self.refresh_status(state, target);
+                    }
                 }
                 Ok(Err(error)) => self.error.set(Some(error)),
                 Err(_) => self
@@ -264,27 +364,36 @@ impl HostPairing {
                     .set(Some(tr(copy, MessageId::NavigatorPairUnavailable))),
             }
         }
-        if let Some((result, ())) = self.status_reply.with(|slot| take_reply(slot)) {
-            if let Ok(Ok(status)) = result {
-                if let Some(session) = &status.active {
-                    self.remaining_secs.set(session.expires_in_secs);
-                    self.countdown_ticks.with(|c| c.set(0));
-                }
-                self.active.set(status.active);
-                self.pending.set(status.pending);
-                self.devices.set(status.devices);
+        if let Some((result, reply_service)) = self.status_reply.with(|slot| take_reply(slot))
+            && current.as_ref() == Some(&reply_service)
+            && let Ok(Ok(status)) = result
+        {
+            if let Some(session) = &status.active {
+                self.remaining_secs.set(session.expires_in_secs);
+                self.countdown_ticks.with(|c| c.set(0));
             }
+            self.active.set(status.active);
+            self.pending.set(status.pending);
+            self.devices.set(status.devices);
         }
-        if let Some((result, ())) = self.decide_reply.with(|slot| take_reply(slot)) {
+        if let Some((result, reply_service)) = self.decide_reply.with(|slot| take_reply(slot))
+            && current.as_ref() == Some(&reply_service)
+        {
             self.busy.set(false);
             match result {
-                Ok(Ok(_)) => self.refresh_status(state),
+                Ok(Ok(_)) => {
+                    if let Some(target) = visible_target {
+                        self.refresh_status(state, target);
+                    }
+                }
                 Ok(Err(error)) => self.error.set(Some(error)),
                 Err(_) => {}
             }
         }
         let _ = self.cancel_reply.with(|slot| take_reply(slot));
-        if let Some((result, ())) = self.revoke_reply.with(|slot| take_reply(slot)) {
+        if let Some((result, reply_service)) = self.revoke_reply.with(|slot| take_reply(slot))
+            && current.as_ref() == Some(&reply_service)
+        {
             self.busy.set(false);
             match result {
                 Ok(Ok(res)) => {
@@ -294,15 +403,17 @@ impl HostPairing {
                             octarium_ui_kit::design::FeedbackLevel::Info,
                         );
                     }
-                    self.refresh_status(state);
+                    if let Some(target) = visible_target {
+                        self.refresh_status(state, target);
+                    }
                 }
                 Ok(Err(error)) => self.error.set(Some(error)),
                 Err(_) => {}
             }
         }
-        if !visible {
+        let Some(target) = visible_target else {
             return;
-        }
+        };
         let next_tick = self.status_ticks.with(|c| {
             let v = c.get().wrapping_add(1);
             c.set(v);
@@ -310,7 +421,7 @@ impl HostPairing {
         });
         if next_tick >= STATUS_POLL_TICKS {
             self.status_ticks.with(|c| c.set(0));
-            self.refresh_status(state);
+            self.refresh_status(state, target);
         }
         let cd_tick = self.countdown_ticks.with(|c| {
             let v = c.get().wrapping_add(1);
@@ -329,17 +440,52 @@ impl HostPairing {
     pub(super) fn host_view(
         self,
         state: &ShellState,
+        target: HostTarget,
         copy: Locale,
         blocked: impl Fn() -> bool + Copy + 'static,
         on_back: impl Fn() + Clone + 'static,
     ) -> View {
-        let has_service = host_pairing_service(state).is_some();
+        let has_service = host_pairing_service(state, &target).is_some();
+        let (host_label, current_device_id) = host_pairing_info(state, &target);
         let copy_state = state.clone();
         let regen_state = state.clone();
         let header_regen_state = state.clone();
         let decide_state = state.clone();
         let devices_state = state.clone();
+        let regen_target = target.clone();
+        let header_regen_target = target.clone();
         let mut body = view().flex_col().gap(px(space::MD)).w_full();
+        if !host_label.is_empty() {
+            body = body.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .px(px(space::MD))
+                    .py(px(space::XS))
+                    .rounded(px(shape::CONTROL))
+                    .bg(style::neutral(style::surface::BADGE))
+                    .child(
+                        style::icon("server")
+                            .w(px(dimension::ICON))
+                            .h(px(dimension::ICON))
+                            .text_color(style::color(ColorRole::Muted))
+                            .accessibility_elements_hidden(true),
+                    )
+                    .child(connection_dot(move || has_service))
+                    .child(
+                        text(move || {
+                            tr_args(
+                                copy,
+                                MessageId::NavigatorPairHostBanner,
+                                &[("host", UiValue::Text(host_label.clone()))],
+                            )
+                        })
+                        .modern_type(typography::PROJECT)
+                        .truncate(),
+                    ),
+            );
+        }
         if !has_service {
             return body
                 .child(dialog::notice(
@@ -366,7 +512,7 @@ impl HostPairing {
                 move || {
                     dialog::notice(
                         "alert-circle",
-                        move || self.error.get().unwrap_or_default(),
+                        move || clean_error_message(&self.error.get().unwrap_or_default()),
                         ColorRole::Danger,
                     )
                 },
@@ -386,6 +532,7 @@ impl HostPairing {
                 move || {
                     let copy_state = copy_state.clone();
                     let regen_state = regen_state.clone();
+                    let regen_target = regen_target.clone();
                     view()
                         .flex_col()
                         .gap(px(space::SM))
@@ -443,7 +590,9 @@ impl HostPairing {
                                     dialog::action("refresh-cw", Action::Neutral)
                                         .test_id("pair-host-regenerate")
                                         .disabled(blocked)
-                                        .on_press(move || self.begin(&regen_state))
+                                        .on_press(move || {
+                                            self.begin(&regen_state, regen_target.clone())
+                                        })
                                         .child(text(move || {
                                             tr(copy, MessageId::NavigatorPairNewCode)
                                         })),
@@ -463,7 +612,7 @@ impl HostPairing {
                                         if let Some(uri) = self.active.with_untracked(|s| {
                                             s.as_ref().map(|s| s.pair_uri.clone())
                                         }) {
-                                            let _ = nsh_core::element::set_clipboard_text(uri);
+                                            drop(nsh_core::element::set_clipboard_text(uri));
                                             copy_state.notifications.try_publish_at(
                                                 UiText::message(MessageId::NavigatorPairLinkCopied),
                                                 octarium_ui_kit::design::FeedbackLevel::Info,
@@ -609,9 +758,12 @@ impl HostPairing {
             ))
             .child(self.paired_devices_section(
                 &devices_state,
+                current_device_id,
                 copy,
                 blocked,
-                Some(std::rc::Rc::new(move || self.begin(&header_regen_state))),
+                Some(std::rc::Rc::new(move || {
+                    self.begin(&header_regen_state, header_regen_target.clone());
+                })),
             ))
             .child(
                 dialog::actions().child(with_availability(
@@ -631,6 +783,7 @@ impl HostPairing {
     pub(super) fn paired_devices_section(
         self,
         state: &ShellState,
+        current_device_id: Option<String>,
         copy: Locale,
         blocked: impl Fn() -> bool + Copy + 'static,
         on_new_code: Option<std::rc::Rc<dyn Fn()>>,
@@ -692,6 +845,8 @@ impl HostPairing {
                                 let state = state.clone();
                                 let device_id = device.device_id.clone();
                                 let online = device.connected;
+                                let is_this_device =
+                                    current_device_id.as_deref() == Some(device.device_id.as_str());
                                 item_card()
                                     .test_id("pair-device-row")
                                     .rounded(px(shape::MEDIA))
@@ -713,14 +868,25 @@ impl HostPairing {
                                             )
                                             .child(
                                                 text(move || {
-                                                    tr(
+                                                    let status = tr(
                                                         copy,
                                                         if online {
                                                             MessageId::NavigatorHostOnline
                                                         } else {
                                                             MessageId::NavigatorHostOffline
                                                         },
-                                                    )
+                                                    );
+                                                    if is_this_device {
+                                                        format!(
+                                                            "{status} · {}",
+                                                            tr(
+                                                                copy,
+                                                                MessageId::NavigatorPairThisDevice
+                                                            )
+                                                        )
+                                                    } else {
+                                                        status
+                                                    }
                                                 })
                                                 .modern_secondary(),
                                             ),
@@ -730,10 +896,24 @@ impl HostPairing {
                                             .test_id("pair-device-revoke")
                                             .disabled(blocked)
                                             .on_press(move || {
-                                                self.revoke(&state, device_id.clone());
+                                                if is_this_device
+                                                    && !self.confirm_self_revoke.get_untracked()
+                                                {
+                                                    self.confirm_self_revoke.set(true);
+                                                } else {
+                                                    self.revoke(&state, device_id.clone());
+                                                }
                                             })
                                             .child(text(move || {
-                                                tr(copy, MessageId::NavigatorPairRevoke)
+                                                if is_this_device && self.confirm_self_revoke.get()
+                                                {
+                                                    tr(
+                                                        copy,
+                                                        MessageId::NavigatorPairConfirmRevokeSelf,
+                                                    )
+                                                } else {
+                                                    tr(copy, MessageId::NavigatorPairRevoke)
+                                                }
                                             })),
                                         computed(move || self.busy.get()),
                                     ))
@@ -1052,7 +1232,7 @@ impl ClientPairing {
                 move || {
                     dialog::notice(
                         "alert-circle",
-                        move || self.error.get().unwrap_or_default(),
+                        move || clean_error_message(&self.error.get().unwrap_or_default()),
                         ColorRole::Danger,
                     )
                 },
@@ -1285,61 +1465,70 @@ impl ClientPairing {
                             .on_change(move |s: &str| self.link.set(s.to_owned())),
                     )
                     .child(
-                        text(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
-                            .modern_secondary(),
-                    )
-                    .child(
-                        dialog::field()
-                            .test_id("pair-remote-address-input")
-                            .placeholder(move || {
-                                tr(copy, MessageId::NavigatorPairRemoteAddressPlaceholder)
-                            })
-                            .label(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
-                            .value(move || self.remote_address.get())
-                            .disabled(disabled)
-                            .disabled_style(|s| s.opacity(1.0))
-                            .on_composition_change(move |e: &Composition| {
-                                input_composing.set(e.composing)
-                            })
-                            .on_blur(move || input_composing.set(false))
-                            .on_submit(move |_: &str| {
-                                if !input_composing.get_untracked() {
-                                    self.submit_link(copy);
-                                }
-                            })
-                            .on_change(move |s: &str| self.remote_address.set(s.to_owned())),
-                    )
-                    .child(
-                        dialog::actions().child(with_availability(
-                            dialog::text_action(move || {
-                                if self.selected_pin.get().is_none() {
-                                    Action::Primary
-                                } else {
-                                    Action::Neutral
-                                }
-                            })
-                            .test_id("pair-submit-link")
-                            .disabled(disabled)
-                            .on_press(move || self.submit_link(copy))
-                            .child(style::icon("link").accessibility_elements_hidden(true))
-                            .child(text(move || {
-                                tr(copy, MessageId::NavigatorPairConnectWithLink)
-                            })),
-                            busy,
-                        )),
+                        view()
+                            .flex_col()
+                            .gap(px(space::XS))
+                            .mt(px(space::SM))
+                            .child(
+                                text(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
+                                    .modern_secondary(),
+                            )
+                            .child(
+                                dialog::field()
+                                    .test_id("pair-remote-address-input")
+                                    .placeholder(move || {
+                                        tr(copy, MessageId::NavigatorPairRemoteAddressPlaceholder)
+                                    })
+                                    .label(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
+                                    .value(move || self.remote_address.get())
+                                    .disabled(disabled)
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .on_composition_change(move |e: &Composition| {
+                                        input_composing.set(e.composing)
+                                    })
+                                    .on_blur(move || input_composing.set(false))
+                                    .on_submit(move |_: &str| {
+                                        if !input_composing.get_untracked() {
+                                            self.submit_link(copy);
+                                        }
+                                    })
+                                    .on_change(move |s: &str| {
+                                        self.remote_address.set(s.to_owned())
+                                    }),
+                            ),
                     ),
             )
             .child(
-                dialog::actions().child(with_availability(
-                    dialog::action("arrow-left", Action::Neutral)
-                        .accessibility_label(move || {
-                            Some(tr(copy, MessageId::NavigatorHostBack).into())
+                dialog::actions()
+                    .justify_between()
+                    .mt(px(space::SM))
+                    .child(with_availability(
+                        dialog::action("arrow-left", Action::Neutral)
+                            .accessibility_label(move || {
+                                Some(tr(copy, MessageId::NavigatorHostBack).into())
+                            })
+                            .disabled(blocked)
+                            .on_press(on_back)
+                            .child(text(move || tr(copy, MessageId::NavigatorHostBack))),
+                        busy,
+                    ))
+                    .child(with_availability(
+                        dialog::text_action(move || {
+                            if self.selected_pin.get().is_none() {
+                                Action::Primary
+                            } else {
+                                Action::Neutral
+                            }
                         })
-                        .disabled(blocked)
-                        .on_press(on_back)
-                        .child(text(move || tr(copy, MessageId::NavigatorHostBack))),
-                    busy,
-                )),
+                        .test_id("pair-submit-link")
+                        .disabled(disabled)
+                        .on_press(move || self.submit_link(copy))
+                        .child(style::icon("link").accessibility_elements_hidden(true))
+                        .child(text(move || {
+                            tr(copy, MessageId::NavigatorPairConnectWithLink)
+                        })),
+                        busy,
+                    )),
             )
     }
 }

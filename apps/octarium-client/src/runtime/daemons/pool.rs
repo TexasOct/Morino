@@ -949,12 +949,7 @@ impl DaemonPool {
                         .unwrap_or_else(|| "Attached host".into())
                 },
                 primary: true,
-                endpoint: snapshot::DaemonEndpointSummary::Unix {
-                    socket: primary
-                        .local_socket()
-                        .map(std::path::Path::to_path_buf)
-                        .unwrap_or_default(),
-                },
+                endpoint: primary.endpoint_summary(),
                 service: self.primary_cached.service.clone(),
                 hostname: self
                     .primary_cached
@@ -1048,15 +1043,29 @@ impl DaemonPool {
     }
 
     pub(in crate::runtime) fn pairing_control_at<'a>(
-        &self,
+        &'a self,
         primary: &'a BackendOwner,
         service: &ServiceId,
     ) -> Result<&'a ClientControl, &'static str> {
-        if primary.local_socket().is_some() && self.primary_cached.service.as_ref() == Some(service)
+        if let Some(sec) = self.secondary.iter().find(|sec| {
+            sec.connected
+                && sec.cached.service.as_ref() == Some(service)
+                && matches!(
+                    sec.record.configuration.endpoint,
+                    ProfileEndpoint::Unix { .. } | ProfileEndpoint::PairedTls { .. }
+                )
+        }) {
+            return sec
+                .owner
+                .as_ref()
+                .ok_or("Daemon connection unavailable")?
+                .control();
+        }
+        if primary.supports_host_pairing() && self.primary_cached.service.as_ref() == Some(service)
         {
             primary.control()
         } else {
-            Err("Host pairing is only available on a connected local daemon")
+            Err("Host pairing is only available on a connected local or paired host")
         }
     }
 

@@ -1,5 +1,6 @@
 //! Native daemon dialing helpers owned by the IPC layer.
 mod daemon;
+mod host_paths;
 mod local;
 mod local_tls;
 mod pairing;

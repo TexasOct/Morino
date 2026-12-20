@@ -134,6 +134,11 @@ pub fn markup(name: &str) -> Option<&'static str> {
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg>"#,
         );
     }
+    if name == "corner-down-left" {
+        return Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6v6a3 3 0 0 1 -3 3h-10l4 -4m0 8l-4 -4"/></svg>"#,
+        );
+    }
     DRAWINGS
         .binary_search_by_key(&name, |(candidate, _)| *candidate)
         .ok()
@@ -171,9 +176,13 @@ mod tests {
     fn drawings_answer_only_kit_icon_paths() {
         assert!(drawing("icons/plus.svg").is_some());
         assert!(drawing("icons/grip-vertical.svg").is_some());
+        assert!(drawing("icons/corner-down-left.svg").is_some());
         let grip = markup("grip-vertical").unwrap();
         assert!(grip.starts_with("<svg"));
         assert!(!grip.contains('#'));
+        let enter = markup("corner-down-left").unwrap();
+        assert!(enter.starts_with("<svg"));
+        assert!(!enter.contains('#'));
         assert!(drawing("icons/brain.svg").is_some());
         assert!(drawing("icons/brain-circuit.svg").is_some());
         assert!(drawing("plus.svg").is_none());

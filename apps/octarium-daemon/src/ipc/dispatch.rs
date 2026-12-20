@@ -122,6 +122,15 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::pairing::OPERATION_PAIRING_REVOKE => {
             crate::remote_tls::revoke(state, request)
         }
+        octarium_wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES => {
+            crate::backend::host_paths::browse_directories(state, request)
+        }
+        octarium_wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY => {
+            crate::backend::host_paths::create_directory(state, request)
+        }
+        octarium_wire::host_paths::OPERATION_HOST_CLONE_REPOSITORY => {
+            crate::backend::host_paths::clone_repository(state, request)
+        }
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             registry::remove_registry(state, request)
         }

@@ -400,6 +400,7 @@ mod tests {
                 "workspace" => Some(UiValue::Text("workspace".into())),
                 "backend" => Some(UiValue::Text("backend".into())),
                 "host" => Some(UiValue::Text("mini-texas.local".into())),
+                "address" => Some(UiValue::Text("192.168.31.160:47879".into())),
                 "device" => Some(UiValue::Text("iPhone 18 Pro".into())),
                 "remote" => Some(UiValue::Text("origin".into())),
                 "panel" => Some(UiValue::Text("panel".into())),

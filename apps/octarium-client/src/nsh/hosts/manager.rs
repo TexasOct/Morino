@@ -41,7 +41,10 @@ pub(super) enum Page {
     Add,
     Edit(ProfileRecord),
     Remove(ProfileRecord),
-    PairHost,
+    PairHost {
+        target: HostTarget,
+        return_to_details: bool,
+    },
     PairClient,
 }
 
@@ -217,7 +220,7 @@ impl HostManager {
             | Page::Details(_)
             | Page::Project(..)
             | Page::Name { .. }
-            | Page::PairHost
+            | Page::PairHost { .. }
             | Page::PairClient => return,
             Page::Add => {
                 ProfileDraft::from_url(name.trim(), address.trim()).map(ProfileChange::Add)

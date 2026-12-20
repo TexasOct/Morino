@@ -20,7 +20,10 @@ use super::{
 };
 use crate::{
     daemon::{ProfileCatalog, ProfileId},
-    nsh::{app::Locale, shell::ShellState},
+    nsh::{
+        app::{AddProjectTrigger, Locale},
+        shell::ShellState,
+    },
     runtime::WorkspaceHandle,
 };
 
@@ -167,6 +170,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                             ))
                             .child((startup && connected).then(|| {
                                 let pair_state = state.clone();
+                                let pair_target = target.clone();
                                 with_availability(
                                     dialog::action("link", Action::Primary)
                                         .test_id("host-pair-device-button")
@@ -178,8 +182,13 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                         })
                                         .disabled(blocked)
                                         .on_press(move || {
-                                            manager.host_pairing.begin(&pair_state);
-                                            manager.show(Page::PairHost);
+                                            manager
+                                                .host_pairing
+                                                .begin(&pair_state, pair_target.clone());
+                                            manager.show(Page::PairHost {
+                                                target: pair_target.clone(),
+                                                return_to_details: true,
+                                            });
                                         })
                                         .child(text(move || {
                                             localize(copy, MessageId::NavigatorPairNewDevice)
@@ -214,6 +223,8 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     let host_name = row
                         .and_then(|r| r.hostname.clone())
                         .unwrap_or_else(|| name.clone());
+                    let can_pair =
+                        connected && row.is_some_and(|r| r.endpoint.supports_host_pairing());
                     body = body.child(
                         dialog::actions()
                             .child(action(
@@ -223,6 +234,34 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                 move || manager.busy.get(),
                                 move || manager.show(Page::Edit(edit.clone())),
                             ))
+                            .child(can_pair.then(|| {
+                                let pair_state = state.clone();
+                                let pair_target = target.clone();
+                                with_availability(
+                                    dialog::action("link", Action::Primary)
+                                        .test_id("host-pair-device-button")
+                                        .accessibility_label(move || {
+                                            Some(
+                                                localize(copy, MessageId::NavigatorPairNewDevice)
+                                                    .into(),
+                                            )
+                                        })
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            manager
+                                                .host_pairing
+                                                .begin(&pair_state, pair_target.clone());
+                                            manager.show(Page::PairHost {
+                                                target: pair_target.clone(),
+                                                return_to_details: true,
+                                            });
+                                        })
+                                        .child(text(move || {
+                                            localize(copy, MessageId::NavigatorPairNewDevice)
+                                        })),
+                                    computed(move || manager.busy.get()),
+                                )
+                            }))
                             .child(scope.clone().map(|scope| {
                                 action(
                                     copy,
@@ -285,12 +324,20 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     .row(state, manager.busy, copy, blocked),
             );
         }
-        if matches!(target, HostTarget::Local | HostTarget::Attached) && startup {
-            body = body.child(
-                manager
-                    .host_pairing
-                    .paired_devices_section(state, copy, blocked, None),
-            );
+        let can_manage_pairing = connected
+            && row.is_some_and(|r| r.endpoint.supports_host_pairing())
+            && (matches!(target, HostTarget::Remote(_)) || startup);
+        if can_manage_pairing {
+            let current_device_id = row
+                .and_then(|r| r.endpoint.paired_device_id())
+                .map(str::to_owned);
+            body = body.child(manager.host_pairing.paired_devices_section(
+                state,
+                current_device_id,
+                copy,
+                blocked,
+                None,
+            ));
         }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {
             body = body.child(text(error.clone()).modern_secondary());
@@ -360,9 +407,10 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 .modern_secondary(),
             );
         }
-        let pick = (target == HostTarget::Local && !archived)
-            .then_some(scope)
-            .flatten();
+        let add_project_key = row
+            .filter(|r| r.connected && !archived)
+            .map(|r| r.key.clone());
+        let add_project_trigger = use_context::<AddProjectTrigger>();
         body.child(
             dialog::actions()
                 .child(action(
@@ -386,47 +434,22 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                         manager.show_archived.set(!archived);
                     },
                 ))
-                .child(pick.map(|scope| {
-                    let state = state.clone();
-                    action(
-                        copy,
-                        MessageId::NavigatorAddProjectFolder,
-                        blocked,
-                        move || manager.busy.get(),
-                        move || {
-                            let scope = scope.clone();
-                            let state = state.clone();
-                            manager.busy.set(true);
-                            let title = localize(copy, MessageId::NavigatorAddProjectFolder);
-                            let button = localize(copy, MessageId::NavigatorAddProject);
-                            spawn(async move {
-                                let picked = nsh_core::element::pick_paths(
-                                    nsh_core::file_dialog::OpenDialog::folders()
-                                        .title(title)
-                                        .button_label(button),
-                                )
-                                .await;
-                                manager.busy.set(false);
-                                match picked {
-                                    Ok(Some(paths)) => {
-                                        if let Some(path) = paths.into_iter().next() {
-                                            manager.enqueue_host(
-                                                scope.send(
-                                                    &state,
-                                                    &HostTarget::Local,
-                                                    HostChange::RegisterProject(path),
-                                                ),
-                                                None,
-                                            );
-                                        }
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => manager.fail(error.to_string()),
-                                }
-                            });
-                        },
-                    )
-                })),
+                .child(
+                    add_project_key
+                        .zip(add_project_trigger)
+                        .map(|(host_key, trigger)| {
+                            action(
+                                copy,
+                                MessageId::NavigatorAddProjectFolder,
+                                blocked,
+                                move || manager.busy.get(),
+                                move || {
+                                    manager.close();
+                                    (trigger.0)(Some(host_key.clone()));
+                                },
+                            )
+                        }),
+                ),
         )
     }
 

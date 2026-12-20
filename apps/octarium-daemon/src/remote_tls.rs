@@ -1,9 +1,9 @@
 //! Remote TLS 1.3 device pairing, UDP discovery responder, and mTLS device registry.
 //!
-//! Host-side management operations (`host.pairing_*`) are strictly restricted to
-//! authenticated local Unix connections (`can_manage_host`). Paired devices authenticate
-//! exclusively via mTLS client certificates signed by this daemon's persistent client CA,
-//! and revoking a device immediately closes all of its active connections.
+//! Pairing management operations (`host.pairing_*`) are restricted to
+//! authenticated local Unix connections and already-paired mTLS devices (`can_manage_pairing`).
+//! Paired devices authenticate exclusively via mTLS client certificates signed by this daemon's
+//! persistent client CA, and revoking a device immediately closes all of its active connections.
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},

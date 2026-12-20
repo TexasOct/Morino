@@ -86,6 +86,9 @@ struct ShellModals {
     removal: project_actions::Removal,
 }
 
+#[derive(Clone)]
+pub(in crate::nsh) struct AddProjectTrigger(pub std::rc::Rc<dyn Fn(Option<String>)>);
+
 impl ShellModals {
     fn install(state: &ShellState, _copy: Locale) -> Self {
         let hosts = hosts::HostManager::new(state.notifications);
@@ -98,12 +101,16 @@ impl ShellModals {
         let archive = archive::ArchiveState::new();
         let naming = naming::NamingState::new();
         let removal = project_actions::Removal::new();
-        let remote_add = projects::registration::AddRemoteProject::new();
+        let add_project = projects::registration::AddProjectModal::new();
         provide_context(hosts);
         provide_context(archive);
         provide_context(naming);
         provide_context(removal);
-        provide_context(remote_add);
+        provide_context(add_project);
+        let add_project_state = state.clone();
+        provide_context(AddProjectTrigger(std::rc::Rc::new(move |host_key| {
+            add_project.open(&add_project_state, host_key, std::rc::Rc::new(|| {}));
+        })));
         Self {
             #[cfg(test)]
             naming,
@@ -506,7 +513,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         .child(naming::modal(state.clone(), copy))
         .child(archive::modal(state.clone(), copy))
         .child(project_actions::modal(state.clone(), copy))
-        .child(projects::registration::add_remote_modal(state.clone(), copy))
+        .child(projects::registration::add_project_modal(state.clone(), copy))
         .child(state.notifications.host(copy))
 }
 

@@ -274,3 +274,220 @@ fn pair_host_and_client_pages_keep_modal_open() {
     assert!(!app.has_test_id("host-manager"));
     connection.stop();
 }
+
+#[component]
+fn PairedRemoteShell() -> impl IntoElement {
+    use octarium_api::{ServiceId, snapshots::RegistryVersion};
+    use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
+
+    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    let copy = test_copy();
+    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
+    let state = ShellState::new(
+        copy,
+        WindowNotifications::new(),
+        AppHost::new(settings),
+        |_, _| {
+            let mut snap = Snapshot::connecting(1);
+            snap.connected = true;
+            let remote_id = ProfileId::parse("paired-remote").unwrap();
+            let remote_backend = BackendId::parse("remote-backend").unwrap();
+            snap.daemons = vec![DaemonRow {
+                id: Some(remote_id),
+                key: "paired-remote".into(),
+                label: "fedora-texas".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::PairedTls {
+                    host: "192.168.31.160".into(),
+                    port: 47879,
+                    device_id: "dev-mac".into(),
+                },
+                service: Some(ServiceId {
+                    backend: remote_backend.clone(),
+                    epoch: 9,
+                }),
+                hostname: Some("fedora-texas".into()),
+                verified_backend: Some(remote_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: Some(RegistryVersion {
+                    generation: "g1".into(),
+                    revision: 1,
+                }),
+                projects: Vec::new(),
+                workspaces: Vec::new(),
+            }];
+            (
+                ClientLink {
+                    model: signal(snap),
+                    connection: Some(connection),
+                },
+                None,
+            )
+        },
+    );
+    surface_shell(state, copy)
+}
+
+#[test]
+fn paired_remote_host_exposes_pairing_controls() {
+    let dir = tempfile::Builder::new()
+        .prefix("hosts-remote-pair-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let storage = dir.path().join("client");
+    let store = ProfileStore::new(storage.clone()).unwrap();
+    store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: ProfileId::parse("paired-remote").unwrap(),
+                configuration: ProfileDraft {
+                    label: "fedora-texas".into(),
+                    endpoint: ProfileEndpoint::PairedTls {
+                        host: "192.168.31.160".into(),
+                        port: 47879,
+                        server_pin: format!("sha256:{}", "ab".repeat(32)),
+                        device_id: "dev-mac".into(),
+                        endpoints: vec!["192.168.31.160".into()],
+                    },
+                },
+            },
+        )
+        .unwrap();
+    let connection =
+        Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
+    TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _guard = clock.enter();
+    let mut app = Harness::new(&Root::new::<PairedRemoteShell>(|| ()), 1180.0, 780.0);
+
+    app.press("Show hosts");
+    app.press("Manage hosts");
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-pair-device-button")
+    });
+    app.press("Pair new device");
+    assert!(app.texts.values().any(|t| t.contains("fedora-texas")));
+    assert!(app.labels.contains_key("Back"));
+    app.press("Back");
+    assert!(app.has_test_id("host-manager"));
+
+    // Unified Add project dialog hides Browse button when targeting remote host.
+    let details_node = app.ids["host-profile-details"];
+    assert!(app.core.component_event(
+        details_node,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    assert!(app.has_test_id("host-pair-device-button"));
+    app.press("Add a project folder");
+    assert!(app.has_test_id("add-project-dialog"));
+    assert!(app.has_test_id("add-project-tab-existing"));
+    assert!(app.has_test_id("add-project-tab-clone"));
+    assert!(app.has_test_id("add-project-tab-new"));
+    assert!(
+        !app.has_test_id("add-project-browse"),
+        "Browse button must be hidden for remote hosts"
+    );
+    app.press("Clone");
+    assert!(app.has_test_id("add-project-clone-url"));
+    app.press("New folder");
+    assert!(app.has_test_id("add-project-new-name"));
+    app.escape();
+    assert!(!app.has_test_id("add-project-dialog"));
+    connection.stop();
+}
+
+#[test]
+fn add_project_dialog_shows_browse_for_local_host() {
+    let dir = tempfile::Builder::new()
+        .prefix("add-proj-local-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let storage = dir.path().join("client");
+    let connection =
+        Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
+    TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
+    let mut app = Harness::without_motion(&Root::new::<LocalProjectShell>(|| ()), 1180.0, 780.0);
+
+    app.press("Add project");
+    assert!(app.has_test_id("add-project-dialog"));
+    assert!(
+        app.has_test_id("add-project-browse"),
+        "Browse button must be visible for local Unix hosts"
+    );
+    app.press("Clone");
+    assert!(app.has_test_id("add-project-clone-url"));
+    app.press("New folder");
+    assert!(app.has_test_id("add-project-new-name"));
+    app.escape();
+    assert!(!app.has_test_id("add-project-dialog"));
+    connection.stop();
+}
+
+#[component]
+fn LocalProjectShell() -> impl IntoElement {
+    use octarium_api::{ServiceId, snapshots::RegistryVersion};
+    use octarium_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
+    };
+
+    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    let copy = test_copy();
+    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
+    let state = ShellState::new(
+        copy,
+        WindowNotifications::new(),
+        AppHost::new(settings),
+        |_, _| {
+            let mut snap = Snapshot::connecting(1);
+            snap.connected = true;
+            let local_backend = BackendId::parse("local-backend").unwrap();
+            snap.daemons = vec![DaemonRow {
+                id: None,
+                key: LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: std::path::PathBuf::from("/tmp/local.sock"),
+                },
+                service: Some(ServiceId {
+                    backend: local_backend.clone(),
+                    epoch: 1,
+                }),
+                hostname: Some("mini-texas.local".into()),
+                verified_backend: Some(local_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: Some(RegistryVersion {
+                    generation: "g1".into(),
+                    revision: 1,
+                }),
+                projects: Vec::new(),
+                workspaces: Vec::new(),
+            }];
+            (
+                ClientLink {
+                    model: signal(snap),
+                    connection: Some(connection),
+                },
+                None,
+            )
+        },
+    );
+    surface_shell(state, copy)
+}

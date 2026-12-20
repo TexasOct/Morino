@@ -39,8 +39,44 @@ pub enum HostChange {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DaemonEndpointSummary {
-    Unix { socket: std::path::PathBuf },
-    Remote { host: String, port: u16 },
+    Unix {
+        socket: std::path::PathBuf,
+    },
+    Remote {
+        host: String,
+        port: u16,
+    },
+    PairedTls {
+        host: String,
+        port: u16,
+        device_id: String,
+    },
+}
+
+impl DaemonEndpointSummary {
+    pub fn is_local(&self) -> bool {
+        matches!(self, Self::Unix { .. })
+    }
+
+    pub fn supports_host_pairing(&self) -> bool {
+        matches!(self, Self::Unix { .. } | Self::PairedTls { .. })
+    }
+
+    pub fn paired_device_id(&self) -> Option<&str> {
+        match self {
+            Self::PairedTls { device_id, .. } => Some(device_id.as_str()),
+            Self::Unix { .. } | Self::Remote { .. } => None,
+        }
+    }
+
+    pub fn remote_address(&self) -> Option<(&str, u16)> {
+        match self {
+            Self::Remote { host, port } | Self::PairedTls { host, port, .. } => {
+                Some((host.as_str(), *port))
+            }
+            Self::Unix { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

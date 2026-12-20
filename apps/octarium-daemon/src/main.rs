@@ -165,10 +165,17 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     };
     let mut remote_tls = if !listen.unix_only {
         let backend_id = state.info().backend_id.clone();
+        let registry = state.member_registry();
         let (control, listener) = remote_tls::Service::new(
             state.data_root().join("remote-tls"),
             backend_id,
-            Arc::new(|| metadata::hostname().unwrap_or_else(|| "Morino Host".into())),
+            Arc::new(move || {
+                registry
+                    .host_name()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(metadata::hostname)
+                    .unwrap_or_else(|| "Morino Host".into())
+            }),
         );
         state.remote_tls = Some(control);
         Some(listener)

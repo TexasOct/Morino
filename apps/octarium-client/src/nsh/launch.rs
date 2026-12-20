@@ -30,13 +30,24 @@ fn is_psn_arg(argument: &OsString) -> bool {
         .is_some_and(|text| text.starts_with("-psn_"))
 }
 
+fn is_macos_defaults_value_flag(argument: &OsString) -> bool {
+    matches!(
+        argument.to_str(),
+        Some(
+            "-ApplePersistenceIgnoreState"
+                | "-NSShowAppCentricOpenPanelInsteadOfUntitledFile"
+                | "-AppleWindowTabbingMode"
+        )
+    )
+}
+
 // Parsing only returns a launch plan: no profile, environment policy or native setup.
 pub(super) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Launch, String> {
     let mut arguments = arguments.into_iter().peekable();
     while let Some(argument) = arguments.peek() {
         if is_psn_arg(argument) || argument == "--fps" {
             arguments.next();
-        } else if argument == "-ApplePersistenceIgnoreState" {
+        } else if is_macos_defaults_value_flag(argument) {
             arguments.next();
             let _ = arguments.next();
         } else {
@@ -55,7 +66,7 @@ pub(super) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Lau
     while let Some(argument) = arguments.next() {
         if is_psn_arg(&argument) || argument == "--fps" {
             continue;
-        } else if argument == "-ApplePersistenceIgnoreState" {
+        } else if is_macos_defaults_value_flag(&argument) {
             let _ = arguments.next();
         } else if argument == "--help" || argument == "-h" {
             return Ok(Launch::Help);

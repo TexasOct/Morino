@@ -127,7 +127,8 @@ pub fn offline_hosts(model: &Snapshot) -> Vec<OfflineHost> {
         .map(|row| {
             let endpoint = match &row.endpoint {
                 DaemonEndpointSummary::Unix { .. } => OfflineEndpoint::Local,
-                DaemonEndpointSummary::Remote { host, port } => OfflineEndpoint::Remote {
+                DaemonEndpointSummary::Remote { host, port }
+                | DaemonEndpointSummary::PairedTls { host, port, .. } => OfflineEndpoint::Remote {
                     host: host.clone(),
                     port: *port,
                 },

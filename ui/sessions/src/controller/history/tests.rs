@@ -730,15 +730,12 @@ fn unsupported_before_confirmed_history_clears_once_confirmed_history_arrives() 
 }
 
 #[test]
-fn expanded_authoritative_reading_window_rearms_cold_cache_eof_on_same_incarnation() {
+fn durable_view_epoch_change_rearms_cold_eof_on_same_incarnation() {
     let (service, key) = identity();
     let mut pager = HistoryPager::default();
 
     let mut initial = paging_snapshot(&key);
-    initial.reading_window = Some(octarium_api::snapshots::ReadingWindow {
-        timeline_start: 10,
-        omitted_entries: 10,
-    });
+    initial.conversation.durable_view.epoch = 1;
     pager.project(&key, &service, &initial);
 
     let lane = pager.sessions.get_mut(&key).unwrap();
@@ -748,13 +745,9 @@ fn expanded_authoritative_reading_window_rearms_cold_cache_eof_on_same_incarnati
     lane.entries = vec![entry("e500", Some("e499")), entry("e501", Some("e500"))];
     assert!(!lane.has_older());
 
-    // Authoritative history expands from 12 entries to 502 entries on the same
-    // opening incarnation with zero new live tail entries.
+    // Authoritative replacement advances durable_view.epoch on the same incarnation.
     let mut expanded = initial.clone();
-    expanded.reading_window = Some(octarium_api::snapshots::ReadingWindow {
-        timeline_start: 500,
-        omitted_entries: 500,
-    });
+    expanded.conversation.durable_view.epoch = 2;
     pager.project(&key, &service, &expanded);
 
     let lane = pager.sessions.get(&key).unwrap();

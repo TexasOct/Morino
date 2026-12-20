@@ -145,8 +145,8 @@ impl WorkspaceRegistryAdapter {
         Ok(Self::from_committed(paths, published.backend_state))
     }
 
-    pub fn history_cache(&self) -> crate::persistence::HistoryCacheStore {
-        crate::persistence::HistoryCacheStore::for_split_store(&self.paths)
+    pub fn durable_history(&self) -> crate::persistence::DurableHistoryStore {
+        crate::persistence::DurableHistoryStore::for_split_store(&self.paths)
     }
 
     fn from_committed(paths: SplitStorePaths, state: BackendStateV2) -> Self {

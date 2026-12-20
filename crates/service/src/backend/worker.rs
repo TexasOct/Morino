@@ -56,7 +56,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .last_refresh
             .map(|last| last + session::reading::READ_REFRESH_INTERVAL);
         let recovery = self.state.services.runtime.next_recovery_deadline();
-        [probe, refresh, recovery].into_iter().flatten().min()
+        let coalesce = self.state.history.live_coalescer.next_flush_deadline();
+        [probe, refresh, recovery, coalesce]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     pub(super) fn log_command_result(
@@ -267,6 +271,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let mut history_scan = 64;
         let mut ended_history_checks: Vec<(SessionId, u64)> = Vec::new();
         let mut cache_save_sessions: Vec<SessionId> = Vec::new();
+        let mut delta_only_changed: Vec<SessionId> = Vec::new();
         while let Some(event) =
             self.take_admitted_runtime_event(&mut history_probes, &mut history_scan)
         {
@@ -359,6 +364,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let ended = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)
                                 if matches!(pi_event, octarium_domain::session::event::SessionEvent::MessageEnd { .. }));
+                        let is_pure_delta = matches!(
+                            &event.kind,
+                            crate::runtime::RuntimeEventKind::Session(
+                                octarium_domain::session::event::SessionEvent::MessageUpdate { .. }
+                                    | octarium_domain::session::event::SessionEvent::ToolUpdate { .. }
+                                    | octarium_domain::session::event::SessionEvent::ToolOutputUpdated {
+                                        final_output: false,
+                                        ..
+                                    }
+                            )
+                        );
                         let history_updated = matches!(
                             &event.kind,
                             crate::runtime::RuntimeEventKind::HistoryEntryUpdated(_)
@@ -466,8 +482,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 };
                                 let _ = self.refresh_attached_settings(&key);
                             }
-                            if updated && !changed.contains(&id) {
-                                changed.push(id);
+                            if updated {
+                                if is_pure_delta {
+                                    if !changed.contains(&id) && !delta_only_changed.contains(&id) {
+                                        delta_only_changed.push(id);
+                                    }
+                                } else if !changed.contains(&id) {
+                                    changed.push(id);
+                                }
                             }
                         }
                     }
@@ -522,7 +544,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.observe_ended_history(&id, generation);
         }
         for id in cache_save_sessions {
-            self.schedule_runtime_history_cache_save(&id);
+            self.schedule_durable_history_save(&id);
         }
         self.finish_queue_response_drains();
         if self.state.queue.queue_reconciliation.reclaim_withdrawn() {
@@ -616,7 +638,28 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 changed.push(id);
             }
         }
+        let publish_now = std::time::Instant::now();
+        for id in self.state.history.live_coalescer.take_due(publish_now) {
+            if !changed.contains(&id) {
+                changed.push(id);
+            }
+        }
+        for id in delta_only_changed {
+            if !changed.contains(&id)
+                && self
+                    .state
+                    .history
+                    .live_coalescer
+                    .record_delta(&id, publish_now)
+            {
+                changed.push(id);
+            }
+        }
         for id in changed {
+            self.state
+                .history
+                .live_coalescer
+                .mark_published(&id, publish_now);
             let _ = self.publish_session(&id);
         }
         self.advance_releases(std::time::Instant::now());

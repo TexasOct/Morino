@@ -17,4 +17,9 @@ pub use session::{
     },
     identity::SessionId,
     projection::{ConversationSnapshot, ConversationState, StreamingMessage},
+    reading::{
+        DurableHistoryLedger, HistoryCursor, HistoryMutation, HistoryPageBudgetMode,
+        HistoryPageDirection, HistoryView, LiveId, LiveProjectionState, LiveRevision, LiveSlot,
+        SessionReadingLayers, SlotId,
+    },
 };

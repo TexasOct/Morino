@@ -280,11 +280,15 @@ impl ConversationState {
         let Some(id) = entry.meta.id.as_ref().filter(|id| !id.trim().is_empty()) else {
             return;
         };
-        if !self.applied_history_entry_ids.insert(id.clone()) {
+        if self.reading_layers.contains_entry_id(id) {
             return;
         }
         self.history_entries.push(entry.meta.clone());
         self.pending_appended_entries.push(entry.clone());
+        self.reading_layers.live.upsert_slot(
+            super::super::reading::SlotId::new(format!("entry:{id}")),
+            Some(id.clone()),
+        );
         let start = self.timeline.len();
         self.apply_history_entry(entry, effects, true);
         self.stamp_timeline_tail(start);
@@ -317,13 +321,12 @@ impl ConversationState {
             .iter()
             .filter_map(|entry| entry.meta.id.as_deref())
             .collect::<HashSet<_>>();
+        let owned_ids: HashSet<String> = ids.iter().map(|id| (*id).to_owned()).collect();
 
         self.history_entries
             .retain(|meta| !meta.id.as_deref().is_some_and(|id| ids.contains(id)));
+        self.reading_layers.live.settle_entry_ids(&owned_ids);
         for entry in &pending {
-            if let Some(id) = &entry.meta.id {
-                self.applied_history_entry_ids.remove(id);
-            }
             if let Some(index) =
                 self.hidden_history_entries
                     .iter()

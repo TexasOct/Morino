@@ -9,7 +9,9 @@ mod release;
 mod retirement;
 
 pub(in crate::backend) use close_ownership::{is_session_close, revoked};
-pub(in crate::backend) use opening::{OpeningState, retain_query_outcome, session_error};
+pub(in crate::backend) use opening::{
+    ColdReadingState, OpeningState, retain_query_outcome, session_error,
+};
 pub(in crate::backend) use preparation::PreparationAdmission;
 pub(in crate::backend) use release::{ReleaseState, SessionCapture};
 pub(in crate::backend) use retirement::{Admission, closed, lock_error};

@@ -1,6 +1,6 @@
 //! Client-local persistence domains and the split-store lifecycle.
+mod durable_history;
 mod file_operations;
-mod history_cache;
 mod metadata;
 mod preferences;
 mod split_store;
@@ -31,11 +31,13 @@ pub use octarium_client_store::{
     valid_workspace_reference, write_client_state_atomic,
 };
 
-pub use file_operations::{FileOperationJournal, FileOperationLease};
-pub use history_cache::{
-    CachedRuntimeHistory, HISTORY_CACHE_VERSION, HistoryCacheStore, MAX_CACHE_ENTRIES,
-    MAX_CACHE_FILE_BYTES, MAX_CACHE_FILES, RUNTIME_HISTORY_CACHE_DIR_NAME,
+pub use durable_history::{
+    DEFAULT_SINGLE_ENTRY_MAX_BYTES, DEFAULT_SOFT_PAGE_BYTES, DURABLE_HISTORY_DIR_NAME,
+    DURABLE_HISTORY_SCHEMA_VERSION, DurableHistoryMeta, DurableHistoryStore, DurablePageOutcome,
+    DurablePageQuery, DurablePageResult, DurableTailWindow, MAX_DURABLE_HISTORY_ENTRIES,
+    MAX_DURABLE_HISTORY_FILES, MAX_WHOLE_TURN_EXTRA_ENTRIES,
 };
+pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use metadata::{
     schema::{METADATA_VERSION, UiStateV3},
     store::{

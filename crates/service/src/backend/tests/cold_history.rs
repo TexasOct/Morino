@@ -233,7 +233,7 @@ fn appending_to_the_saved_source_drops_cold_window_facts_until_a_retry() {
         .refresh_cold_sources(Instant::now() + Duration::from_secs(1));
     {
         let opening = &h.worker.state.sessions.opening.sessions[&key.session];
-        assert!(opening.cold.is_none());
+        assert!(opening.reading.is_none());
         let error = opening.history_error.as_ref().expect("retryable failure");
         assert_eq!(error.code, ErrorCode::ReadFailed);
         assert!(error.detail.contains("Retry"));
@@ -617,7 +617,7 @@ fn busy_registry_does_not_mask_an_actual_disk_append_during_cold_refresh() {
     });
 
     let opening = &h.worker.state.sessions.opening.sessions[&key.session];
-    assert!(opening.cold.is_none());
+    assert!(opening.reading.is_none());
     let error = opening.history_error.as_ref().expect("retryable failure");
     assert_eq!(error.code, ErrorCode::ReadFailed);
     assert!(error.detail.contains("Retry"));

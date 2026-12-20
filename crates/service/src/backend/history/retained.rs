@@ -1,24 +1,47 @@
-//! Daemon-retained bounded history page source for adapters without native on-disk paging.
+//! Daemon-side `redb`-backed bounded history page source for adapters without native on-disk paging.
 
 use std::{collections::HashSet, sync::Arc};
 
 use octarium_agent_protocol::{
     AgentCatalog, AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryPage,
-    HistoryPageError, HistoryPageLimits, HistoryPageSource,
+    HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionRef,
 };
 use octarium_domain::{
-    ConversationState,
-    session::history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
+    ConversationState, SessionId,
+    session::{
+        history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
+        reading::{HistoryPageBudgetMode, HistoryPageDirection},
+    },
+};
+use octarium_store::persistence::{
+    DEFAULT_SINGLE_ENTRY_MAX_BYTES, DEFAULT_SOFT_PAGE_BYTES, DurableHistoryStore,
+    DurablePageOutcome, DurablePageQuery, DurablePageResult,
 };
 
-/// Soft page payload cap for unbudgeted scroll reads so pages stay well below
-/// the UI window budget while still permitting a single large entry.
-const DEFAULT_PAGE_SOURCE_BYTES: usize = 4 * 1024 * 1024;
-/// Hard single-entry cap for unbudgeted scroll reads.
-const DEFAULT_SINGLE_ENTRY_MAX_BYTES: usize = 16 * 1024 * 1024;
+fn page_budget(limits: HistoryPageLimits) -> (HistoryPageBudgetMode, usize, usize) {
+    match limits.byte_budget() {
+        Some((returned, scanned)) => (HistoryPageBudgetMode::Strict, returned, scanned),
+        None => (
+            HistoryPageBudgetMode::SoftScroll,
+            DEFAULT_SOFT_PAGE_BYTES,
+            DEFAULT_SINGLE_ENTRY_MAX_BYTES,
+        ),
+    }
+}
 
-/// Captures an immutable snapshot of confirmed message entries for bounded page
-/// reads. Control records and entries without a pagination body stay out.
+fn map_durable_error(outcome: DurablePageOutcome) -> HistoryPageError {
+    match outcome {
+        DurablePageOutcome::Page(_) => unreachable!("handled before error mapping"),
+        DurablePageOutcome::Missing => HistoryPageError::Catalog(AgentCatalogError::Unsupported),
+        DurablePageOutcome::ResetRequired => HistoryPageError::ResetRequired,
+        DurablePageOutcome::AnchorNotFound => HistoryPageError::AnchorNotFound,
+        DurablePageOutcome::OversizedEntry => HistoryPageError::OversizedEntry,
+        DurablePageOutcome::ScanLimit => HistoryPageError::ScanLimit,
+    }
+}
+
+/// Captures an immutable snapshot of confirmed message entries for durable
+/// persistence and bounded page reads. Control records and pending entries stay out.
 pub(in crate::backend) fn snapshot_confirmed_entries(
     conversation: &ConversationState,
     max_records: usize,
@@ -79,22 +102,33 @@ pub(in crate::backend) fn provisional_tail_anchor(
         .any(|id| id == anchor)
 }
 
-/// Bounded page reader backed by confirmed daemon-retained history entries.
-pub(in crate::backend) struct RetainedHistoryPageSource {
-    entries: Vec<EntryMeta>,
+/// Bounded page reader backed directly by the `redb`-indexed
+/// [`DurableHistoryStore`].
+pub(in crate::backend) struct DiskBackedHistoryPageSource {
+    store: DurableHistoryStore,
+    session_id: SessionId,
+    locator: NativeSessionRef,
     catalog: Arc<dyn AgentCatalog>,
     scope: HistoryCursorScope,
-    /// A tail open anchored only at a live provisional boundary serves the
-    /// confirmed tail (or an empty page) instead of an anchor miss.
+    pinned_epoch: u64,
     provisional_tail_anchor: bool,
 }
 
-impl RetainedHistoryPageSource {
-    pub(in crate::backend) fn new(entries: Vec<EntryMeta>, catalog: Arc<dyn AgentCatalog>) -> Self {
+impl DiskBackedHistoryPageSource {
+    pub(in crate::backend) fn new(
+        store: DurableHistoryStore,
+        session_id: SessionId,
+        locator: NativeSessionRef,
+        catalog: Arc<dyn AgentCatalog>,
+        pinned_epoch: u64,
+    ) -> Self {
         Self {
-            entries,
+            store,
+            session_id,
+            locator,
             catalog,
             scope: HistoryCursorScope::new(),
+            pinned_epoch,
             provisional_tail_anchor: false,
         }
     }
@@ -104,169 +138,157 @@ impl RetainedHistoryPageSource {
         self
     }
 
-    fn decode_continuation(&self, cursor: &HistoryContinuation) -> Result<usize, HistoryPageError> {
+    fn encode_continuation(&self, seq: u64) -> Result<HistoryContinuation, HistoryPageError> {
+        let mut payload = [0u8; 16];
+        payload[..8].copy_from_slice(&self.pinned_epoch.to_be_bytes());
+        payload[8..].copy_from_slice(&seq.to_be_bytes());
+        self.scope.continuation(&payload)
+    }
+
+    fn decode_continuation(&self, cursor: &HistoryContinuation) -> Result<u64, HistoryPageError> {
         let payload = self.scope.resolve(cursor)?;
-        let bytes: [u8; 8] = payload
-            .try_into()
-            .map_err(|_| HistoryPageError::InvalidContinuation)?;
-        let end_idx = usize::try_from(u64::from_be_bytes(bytes))
-            .map_err(|_| HistoryPageError::InvalidContinuation)?;
-        if end_idx == 0 || end_idx > self.entries.len() {
+        if payload.len() != 16 {
             return Err(HistoryPageError::InvalidContinuation);
         }
-        Ok(end_idx)
-    }
-
-    fn encode_continuation(&self, end_idx: usize) -> Result<HistoryContinuation, HistoryPageError> {
-        let value = u64::try_from(end_idx).map_err(|_| HistoryPageError::InvalidContinuation)?;
-        self.scope.continuation(&value.to_be_bytes())
-    }
-
-    fn select_range_ending_at(
-        &self,
-        end_idx: usize,
-        limits: HistoryPageLimits,
-    ) -> Result<(usize, usize, usize), HistoryPageError> {
-        if end_idx == 0 {
-            return Ok((0, 0, 0));
+        let mut epoch_bytes = [0u8; 8];
+        let mut seq_bytes = [0u8; 8];
+        epoch_bytes.copy_from_slice(&payload[..8]);
+        seq_bytes.copy_from_slice(&payload[8..]);
+        let epoch = u64::from_be_bytes(epoch_bytes);
+        let seq = u64::from_be_bytes(seq_bytes);
+        if epoch != self.pinned_epoch {
+            return Err(HistoryPageError::ResetRequired);
         }
-        let max_entries = limits.max_entries();
-        let budget = limits.byte_budget();
-        let mut start_idx = end_idx;
-        let mut source_bytes = 0usize;
-        let mut scanned_bytes = 0usize;
-
-        while start_idx > 0 && (end_idx - start_idx) < max_entries {
-            let next_idx = start_idx - 1;
-            let entry_bytes = self.entries[next_idx].raw.json_len().max(1);
-            let next_scanned = scanned_bytes.saturating_add(entry_bytes);
-            let next_source = source_bytes.saturating_add(entry_bytes);
-            if let Some((returned_limit, scanned_limit)) = budget {
-                if next_scanned > scanned_limit || next_source > returned_limit {
-                    if start_idx == end_idx {
-                        return Err(HistoryPageError::OversizedEntry);
-                    }
-                    break;
-                }
-            } else if start_idx == end_idx {
-                if entry_bytes > DEFAULT_SINGLE_ENTRY_MAX_BYTES {
-                    return Err(HistoryPageError::OversizedEntry);
-                }
-            } else if next_source > DEFAULT_PAGE_SOURCE_BYTES {
-                break;
-            }
-            scanned_bytes = next_scanned;
-            source_bytes = next_source;
-            start_idx = next_idx;
+        if seq == 0 {
+            return Err(HistoryPageError::InvalidContinuation);
         }
-
-        Ok((start_idx, source_bytes, scanned_bytes))
+        Ok(seq)
     }
 
-    fn read_range(
-        &self,
-        start_idx: usize,
-        end_idx: usize,
-        source_bytes: usize,
-        scanned_bytes: usize,
-    ) -> Result<HistoryPage, HistoryPageError> {
-        if start_idx >= end_idx {
+    fn materialize_page(&self, page: DurablePageResult) -> Result<HistoryPage, HistoryPageError> {
+        if page.epoch != self.pinned_epoch {
+            return Err(HistoryPageError::ResetRequired);
+        }
+        if page.entries.is_empty() {
             return Ok(
-                HistoryPage::new(Vec::new(), None, source_bytes, scanned_bytes)
+                HistoryPage::new(Vec::new(), None, page.source_bytes, page.scanned_bytes)
                     .with_continuity(HistoryPageContinuity::default()),
             );
         }
-        let slice = &self.entries[start_idx..end_idx];
         let batch = self
             .catalog
-            .retained_history(slice, None)
+            .retained_history(&page.entries, None)
             .map_err(|error| match error {
                 AgentCatalogError::Corrupt { .. } => HistoryPageError::InvalidRecord,
                 other => HistoryPageError::Catalog(other),
             })?;
-        if batch.entries.len() != slice.len() {
+        if batch.entries.len() != page.entries.len() {
             return Err(HistoryPageError::InvalidRecord);
         }
+
+        let prev_id = if page.has_older || page.truncated {
+            page.first_seq.and_then(|first| {
+                self.store
+                    .prev_entry_id(&self.session_id, &self.locator, first)
+                    .ok()
+                    .flatten()
+            })
+        } else {
+            None
+        };
 
         let certified: Vec<bool> = batch
             .entries
             .iter()
             .enumerate()
             .map(|(offset, entry)| {
-                let global_idx = start_idx + offset;
-                let expected = &slice[offset];
+                let expected = &page.entries[offset];
                 if matches!(
                     entry.kind,
                     SessionEntryKind::Unknown { .. } | SessionEntryKind::SessionHeader
                 ) {
                     return false;
                 }
-                let Some(id) = entry.meta.id.as_deref().filter(|id| !id.is_empty()) else {
-                    return false;
-                };
-                if entry.meta.id != expected.id || entry.meta.parent_id != expected.parent_id {
+                if entry.meta.id.as_deref().is_none_or(str::is_empty)
+                    || entry.meta.id != expected.id
+                    || entry.meta.parent_id != expected.parent_id
+                {
                     return false;
                 }
-                let _ = id;
-                if global_idx == 0 {
-                    expected.parent_id.is_none()
+                if offset == 0 {
+                    if !page.has_older && !page.truncated {
+                        expected.parent_id.is_none()
+                    } else {
+                        expected.parent_id.as_deref().is_some_and(|parent| {
+                            !parent.is_empty() && prev_id.as_deref() == Some(parent)
+                        })
+                    }
                 } else {
                     expected.parent_id.as_deref().is_some_and(|parent| {
-                        !parent.is_empty()
-                            && self.entries[global_idx - 1].id.as_deref() == Some(parent)
+                        !parent.is_empty() && page.entries[offset - 1].id.as_deref() == Some(parent)
                     })
                 }
             })
             .collect();
 
-        let next_older = if start_idx > 0 {
-            Some(self.encode_continuation(start_idx)?)
+        let next_older = if page.has_older {
+            page.first_seq
+                .map(|seq| self.encode_continuation(seq))
+                .transpose()?
         } else {
             None
         };
+
         Ok(
-            HistoryPage::new(batch.entries, next_older, source_bytes, scanned_bytes)
+            HistoryPage::new(batch.entries, next_older, page.source_bytes, page.scanned_bytes)
                 .with_continuity(HistoryPageContinuity::from_mask(&certified)),
         )
     }
 
-    fn read_ending_at(
-        &self,
-        end_idx: usize,
-        limits: HistoryPageLimits,
-    ) -> Result<HistoryPage, HistoryPageError> {
-        let (start_idx, source_bytes, scanned_bytes) =
-            self.select_range_ending_at(end_idx, limits)?;
-        self.read_range(start_idx, end_idx, source_bytes, scanned_bytes)
-    }
-
-    fn unique_index(&self, id: &str) -> Result<usize, HistoryPageError> {
-        let mut matches = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, meta)| (meta.id.as_deref() == Some(id)).then_some(idx));
-        let Some(first) = matches.next() else {
-            return Err(HistoryPageError::AnchorNotFound);
-        };
-        if matches.next().is_some() {
-            return Err(HistoryPageError::AnchorNotFound);
+    fn run_query(&self, query: &DurablePageQuery) -> Result<HistoryPage, HistoryPageError> {
+        let outcome = self
+            .store
+            .read_page(&self.session_id, &self.locator, query)
+            .map_err(|_| HistoryPageError::InvalidRecord)?;
+        match outcome {
+            DurablePageOutcome::Page(page) => self.materialize_page(page),
+            other => Err(map_durable_error(other)),
         }
-        Ok(first)
     }
 }
 
-impl HistoryPageSource for RetainedHistoryPageSource {
+impl HistoryPageSource for DiskBackedHistoryPageSource {
+    fn validate_view(&self) -> Result<(), HistoryPageError> {
+        match self.store.read_meta(&self.session_id, &self.locator) {
+            Ok(Some(meta)) if meta.epoch == self.pinned_epoch => Ok(()),
+            _ => Err(HistoryPageError::ResetRequired),
+        }
+    }
+
     fn read(
         &mut self,
         before: Option<&HistoryContinuation>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let end_idx = match before {
-            Some(cursor) => self.decode_continuation(cursor)?,
-            None => self.entries.len(),
+        let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
+        let (direction, cursor_seq) = match before {
+            Some(cursor) => (
+                HistoryPageDirection::Before,
+                Some(self.decode_continuation(cursor)?),
+            ),
+            None => (HistoryPageDirection::Tail, None),
         };
-        self.read_ending_at(end_idx, limits)
+        let query = DurablePageQuery {
+            expected_epoch: Some(self.pinned_epoch),
+            direction,
+            cursor_seq,
+            max_entries: limits.max_entries(),
+            budget_mode,
+            max_source_bytes,
+            max_scanned_bytes,
+            whole_turns: limits.whole_turns(),
+        };
+        self.run_query(&query)
     }
 
     fn read_bookmark(
@@ -275,23 +297,25 @@ impl HistoryPageSource for RetainedHistoryPageSource {
         boundary: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let target_idx = self.unique_index(entry)?;
-        let candidate_end = match boundary {
-            Some(anchor) => {
-                let boundary_idx = self.unique_index(anchor)?;
-                if target_idx >= boundary_idx {
-                    return Err(HistoryPageError::AnchorNotFound);
-                }
-                boundary_idx
-            }
-            None => self.entries.len(),
-        };
-        let (start_idx, source_bytes, scanned_bytes) =
-            self.select_range_ending_at(candidate_end, limits)?;
-        if start_idx <= target_idx {
-            self.read_range(start_idx, candidate_end, source_bytes, scanned_bytes)
-        } else {
-            self.read_ending_at(target_idx + 1, limits)
+        let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
+        let outcome = self
+            .store
+            .read_bookmark(
+                &self.session_id,
+                &self.locator,
+                Some(self.pinned_epoch),
+                entry,
+                boundary,
+                limits.max_entries(),
+                budget_mode,
+                max_source_bytes,
+                max_scanned_bytes,
+                limits.whole_turns(),
+            )
+            .map_err(|_| HistoryPageError::InvalidRecord)?;
+        match outcome {
+            DurablePageOutcome::Page(page) => self.materialize_page(page),
+            other => Err(map_durable_error(other)),
         }
     }
 
@@ -300,13 +324,51 @@ impl HistoryPageSource for RetainedHistoryPageSource {
         anchor: &str,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        match self.unique_index(anchor) {
-            Ok(anchor_idx) => self.read_ending_at(anchor_idx, limits),
-            Err(HistoryPageError::AnchorNotFound) if self.provisional_tail_anchor => {
-                self.read(None, limits)
+        let located = self
+            .store
+            .locate_entry(&self.session_id, &self.locator, anchor)
+            .map_err(|_| HistoryPageError::InvalidRecord)?;
+        match located {
+            Some((epoch, seq)) => {
+                if epoch != self.pinned_epoch {
+                    return Err(HistoryPageError::ResetRequired);
+                }
+                let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
+                let query = DurablePageQuery {
+                    expected_epoch: Some(self.pinned_epoch),
+                    direction: HistoryPageDirection::Before,
+                    cursor_seq: Some(seq),
+                    max_entries: limits.max_entries(),
+                    budget_mode,
+                    max_source_bytes,
+                    max_scanned_bytes,
+                    whole_turns: limits.whole_turns(),
+                };
+                self.run_query(&query)
             }
-            Err(error) => Err(error),
+            None if self.provisional_tail_anchor => self.read(None, limits),
+            None => Err(HistoryPageError::AnchorNotFound),
         }
+    }
+
+    fn read_after(
+        &mut self,
+        after: &HistoryContinuation,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let cursor_seq = self.decode_continuation(after)?;
+        let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
+        let query = DurablePageQuery {
+            expected_epoch: Some(self.pinned_epoch),
+            direction: HistoryPageDirection::After,
+            cursor_seq: Some(cursor_seq),
+            max_entries: limits.max_entries(),
+            budget_mode,
+            max_source_bytes,
+            max_scanned_bytes,
+            whole_turns: false,
+        };
+        self.run_query(&query)
     }
 }
 
@@ -410,6 +472,30 @@ mod tests {
         }
     }
 
+    fn seed_source(
+        metas: &[EntryMeta],
+        turns: &[bool],
+        provisional_tail_anchor: bool,
+    ) -> (tempfile::TempDir, DurableHistoryStore, DiskBackedHistoryPageSource) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DurableHistoryStore::new(dir.path().join("durable"));
+        let session = SessionId::new("disk-s");
+        let locator = NativeSessionRef::opaque("test-acp", "disk-n");
+        let leaf = metas.last().and_then(|meta| meta.id.clone());
+        let meta = store
+            .replace_full(&session, &locator, 1, leaf, metas, turns, false)
+            .unwrap();
+        let source = DiskBackedHistoryPageSource::new(
+            store.clone(),
+            session,
+            locator,
+            Arc::new(TestCatalog),
+            meta.epoch,
+        )
+        .with_provisional_tail_anchor(provisional_tail_anchor);
+        (dir, store, source)
+    }
+
     #[test]
     fn snapshot_filters_unknown_and_pending_entries() {
         let mut conversation = ConversationState::default();
@@ -475,9 +561,9 @@ mod tests {
         assert!(!provisional_tail_anchor(&conversation, "missing"));
 
         let entries = snapshot_confirmed_entries(&conversation, 100);
+        let turns = vec![true; entries.len()];
         let limits = HistoryPageLimits::new(10).unwrap();
-        let mut source = RetainedHistoryPageSource::new(entries.clone(), Arc::new(TestCatalog))
-            .with_provisional_tail_anchor(true);
+        let (_dir1, _store1, mut source) = seed_source(&entries, &turns, true);
         let page = source.read_tail_before("live-1", limits).unwrap();
         assert_eq!(
             page.entries
@@ -492,98 +578,11 @@ mod tests {
             Err(HistoryPageError::AnchorNotFound)
         ));
 
-        let mut strict = RetainedHistoryPageSource::new(entries, Arc::new(TestCatalog));
+        let (_dir2, _store2, mut strict) = seed_source(&entries, &turns, false);
         assert!(matches!(
             strict.read_tail_before("live-1", limits),
             Err(HistoryPageError::AnchorNotFound)
         ));
-    }
-
-    #[test]
-    fn retained_page_source_supports_tail_older_anchor_and_bookmark() {
-        let metas: Vec<EntryMeta> = (0..5)
-            .map(|i| {
-                let id = format!("e{i}");
-                let parent = (i > 0).then(|| format!("e{}", i - 1));
-                EntryMeta::new(Some(id), parent, None, json!({"text": format!("msg-{i}")}))
-            })
-            .collect();
-
-        let mut source = RetainedHistoryPageSource::new(metas, Arc::new(TestCatalog));
-        let page1 = source
-            .read(None, HistoryPageLimits::new(2).unwrap())
-            .unwrap();
-        let ids1: Vec<_> = page1
-            .entries
-            .iter()
-            .filter_map(|e| e.meta.id.as_deref())
-            .collect();
-        assert_eq!(ids1, vec!["e3", "e4"]);
-        assert_eq!(
-            page1.continuity.as_ref().unwrap().certified_entries,
-            vec![0, 1]
-        );
-
-        let page2 = source
-            .read(
-                page1.next_older.as_ref(),
-                HistoryPageLimits::new(2).unwrap(),
-            )
-            .unwrap();
-        let ids2: Vec<_> = page2
-            .entries
-            .iter()
-            .filter_map(|e| e.meta.id.as_deref())
-            .collect();
-        assert_eq!(ids2, vec!["e1", "e2"]);
-        assert!(page2.next_older.is_some());
-
-        let page3 = source
-            .read(
-                page2.next_older.as_ref(),
-                HistoryPageLimits::new(2).unwrap(),
-            )
-            .unwrap();
-        let ids3: Vec<_> = page3
-            .entries
-            .iter()
-            .filter_map(|e| e.meta.id.as_deref())
-            .collect();
-        assert_eq!(ids3, vec!["e0"]);
-        assert!(page3.next_older.is_none());
-
-        let tail_before_e2 = source
-            .read_tail_before("e2", HistoryPageLimits::new(2).unwrap())
-            .unwrap();
-        assert_eq!(
-            tail_before_e2
-                .entries
-                .iter()
-                .filter_map(|e| e.meta.id.as_deref())
-                .collect::<Vec<_>>(),
-            vec!["e0", "e1"]
-        );
-        assert!(tail_before_e2.next_older.is_none());
-
-        let before_first = source
-            .read_tail_before("e0", HistoryPageLimits::new(2).unwrap())
-            .unwrap();
-        assert!(before_first.entries.is_empty());
-        assert!(before_first.next_older.is_none());
-        assert!(matches!(
-            source.read_tail_before("missing", HistoryPageLimits::new(2).unwrap()),
-            Err(HistoryPageError::AnchorNotFound)
-        ));
-
-        let bookmark = source
-            .read_bookmark("e1", Some("e4"), HistoryPageLimits::new(2).unwrap())
-            .unwrap();
-        assert!(
-            bookmark
-                .entries
-                .iter()
-                .any(|e| e.meta.id.as_deref() == Some("e1"))
-        );
     }
 
     #[test]
@@ -611,7 +610,8 @@ mod tests {
                 json!({"text": large_5m}),
             ),
         ];
-        let mut source = RetainedHistoryPageSource::new(metas, Arc::new(TestCatalog));
+        let turns = vec![true, false, false, false];
+        let (_dir, _store, mut source) = seed_source(&metas, &turns, false);
 
         // Tail entry > 4 MiB soft cap is still served as a 1-entry page.
         let page1 = source.read(None, HistoryPageLimits::default()).unwrap();
@@ -646,6 +646,139 @@ mod tests {
         assert!(matches!(
             source.read(None, strict),
             Err(HistoryPageError::OversizedEntry)
+        ));
+    }
+
+    #[test]
+    fn disk_backed_page_source_supports_tail_older_anchor_bookmark_after_and_epoch_fence() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DurableHistoryStore::new(dir.path().join("durable"));
+        let session = SessionId::new("disk-s");
+        let locator = NativeSessionRef::opaque("test-acp", "disk-n");
+        let metas: Vec<EntryMeta> = (0..6)
+            .map(|i| {
+                let id = format!("e{i}");
+                let parent = (i > 0).then(|| format!("e{}", i - 1));
+                EntryMeta::new(
+                    Some(id),
+                    parent,
+                    None,
+                    json!({"text": format!("msg-{i}"), "role": if i % 2 == 0 { "user" } else { "assistant" }}),
+                )
+            })
+            .collect();
+        let turns: Vec<bool> = (0..6).map(|i| i % 2 == 0).collect();
+        let meta = store
+            .replace_full(
+                &session,
+                &locator,
+                1,
+                Some("e5".into()),
+                &metas,
+                &turns,
+                false,
+            )
+            .unwrap();
+
+        let mut source = DiskBackedHistoryPageSource::new(
+            store.clone(),
+            session.clone(),
+            locator.clone(),
+            Arc::new(TestCatalog),
+            meta.epoch,
+        )
+        .with_provisional_tail_anchor(true);
+        assert!(source.validate_view().is_ok());
+
+        let page1 = source
+            .read(None, HistoryPageLimits::new(2).unwrap())
+            .unwrap();
+        assert_eq!(
+            page1
+                .entries
+                .iter()
+                .filter_map(|e| e.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e4", "e5"]
+        );
+        assert_eq!(
+            page1.continuity.as_ref().unwrap().certified_entries,
+            vec![0, 1]
+        );
+        let older_cursor = page1.next_older.clone().unwrap();
+
+        let page2 = source
+            .read(Some(&older_cursor), HistoryPageLimits::new(2).unwrap())
+            .unwrap();
+        assert_eq!(
+            page2
+                .entries
+                .iter()
+                .filter_map(|e| e.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e2", "e3"]
+        );
+        assert_eq!(
+            page2.continuity.as_ref().unwrap().certified_entries,
+            vec![0, 1]
+        );
+
+        let after = source
+            .read_after(
+                &page2.next_older.clone().unwrap(),
+                HistoryPageLimits::new(2).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            after
+                .entries
+                .iter()
+                .filter_map(|e| e.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e3", "e4"]
+        );
+
+        let before_e3 = source
+            .read_tail_before("e3", HistoryPageLimits::new(2).unwrap())
+            .unwrap();
+        assert_eq!(
+            before_e3
+                .entries
+                .iter()
+                .filter_map(|e| e.meta.id.as_deref())
+                .collect::<Vec<_>>(),
+            vec!["e1", "e2"]
+        );
+
+        let bookmark = source
+            .read_bookmark("e1", Some("e5"), HistoryPageLimits::new(2).unwrap())
+            .unwrap();
+        assert!(
+            bookmark
+                .entries
+                .iter()
+                .any(|e| e.meta.id.as_deref() == Some("e1"))
+        );
+
+        // Full replacement bumps epoch -> stale reader returns ResetRequired.
+        store
+            .replace_full(
+                &session,
+                &locator,
+                2,
+                Some("e0".into()),
+                &metas[..1],
+                &[true],
+                false,
+            )
+            .unwrap();
+        assert!(matches!(
+            source.validate_view(),
+            Err(HistoryPageError::ResetRequired)
+        ));
+        assert!(matches!(
+            source.read(Some(&older_cursor), HistoryPageLimits::new(2).unwrap()),
+            Err(HistoryPageError::ResetRequired)
         ));
     }
 }

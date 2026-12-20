@@ -374,6 +374,7 @@ type StartupResponse = (
     NewSessionResponse,
     crate::storage::ReplayCapture,
     bool,
+    bool,
 );
 
 pub(crate) struct DriverChannels {
@@ -667,7 +668,7 @@ pub(crate) async fn run(
         )
         .on_close(async |_cx| Err(acp::Error::internal_error().data("ACP agent closed its output")))
         .connect_with(acp::ByteStreams::new(stdin, stdout), async move |cx| {
-            let (initialized, response, history, resumed_without_replay) =
+            let (initialized, response, history, resumed_without_replay, adopted_live_process) =
                 if let Some((adopted_init, adopted_session)) = adopted_state {
                     if let Ok(mut expected_guard) = expected.lock() {
                         *expected_guard = Some(adopted_session.session_id.clone());
@@ -680,6 +681,7 @@ pub(crate) async fn run(
                         adopted_init,
                         adopted_session,
                         crate::storage::ReplayCapture::default(),
+                        true,
                         true,
                     )
                 } else {
@@ -895,7 +897,7 @@ pub(crate) async fn run(
                     }),
                 });
             }
-            (initialized, response, history, resumed_without_replay)
+            (initialized, response, history, resumed_without_replay, false)
                 };
             let session_id = response.session_id.clone();
             let supports_close = initialized
@@ -909,6 +911,7 @@ pub(crate) async fn run(
                     response,
                     history,
                     resumed_without_replay,
+                    adopted_live_process,
                 )))
                 .map_err(acp::Error::into_internal_error)?;
             let mut cancellations = Cancellations::default();

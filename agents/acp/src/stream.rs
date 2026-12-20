@@ -934,6 +934,10 @@ impl AcpStream {
         self.connection.resumed_without_replay()
     }
 
+    pub(crate) fn adopted_live_process(&self) -> bool {
+        self.connection.adopted_live_process()
+    }
+
     pub fn session_id(&self) -> &acp::SessionId {
         self.connection.session_id()
     }

@@ -91,7 +91,8 @@ pub struct ConversationState {
     /// Shared with snapshots; appending copies at most the payload handles.
     pub hidden_history_entries: Arc<Vec<HistoryRaw>>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
-    applied_history_entry_ids: HashSet<String>,
+    /// Layered durable cursor ledger and generation-fenced live slot state.
+    reading_layers: super::reading::SessionReadingLayers,
     /// Observations not yet covered by a correlated, ordered history response.
     pending_appended_entries: Vec<SessionEntry>,
     /// Provisional entries emitted on a prior generation, retired once the newly
@@ -234,6 +235,8 @@ pub struct ConversationSnapshot {
     /// Committed observations not yet covered by the ordered history cursor.
     pub pending_appended_entries: Vec<SessionEntry>,
     pub pending_history_updates: Vec<SessionEntry>,
+    pub durable_view: super::reading::HistoryView,
+    pub live_revision: super::reading::LiveRevision,
     pub observation_watermark: u64,
 }
 
@@ -276,6 +279,8 @@ impl From<&ConversationState> for ConversationSnapshot {
             hidden_live_messages: state.hidden_live_messages.clone(),
             pending_appended_entries: state.pending_appended_entries.clone(),
             pending_history_updates: state.pending_history_updates.clone(),
+            durable_view: state.reading_layers.durable.view(),
+            live_revision: state.reading_layers.live.live_revision(),
             observation_watermark: state.next_observation_sequence,
         }
     }
@@ -348,10 +353,12 @@ impl ConversationState {
             hidden_live_messages,
             pending_appended_entries,
             pending_history_updates,
+            durable_view,
+            live_revision,
         } = snapshot;
-        let applied_history_entry_ids = history_entries
+        let pending_ids: HashSet<&str> = pending_appended_entries
             .iter()
-            .filter_map(|entry| entry.id.clone())
+            .filter_map(|entry| entry.meta.id.as_deref().filter(|id| !id.is_empty()))
             .collect();
         let next_compaction = timeline
             .iter()
@@ -368,6 +375,17 @@ impl ConversationState {
             .unwrap_or(0)
             .max(observation_watermark)
             .max(self.next_observation_sequence);
+        let mut reading_layers = super::reading::SessionReadingLayers::new();
+        reading_layers
+            .durable
+            .restore_from_snapshot(durable_view, &history_entries, &pending_ids);
+        reading_layers.live.restore_live_revision(live_revision);
+        for id in pending_ids {
+            reading_layers.live.upsert_slot(
+                super::reading::SlotId::new(format!("entry:{id}")),
+                Some(id.to_owned()),
+            );
+        }
         *self = Self {
             timeline,
             timeline_sequences,
@@ -403,7 +421,7 @@ impl ConversationState {
             history_entries,
             hidden_history_entries,
             hidden_live_messages,
-            applied_history_entry_ids,
+            reading_layers,
             pending_appended_entries,
             pre_attach_pending_count: 0,
             pending_history_updates,
@@ -512,10 +530,26 @@ impl ConversationState {
         } else {
             self.hidden_history_entries = Arc::default();
         }
-        self.applied_history_entry_ids.clear();
         self.pending_appended_entries.clear();
         self.pre_attach_pending_count = 0;
         self.pending_history_updates.clear();
+        self.reading_layers.durable.clear_entries_preserving_epoch();
+    }
+
+    pub fn durable_view(&self) -> super::reading::HistoryView {
+        self.reading_layers.durable.view()
+    }
+
+    pub fn live_revision(&self) -> super::reading::LiveRevision {
+        self.reading_layers.live.live_revision()
+    }
+
+    pub fn reading_layers(&self) -> &super::reading::SessionReadingLayers {
+        &self.reading_layers
+    }
+
+    pub fn reading_layers_mut(&mut self) -> &mut super::reading::SessionReadingLayers {
+        &mut self.reading_layers
     }
 
     /// Marks currently pending `EntryAppended` observations as belonging to a
@@ -523,6 +557,7 @@ impl ConversationState {
     /// batch replaces them without duplicating entries across scopes.
     pub fn mark_runtime_attached_for_history_reconciliation(&mut self) {
         self.pre_attach_pending_count = self.pending_appended_entries.len();
+        self.reading_layers.live.advance_generation();
     }
 
     pub fn apply_history_batch(
@@ -628,6 +663,11 @@ impl ConversationState {
         let mut response_ids = HashSet::<String>::new();
         // Only consider bodies actually present in this ordered receipt.
         let mut handoff_entries = Vec::new();
+        let batch_meta_start = if mode == HistoryApplyMode::Full {
+            0
+        } else {
+            self.history_entries.len()
+        };
 
         for mut entry in batch.entries {
             if entry
@@ -681,7 +721,7 @@ impl ConversationState {
                 );
                 continue;
             }
-            if !self.applied_history_entry_ids.insert(id.clone()) {
+            if self.reading_layers.durable.contains_id(&id) {
                 continue;
             }
             self.last_entry_id = Some(id);
@@ -690,6 +730,18 @@ impl ConversationState {
         }
 
         self.leaf_id = batch.leaf_id;
+        let source_epoch = self.reading_layers.durable.source_epoch();
+        let truncated = self
+            .history_entries
+            .first()
+            .is_some_and(|first| first.parent_id.is_some());
+        self.reading_layers.settle_batch(
+            mode,
+            source_epoch,
+            &self.history_entries[batch_meta_start..],
+            self.leaf_id.clone(),
+            truncated,
+        );
         let usage = match batch.usage {
             Some(usage) => Some(
                 previous_usage

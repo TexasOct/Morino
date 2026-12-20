@@ -9,7 +9,7 @@ use octarium_api::{
 };
 
 use super::{
-    ColdHistory, LoadedHistory, OpeningResult, Outcome, PreviewPending,
+    ColdHistory, ColdReadingState, LoadedHistory, OpeningResult, Outcome, PreviewPending,
     history::read_catalog_history,
 };
 use crate::backend::LocalBackendWorker;
@@ -134,10 +134,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .iter()
             .filter(|(_, opening)| {
-                opening
-                    .cold
-                    .as_ref()
-                    .is_some_and(|cold| !cold.pin.is_current())
+                matches!(
+                    opening.reading.as_ref(),
+                    Some(ColdReadingState::NativeIndex(cold)) if !cold.pin.is_current()
+                )
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -149,7 +149,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let Some(opening) = self.state.sessions.opening.sessions.get_mut(&id) else {
                 continue;
             };
-            opening.cold = None;
+            opening.reading = None;
             self.opening_history_refused(
                 &key,
                 super::session_error(
@@ -162,13 +162,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(in crate::backend) fn cold_history(&self, session: &SessionId) -> Option<&ColdHistory> {
-        self.state
-            .sessions
-            .opening
-            .sessions
-            .get(session)?
-            .cold
-            .as_ref()
+        match self.state.sessions.opening.sessions.get(session)?.reading.as_ref()? {
+            ColdReadingState::NativeIndex(cold) => Some(cold),
+            ColdReadingState::DurableWindow(_) => None,
+        }
     }
 
     pub(in crate::backend) fn decorate_cold_reading(
@@ -176,7 +173,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         session: &SessionId,
         snapshot: &mut SessionSnapshot,
     ) {
-        snapshot.reading_window = self.cold_history(session).map(|cold| cold.window);
+        snapshot.reading_window = self
+            .state
+            .sessions
+            .opening
+            .sessions
+            .get(session)
+            .and_then(|opening| opening.reading.as_ref().map(ColdReadingState::window));
     }
 
     /// Before starting Pi, adopt a full reducer state from the exact source
@@ -193,7 +196,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Some(error) = &opening.history_error {
             return Err(error.clone());
         }
-        let Some(cold) = &opening.cold else {
+        let Some(ColdReadingState::NativeIndex(cold)) = opening.reading.as_ref() else {
             return Ok(!opening.history_loading);
         };
         if opening.history_loading {

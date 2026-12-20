@@ -188,6 +188,8 @@ impl SessionSnapshot {
             current_thinking_level,
             context_tokens,
             usage,
+            durable_view,
+            live_revision,
             observation_watermark
         );
         // Retain a contiguous suffix by item count only for confirmed history.

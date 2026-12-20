@@ -102,20 +102,20 @@ pub struct HostMenuEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HostMenuAction {
     Connect,
-    Disconnect,
     Retry,
 }
 
 pub fn profile_action(row: &DaemonRow) -> Option<HostMenuAction> {
     row.id.as_ref()?;
-    if row.key == LOCAL_DAEMON_ROW || (row.primary && !row.connected) {
+    if row.key == LOCAL_DAEMON_ROW
+        || (row.primary && !row.connected)
+        || row.connected
+        || row.connecting
+        || !row.connect_supported
+    {
         return None;
     }
-    if row.connected || row.connecting {
-        Some(HostMenuAction::Disconnect)
-    } else if !row.connect_supported {
-        None
-    } else if row.reconnect.active
+    if row.reconnect.active
         || row.reconnect.exhausted
         || (row.error.is_some() && row.verified_backend.is_some())
     {
@@ -155,13 +155,18 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
             workspaces: model.workspaces.len(),
         }];
     }
+    let secondary_active = model.registry_service.is_some()
+        && model
+            .daemons
+            .iter()
+            .any(|d| !d.primary && d.service == model.registry_service);
     model
         .daemons
         .iter()
         .enumerate()
         .map(|(idx, row)| {
             let local = row.key == LOCAL_DAEMON_ROW;
-            let workspaces = if row.primary && row.workspaces.is_empty() {
+            let workspaces = if row.primary && row.workspaces.is_empty() && !secondary_active {
                 model.workspaces.len()
             } else {
                 row.workspaces.len()
@@ -179,7 +184,11 @@ pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuE
                 name: row
                     .hostname
                     .clone()
-                    .or_else(|| row.primary.then(|| model.server_hostname.clone()).flatten())
+                    .or_else(|| {
+                        (row.primary && !secondary_active)
+                            .then(|| model.server_hostname.clone())
+                            .flatten()
+                    })
                     .unwrap_or_else(|| row.label.clone()),
                 local,
                 online: row.connected,
@@ -355,7 +364,7 @@ mod tests {
         assert_eq!(entries[1].phase, HostConnectionPhase::Disconnected);
         assert_eq!(entries[2].action, Some(HostMenuAction::Retry));
         assert_eq!(entries[2].phase, HostConnectionPhase::Disconnected);
-        assert_eq!(entries[3].action, Some(HostMenuAction::Disconnect));
+        assert_eq!(entries[3].action, None);
         assert_eq!(entries[3].phase, HostConnectionPhase::Connected);
 
         let offline = offline_hosts(&model);
@@ -422,5 +431,45 @@ mod tests {
             selected_link_phase(&model),
             HostConnectionPhase::Reconnecting
         );
+    }
+
+    #[test]
+    fn promoted_secondary_does_not_leak_workspace_count_or_hostname_to_primary() {
+        let remote_backend = BackendId::parse("fedora").unwrap();
+        let remote_service = ServiceId {
+            backend: remote_backend.clone(),
+            epoch: 1,
+        };
+        let mut model = Snapshot::connecting(4);
+        model.connected = true;
+        model.registry_service = Some(remote_service.clone());
+        model.server_hostname = Some("fedora-texas".into());
+        model.workspaces.push(WorkspaceRow {
+            key: WorkspaceKey {
+                backend: remote_backend.clone(),
+                workspace: WorkspaceId::parse("w-remote").unwrap(),
+            },
+            title: "RemoteWs".into(),
+            project: "IMSWeb".into(),
+            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims")).unwrap(),
+            checkout: None,
+            naming: None,
+        });
+
+        let local = daemon_row(LOCAL_DAEMON_ROW, true, true);
+        let mut remote = daemon_row("fedora-texas", false, true);
+        remote.service = Some(remote_service);
+        remote.hostname = Some("fedora-texas".into());
+        remote.verified_backend = Some(remote_backend);
+        remote.workspaces = model.workspaces.clone();
+
+        model.daemons = vec![local, remote];
+
+        let entries = host_menu_entries(&model, "Fallback");
+        assert_eq!(entries[0].workspaces, 0);
+        assert_eq!(entries[0].name, "Label-:primary");
+        assert_eq!(entries[1].workspaces, 1);
+        assert_eq!(entries[1].name, "fedora-texas");
+        assert_eq!(entries[1].action, None);
     }
 }

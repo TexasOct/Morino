@@ -168,6 +168,7 @@ pub(super) struct Grid {
     clipboard_serial: Cell<u64>,
     setup: Cell<bool>,
     metrics: Cell<Metrics>,
+    top_offset: Cell<f32>,
     settled_cells: Cell<Option<(u32, u32)>>,
     sent: Cell<Option<Size>>,
     /// A resize measured before the first frame arrived from the worker;
@@ -224,6 +225,7 @@ impl Grid {
             clipboard_serial: Cell::new(0),
             setup: Cell::new(false),
             metrics: Cell::new(initial),
+            top_offset: Cell::new(0.0),
             settled_cells: Cell::new(None),
             sent: Cell::new(None),
             deferred: Cell::new(None),
@@ -551,7 +553,13 @@ impl Grid {
 
     /// The cell under a pointer position, clamped to the reported grid.
     fn cell_in(&self, position: Point<Points>, columns: u16, rows: u16) -> (u16, u16) {
-        cell_at_position(position, self.metrics.get(), columns, rows)
+        cell_at_position(
+            position,
+            self.metrics.get(),
+            self.top_offset.get(),
+            columns,
+            rows,
+        )
     }
 
     /// The program asked for the mouse (mode 1000/1002/1003); local selection
@@ -854,6 +862,7 @@ impl Grid {
         provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
             Box::new(
                 super::emulator::AlacrittyEmulator::with_shell(size, scrollback, shell.clone())
+                    .with_bottom_padding_rows(super::emulator::TERMINAL_BOTTOM_PADDING_ROWS)
                     .with_local_clear(local_clear.clone()),
             )
         }));
@@ -862,6 +871,17 @@ impl Grid {
         let measured = computed(move || metrics(&font.get()));
         let pane = signal(None::<nsh_core::Size<Points>>);
         let inset = relayout_inset(measured);
+        let top_offset = computed(move || {
+            let metrics = measured.get();
+            pane.get().map_or(0.0, |size| {
+                let (_, rows) = metrics.cells(size);
+                top_offset_height(size.height.0, rows, metrics.line_height)
+            })
+        });
+        let offset_grid = self.clone();
+        effect(move || {
+            offset_grid.top_offset.set(top_offset.get());
+        });
         let previous_metrics = Cell::new(measured.get_untracked());
         let grid = self.clone();
         effect(move || {
@@ -872,7 +892,8 @@ impl Grid {
             if previous_metrics.replace(next) != next
                 && let (Some(pane), Some((columns, rows))) =
                     (pane.get_untracked(), grid.settled_cells.get())
-                && next.cells(pane) == (columns, rows)
+                && let (next_cols, next_rows) = next.cells(pane)
+                && (next_cols, pty_rows(next_rows)) == (columns, rows)
             {
                 grid.resize_from(columns, rows);
             }
@@ -894,9 +915,10 @@ impl Grid {
                     grid.send(Command::Text(data.to_string()));
                 }
                 TerminalEvent::Resize(columns, rows) => {
-                    grid.settled_cells.set(Some((*columns, *rows)));
+                    let pty = pty_rows(*rows);
+                    grid.settled_cells.set(Some((*columns, pty)));
                     grid.settled_node.set(grid.terminal.node());
-                    grid.resize_from(*columns, *rows);
+                    grid.resize_from(*columns, pty);
                 }
                 TerminalEvent::TitleChange(_) | TerminalEvent::Bell => {}
             }
@@ -929,6 +951,7 @@ impl Grid {
         };
         let pictures = dynamic(move || {
             let metrics = measured.get();
+            let top = top_offset.get();
             let mut layer = Vec::new();
             for (row, placement, rgba) in pictures.get() {
                 layer.push(
@@ -939,7 +962,7 @@ impl Grid {
                     ))
                     .absolute()
                     .left(px(f32::from(placement.column) * metrics.cell_width))
-                    .top(px(row as f32 * metrics.line_height))
+                    .top(px(top + row as f32 * metrics.line_height))
                     .w(px(placement.width as f32))
                     .h(px(placement.height as f32))
                     .into_element(),
@@ -1006,7 +1029,6 @@ impl Grid {
         };
         let handler = self.clone();
         let overlay_metrics = measured;
-        let overlay_inset = inset;
         let overlay = dynamic(move || {
             if !tracking.get() {
                 handler.notice.get();
@@ -1018,7 +1040,7 @@ impl Grid {
                     return view().into_element();
                 }
                 let metrics = overlay_metrics.get();
-                let top_inset = overlay_inset.get();
+                let top = top_offset.get();
                 let mut layer = Vec::new();
                 for region in regions {
                     let grid = handler.clone();
@@ -1027,7 +1049,7 @@ impl Grid {
                         view()
                             .absolute()
                             .left(px(f32::from(region.col_start) * metrics.cell_width))
-                            .top(px(top_inset + f32::from(region.row) * metrics.line_height))
+                            .top(px(top + f32::from(region.row) * metrics.line_height))
                             .w(px(
                                 f32::from(region.col_end - region.col_start) * metrics.cell_width
                             ))
@@ -1078,20 +1100,13 @@ impl Grid {
                 .on_wheel(wheel)
                 .into_element()
         });
-        // Keep the list bottom-aligned for scrollback, but give it a viewport
-        // of whole rows. The fractional row belongs below the grid rather
-        // than adding to the pane's top inset. Images and mouse reports use
-        // the same rectangle as the text.
-        let remainder = move || {
-            let metrics = measured.get();
-            let ratio = pixel_ratio();
-            px(pane.get().map_or(0.0, |size| {
-                let (_, rows) = metrics.cells(size);
-                remainder_height(size.height.0, rows, metrics.line_height, ratio)
-            }))
-        };
+        // Keep the list bottom-aligned for scrollback across the full pane
+        // height. One blank trailing row sits behind the bottom fade at rest so
+        // the last live row touches the fade edge cleanly, and scrolled history
+        // slides into the shadow instead of stopping short above a dead gap.
         let grid = self.clone();
         view()
+            .relative()
             .flex_1()
             .w_full()
             .min_h(px(0.0))
@@ -1100,19 +1115,13 @@ impl Grid {
                     pane.set(Some(bounds.size));
                 }
             })
-            .child(
-                view()
-                    .relative()
-                    .flex_1()
-                    .w_full()
-                    .min_h(px(0.0))
-                    .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
-                    .child(pictures)
-                    .child(terminal)
-                    .child(overlay)
-                    .children(octarium_ui_kit::style::reading_edge_fades()),
-            )
-            .child(view().flex_none().h(remainder))
+            .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
+            .child(pictures)
+            .child(terminal)
+            .child(overlay)
+            .children(octarium_ui_kit::style::reading_edge_fades_with_bottom(
+                move || bottom_fade_height(pane.get(), measured.get()),
+            ))
             .into_element()
     }
 }
@@ -1122,6 +1131,7 @@ impl Grid {
 fn cell_at_position(
     position: Point<Points>,
     metrics: Metrics,
+    top_offset: f32,
     columns: u16,
     rows: u16,
 ) -> (u16, u16) {
@@ -1131,7 +1141,7 @@ fn cell_at_position(
         0.0
     };
     let row = if metrics.line_height > 0.0 {
-        (position.y.0 / metrics.line_height).floor()
+        ((position.y.0 - top_offset) / metrics.line_height).floor()
     } else {
         0.0
     };
@@ -1167,16 +1177,31 @@ fn replay_geometry(
     Some((columns, rows))
 }
 
-/// Fractional space left below the grid's whole rows, floored to the device
-/// pixel grid so rounding never steals a pixel from the terminal rows above.
-fn remainder_height(height: f32, rows: u32, line_height: f32, ratio: f32) -> f32 {
-    let ratio = if ratio.is_finite() && ratio > 0.0 {
-        ratio
-    } else {
-        1.0
+/// PTY row count after reserving the trailing bottom scrollback padding row.
+fn pty_rows(viewport_rows: u32) -> u32 {
+    u32::from(super::emulator::pty_rows_for_viewport(
+        viewport_rows.min(u32::from(u16::MAX)) as u16,
+        super::emulator::TERMINAL_BOTTOM_PADDING_ROWS,
+    ))
+}
+
+/// Fractional space above the bottom-aligned grid rows, matching
+/// `nsh_base::Terminal`'s own sink placement.
+fn top_offset_height(height: f32, viewport_rows: u32, line_height: f32) -> f32 {
+    (height - viewport_rows as f32 * line_height).max(0.0)
+}
+
+/// Bottom fade height matched to the reserved blank padding row so the last
+/// live PTY row stays crisp at rest and scrolled history dissolves into it.
+fn bottom_fade_height(pane: Option<nsh_core::Size<Points>>, metrics: Metrics) -> f32 {
+    let Some(size) = pane else {
+        return 0.0;
     };
-    let raw = (height - rows as f32 * line_height).max(0.0);
-    (raw * ratio).floor() / ratio
+    let (_, viewport_rows) = metrics.cells(size);
+    if pty_rows(viewport_rows) >= viewport_rows {
+        return 0.0;
+    }
+    octarium_ui_kit::design::dimension::READING_FADE_BOTTOM.min(metrics.line_height.max(0.0))
 }
 
 /// Whole wheel steps and the fraction carried to the next event.

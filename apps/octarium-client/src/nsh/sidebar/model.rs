@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_core::store::ClientStore;
@@ -86,7 +86,7 @@ pub(in crate::nsh::sidebar) struct RowFacts {
 #[derive(Default)]
 pub(in crate::nsh::sidebar) struct SidebarProjection {
     navigator: WorkspaceNavigator,
-    vcs_service: Option<ServiceId>,
+    vcs_services: HashMap<BackendId, ServiceId>,
     vcs: HashMap<WorkspaceKey, WorkspaceVcsSummary>,
 }
 
@@ -112,10 +112,23 @@ impl SidebarProjection {
             vcs_observed,
             workspace_statuses,
         } = facts;
-        if self.vcs_service != model.registry_service {
-            self.vcs_service = model.registry_service.clone();
-            self.vcs.clear();
+        let mut current_services: HashMap<BackendId, ServiceId> = HashMap::new();
+        for daemon in &model.daemons {
+            if let Some(service) = &daemon.service {
+                current_services.insert(service.backend.clone(), service.clone());
+            }
         }
+        if let Some(service) = &model.registry_service {
+            current_services
+                .entry(service.backend.clone())
+                .or_insert_with(|| service.clone());
+        }
+        for (backend, previous) in &self.vcs_services {
+            if current_services.get(backend) != Some(previous) {
+                self.vcs.retain(|key, _| &key.backend != backend);
+            }
+        }
+        self.vcs_services = current_services;
         if let Some((key, summary)) = vcs_observed {
             self.vcs.insert(key, summary);
         }
@@ -202,9 +215,11 @@ impl SidebarProjection {
 mod tests {
     use std::path::PathBuf;
 
-    use octarium_api::BackendId;
     use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_workspace::snapshot::{ProjectRow, WorkspaceRow};
+    use octarium_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow,
+        WorkspaceRow,
+    };
 
     use super::*;
 
@@ -402,5 +417,193 @@ mod tests {
         );
         assert_eq!(fallback_rows[0].title, "Active");
         assert_eq!(fallback_rows[0].status(), StatusLight::Error);
+    }
+
+    #[test]
+    fn switching_registry_service_between_hosts_preserves_vcs_cache_per_backend() {
+        let local_backend = BackendId::parse("local").unwrap();
+        let remote_backend = BackendId::parse("fedora").unwrap();
+        let local_service = ServiceId {
+            backend: local_backend.clone(),
+            epoch: 1,
+        };
+        let remote_service_1 = ServiceId {
+            backend: remote_backend.clone(),
+            epoch: 1,
+        };
+        let remote_service_2 = ServiceId {
+            backend: remote_backend.clone(),
+            epoch: 2,
+        };
+        let p_local = ProjectId::from_persisted_path(std::path::Path::new("/tmp/local")).unwrap();
+        let p_remote = ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote")).unwrap();
+        let ws_local = WorkspaceKey {
+            backend: local_backend.clone(),
+            workspace: WorkspaceId::parse("ws-local").unwrap(),
+        };
+        let ws_remote = WorkspaceKey {
+            backend: remote_backend.clone(),
+            workspace: WorkspaceId::parse("ws-remote").unwrap(),
+        };
+        let local_proj = ProjectRow {
+            id: p_local.clone(),
+            title: "Local".into(),
+            archived: false,
+            version: None,
+        };
+        let remote_proj = ProjectRow {
+            id: p_remote.clone(),
+            title: "Remote".into(),
+            archived: false,
+            version: None,
+        };
+        let local_ws = WorkspaceRow {
+            key: ws_local.clone(),
+            title: "LocalWs".into(),
+            project: "Local".into(),
+            project_id: p_local,
+            checkout: None,
+            naming: None,
+        };
+        let remote_ws = WorkspaceRow {
+            key: ws_remote.clone(),
+            title: "RemoteWs".into(),
+            project: "Remote".into(),
+            project_id: p_remote,
+            checkout: None,
+            naming: None,
+        };
+
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_service = Some(local_service.clone());
+        model.projects = vec![local_proj.clone()];
+        model.workspaces = vec![local_ws.clone()];
+        model.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: PathBuf::from("/tmp/local.sock"),
+                },
+                service: Some(local_service),
+                hostname: None,
+                verified_backend: Some(local_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![local_proj],
+                workspaces: vec![local_ws],
+            },
+            DaemonRow {
+                id: None,
+                key: "fedora".into(),
+                label: "fedora".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "192.168.31.160".into(),
+                    port: 47879,
+                },
+                service: Some(remote_service_1),
+                hostname: Some("fedora".into()),
+                verified_backend: Some(remote_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![remote_proj.clone()],
+                workspaces: vec![remote_ws.clone()],
+            },
+        ];
+
+        let local_vcs = WorkspaceVcsSummary {
+            branch: Some("main".into()),
+            worktree: PathBuf::from("/tmp/local"),
+            linked_worktree: false,
+        };
+        let remote_vcs = WorkspaceVcsSummary {
+            branch: Some("feat".into()),
+            worktree: PathBuf::from("/tmp/remote"),
+            linked_worktree: false,
+        };
+
+        let mut projection = SidebarProjection::default();
+        let rows = projection.rows(
+            &model,
+            RowFacts {
+                vcs_summaries: Some(HashMap::from([
+                    (ws_local.clone(), local_vcs.clone()),
+                    (ws_remote.clone(), remote_vcs.clone()),
+                ])),
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup::default(),
+            },
+            Mode::Projects,
+            None,
+            None,
+        );
+        assert_eq!(
+            rows[1].summary.as_ref().unwrap().vcs,
+            Some(local_vcs.clone())
+        );
+        assert_eq!(rows[3].summary.as_ref().unwrap().vcs, Some(remote_vcs));
+
+        // Promote remote to top-level without changing either backend's epoch.
+        model.registry_service = model.daemons[1].service.clone();
+        model.projects = vec![remote_proj];
+        model.workspaces = vec![remote_ws];
+        let switched = projection.rows(
+            &model,
+            RowFacts {
+                vcs_summaries: None,
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup::default(),
+            },
+            Mode::Projects,
+            None,
+            None,
+        );
+        assert_eq!(
+            switched[1].summary.as_ref().unwrap().vcs,
+            Some(local_vcs.clone())
+        );
+        assert_eq!(
+            switched[3]
+                .summary
+                .as_ref()
+                .unwrap()
+                .vcs
+                .as_ref()
+                .and_then(|v| v.branch.as_deref()),
+            Some("feat")
+        );
+
+        // Bump remote's epoch: only remote's VCS cache clears.
+        model.daemons[1].service = Some(remote_service_2.clone());
+        model.registry_service = Some(remote_service_2);
+        let bumped = projection.rows(
+            &model,
+            RowFacts {
+                vcs_summaries: None,
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup::default(),
+            },
+            Mode::Projects,
+            None,
+            None,
+        );
+        assert_eq!(bumped[1].summary.as_ref().unwrap().vcs, Some(local_vcs));
+        assert_eq!(bumped[3].summary.as_ref().unwrap().vcs, None);
     }
 }

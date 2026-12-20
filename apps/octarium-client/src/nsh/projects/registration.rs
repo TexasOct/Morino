@@ -65,7 +65,10 @@ pub(in crate::nsh) fn add_project_button(
     let compact = state.compact;
     let add_project = use_context::<AddProjectModal>().expect("add project modal state");
     let has_connected = computed(move || {
-        model.with(|m| m.connected && m.daemons.iter().any(|d| d.connected && d.service.is_some()))
+        model.with(|m| {
+            m.daemons.iter().any(|d| d.connected && d.service.is_some())
+                || (m.daemons.is_empty() && m.connected && m.registry_service.is_some())
+        })
     });
     let blocked_state = state.clone();
     let disabled = computed(move || blocked_state.blocked() || !has_connected.get());

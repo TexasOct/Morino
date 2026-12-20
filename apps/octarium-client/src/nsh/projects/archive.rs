@@ -132,7 +132,7 @@ fn send(
         || !state
             .link
             .model
-            .with_untracked(|m| m.matches_registry(request, &service))
+            .with_untracked(|m| m.can_manage_archive_for(request, &service))
     {
         return;
     }
@@ -187,11 +187,7 @@ fn send(
 }
 
 pub(in crate::nsh) fn refresh_archives(state: &Workspace) {
-    if let Some((request, service)) = state
-        .link
-        .model
-        .with_untracked(|m| m.current_registry_scope())
-    {
+    if let Some((request, service)) = state.link.model.with_untracked(|m| m.archive_scope()) {
         send(state, request, service, None);
     }
 }
@@ -271,7 +267,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
     let controls_height = signal(92.0_f32);
     let list_height = signal(240.0_f32);
 
-    let scope = computed(move || model.with(|m| m.current_registry_scope()));
+    let scope = computed(move || model.with(|m| m.archive_scope()));
     effect(move || {
         scope.get();
         archive.close();

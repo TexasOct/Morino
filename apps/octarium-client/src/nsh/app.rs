@@ -1072,6 +1072,7 @@ mod tests {
                 },
             ],
             error: None,
+            hosts: Vec::new(),
             deselected: None,
         };
         (snap, service, project_a, key_running)

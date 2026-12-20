@@ -279,7 +279,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     },
                                 )
                             }))
-                            .child((!shares_local).then(|| {
+                            .child((!shares_local && !(connected && can_pair)).then(|| {
                                 connection_action(
                                     copy,
                                     if connected {

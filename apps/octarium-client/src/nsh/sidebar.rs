@@ -160,11 +160,93 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
 
     let empty = computed(move || rows.get().is_empty());
     let has_projects = computed(move || {
-        model.with(|m| m.projects.iter().any(|p| !p.archived) || !m.workspaces.is_empty())
+        let filter = host_filter.get();
+        model.with(|m| {
+            let has_in =
+                |projects: &[octarium_ui_workspace::snapshot::ProjectRow],
+                 workspaces: &[octarium_ui_workspace::snapshot::WorkspaceRow]| {
+                    projects.iter().any(|p| !p.archived) || !workspaces.is_empty()
+                };
+            if m.daemons.is_empty() {
+                return has_in(&m.projects, &m.workspaces);
+            }
+            let secondary_active = m.registry_service.is_some()
+                && m.daemons
+                    .iter()
+                    .any(|d| !d.primary && d.service == m.registry_service);
+            if let Some(key) = filter.as_deref() {
+                let Some(daemon) = m.daemons.iter().find(|d| d.key == key) else {
+                    return false;
+                };
+                if daemon.primary
+                    && !secondary_active
+                    && daemon.projects.is_empty()
+                    && daemon.workspaces.is_empty()
+                {
+                    has_in(&m.projects, &m.workspaces)
+                } else {
+                    has_in(&daemon.projects, &daemon.workspaces)
+                }
+            } else {
+                let primary_daemon = m.daemons.iter().find(|d| d.primary);
+                let primary_has = match primary_daemon {
+                    Some(daemon)
+                        if !secondary_active
+                            && daemon.projects.is_empty()
+                            && daemon.workspaces.is_empty() =>
+                    {
+                        has_in(&m.projects, &m.workspaces)
+                    }
+                    Some(daemon) => has_in(&daemon.projects, &daemon.workspaces),
+                    None if !secondary_active => has_in(&m.projects, &m.workspaces),
+                    None => false,
+                };
+                primary_has
+                    || m.daemons
+                        .iter()
+                        .any(|d| !d.primary && has_in(&d.projects, &d.workspaces))
+            }
+        })
     });
-    let connected = computed(move || model.with(|m| m.connected));
-    let registry_read =
-        computed(move || model.with(|m| m.connected && m.registry_request == Some(m.request)));
+    let connected = computed(move || {
+        let filter = host_filter.get();
+        model.with(|m| {
+            if m.daemons.is_empty() {
+                return m.connected;
+            }
+            if let Some(key) = filter.as_deref() {
+                m.daemons.iter().any(|d| d.key == key && d.connected)
+            } else {
+                m.connected || m.daemons.iter().any(|d| d.connected)
+            }
+        })
+    });
+    let registry_read = computed(move || {
+        let filter = host_filter.get();
+        model.with(|m| {
+            if m.daemons.is_empty() {
+                return m.connected && m.registry_request == Some(m.request);
+            }
+            if let Some(key) = filter.as_deref() {
+                m.daemons.iter().any(|d| {
+                    d.key == key
+                        && d.connected
+                        && (d.service.is_some()
+                            || !d.projects.is_empty()
+                            || !d.workspaces.is_empty()
+                            || (d.primary && m.registry_request == Some(m.request)))
+                })
+            } else {
+                (m.connected && m.registry_request == Some(m.request))
+                    || m.daemons.iter().any(|d| {
+                        d.connected
+                            && (d.service.is_some()
+                                || !d.projects.is_empty()
+                                || !d.workspaces.is_empty())
+                    })
+            }
+        })
+    });
 
     let page_mount = state.clone();
     let inset = move || {
@@ -552,9 +634,41 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                         Some(row_label(&row.get(), copy).into())
                                     })
                                     .disabled(move || {
-                                        row.get().diagnostic.is_some()
-                                            || !model.with(|m| m.connected)
-                                            || guarded.blocked()
+                                        let current = row.get();
+                                        if current.diagnostic.is_some() || guarded.blocked() {
+                                            return true;
+                                        }
+                                        let row_connected = model.with(|m| {
+                                            if m.daemons.is_empty() {
+                                                return m.connected;
+                                            }
+                                            if matches!(current.target, Target::Project(_)) {
+                                                return m.connected
+                                                    || m.daemons.iter().any(|d| d.connected);
+                                            }
+                                            let backend = current
+                                                .service
+                                                .as_ref()
+                                                .map(|s| &s.backend)
+                                                .or(match &current.target {
+                                                    Target::Workspace(_, key) => Some(&key.backend),
+                                                    Target::Project(_) => None,
+                                                });
+                                            if let Some(backend) = backend
+                                                && let Some(daemon) = m.daemons.iter().find(|d| {
+                                                    d.service
+                                                        .as_ref()
+                                                        .is_some_and(|s| &s.backend == backend)
+                                                        || d.verified_backend.as_ref()
+                                                            == Some(backend)
+                                                })
+                                            {
+                                                daemon.connected
+                                            } else {
+                                                m.connected
+                                            }
+                                        });
+                                        !row_connected
                                     })
                                     .on_press(move || {
                                         if select.blocked() {

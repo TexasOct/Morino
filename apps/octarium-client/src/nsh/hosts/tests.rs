@@ -128,6 +128,10 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     let store = ProfileStore::new(storage).unwrap();
 
     app.press("Show hosts");
+    assert!(
+        !app.texts.values().any(|t| t.contains("Disconnect ")),
+        "host dropdown menu must not show a Disconnect action"
+    );
     app.press("Manage hosts");
     assert!(app.has_test_id("host-manager"));
     assert!(app.has_test_id("host-manager-local"));
@@ -211,6 +215,10 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
     let baseline_inputs = app.inputs.len();
 
     app.press("Show hosts");
+    assert!(
+        !app.texts.values().any(|t| t.contains("Disconnect ")),
+        "host dropdown menu must not show a Disconnect action"
+    );
     app.press("Manage hosts");
     wait_for(&clock, &mut app, |app| app.labels.contains_key("Edit host"));
     app.press("Edit host");
@@ -256,6 +264,10 @@ fn pair_host_and_client_pages_keep_modal_open() {
     let mut app = Harness::new(&Root::new::<ConnectedHostShell>(|| ()), 1180.0, 780.0);
 
     app.press("Show hosts");
+    assert!(
+        !app.texts.values().any(|t| t.contains("Disconnect ")),
+        "host dropdown menu must not show a Disconnect action"
+    );
     app.press("Manage hosts");
     assert!(app.has_test_id("host-manager"));
     wait_for(&clock, &mut app, |app| app.has_test_id("host-manager-pair"));
@@ -369,6 +381,10 @@ fn paired_remote_host_exposes_pairing_controls() {
     let mut app = Harness::new(&Root::new::<PairedRemoteShell>(|| ()), 1180.0, 780.0);
 
     app.press("Show hosts");
+    assert!(
+        !app.texts.values().any(|t| t.contains("Disconnect ")),
+        "host dropdown menu must not show a Disconnect action"
+    );
     app.press("Manage hosts");
     wait_for(&clock, &mut app, |app| {
         app.has_test_id("host-pair-device-button")
@@ -388,6 +404,10 @@ fn paired_remote_host_exposes_pairing_controls() {
     ));
     app.settle();
     assert!(app.has_test_id("host-pair-device-button"));
+    assert!(
+        !app.texts.values().any(|t| t.contains("Disconnect ")),
+        "paired host details must not show a temporary Disconnect button"
+    );
     app.press("Add a project folder");
     assert!(app.has_test_id("add-project-dialog"));
     assert!(app.has_test_id("add-project-tab-existing"));
@@ -490,4 +510,218 @@ fn LocalProjectShell() -> impl IntoElement {
         },
     );
     surface_shell(state, copy)
+}
+
+#[component]
+fn MultiHostAllHostsShell() -> impl IntoElement {
+    use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    use octarium_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow,
+        WorkspaceRow,
+    };
+
+    nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+    let copy = test_copy();
+    let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+    let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
+    let state = ShellState::new(
+        copy,
+        WindowNotifications::new(),
+        AppHost::new(settings),
+        |_, _| {
+            let local_backend = BackendId::parse("local-mac").unwrap();
+            let remote_backend = BackendId::parse("fedora-texas").unwrap();
+            let local_service = ServiceId {
+                backend: local_backend.clone(),
+                epoch: 1,
+            };
+            let remote_service = ServiceId {
+                backend: remote_backend.clone(),
+                epoch: 1,
+            };
+            let p_local =
+                ProjectId::from_persisted_path(std::path::Path::new("/tmp/local-proj")).unwrap();
+            let p_remote =
+                ProjectId::from_persisted_path(std::path::Path::new("/tmp/ims-web")).unwrap();
+            let ws_local = WorkspaceKey {
+                backend: local_backend.clone(),
+                workspace: WorkspaceId::parse("ws-local").unwrap(),
+            };
+            let ws_remote = WorkspaceKey {
+                backend: remote_backend.clone(),
+                workspace: WorkspaceId::parse("ws-remote").unwrap(),
+            };
+            let local_proj = ProjectRow {
+                id: p_local.clone(),
+                title: "LocalProj".into(),
+                archived: false,
+                version: None,
+            };
+            let remote_proj = ProjectRow {
+                id: p_remote.clone(),
+                title: "IMSWeb".into(),
+                archived: false,
+                version: None,
+            };
+            let local_ws = WorkspaceRow {
+                key: ws_local,
+                title: "LocalWs".into(),
+                project: "LocalProj".into(),
+                project_id: p_local,
+                checkout: None,
+                naming: None,
+            };
+            let remote_ws = WorkspaceRow {
+                key: ws_remote.clone(),
+                title: "RemoteWs".into(),
+                project: "IMSWeb".into(),
+                project_id: p_remote,
+                checkout: None,
+                naming: None,
+            };
+
+            let mut snap = Snapshot::connecting(1);
+            snap.connected = true;
+            snap.registry_request = Some(1);
+            snap.registry_service = Some(remote_service.clone());
+            snap.server_hostname = Some("fedora-texas".into());
+            snap.projects = vec![remote_proj.clone()];
+            snap.workspaces = vec![remote_ws.clone()];
+            snap.selected = Some(ws_remote);
+            snap.daemons = vec![
+                DaemonRow {
+                    id: None,
+                    key: LOCAL_DAEMON_ROW.into(),
+                    label: "Local".into(),
+                    primary: true,
+                    endpoint: DaemonEndpointSummary::Unix {
+                        socket: std::path::PathBuf::from("/tmp/local.sock"),
+                    },
+                    service: Some(local_service),
+                    hostname: Some("mini-texas.local".into()),
+                    verified_backend: Some(local_backend),
+                    connecting: false,
+                    connected: true,
+                    connect_supported: false,
+                    member_feed: MemberFeedState::Live,
+                    link_health: None,
+                    reconnect: Default::default(),
+                    error: None,
+                    registry_version: Some(RegistryVersion {
+                        generation: "g1".into(),
+                        revision: 1,
+                    }),
+                    projects: vec![local_proj],
+                    workspaces: vec![local_ws],
+                },
+                DaemonRow {
+                    id: Some(ProfileId::parse("paired-remote").unwrap()),
+                    key: "paired-remote".into(),
+                    label: "fedora-texas".into(),
+                    primary: false,
+                    endpoint: DaemonEndpointSummary::PairedTls {
+                        host: "192.168.31.160".into(),
+                        port: 47879,
+                        device_id: "dev-mac".into(),
+                    },
+                    service: Some(remote_service),
+                    hostname: Some("fedora-texas".into()),
+                    verified_backend: Some(remote_backend),
+                    connecting: false,
+                    connected: true,
+                    connect_supported: true,
+                    member_feed: MemberFeedState::Live,
+                    link_health: None,
+                    reconnect: Default::default(),
+                    error: None,
+                    registry_version: Some(RegistryVersion {
+                        generation: "g1".into(),
+                        revision: 1,
+                    }),
+                    projects: vec![remote_proj],
+                    workspaces: vec![remote_ws],
+                },
+            ];
+            let model = signal(snap);
+            (
+                ClientLink {
+                    model,
+                    connection: Some(connection),
+                },
+                None,
+            )
+        },
+    );
+    let model = state.link.model;
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(surface_shell(state, copy))
+        .child(
+            view()
+                .optional_label(Some("Test disconnect remote".into()))
+                .on_press(move || {
+                    model.update(|m| {
+                        m.connected = false;
+                        m.daemons[0].connected = true;
+                        m.daemons[1].connected = false;
+                    });
+                }),
+        )
+}
+
+#[test]
+fn all_hosts_view_always_shows_local_and_remote_projects_even_when_remote_is_selected_or_disconnected()
+ {
+    let dir = tempfile::Builder::new()
+        .prefix("all-hosts-ui-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let storage = dir.path().join("client");
+    let connection =
+        Rc::new(Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap());
+    TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
+    let mut app =
+        Harness::without_motion(&Root::new::<MultiHostAllHostsShell>(|| ()), 1180.0, 780.0);
+
+    for expected in ["LocalProj", "LocalWs", "IMSWeb", "RemoteWs"] {
+        assert!(
+            app.texts.values().any(|t| t == expected),
+            "expected {expected} visible under All hosts; got {:?}",
+            app.texts.values().collect::<Vec<_>>()
+        );
+    }
+
+    // Simulate the selected remote host disconnecting while local Mac stays online.
+    app.press("Test disconnect remote");
+
+    for expected in ["LocalProj", "LocalWs", "IMSWeb", "RemoteWs"] {
+        assert!(
+            app.texts.values().any(|t| t == expected),
+            "expected {expected} still visible after remote disconnect; got {:?}",
+            app.texts.values().collect::<Vec<_>>()
+        );
+    }
+    let local_ws_btn = app
+        .labels
+        .iter()
+        .find(|(label, _)| label.contains("LocalWs"))
+        .map(|(_, id)| *id)
+        .expect("LocalWs button label");
+    let remote_ws_btn = app
+        .labels
+        .iter()
+        .find(|(label, _)| label.contains("RemoteWs"))
+        .map(|(_, id)| *id)
+        .expect("RemoteWs button label");
+    assert_eq!(app.disabled.get(&local_ws_btn).copied(), Some(false));
+    assert_eq!(app.disabled.get(&remote_ws_btn).copied(), Some(true));
+    assert_eq!(
+        app.disabled.get(&app.ids["sidebar-add-project"]).copied(),
+        Some(false)
+    );
+
+    connection.stop();
 }

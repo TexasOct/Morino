@@ -36,16 +36,7 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
     let theme = use_context::<crate::nsh::preferences::ShellTheme>().expect("shell preferences");
     let theme_blocked = state.clone();
     let theme_press = state.clone();
-    let scope = computed(move || {
-        model.with(|m| {
-            m.registry_service
-                .clone()
-                .filter(|s| m.matches_registry(m.request, s))
-                .map(|s| (m.request, s))
-        })
-    });
-    let archive_unavailable =
-        computed(move || !model.with(|m| m.connected) || scope.get().is_none());
+    let archive_unavailable = computed(move || model.with(|m| m.archive_scope().is_none()));
     let archive_disabled = computed(move || archive_state.blocked() || archive_unavailable.get());
     let open_archive = state.clone();
     let archive_button = view()

@@ -129,26 +129,6 @@ fn font_pitch_change_relayouts_the_retained_nsh_terminal() {
 }
 
 #[test]
-fn remainder_never_steals_a_whole_row() {
-    for (height, line_height, ratio) in [
-        (310.3_f32, 17.5_f32, 2.0_f32),
-        (310.3, 17.5, 1.0),
-        (174.1, 17.333_334, 3.0),
-    ] {
-        let metrics = Metrics {
-            cell_width: 8.0,
-            line_height,
-        };
-        let (_, rows) = metrics.cells(nsh_core::Size::new(px(640.0), px(height)));
-        let rem = remainder_height(height, rows, line_height, ratio);
-        assert!(
-            height - rem + 1e-4 >= rows as f32 * line_height,
-            "height={height} line_height={line_height} ratio={ratio} rem={rem} rows={rows}"
-        );
-    }
-}
-
-#[test]
 fn fractional_wheel_steps_carry_until_one_line() {
     assert_eq!(wheel_steps(0.4, 0.0), (0, 0.4));
     assert_eq!(wheel_steps(0.7, 0.4).0, 1);
@@ -162,19 +142,28 @@ fn a_pointer_maps_to_a_clamped_screen_cell() {
         cell_width: 10.0,
         line_height: 20.0,
     };
-    let at = |x: f32, y: f32| cell_at_position(point(px(x), px(y)), metrics, 80, 24);
+    let at = |x: f32, y: f32| cell_at_position(point(px(x), px(y)), metrics, 0.0, 80, 24);
     assert_eq!(at(0.0, 0.0), (0, 0));
     assert_eq!(at(25.0, 45.0), (2, 2));
     // Past the edges the report stays inside the screen.
     assert_eq!(at(10_000.0, 10_000.0), (79, 23));
     assert_eq!(at(-5.0, -5.0), (0, 0));
+    // Non-zero top offset shifts pointer mapping to the bottom-aligned grid.
+    assert_eq!(
+        cell_at_position(point(px(25.0), px(10.0)), metrics, 10.0, 80, 24),
+        (2, 0)
+    );
+    assert_eq!(
+        cell_at_position(point(px(25.0), px(50.0)), metrics, 10.0, 80, 24),
+        (2, 2)
+    );
     // A degenerate metrics report still yields a valid cell.
     let zero = Metrics {
         cell_width: 0.0,
         line_height: 0.0,
     };
     assert_eq!(
-        cell_at_position(point(px(3.0), px(4.0)), zero, 80, 24),
+        cell_at_position(point(px(3.0), px(4.0)), zero, 0.0, 80, 24),
         (0, 0)
     );
 }
@@ -214,20 +203,60 @@ fn a_fresh_grid_replays_only_after_its_geometry_matches_the_controller() {
 }
 
 #[test]
-fn edge_fades_anchor_to_whole_row_viewport_without_vertical_padding() {
+fn bottom_fade_meets_default_last_row_without_overlap() {
     use std::collections::HashMap;
 
     use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
-    use octarium_ui_kit::{design::dimension, style::reading_edge_fades};
+    use octarium_ui_kit::{design::dimension, style::reading_edge_fades_with_bottom};
 
     use super::super::presentation::GRID_INSET;
+
+    for (pane_height, line_height, expected_top, expected_last_row_end, expected_fade) in [
+        (170.0_f32, 16.0_f32, 10.0_f32, 154.0_f32, 16.0_f32),
+        (180.0, 18.0, 0.0, 162.0, 18.0),
+        (240.0, 24.0, 0.0, 216.0, 18.0),
+    ] {
+        let metrics = Metrics {
+            cell_width: 8.0,
+            line_height,
+        };
+        let pane_size = nsh_core::Size::new(px(300.0), px(pane_height));
+        let (_, viewport_rows) = metrics.cells(pane_size);
+        let live_rows = pty_rows(viewport_rows);
+        let top_offset = top_offset_height(pane_height, viewport_rows, line_height);
+        let last_row_end = top_offset + live_rows as f32 * line_height;
+        let fade = bottom_fade_height(Some(pane_size), metrics);
+
+        assert_eq!(top_offset, expected_top);
+        assert_eq!(last_row_end, expected_last_row_end);
+        assert_eq!(fade, expected_fade);
+        assert!(
+            last_row_end <= pane_height - fade,
+            "default last row must not sit under bottom fade: last_row_end={last_row_end} fade_top={}",
+            pane_height - fade
+        );
+    }
+
+    assert_eq!(
+        bottom_fade_height(
+            Some(nsh_core::Size::new(px(300.0), px(32.0))),
+            Metrics {
+                cell_width: 8.0,
+                line_height: 16.0,
+            },
+        ),
+        0.0
+    );
 
     #[component]
     fn TerminalFadeHarness() -> impl IntoElement {
         let pane_height = 170.0_f32;
         let line_height = 16.0_f32;
-        let rows = (pane_height / line_height).floor() as u32;
-        let rem = remainder_height(pane_height, rows, line_height, 1.0);
+        let pane_size = nsh_core::Size::new(px(300.0), px(pane_height));
+        let metrics = Metrics {
+            cell_width: 8.0,
+            line_height,
+        };
         view()
             .flex_col()
             .w(px(300.0))
@@ -235,20 +264,14 @@ fn edge_fades_anchor_to_whole_row_viewport_without_vertical_padding() {
             .px(px(GRID_INSET))
             .child(
                 view()
-                    .flex_col()
+                    .test_id("full-height-viewport")
+                    .relative()
                     .flex_1()
                     .w_full()
                     .min_h(px(0.0))
-                    .child(
-                        view()
-                            .test_id("whole-row-viewport")
-                            .relative()
-                            .flex_1()
-                            .w_full()
-                            .min_h(px(0.0))
-                            .children(reading_edge_fades()),
-                    )
-                    .child(view().flex_none().h(px(rem))),
+                    .children(reading_edge_fades_with_bottom(move || {
+                        bottom_fade_height(Some(pane_size), metrics)
+                    })),
             )
     }
 
@@ -278,18 +301,15 @@ fn edge_fades_anchor_to_whole_row_viewport_without_vertical_padding() {
         }
     }
 
-    let viewport = frames[&ids["whole-row-viewport"]];
+    let viewport = frames[&ids["full-height-viewport"]];
     let top = frames[&ids["reading-fade-top"]];
     let bottom = frames[&ids["reading-fade-bottom"]];
 
     assert_eq!(viewport.origin.y.0, 0.0);
-    assert_eq!(viewport.size.height.0, 160.0);
+    assert_eq!(viewport.size.height.0, 170.0);
     assert_eq!(top.origin.y.0, 0.0);
     assert_eq!(top.size.height.0, dimension::READING_FADE_TOP);
-    assert_eq!(
-        bottom.origin.y.0,
-        160.0 - dimension::READING_FADE_BOTTOM
-    );
-    assert_eq!(bottom.size.height.0, dimension::READING_FADE_BOTTOM);
-    assert_eq!(bottom.origin.y.0 + bottom.size.height.0, 160.0);
+    assert_eq!(bottom.origin.y.0, 154.0);
+    assert_eq!(bottom.size.height.0, 16.0);
+    assert_eq!(bottom.origin.y.0 + bottom.size.height.0, 170.0);
 }

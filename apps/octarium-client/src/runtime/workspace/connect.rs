@@ -242,7 +242,9 @@ impl Worker {
                 self.model.status = Status::Connecting;
                 self.publish();
             } else {
+                let daemons = std::mem::take(&mut self.model.daemons);
                 self.model = Snapshot::connecting(request);
+                self.model.daemons = daemons;
                 self.publish();
             }
         }

@@ -101,7 +101,11 @@ impl Worker {
             request,
             self.request.load(Ordering::Acquire),
             self.model.matches_registry(request, service),
-            self.model.connected,
+            self.model.connected
+                || self
+                    .daemons
+                    .control_for_service(&self.backend, service)
+                    .is_ok(),
             || self.daemons.has_connected_service(service),
         )
     }
@@ -613,15 +617,52 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             }
             Err(_) => {}
         }
-        match self.read_workspace_archives(&service) {
-            Ok((version, rows)) => {
-                self.model.archive.version = Some(version);
-                self.model.archive.rows = rows;
+        let mut services = self.daemons.connected_services(&self.backend);
+        if !services.contains(&service) {
+            services.push(service.clone());
+        }
+        let mut hosts = Vec::new();
+        let mut primary_result = None;
+        let mut service_error = None;
+        let mut first_error = None;
+        for target_service in services {
+            match self.read_workspace_archives(&target_service) {
+                Ok((version, rows)) => {
+                    if target_service == service {
+                        primary_result = Some((version.clone(), rows.clone()));
+                    }
+                    hosts.push(octarium_ui_workspace::snapshot::HostArchive {
+                        service: target_service,
+                        version,
+                        rows,
+                    });
+                }
+                Err(error) => {
+                    if target_service == service {
+                        service_error = Some(error.clone());
+                    }
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
             }
-            Err(error) => {
-                self.model.archive.version = None;
-                self.model.archive.rows.clear();
-                self.model.archive.error = Some(error);
+        }
+        self.model.archive.hosts = hosts;
+        if let Some((version, rows)) = primary_result {
+            self.model.archive.version = Some(version);
+            self.model.archive.rows = rows;
+        } else {
+            self.model.archive.version = None;
+            self.model.archive.rows.clear();
+            if self.model.archive.error.is_none() {
+                self.model.archive.error = service_error.or_else(|| {
+                    self.model
+                        .archive
+                        .hosts
+                        .is_empty()
+                        .then_some(first_error)
+                        .flatten()
+                });
             }
         }
     }

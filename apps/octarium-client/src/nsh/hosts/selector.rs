@@ -1,4 +1,4 @@
-//! Sidebar host filter pill, host menu projection, and connect/disconnect actions.
+//! Sidebar host filter pill, host menu projection, and connect/retry actions.
 
 use std::{
     cell::RefCell,
@@ -350,9 +350,6 @@ pub(in crate::nsh) fn host_menu_pill(
                         {
                             let (icon, label) = match action {
                                 HostAction::Connect => ("link", MessageId::NavigatorHostConnect),
-                                HostAction::Disconnect => {
-                                    ("close", MessageId::NavigatorHostDisconnect)
-                                }
                                 HostAction::Retry => ("refresh-cw", MessageId::NavigatorHostRetry),
                             };
                             let label = tr_args(label, &[("host", UiValue::Text(entry.name))]);
@@ -374,12 +371,6 @@ pub(in crate::nsh) fn host_menu_pill(
                                                 .flatten()
                                         });
                                         let Some(id) = id else { return };
-                                        if action == HostAction::Disconnect {
-                                            if let Err(error) = connection.disconnect_daemon(id) {
-                                                report_error(error);
-                                            }
-                                            return;
-                                        }
                                         replies.with(|replies| {
                                             let mut replies = replies.borrow_mut();
                                             if !replies.iter().any(|(pending, _)| pending == &id) {

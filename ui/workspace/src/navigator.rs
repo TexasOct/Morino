@@ -152,45 +152,82 @@ impl WorkspaceNavigator {
         host_filter: Option<&str>,
         status_overrides: Option<&HashMap<WorkspaceKey, ActivityLevel>>,
     ) -> Vec<NavigatorRow> {
-        let backend = model
-            .registry_service
-            .as_ref()
-            .map(|service| service.backend.clone());
-        if self.backend != backend {
-            *self = Self {
-                backend,
-                ..Self::default()
-            };
+        if model.daemons.is_empty() {
+            let backend = model
+                .registry_service
+                .as_ref()
+                .map(|service| service.backend.clone());
+            if self.backend != backend {
+                *self = Self {
+                    backend,
+                    ..Self::default()
+                };
+            }
+        } else {
+            self.backend = model
+                .daemons
+                .iter()
+                .find(|d| d.primary)
+                .and_then(|d| {
+                    d.service
+                        .as_ref()
+                        .map(|service| service.backend.clone())
+                        .or_else(|| d.verified_backend.clone())
+                })
+                .or_else(|| {
+                    model
+                        .registry_service
+                        .as_ref()
+                        .map(|service| service.backend.clone())
+                });
         }
 
+        let top_level_belongs_to_secondary = model.registry_service.is_some()
+            && model
+                .daemons
+                .iter()
+                .any(|d| !d.primary && d.service == model.registry_service);
+        let primary_daemon = model.daemons.iter().find(|d| d.primary);
         let secondary_target =
             host_filter.and_then(|key| model.daemons.iter().find(|d| !d.primary && d.key == key));
-        let include_primary = secondary_target.is_none();
+        let include_primary = secondary_target.is_none()
+            && (primary_daemon.is_some() || !top_level_belongs_to_secondary);
 
         let mut groups = Vec::new();
         let mut included_primary_service: Option<ServiceId> = None;
+        let (primary_projects, primary_workspaces, primary_service) =
+            if let Some(daemon) = primary_daemon {
+                if !top_level_belongs_to_secondary
+                    && daemon.projects.is_empty()
+                    && daemon.workspaces.is_empty()
+                {
+                    (
+                        &model.projects,
+                        &model.workspaces,
+                        model
+                            .registry_service
+                            .clone()
+                            .or_else(|| daemon.service.clone()),
+                    )
+                } else {
+                    (
+                        &daemon.projects,
+                        &daemon.workspaces,
+                        daemon.service.clone().or_else(|| {
+                            (!top_level_belongs_to_secondary)
+                                .then(|| model.registry_service.clone())
+                                .flatten()
+                        }),
+                    )
+                }
+            } else {
+                (
+                    &model.projects,
+                    &model.workspaces,
+                    model.registry_service.clone(),
+                )
+            };
         if include_primary {
-            let primary_daemon = model.daemons.iter().find(|d| d.primary);
-            let primary_projects = if model.projects.is_empty()
-                && let Some(daemon) = primary_daemon
-                && !daemon.projects.is_empty()
-            {
-                &daemon.projects
-            } else {
-                &model.projects
-            };
-            let primary_workspaces = if model.workspaces.is_empty()
-                && let Some(daemon) = primary_daemon
-                && !daemon.workspaces.is_empty()
-            {
-                &daemon.workspaces
-            } else {
-                &model.workspaces
-            };
-            let primary_service = model
-                .registry_service
-                .clone()
-                .or_else(|| primary_daemon.and_then(|d| d.service.clone()));
             if !primary_projects.is_empty() || !primary_workspaces.is_empty() {
                 included_primary_service = primary_service.clone();
             }
@@ -262,7 +299,7 @@ impl WorkspaceNavigator {
             Vec::new()
         };
 
-        for daemon in extra_daemons {
+        for daemon in &extra_daemons {
             let daemon_backend = daemon
                 .service
                 .as_ref()
@@ -349,17 +386,40 @@ impl WorkspaceNavigator {
 
         if include_primary {
             rows.extend(
-                model
+                primary_workspaces
+                    .iter()
+                    .filter(|row| {
+                        !primary_projects
+                            .iter()
+                            .any(|project| project.id == row.project_id)
+                    })
+                    .map(|row| NavigatorRow {
+                        service: primary_service.clone(),
+                        request: model.request,
+                        target: NavigatorTarget::Workspace(row.project_id.clone(), row.key.clone()),
+                        occurrence: 0,
+                        title: row.title.clone(),
+                        diagnostic: Some("Project authority unavailable"),
+                        summary: Some(WorkspaceSummary::for_workspace(model, row, mode, false)),
+                        section_start: false,
+                        expanded: false,
+                        selected: false,
+                    }),
+            );
+        }
+        for daemon in &extra_daemons {
+            rows.extend(
+                daemon
                     .workspaces
                     .iter()
                     .filter(|row| {
-                        !model
+                        !daemon
                             .projects
                             .iter()
                             .any(|project| project.id == row.project_id)
                     })
                     .map(|row| NavigatorRow {
-                        service: model.registry_service.clone(),
+                        service: daemon.service.clone(),
                         request: model.request,
                         target: NavigatorTarget::Workspace(row.project_id.clone(), row.key.clone()),
                         occurrence: 0,
@@ -375,7 +435,12 @@ impl WorkspaceNavigator {
 
         let mut occurrences = HashMap::new();
         for row in &mut rows {
-            let occurrence = occurrences.entry(row.target.clone()).or_insert(0);
+            let occurrence = occurrences
+                .entry((
+                    row.service.as_ref().map(|service| service.backend.clone()),
+                    row.target.clone(),
+                ))
+                .or_insert(0);
             row.occurrence = *occurrence;
             *occurrence += 1;
         }
@@ -948,5 +1013,345 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].title, "Project A");
         assert_eq!(rows[1].title, "Project B");
+    }
+
+    #[test]
+    fn selecting_remote_workspace_keeps_primary_projects_in_all_hosts_and_filter_views() {
+        let local_backend = BackendId::parse("local").unwrap();
+        let remote_backend = BackendId::parse("fedora").unwrap();
+        let local_service = ServiceId {
+            backend: local_backend.clone(),
+            epoch: 1,
+        };
+        let remote_service = ServiceId {
+            backend: remote_backend.clone(),
+            epoch: 1,
+        };
+        let p_local =
+            ProjectId::from_persisted_path(std::path::Path::new("/tmp/local-proj")).unwrap();
+        let p_remote =
+            ProjectId::from_persisted_path(std::path::Path::new("/tmp/remote-proj")).unwrap();
+        let ws_local = WorkspaceKey {
+            backend: local_backend.clone(),
+            workspace: WorkspaceId::parse("ws-local").unwrap(),
+        };
+        let ws_remote = WorkspaceKey {
+            backend: remote_backend.clone(),
+            workspace: WorkspaceId::parse("ws-remote").unwrap(),
+        };
+        let local_proj_row = ProjectRow {
+            id: p_local.clone(),
+            title: "LocalProj".into(),
+            archived: false,
+            version: None,
+        };
+        let remote_proj_row = ProjectRow {
+            id: p_remote.clone(),
+            title: "IMSWeb".into(),
+            archived: false,
+            version: None,
+        };
+        let local_ws_row = WorkspaceRow {
+            key: ws_local.clone(),
+            title: "LocalWs".into(),
+            project: "LocalProj".into(),
+            project_id: p_local.clone(),
+            checkout: None,
+            naming: None,
+        };
+        let remote_ws_row = WorkspaceRow {
+            key: ws_remote.clone(),
+            title: "RemoteWs".into(),
+            project: "IMSWeb".into(),
+            project_id: p_remote.clone(),
+            checkout: None,
+            naming: None,
+        };
+
+        // Start with local workspace active and collapse the local project.
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_service = Some(local_service.clone());
+        model.projects = vec![local_proj_row.clone()];
+        model.workspaces = vec![local_ws_row.clone()];
+        model.selected = Some(ws_local);
+        model.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: crate::snapshot::LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: "/tmp/local.sock".into(),
+                },
+                service: Some(local_service.clone()),
+                hostname: Some("mac.local".into()),
+                verified_backend: Some(local_backend.clone()),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![local_proj_row],
+                workspaces: vec![local_ws_row],
+            },
+            DaemonRow {
+                id: None,
+                key: "fedora-texas".into(),
+                label: "fedora-texas".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "192.168.31.160".into(),
+                    port: 47879,
+                },
+                service: Some(remote_service.clone()),
+                hostname: Some("fedora-texas".into()),
+                verified_backend: Some(remote_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![remote_proj_row.clone()],
+                workspaces: vec![remote_ws_row.clone()],
+            },
+        ];
+
+        let mut nav = WorkspaceNavigator::default();
+        let initial = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(initial.len(), 4);
+        nav.toggle(&p_local);
+        let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(collapsed.len(), 3);
+        assert_eq!(collapsed[0].title, "LocalProj");
+        assert!(!collapsed[0].expanded);
+
+        // Simulate selecting the remote workspace (`apply_secondary_to_model`).
+        model.registry_service = Some(remote_service);
+        model.projects = vec![remote_proj_row];
+        model.workspaces = vec![remote_ws_row];
+        model.selected = Some(ws_remote);
+
+        let all_rows = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(all_rows.len(), 3);
+        assert_eq!(all_rows[0].title, "LocalProj");
+        assert!(!all_rows[0].expanded);
+        assert_eq!(all_rows[0].service, Some(local_service));
+        assert_eq!(all_rows[1].title, "IMSWeb");
+        assert_eq!(all_rows[2].title, "RemoteWs");
+        assert!(all_rows[2].selected);
+
+        let local_only = nav.rows(
+            &model,
+            NavigatorMode::Projects,
+            None,
+            Some(crate::snapshot::LOCAL_DAEMON_ROW),
+        );
+        assert_eq!(local_only.len(), 1);
+        assert_eq!(local_only[0].title, "LocalProj");
+
+        let remote_only = nav.rows(&model, NavigatorMode::Projects, None, Some("fedora-texas"));
+        assert_eq!(remote_only.len(), 2);
+        assert_eq!(remote_only[0].title, "IMSWeb");
+        assert_eq!(remote_only[1].title, "RemoteWs");
+        assert!(remote_only[1].selected);
+
+        // When primary has zero projects and a remote workspace is promoted,
+        // local filter stays empty and All hosts shows remote once without duplication.
+        model.daemons[0].projects.clear();
+        model.daemons[0].workspaces.clear();
+        let empty_local = nav.rows(
+            &model,
+            NavigatorMode::Projects,
+            None,
+            Some(crate::snapshot::LOCAL_DAEMON_ROW),
+        );
+        assert!(empty_local.is_empty());
+
+        let all_with_empty_local = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(all_with_empty_local.len(), 2);
+        assert_eq!(all_with_empty_local[0].title, "IMSWeb");
+        assert_eq!(all_with_empty_local[1].title, "RemoteWs");
+    }
+
+    #[test]
+    fn all_hosts_shows_all_daemons_even_when_primary_reconnecting_or_paths_match() {
+        let local_backend = BackendId::parse("local").unwrap();
+        let fedora_backend = BackendId::parse("fedora").unwrap();
+        let ubuntu_backend = BackendId::parse("ubuntu").unwrap();
+        let fedora_service = ServiceId {
+            backend: fedora_backend.clone(),
+            epoch: 1,
+        };
+        let ubuntu_service = ServiceId {
+            backend: ubuntu_backend.clone(),
+            epoch: 1,
+        };
+        let p_local =
+            ProjectId::from_persisted_path(std::path::Path::new("/Users/texas/local-app")).unwrap();
+        let p_shared =
+            ProjectId::from_persisted_path(std::path::Path::new("/home/texas/app")).unwrap();
+        let p_missing =
+            ProjectId::from_persisted_path(std::path::Path::new("/home/texas/missing")).unwrap();
+        let ws_local = WorkspaceKey {
+            backend: local_backend.clone(),
+            workspace: WorkspaceId::parse("ws-local").unwrap(),
+        };
+        let ws_fedora = WorkspaceKey {
+            backend: fedora_backend.clone(),
+            workspace: WorkspaceId::parse("ws-fedora").unwrap(),
+        };
+        let ws_fedora_orphan = WorkspaceKey {
+            backend: fedora_backend.clone(),
+            workspace: WorkspaceId::parse("ws-orphan").unwrap(),
+        };
+        let ws_ubuntu = WorkspaceKey {
+            backend: ubuntu_backend.clone(),
+            workspace: WorkspaceId::parse("ws-ubuntu").unwrap(),
+        };
+
+        let shared_proj = ProjectRow {
+            id: p_shared.clone(),
+            title: "app".into(),
+            archived: false,
+            version: None,
+        };
+        let fedora_ws = WorkspaceRow {
+            key: ws_fedora.clone(),
+            title: "FedoraWs".into(),
+            project: "app".into(),
+            project_id: p_shared.clone(),
+            checkout: None,
+            naming: None,
+        };
+        let fedora_orphan = WorkspaceRow {
+            key: ws_fedora_orphan,
+            title: "FedoraOrphan".into(),
+            project: "missing".into(),
+            project_id: p_missing,
+            checkout: None,
+            naming: None,
+        };
+
+        let mut model = Snapshot::connecting(5);
+        model.connected = true;
+        model.registry_service = Some(fedora_service.clone());
+        model.projects = vec![shared_proj.clone()];
+        model.workspaces = vec![fedora_ws.clone(), fedora_orphan.clone()];
+        model.selected = Some(ws_fedora);
+        model.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: crate::snapshot::LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: "/tmp/local.sock".into(),
+                },
+                service: None,
+                hostname: Some("mac.local".into()),
+                verified_backend: Some(local_backend),
+                connecting: true,
+                connected: false,
+                connect_supported: false,
+                member_feed: MemberFeedState::Stale,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: Some("reconnecting".into()),
+                registry_version: None,
+                projects: vec![ProjectRow {
+                    id: p_local.clone(),
+                    title: "LocalApp".into(),
+                    archived: false,
+                    version: None,
+                }],
+                workspaces: vec![WorkspaceRow {
+                    key: ws_local,
+                    title: "LocalWs".into(),
+                    project: "LocalApp".into(),
+                    project_id: p_local,
+                    checkout: None,
+                    naming: None,
+                }],
+            },
+            DaemonRow {
+                id: None,
+                key: "fedora-texas".into(),
+                label: "fedora-texas".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "192.168.31.160".into(),
+                    port: 47879,
+                },
+                service: Some(fedora_service),
+                hostname: Some("fedora-texas".into()),
+                verified_backend: Some(fedora_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![shared_proj.clone()],
+                workspaces: vec![fedora_ws, fedora_orphan],
+            },
+            DaemonRow {
+                id: None,
+                key: "ubuntu-box".into(),
+                label: "ubuntu-box".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "192.168.31.161".into(),
+                    port: 47879,
+                },
+                service: Some(ubuntu_service),
+                hostname: Some("ubuntu-box".into()),
+                verified_backend: Some(ubuntu_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![shared_proj],
+                workspaces: vec![WorkspaceRow {
+                    key: ws_ubuntu,
+                    title: "UbuntuWs".into(),
+                    project: "app".into(),
+                    project_id: p_shared.clone(),
+                    checkout: None,
+                    naming: None,
+                }],
+            },
+        ];
+
+        let mut nav = WorkspaceNavigator::default();
+        let rows = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].title, "LocalApp");
+        assert_eq!(rows[0].diagnostic, None);
+        assert_eq!(rows[1].title, "LocalWs");
+        assert_eq!(rows[1].diagnostic, None);
+        assert_eq!(rows[2].title, "app");
+        assert_eq!(rows[2].occurrence, 0);
+        assert_eq!(rows[3].title, "FedoraWs");
+        assert!(rows[3].selected);
+        assert_eq!(rows[4].title, "app");
+        assert_eq!(rows[4].occurrence, 0);
+        assert_eq!(rows[5].title, "UbuntuWs");
+        assert_eq!(rows[6].title, "FedoraOrphan");
+        assert_eq!(rows[6].diagnostic, Some("Project authority unavailable"));
+        assert_eq!(rows[2].target, NavigatorTarget::Project(p_shared.clone()));
+        assert_eq!(rows[4].target, NavigatorTarget::Project(p_shared));
     }
 }

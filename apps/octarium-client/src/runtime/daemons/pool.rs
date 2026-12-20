@@ -1000,7 +1000,10 @@ impl DaemonPool {
                     .host_name
                     .clone()
                     .or_else(|| self.primary_hostname.clone()),
-                verified_backend: self.primary_backend().cloned(),
+                verified_backend: self
+                    .primary_backend()
+                    .or(self.primary_cached.member_backend.as_ref())
+                    .cloned(),
                 connecting: self.primary_reconnect.active,
                 connected: primary_connected,
                 connect_supported: false,
@@ -1142,6 +1145,31 @@ impl DaemonPool {
                 .secondary
                 .iter()
                 .any(|sec| sec.connected && sec.cached.service.as_ref() == Some(service))
+    }
+
+    pub(in crate::runtime) fn connected_services(&self, primary: &BackendOwner) -> Vec<ServiceId> {
+        let mut services = Vec::new();
+        if let Some(service) = &self.primary_cached.service
+            && primary
+                .control()
+                .is_ok_and(|control| control.client().closed_reason().is_none())
+        {
+            services.push(service.clone());
+        }
+        for sec in &self.secondary {
+            if sec.connected
+                && let Some(service) = &sec.cached.service
+                && sec
+                    .owner
+                    .as_ref()
+                    .and_then(|owner| owner.control().ok())
+                    .is_some_and(|control| control.client().closed_reason().is_none())
+                && !services.contains(service)
+            {
+                services.push(service.clone());
+            }
+        }
+        services
     }
 
     pub(in crate::runtime) fn projects_for_backend<'a>(

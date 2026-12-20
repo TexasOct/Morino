@@ -154,15 +154,13 @@ pub fn terminal_body(
             });
             let keys_grid = grid.clone();
             let keys_copy = copy.clone();
-            // Inset the measured grid, image layer, and pointer overlay together.
+            // Inset horizontally; vertical edges stay full-bleed under edge fades.
             view()
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .pt(px(super::super::presentation::GRID_INSET))
                 .px(px(super::super::presentation::GRID_INSET))
-                .pb(px(super::super::presentation::GRID_INSET_BOTTOM))
                 .child(grid.view())
                 .child(when(
                     move || touch_keys.get() && show_grid.get(),
@@ -583,10 +581,9 @@ pub fn terminal_body(
                 .min_h(px(0.0))
                 .style_when(move || !show_grid.get(), |s| s.hidden())
                 .child(grid)
-                .children(octarium_ui_kit::style::reading_edge_fades_insets(
-                    super::super::presentation::GRID_INSET,
-                    super::super::presentation::GRID_INSET_BOTTOM,
-                )),
+                .when(!super::super::in_tree_grid(), |s| {
+                    s.children(octarium_ui_kit::style::reading_edge_fades())
+                }),
         )
         .child(notice)
 }

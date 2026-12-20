@@ -5,6 +5,11 @@ use octarium_api::observe::{
     Baseline, Close, CloseReason, ConnectionGeneration, Control, Cursor, Delivery, GitScope,
     Interest, InterestGeneration, Open, ResyncReason, StreamId, StreamState, SubscriptionId,
 };
+use octarium_domain::session::{
+    conversation::{TimelineItem, TimelineSource},
+    history::CanonicalEntryKind,
+    projection::ConversationSnapshot,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -509,6 +514,41 @@ impl WireChange {
     }
 }
 
+fn starts_at_provisional_boundary(conversation: &ConversationSnapshot) -> bool {
+    if conversation.provisional_timeline_start() == Some(0) {
+        return true;
+    }
+    let Some(first) = conversation.timeline.first() else {
+        return false;
+    };
+    let entry_id = match first {
+        TimelineItem::HistoryMessage(message) => message.source_entry_id.as_deref(),
+        TimelineItem::Compaction(item) => item.producer_id(),
+        TimelineItem::Marker(marker) if marker.source == TimelineSource::History => marker
+            .id
+            .strip_suffix(":model")
+            .or_else(|| marker.id.strip_suffix(":thinking"))
+            .or_else(|| {
+                conversation.history_entries.iter().find_map(|entry| {
+                    let id = entry.id.as_deref()?;
+                    marker
+                        .id
+                        .strip_prefix(id)
+                        .and_then(|rest| rest.strip_prefix(':'))
+                        .map(|_| id)
+                })
+            }),
+        TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
+        _ => None,
+    };
+    let Some(entry_id) = entry_id else {
+        return false;
+    };
+    conversation.history_entries.iter().any(|entry| {
+        entry.id.as_deref() == Some(entry_id) && entry.canonical_kind == CanonicalEntryKind::Unknown
+    })
+}
+
 fn validate_session(
     snapshot: &octarium_api::snapshots::SessionSnapshot,
     stream: &StreamId,
@@ -523,9 +563,12 @@ fn validate_session(
     // A window may exceed the item limit only when it starts at the provisional/
     // live boundary: confirmed history must stay bounded and pageable, while the
     // unconfirmed suffix has no page source and must be delivered whole.
+    // Windowed wire snapshots omit `pending_appended_entries` and
+    // `pending_history_updates`, marking those unconfirmed entries as
+    // `CanonicalEntryKind::Unknown` in `history_entries`.
     let exceeds_limit = snapshot.conversation.timeline.len() as u64 > limit.get();
     let provisional_tail = snapshot.reading_window.is_some()
-        && snapshot.conversation.provisional_timeline_start() == Some(0);
+        && starts_at_provisional_boundary(&snapshot.conversation);
     if snapshot.key != *session
         || snapshot.summary.id != session.session
         || (exceeds_limit && !provisional_tail)

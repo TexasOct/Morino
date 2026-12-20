@@ -670,3 +670,207 @@ fn session_detail_accepts_an_oversized_window_only_for_a_provisional_tail() {
     ];
     assert!(validate_session(&confirmed, &stream, &session, nz(2)).is_err());
 }
+
+fn history_message_entry(
+    id: &str,
+    text: &str,
+    canonical_kind: CanonicalEntryKind,
+) -> (
+    octarium_domain::session::history::SessionEntry,
+    TimelineItem,
+) {
+    use octarium_domain::session::{
+        history::{EntryMeta, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.into())],
+        serde_json::Value::Null,
+    );
+    message.source_entry_id = Some(id.into());
+    let mut meta = EntryMeta::without_raw(Some(id.into()), None, None);
+    meta.canonical_kind = canonical_kind;
+    (
+        SessionEntry {
+            meta,
+            kind: SessionEntryKind::Message(message.clone()),
+        },
+        TimelineItem::HistoryMessage(message),
+    )
+}
+
+fn base_detail_snapshot(session: &SessionKey) -> octarium_api::snapshots::SessionSnapshot {
+    octarium_api::snapshots::SessionSnapshot {
+        summary: SessionSummary {
+            id: session.session.clone(),
+            session_file: None,
+            workspace_root: "/tmp".into(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        key: session.clone(),
+        opening: None,
+        generation: None,
+        input_capabilities: None,
+        permissions: vec![],
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 1,
+        transcript: Default::default(),
+        conversation: (&octarium_domain::session::projection::ConversationState::default()).into(),
+        reading_window: None,
+        read_state: Default::default(),
+        settings: Default::default(),
+        runtime: RuntimeState::Idle,
+        queue: vec![],
+        queue_state: None,
+    }
+}
+
+#[test]
+fn session_detail_accepts_windowed_oversized_pending_appended_tail() {
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("pending-appended-window"),
+    };
+    let open = open(Interest::SessionDetail {
+        session: session.clone(),
+        timeline_limit: nz(3),
+    });
+    let mut source = base_detail_snapshot(&session);
+    for index in 0..5 {
+        let (entry, item) = history_message_entry(
+            &format!("confirmed-{index}"),
+            "confirmed",
+            CanonicalEntryKind::Message,
+        );
+        source.conversation.history_entries.push(entry.meta);
+        source.conversation.timeline.push(item);
+        source.conversation.timeline_sequences.push(Some(index));
+    }
+    for index in 0..6 {
+        let (entry, item) = history_message_entry(
+            &format!("pending-{index}"),
+            "pending",
+            CanonicalEntryKind::Unknown,
+        );
+        source
+            .conversation
+            .history_entries
+            .push(entry.meta.clone());
+        source.conversation.pending_appended_entries.push(entry);
+        source.conversation.timeline.push(item);
+        source
+            .conversation
+            .timeline_sequences
+            .push(Some(5 + index));
+    }
+
+    let windowed: octarium_api::snapshots::SessionSnapshot =
+        WireSessionSnapshot::windowed(&source, 3)
+            .unwrap()
+            .try_into()
+            .unwrap();
+    assert_eq!(windowed.conversation.timeline.len(), 6);
+    assert!(windowed.conversation.pending_appended_entries.is_empty());
+    assert_eq!(
+        windowed.conversation.history_entries[0].canonical_kind,
+        CanonicalEntryKind::Unknown
+    );
+    assert!(validate_session(&windowed, &open.stream, &session, nz(3)).is_ok());
+
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    rx.receive(roundtrip(&baseline(
+        &open,
+        &Baseline::SessionDetail(Box::new(windowed.clone())),
+    )))
+    .unwrap();
+
+    let mut next_source = source;
+    next_source.revision = 2;
+    let (extra_entry, extra_item) =
+        history_message_entry("pending-6", "pending", CanonicalEntryKind::Unknown);
+    next_source
+        .conversation
+        .history_entries
+        .push(extra_entry.meta.clone());
+    next_source
+        .conversation
+        .pending_appended_entries
+        .push(extra_entry);
+    next_source.conversation.timeline.push(extra_item);
+    next_source.conversation.timeline_sequences.push(Some(11));
+
+    let next_windowed: octarium_api::snapshots::SessionSnapshot =
+        WireSessionSnapshot::windowed(&next_source, 3)
+            .unwrap()
+            .try_into()
+            .unwrap();
+    assert_eq!(next_windowed.conversation.timeline.len(), 7);
+    let patch =
+        WireSessionUpdate::between_with_stream_delta(&windowed, &next_windowed, 0, Some(8))
+            .unwrap();
+    rx.receive(roundtrip(&change(
+        &open,
+        WireChange::SessionDetail(Box::new(patch)),
+    )))
+    .unwrap();
+    assert_eq!(rx.state().status(), Status::Observing(Cursor(8)));
+
+    // Negative: confirmed HistoryMessage exceeding limit is rejected.
+    let mut confirmed = windowed.clone();
+    confirmed.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Message;
+    assert!(validate_session(&confirmed, &open.stream, &session, nz(3)).is_err());
+
+    // Negative: HistoryMessage with no matching history_entries metadata is rejected.
+    let mut missing_meta = windowed;
+    missing_meta.conversation.history_entries.remove(0);
+    assert!(validate_session(&missing_meta, &open.stream, &session, nz(3)).is_err());
+}
+
+#[test]
+fn session_detail_accepts_windowed_oversized_pending_history_update_tail() {
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("pending-update-window"),
+    };
+    let open = open(Interest::SessionDetail {
+        session: session.clone(),
+        timeline_limit: nz(3),
+    });
+    let mut source = base_detail_snapshot(&session);
+    for index in 0..8 {
+        let (entry, item) = history_message_entry(
+            &format!("entry-{index}"),
+            "saved",
+            CanonicalEntryKind::Message,
+        );
+        if index == 2 {
+            source.conversation.pending_history_updates.push(entry.clone());
+        }
+        source.conversation.history_entries.push(entry.meta);
+        source.conversation.timeline.push(item);
+        source.conversation.timeline_sequences.push(Some(index));
+    }
+
+    let windowed: octarium_api::snapshots::SessionSnapshot =
+        WireSessionSnapshot::windowed(&source, 3)
+            .unwrap()
+            .try_into()
+            .unwrap();
+    assert_eq!(windowed.conversation.timeline.len(), 6);
+    assert!(windowed.conversation.pending_history_updates.is_empty());
+    assert_eq!(
+        windowed.conversation.history_entries[0].canonical_kind,
+        CanonicalEntryKind::Unknown
+    );
+    assert!(validate_session(&windowed, &open.stream, &session, nz(3)).is_ok());
+}

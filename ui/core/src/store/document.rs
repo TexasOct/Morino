@@ -286,8 +286,6 @@ impl Document {
         }
         validate_settings(&self.settings.value)?;
         if self.settings.revision > self.revision
-            || (self.settings.revision == Revision::default()
-                && self.settings.value != Settings::default())
             || self
                 .settings
                 .value
@@ -336,6 +334,15 @@ impl Document {
             }
         }
         Ok(())
+    }
+
+    /// Normalize untouched (`revision == 0`) settings back to current defaults
+    /// so changes to historical defaults (e.g. `ThemePreset::Teal` -> `Blue`)
+    /// never invalidate an existing presentation document.
+    pub(super) fn normalize_untouched_defaults(&mut self) {
+        if self.settings.revision == Revision::default() {
+            self.settings.value = Settings::default();
+        }
     }
 
     fn cleared(&self, workspace: &WorkspaceKey) -> bool {

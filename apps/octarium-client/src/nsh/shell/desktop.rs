@@ -458,6 +458,7 @@ impl Desktop {
             #[cfg(not(all(target_arch = "aarch64", feature = "cef-browser")))]
             let can_quit = true;
             if can_quit {
+                desktop.state.flush_persistence();
                 let _ = blocking(|| crate::nsh::process::finish_preferences(false)).await;
                 let _ = run_on_main_thread(|| {
                     framework::tray::clear();

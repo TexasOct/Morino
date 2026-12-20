@@ -1050,6 +1050,8 @@ messages! {
     NavigatorNewWorkspace,
     NavigatorProjectOptions,
     NavigatorWorkspaceOptions,
+    NavigatorReorderProject,
+    NavigatorReorderWorkspace,
     NavigatorRename,
     NavigatorSave,
     NavigatorCancel,

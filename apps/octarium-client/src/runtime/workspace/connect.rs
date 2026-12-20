@@ -164,46 +164,11 @@ impl Worker {
                 self.model.connected = true;
                 self.model.error = None;
                 self.model.registry_request = Some(self.model.request);
-                let non_archived: Vec<_> = self
-                    .model
-                    .workspaces
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, ws)| {
-                        !self
-                            .model
-                            .projects
-                            .iter()
-                            .any(|p| p.id == ws.project_id && p.archived)
-                    })
-                    .collect();
-                let candidates = if non_archived.is_empty() {
-                    self.model.workspaces.iter().enumerate().collect()
+                self.model.status = if self.model.workspaces.is_empty() {
+                    Status::NoWorkspaces
                 } else {
-                    non_archived
+                    Status::SelectWorkspace
                 };
-                let first_key = candidates
-                    .into_iter()
-                    .min_by_key(|(idx, ws)| {
-                        (
-                            octarium_ui_workspace::snapshot::workspace_activity_rank(
-                                self.model.member_activity.get(&ws.key),
-                            ),
-                            !self.daemons.workspace_has_sessions(&ws.key),
-                            *idx,
-                        )
-                    })
-                    .map(|(_, ws)| ws.key.clone());
-                if let Some(key) = first_key {
-                    let request = self.model.request;
-                    if self.request.load(Ordering::Acquire) == request
-                        && let Err(error) = self.begin_select(request, key, None, Vec::new())
-                    {
-                        self.report_failure("select", error, Duration::ZERO);
-                    }
-                } else {
-                    self.model.status = Status::NoWorkspaces;
-                }
                 changed = true;
             }
         }

@@ -129,9 +129,10 @@ impl ClientStore {
             if bytes.len() > MAX_BYTES {
                 return Err(oversized());
             }
-            let doc: Document = serde_json::from_slice(&bytes)
+            let mut doc: Document = serde_json::from_slice(&bytes)
                 .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
             doc.validate()?;
+            doc.normalize_untouched_defaults();
             // A previous process may have renamed successfully but not synced.
             directory.sync(&file)?;
             doc

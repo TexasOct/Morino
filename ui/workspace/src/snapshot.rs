@@ -221,11 +221,11 @@ impl Snapshot {
         if self.matches_registry(request, service) {
             return Some(self.registry_version.clone());
         }
-        if self.connected && self.request == request {
+        if self.request == request {
             return self
                 .daemons
                 .iter()
-                .find(|d| !d.primary && d.connected && d.service.as_ref() == Some(service))
+                .find(|d| d.connected && d.service.as_ref() == Some(service))
                 .map(|d| d.registry_version.clone());
         }
         None
@@ -859,5 +859,88 @@ mod tests {
             model.preferred_available_workspace(),
             Some(ws_done.key.clone())
         );
+    }
+
+    #[test]
+    fn registry_version_for_row_resolves_primary_and_secondary_connected_daemons() {
+        let primary = ServiceId {
+            backend: BackendId::parse("primary").unwrap(),
+            epoch: 1,
+        };
+        let secondary = ServiceId {
+            backend: BackendId::parse("secondary").unwrap(),
+            epoch: 2,
+        };
+        let v_primary = RegistryVersion {
+            generation: "1".into(),
+            revision: 3,
+        };
+        let v_secondary = RegistryVersion {
+            generation: "2".into(),
+            revision: 7,
+        };
+        let mut model = Snapshot::connecting(5);
+        model.connected = true;
+        model.registry_request = Some(5);
+        // Simulate secondary currently promoted as registry_service.
+        model.registry_service = Some(secondary.clone());
+        model.registry_version = Some(v_secondary.clone());
+        model.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: std::path::PathBuf::from("/tmp/primary.sock"),
+                },
+                service: Some(primary.clone()),
+                hostname: None,
+                verified_backend: Some(primary.backend.clone()),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: Some(v_primary.clone()),
+                projects: Vec::new(),
+                workspaces: Vec::new(),
+            },
+            DaemonRow {
+                id: None,
+                key: "sec".into(),
+                label: "Remote".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                },
+                service: Some(secondary.clone()),
+                hostname: None,
+                verified_backend: Some(secondary.backend.clone()),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: Some(v_secondary.clone()),
+                projects: Vec::new(),
+                workspaces: Vec::new(),
+            },
+        ];
+
+        assert_eq!(
+            model.registry_version_for_row(5, &primary),
+            Some(Some(v_primary))
+        );
+        assert_eq!(
+            model.registry_version_for_row(5, &secondary),
+            Some(Some(v_secondary))
+        );
+        assert_eq!(model.registry_version_for_row(4, &primary), None);
     }
 }

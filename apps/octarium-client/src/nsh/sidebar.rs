@@ -579,17 +579,29 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                         },
                                     );
 
-                                let row_button = targets.trigger(
-                                    reorder::TriggerContext {
-                                        state: each_state.clone(),
-                                        row,
-                                        mode,
-                                        rows,
-                                        changed: disclosure_revision,
-                                        visible,
-                                    },
-                                    row_button,
-                                );
+                                let trigger_cx = reorder::TriggerContext {
+                                    state: each_state.clone(),
+                                    row,
+                                    mode,
+                                    rows,
+                                    changed: disclosure_revision,
+                                    visible,
+                                    compact,
+                                };
+                                let handle_cx = trigger_cx.clone();
+                                let handle_targets = targets.clone();
+                                let reorder_state = each_state.clone();
+                                let can_reorder = computed(move || {
+                                    compact.get()
+                                        && mode.get() == Mode::Projects
+                                        && reorder::can_reorder(
+                                            &reorder_state,
+                                            &row.get(),
+                                            mode.get(),
+                                            &rows.get(),
+                                        )
+                                });
+                                let row_button = targets.trigger(trigger_cx, row_button);
                                 let row_button = row_menu(
                                     each_state.clone(),
                                     row,
@@ -688,7 +700,64 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                     .focus_within(|s| s.opacity(1.0))
                                                     .child(action_menu),
                                             ))
-                                            .children(add_ws),
+                                            .children(add_ws)
+                                            .child(when(
+                                                move || can_reorder.get(),
+                                                {
+                                                    let handle_targets = handle_targets.clone();
+                                                    let handle_cx = handle_cx.clone();
+                                                    move || {
+                                                        handle_targets.handle(
+                                                            handle_cx.clone(),
+                                                            view()
+                                                                .test_id("sidebar-drag-handle")
+                                                                .flex_none()
+                                                                .w(px(32.0))
+                                                                .h(px(dimension::MOBILE_TOUCH))
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .rounded(px(shape::CONTROL))
+                                                                .hit_slop(nsh_core::EdgeInsets {
+                                                                    top: px(0.0),
+                                                                    right: px(6.0),
+                                                                    bottom: px(0.0),
+                                                                    left: px(6.0),
+                                                                })
+                                                                .optional_label(move || {
+                                                                    Some(
+                                                                        tr(
+                                                                            copy,
+                                                                            if is_project {
+                                                                                MessageId::NavigatorReorderProject
+                                                                            } else {
+                                                                                MessageId::NavigatorReorderWorkspace
+                                                                            },
+                                                                        )
+                                                                        .into(),
+                                                                    )
+                                                                })
+                                                                .text_color(style::color(
+                                                                    ColorRole::Muted,
+                                                                ))
+                                                                .style_when(
+                                                                    move || is_drag_handle.get(),
+                                                                    |s| {
+                                                                        s.text_color(style::color(
+                                                                            ColorRole::Text,
+                                                                        ))
+                                                                    },
+                                                                )
+                                                                .child(
+                                                                    style::icon("grip-vertical")
+                                                                        .size(px(14.0))
+                                                                        .accessibility_elements_hidden(
+                                                                            true,
+                                                                        ),
+                                                                ),
+                                                        )
+                                                    }
+                                                },
+                                            )),
                                     )
                                 }
                             },

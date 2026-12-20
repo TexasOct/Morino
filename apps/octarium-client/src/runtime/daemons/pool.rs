@@ -1129,14 +1129,6 @@ impl DaemonPool {
         fallback
     }
 
-    pub(in crate::runtime) fn workspace_has_sessions(&self, key: &WorkspaceKey) -> bool {
-        self.primary_cached.populated_workspaces.contains(key)
-            || self
-                .secondary
-                .iter()
-                .any(|sec| sec.connected && sec.cached.populated_workspaces.contains(key))
-    }
-
     pub(in crate::runtime) fn apply_secondary_to_model(
         &self,
         backend: &BackendId,

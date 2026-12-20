@@ -9,21 +9,81 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
+use octarium_api::{ErrorCode, WorkspaceKey};
 use octarium_ui_core::store::{FlushOutcome, Patch, Selector, WindowId};
 use octarium_ui_surface::{
     frame::FrameLayoutDocument,
     plugin::{PlacementHint, SurfaceSlot},
 };
+use octarium_ui_workspace::snapshot::Snapshot;
 
 use super::ShellState;
 use crate::persistence::layout::{LayoutCheckpoint, SurfaceLayoutStore};
 
 const MAIN_WINDOW: WindowId = WindowId(NonZeroU64::MIN);
+const SAVED_WORKSPACE_WAIT: Duration = Duration::from_millis(2500);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StartupNavigationDecision {
+    AlreadySelected,
+    Wait,
+    Select(WorkspaceKey),
+    NoWorkspaces,
+}
+
+fn daemon_may_still_supply_workspace(model: &Snapshot, saved: &WorkspaceKey) -> bool {
+    let secondary_connecting = model.daemons.iter().any(|d| {
+        d.connecting
+            && d.verified_backend
+                .as_ref()
+                .is_none_or(|b| b == &saved.backend)
+            && d.service
+                .as_ref()
+                .is_none_or(|s| &s.backend == &saved.backend)
+    });
+    if secondary_connecting {
+        return true;
+    }
+    let primary_row = model.daemons.iter().find(|d| d.primary);
+    let primary_failed =
+        primary_row.is_some_and(|d| !d.connected && !d.connecting && d.error.is_some());
+    !model.connected && model.error.is_none() && !primary_failed
+}
+
+fn startup_workspace_decision(
+    model: &Snapshot,
+    saved: Option<&WorkspaceKey>,
+    wait_expired: bool,
+) -> StartupNavigationDecision {
+    if model.selected.is_some() {
+        return StartupNavigationDecision::AlreadySelected;
+    }
+    let any_ready = (model.connected && model.registry_request == Some(model.request))
+        || model
+            .daemons
+            .iter()
+            .any(|d| d.connected && !d.workspaces.is_empty());
+    if !any_ready {
+        return StartupNavigationDecision::Wait;
+    }
+    if let Some(saved_key) = saved {
+        if model.workspace_available(saved_key) {
+            return StartupNavigationDecision::Select(saved_key.clone());
+        }
+        if !wait_expired && daemon_may_still_supply_workspace(model, saved_key) {
+            return StartupNavigationDecision::Wait;
+        }
+    }
+    match model.preferred_available_workspace() {
+        Some(key) => StartupNavigationDecision::Select(key),
+        None => StartupNavigationDecision::NoWorkspaces,
+    }
+}
 
 pub(super) fn install_effects(
     shell: &ShellState,
     scope: Memo<Option<String>>,
+    initial_active_workspace: Option<String>,
     initial_layouts: HashMap<String, FrameLayoutDocument>,
     empty: FrameLayoutDocument,
     writer: Option<tokio::sync::watch::Sender<Option<LayoutCheckpoint>>>,
@@ -136,9 +196,9 @@ pub(super) fn install_effects(
                 .frame
                 .borrow()
                 .state()
-                .panes()
-                .values()
-                .all(|pane| pane.items.is_empty())
+                .stages()
+                .iter()
+                .all(|stage| stage.panes.values().all(|pane| pane.items.is_empty()))
             {
                 current.mutate(|frame| {
                     let _ = frame.state_mut().open_panel(
@@ -186,58 +246,94 @@ pub(super) fn install_effects(
         }
     });
 
-    install_startup_workspace_navigation(shell);
+    install_startup_workspace_navigation(shell, initial_active_workspace);
 }
 
-fn install_startup_workspace_navigation(shell: &ShellState) {
-    let Some(store) = shell.presentation().cloned() else {
-        return;
-    };
+fn install_startup_workspace_navigation(
+    shell: &ShellState,
+    initial_active_workspace: Option<String>,
+) {
     let Some(connection) = shell.link.connection.clone() else {
         return;
     };
+    let store = shell.presentation().cloned();
+    let fallback_saved = initial_active_workspace
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<WorkspaceKey>(raw).ok());
     let model = shell.link.model;
     let restored = Cell::new(false);
+    let wait_expired = signal(false);
+    let wait_task: std::rc::Rc<RefCell<Option<Spawned<()>>>> = std::rc::Rc::default();
+    let cleanup_task = wait_task.clone();
+    cleanup(move || {
+        if let Some(task) = cleanup_task.borrow_mut().take() {
+            task.cancel();
+        }
+    });
     let startup_store = store.clone();
     let startup_conn = connection.clone();
     effect(move || {
         if restored.get() {
             return;
         }
-        let candidate = model.with(|m| {
-            if m.selected.is_some() {
-                return Some(None);
-            }
+        let expired = wait_expired.get();
+        let saved = startup_store
+            .as_ref()
+            .and_then(|store| {
+                store
+                    .read(&Selector::navigation(MAIN_WINDOW))
+                    .value
+                    .workspace
+            })
+            .or_else(|| fallback_saved.clone());
+        let (decision, any_ready) = model.with(|m| {
             let ready = (m.connected && m.registry_request == Some(m.request))
                 || m.daemons
                     .iter()
                     .any(|d| d.connected && !d.workspaces.is_empty());
-            if !ready {
-                return None;
-            }
-            let saved = startup_store
-                .read(&Selector::navigation(MAIN_WINDOW))
-                .value
-                .workspace;
-            let chosen = saved
-                .filter(|key| m.workspace_available(key))
-                .or_else(|| m.preferred_available_workspace());
-            chosen.map(Some)
+            (
+                startup_workspace_decision(m, saved.as_ref(), expired),
+                ready,
+            )
         });
-        if let Some(chosen) = candidate {
-            restored.set(true);
-            if let Some(key) = chosen {
+        match decision {
+            StartupNavigationDecision::Wait => {
+                if any_ready && !expired && wait_task.borrow().is_none() {
+                    let wait_expired = wait_expired;
+                    let wait_task_done = wait_task.clone();
+                    *wait_task.borrow_mut() = Some(set_timeout(SAVED_WORKSPACE_WAIT, move || {
+                        wait_task_done.borrow_mut().take();
+                        wait_expired.set(true);
+                    }));
+                }
+            }
+            StartupNavigationDecision::AlreadySelected
+            | StartupNavigationDecision::NoWorkspaces => {
+                restored.set(true);
+                if let Some(task) = wait_task.borrow_mut().take() {
+                    task.cancel();
+                }
+            }
+            StartupNavigationDecision::Select(key) => {
+                restored.set(true);
+                if let Some(task) = wait_task.borrow_mut().take() {
+                    task.cancel();
+                }
                 let _ = startup_conn.select_with_hints(key, Vec::new());
             }
         }
     });
 
+    let Some(store) = store else {
+        return;
+    };
     let last_persisted = RefCell::new(None::<WorkspaceKey>);
     effect(move || {
         let selected = model.with(|m| {
-            (m.connected && m.registry_request == Some(m.request))
-                .then(|| m.selected.clone())
-                .flatten()
+            let ready = m.selected.as_ref().is_some_and(|key| {
+                (m.connected && m.registry_request == Some(m.request)) || m.workspace_available(key)
+            });
+            ready.then(|| m.selected.clone()).flatten()
         });
         let Some(key) = selected else {
             return;
@@ -245,17 +341,51 @@ fn install_startup_workspace_navigation(shell: &ShellState) {
         if last_persisted.borrow().as_ref() == Some(&key) {
             return;
         }
-        *last_persisted.borrow_mut() = Some(key.clone());
         let expected = store.read(&Selector::navigation(MAIN_WINDOW)).revision;
-        let _ = store.submit(Patch::Navigate {
+        let first = store.submit(Patch::Navigate {
             window: MAIN_WINDOW,
             expected,
-            workspace: Some(key),
+            workspace: Some(key.clone()),
         });
+        let result = match first {
+            Err(error) if error.code == ErrorCode::Conflict => {
+                let retry_expected = store.read(&Selector::navigation(MAIN_WINDOW)).revision;
+                store.submit(Patch::Navigate {
+                    window: MAIN_WINDOW,
+                    expected: retry_expected,
+                    workspace: Some(key.clone()),
+                })
+            }
+            other => other,
+        };
+        if result.is_ok() {
+            *last_persisted.borrow_mut() = Some(key);
+        }
     });
 }
 
 impl ShellState {
+    pub(in crate::nsh) fn flush_persistence(&self) {
+        let active = self.link.model.with_untracked(|m| {
+            m.selected
+                .as_ref()
+                .and_then(|key| serde_json::to_string(key).ok())
+        });
+        if let Some(id) = &active
+            && self.active_layout_scope.borrow().as_deref() == Some(id.as_str())
+        {
+            let mut doc = self.frame.borrow().layout_document();
+            doc.workspace_scope = Some(id.clone());
+            self.layouts.borrow_mut().insert(id.clone(), doc);
+        }
+        if let Some(store) = &self.layout_store {
+            let _ = store.save_all(active.as_deref(), &self.layouts.borrow());
+        }
+        if let Some(presentation) = self.presentation() {
+            let _ = presentation.flush(Duration::from_millis(500));
+        }
+    }
+
     pub(super) fn checkpoint_before_install(
         &self,
         store: Option<&SurfaceLayoutStore>,
@@ -792,5 +922,569 @@ mod tests {
         assert!(app.texts.values().any(|t| t == "ok:rapid-b"));
         app.press("Step deliver ws-a after stale");
         assert!(app.texts.values().any(|t| t == "ok:cancelled-stale"));
+    }
+
+    #[test]
+    fn startup_workspace_decision_respects_saved_waits_for_connecting_daemon_and_falls_back() {
+        use octarium_api::{
+            ServiceId,
+            observe::summary::{Activity, WorkspaceActivity},
+        };
+        use octarium_ui_workspace::snapshot::{
+            DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, ProjectRow,
+            WorkspaceRow,
+        };
+
+        let primary_backend = BackendId::parse("primary").unwrap();
+        let secondary_backend = BackendId::parse("secondary").unwrap();
+        let project = octarium_domain::workspace::ProjectId::from_persisted_path(
+            std::path::Path::new("/tmp/p"),
+        )
+        .unwrap();
+        let ws_p1 = WorkspaceKey {
+            backend: primary_backend.clone(),
+            workspace: WorkspaceId::parse("p1").unwrap(),
+        };
+        let ws_p2 = WorkspaceKey {
+            backend: primary_backend.clone(),
+            workspace: WorkspaceId::parse("p2").unwrap(),
+        };
+        let ws_s1 = WorkspaceKey {
+            backend: secondary_backend.clone(),
+            workspace: WorkspaceId::parse("s1").unwrap(),
+        };
+
+        // Primary connected with ws_p2 active (higher activity rank) and ws_p1 idle (saved).
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_request = Some(1);
+        model.registry_service = Some(ServiceId {
+            backend: primary_backend.clone(),
+            epoch: 1,
+        });
+        model.projects = vec![ProjectRow {
+            id: project.clone(),
+            title: "P".into(),
+            archived: false,
+            version: None,
+        }];
+        model.workspaces = vec![
+            WorkspaceRow {
+                key: ws_p1.clone(),
+                title: "P1".into(),
+                project: "P".into(),
+                project_id: project.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: ws_p2.clone(),
+                title: "P2".into(),
+                project: "P".into(),
+                project_id: project.clone(),
+                checkout: None,
+                naming: None,
+            },
+        ];
+        let mut activity = std::collections::HashMap::new();
+        activity.insert(
+            ws_p2.clone(),
+            WorkspaceActivity {
+                activity: Activity::Active,
+                running: 2,
+            },
+        );
+        model.member_activity = std::sync::Arc::new(activity);
+
+        assert_eq!(
+            super::startup_workspace_decision(&model, Some(&ws_p1), false),
+            super::StartupNavigationDecision::Select(ws_p1.clone())
+        );
+
+        // Already selected must never override.
+        model.selected = Some(ws_p2.clone());
+        assert_eq!(
+            super::startup_workspace_decision(&model, Some(&ws_p1), false),
+            super::StartupNavigationDecision::AlreadySelected
+        );
+        model.selected = None;
+
+        // Saved workspace on a secondary daemon that is still connecting must wait,
+        // not prematurely fall back to primary.
+        model.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: LOCAL_DAEMON_ROW.into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: std::path::PathBuf::from("/tmp/p.sock"),
+                },
+                service: model.registry_service.clone(),
+                hostname: None,
+                verified_backend: Some(primary_backend),
+                connecting: false,
+                connected: true,
+                connect_supported: false,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: model.projects.clone(),
+                workspaces: model.workspaces.clone(),
+            },
+            DaemonRow {
+                id: None,
+                key: "sec".into(),
+                label: "Remote".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                },
+                service: None,
+                hostname: None,
+                verified_backend: Some(secondary_backend.clone()),
+                connecting: true,
+                connected: false,
+                connect_supported: true,
+                member_feed: MemberFeedState::Unknown,
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: Vec::new(),
+                workspaces: Vec::new(),
+            },
+        ];
+        assert_eq!(
+            super::startup_workspace_decision(&model, Some(&ws_s1), false),
+            super::StartupNavigationDecision::Wait
+        );
+
+        // Once the wait expires (or secondary fails), fall back to preferred workspace (ws_p2).
+        assert_eq!(
+            super::startup_workspace_decision(&model, Some(&ws_s1), true),
+            super::StartupNavigationDecision::Select(ws_p2.clone())
+        );
+        model.daemons[1].connecting = false;
+        model.daemons[1].error = Some("unreachable".into());
+        assert_eq!(
+            super::startup_workspace_decision(&model, Some(&ws_s1), false),
+            super::StartupNavigationDecision::Select(ws_p2)
+        );
+
+        // Once secondary connects and exposes ws_s1, select ws_s1 immediately.
+        model.daemons[1].error = None;
+        model.daemons[1].connected = true;
+        model.daemons[1].service = Some(ServiceId {
+            backend: secondary_backend,
+            epoch: 2,
+        });
+        model.daemons[1].workspaces = vec![WorkspaceRow {
+            key: ws_s1.clone(),
+            title: "S1".into(),
+            project: "P".into(),
+            project_id: project,
+            checkout: None,
+            naming: None,
+        }];
+        assert_eq!(
+            super::startup_workspace_decision(&model, Some(&ws_s1), false),
+            super::StartupNavigationDecision::Select(ws_s1)
+        );
+    }
+
+    #[test]
+    fn mobile_restart_restores_last_focused_workspace_and_non_first_tab() {
+        use octarium_ui_core::store::{ClientStore, FlushOutcome, Patch, Selector};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let backend = BackendId::parse("remote").unwrap();
+        let ws_a = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-a").unwrap(),
+        };
+        let ws_b = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-b").unwrap(),
+        };
+        let scope_a = serde_json::to_string(&ws_a).unwrap();
+        let scope_b = serde_json::to_string(&ws_b).unwrap();
+        let session = |ws: &WorkspaceKey, id: &str| {
+            ResourceKey::new(
+                octarium_ui_sessions::surface::SESSION_KIND,
+                serde_json::to_string(&SessionKey {
+                    workspace: ws.clone(),
+                    session: SessionId::new(id),
+                })
+                .unwrap(),
+            )
+        };
+        let res_a1 = session(&ws_a, "sa1");
+        let res_a2 = session(&ws_a, "sa2");
+        let res_b1 = session(&ws_b, "sb1");
+        let res_b2 = session(&ws_b, "sb2");
+        let res_b3 = session(&ws_b, "sb3");
+
+        let dir_path = dir.path().to_path_buf();
+        thread_local! {
+            static DIR: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+            static WS_A: RefCell<Option<WorkspaceKey>> = const { RefCell::new(None) };
+            static WS_B: RefCell<Option<WorkspaceKey>> = const { RefCell::new(None) };
+            static RES: RefCell<Option<(ResourceKey, ResourceKey, ResourceKey, ResourceKey, ResourceKey)>> =
+                const { RefCell::new(None) };
+        }
+        DIR.with(|slot| *slot.borrow_mut() = Some(dir_path.clone()));
+        WS_A.with(|slot| *slot.borrow_mut() = Some(ws_a.clone()));
+        WS_B.with(|slot| *slot.borrow_mut() = Some(ws_b.clone()));
+        RES.with(|slot| {
+            *slot.borrow_mut() = Some((
+                res_a1.clone(),
+                res_a2.clone(),
+                res_b1.clone(),
+                res_b2.clone(),
+                res_b3.clone(),
+            ))
+        });
+
+        let open_store = |path: &std::path::Path| -> ClientStore {
+            let start = std::time::Instant::now();
+            loop {
+                match ClientStore::open_on(path, crate::async_runtime::runtime()) {
+                    Ok(store) => return store,
+                    Err(e)
+                        if e.code == octarium_api::ErrorCode::Busy
+                            && start.elapsed() < Duration::from_secs(2) =>
+                    {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(e) => panic!("reopen presentation store: {e}"),
+                }
+            }
+        };
+
+        // Session 1: open ws-a (2 tabs), switch to ws-b (3 tabs), focus non-first tab (sb2), flush.
+        #[component]
+        fn SessionOne() -> impl IntoElement {
+            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            let dir = DIR.with(|s| s.borrow().clone().unwrap());
+            let ws_a = WS_A.with(|s| s.borrow().clone().unwrap());
+            let ws_b = WS_B.with(|s| s.borrow().clone().unwrap());
+            let (ra1, ra2, rb1, rb2, rb3) = RES.with(|s| s.borrow().clone().unwrap());
+            let store = ClientStore::open_on(&dir, crate::async_runtime::runtime()).unwrap();
+            let layout_store = crate::persistence::layout::SurfaceLayoutStore::open(&dir).unwrap();
+            let selected = signal(Some(ws_a.clone()));
+            let copy = signal_with(
+                Rc::new(RefCell::new(octarium_i18n::I18n::new(
+                    SupportedLocale::EnUs,
+                ))),
+                SignalEquals::Never,
+            )
+            .read_only();
+            let settings =
+                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let shell = ShellState::with_presentation(
+                copy,
+                crate::nsh::shell::notifications::WindowNotifications::new(),
+                AppHost::new(settings),
+                Some(store.clone()),
+                |_, snapshot| {
+                    let mut initial = Snapshot::connecting(1);
+                    initial.connected = true;
+                    initial.selected = Some(ws_a.clone());
+                    let model = signal(initial);
+                    effect(move || {
+                        let next = selected.get();
+                        model.update(|m| m.selected = next.clone());
+                    });
+                    snapshot.connected = computed(move || model.with(|m| m.connected));
+                    snapshot.workspace_id = computed(move || {
+                        model.with(|m| {
+                            m.selected
+                                .as_ref()
+                                .and_then(|key| serde_json::to_string(key).ok())
+                        })
+                    });
+                    (
+                        ClientLink {
+                            model,
+                            connection: None,
+                        },
+                        Some(layout_store),
+                    )
+                },
+            );
+            let setup_shell = shell.clone();
+            let setup_ws_b = ws_b.clone();
+            let flush_shell = shell.clone();
+            let done = signal("init".to_owned());
+            let done_view = done.clone();
+            view()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .child(surface_shell(shell, copy))
+                .child(text(move || done_view.get()))
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .optional_label(Some("Setup mobile tabs".into()))
+                        .on_press(move || {
+                            setup_shell.mutate(|frame| {
+                                frame
+                                    .state_mut()
+                                    .open_panel(
+                                        SurfaceSlot::Tiling,
+                                        ra1.clone(),
+                                        PlacementHint::ActivePane,
+                                    )
+                                    .unwrap();
+                                frame
+                                    .state_mut()
+                                    .open_panel(
+                                        SurfaceSlot::Tiling,
+                                        ra2.clone(),
+                                        PlacementHint::NewStage,
+                                    )
+                                    .unwrap();
+                            });
+                            selected.set(Some(setup_ws_b.clone()));
+                            done.set("step1".into());
+                        }),
+                )
+                .child(
+                    view()
+                        .h(px(0.0))
+                        .optional_label(Some("Populate ws-b and focus sb2".into()))
+                        .on_press(move || {
+                            flush_shell.mutate(|frame| {
+                                frame
+                                    .state_mut()
+                                    .open_panel(
+                                        SurfaceSlot::Tiling,
+                                        rb1.clone(),
+                                        PlacementHint::ActivePane,
+                                    )
+                                    .unwrap();
+                                frame
+                                    .state_mut()
+                                    .open_panel(
+                                        SurfaceSlot::Tiling,
+                                        rb2.clone(),
+                                        PlacementHint::NewStage,
+                                    )
+                                    .unwrap();
+                                frame
+                                    .state_mut()
+                                    .open_panel(
+                                        SurfaceSlot::Tiling,
+                                        rb3.clone(),
+                                        PlacementHint::NewStage,
+                                    )
+                                    .unwrap();
+                                frame.state_mut().focus_resource(&rb2).unwrap();
+                            });
+                            let expected = store
+                                .read(&Selector::navigation(super::MAIN_WINDOW))
+                                .revision;
+                            store
+                                .submit(Patch::Navigate {
+                                    window: super::MAIN_WINDOW,
+                                    expected,
+                                    workspace: Some(ws_b.clone()),
+                                })
+                                .unwrap();
+                            assert!(matches!(
+                                store.flush(Duration::from_secs(2)),
+                                FlushOutcome::Durable { .. }
+                            ));
+                            flush_shell.flush_persistence();
+                            done.set("flushed".into());
+                        }),
+                )
+        }
+
+        let insets = nsh_core::EdgeInsets {
+            top: Points(59.0),
+            right: Points(0.0),
+            bottom: Points(34.0),
+            left: Points(0.0),
+        };
+        let mut app1 = Harness::phone(&Root::new::<SessionOne>(|| ()), 402., 874., insets, 0.0);
+        app1.press("Setup mobile tabs");
+        app1.press("Populate ws-b and focus sb2");
+        assert!(app1.texts.values().any(|t| t == "flushed"));
+        drop(app1);
+
+        // Session 2: cold restart from disk, verify startup picks ws-b AND active tab is sb2.
+        let store2 = open_store(&dir_path);
+        let layout_store2 =
+            crate::persistence::layout::SurfaceLayoutStore::open(&dir_path).unwrap();
+        let (active_ws, _) = layout_store2.load_all().unwrap();
+        assert_eq!(active_ws.as_deref(), Some(scope_b.as_str()));
+        assert_ne!(active_ws.as_deref(), Some(scope_a.as_str()));
+        drop(layout_store2);
+        let saved_nav = store2
+            .read(&Selector::navigation(super::MAIN_WINDOW))
+            .value
+            .workspace;
+        assert_eq!(saved_nav, Some(ws_b.clone()));
+        drop(store2);
+
+        let mut cold_model = Snapshot::connecting(1);
+        cold_model.connected = true;
+        cold_model.registry_request = Some(1);
+        cold_model.workspaces = vec![
+            octarium_ui_workspace::snapshot::WorkspaceRow {
+                key: ws_a.clone(),
+                title: "A".into(),
+                project: "P".into(),
+                project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/tmp/p"),
+                )
+                .unwrap(),
+                checkout: None,
+                naming: None,
+            },
+            octarium_ui_workspace::snapshot::WorkspaceRow {
+                key: ws_b.clone(),
+                title: "B".into(),
+                project: "P".into(),
+                project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/tmp/p"),
+                )
+                .unwrap(),
+                checkout: None,
+                naming: None,
+            },
+        ];
+        assert_eq!(
+            super::startup_workspace_decision(&cold_model, saved_nav.as_ref(), false),
+            super::StartupNavigationDecision::Select(ws_b.clone())
+        );
+
+        #[component]
+        fn SessionTwo() -> impl IntoElement {
+            nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+            let dir = DIR.with(|s| s.borrow().clone().unwrap());
+            let ws_b = WS_B.with(|s| s.borrow().clone().unwrap());
+            let (_, _, rb1, rb2, rb3) = RES.with(|s| s.borrow().clone().unwrap());
+            let store = {
+                let start = std::time::Instant::now();
+                loop {
+                    match ClientStore::open_on(&dir, crate::async_runtime::runtime()) {
+                        Ok(s) => break s,
+                        Err(e)
+                            if e.code == octarium_api::ErrorCode::Busy
+                                && start.elapsed() < Duration::from_secs(2) =>
+                        {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(e) => panic!("reopen presentation store in SessionTwo: {e}"),
+                    }
+                }
+            };
+            let layout_store = {
+                let start = std::time::Instant::now();
+                loop {
+                    match crate::persistence::layout::SurfaceLayoutStore::open(&dir) {
+                        Ok(s) => break s,
+                        Err(e)
+                            if e.code == octarium_api::ErrorCode::Busy
+                                && start.elapsed() < Duration::from_secs(2) =>
+                        {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(e) => panic!("reopen layout store in SessionTwo: {e}"),
+                    }
+                }
+            };
+            let copy = signal_with(
+                Rc::new(RefCell::new(octarium_i18n::I18n::new(
+                    SupportedLocale::EnUs,
+                ))),
+                SignalEquals::Never,
+            )
+            .read_only();
+            let settings =
+                octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+            let shell = ShellState::with_presentation(
+                copy,
+                crate::nsh::shell::notifications::WindowNotifications::new(),
+                AppHost::new(settings),
+                Some(store),
+                |_, snapshot| {
+                    let mut initial = Snapshot::connecting(1);
+                    initial.connected = true;
+                    initial.selected = Some(ws_b.clone());
+                    let model = signal(initial);
+                    snapshot.connected = computed(move || model.with(|m| m.connected));
+                    snapshot.workspace_id = computed(move || {
+                        model.with(|m| {
+                            m.selected
+                                .as_ref()
+                                .and_then(|key| serde_json::to_string(key).ok())
+                        })
+                    });
+                    (
+                        ClientLink {
+                            model,
+                            connection: None,
+                        },
+                        Some(layout_store),
+                    )
+                },
+            );
+            let verdict = signal(String::new());
+            let check = shell.clone();
+            let verdict_out = verdict.clone();
+            effect(move || {
+                let (open_items, active_selected) = check.read(|s| {
+                    let all: Vec<ResourceKey> = s
+                        .stages()
+                        .iter()
+                        .flat_map(|stage| {
+                            stage
+                                .panes
+                                .values()
+                                .flat_map(|pane| pane.items.iter().cloned())
+                        })
+                        .collect();
+                    let active = s
+                        .pane(s.active_leaf())
+                        .and_then(|pane| pane.selected.clone());
+                    (all, active)
+                });
+                let ok = open_items.contains(&rb1)
+                    && open_items.contains(&rb2)
+                    && open_items.contains(&rb3)
+                    && open_items.len() == 3
+                    && active_selected.as_ref() == Some(&rb2);
+                verdict_out.set(if ok {
+                    "restored-ws-b-tab-sb2".into()
+                } else {
+                    format!("bad:{open_items:?}:{active_selected:?}")
+                });
+            });
+            view()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .child(surface_shell(shell, copy))
+                .child(text(move || verdict.get()))
+        }
+
+        let app2 = Harness::phone(&Root::new::<SessionTwo>(|| ()), 402., 874., insets, 0.0);
+        assert!(
+            app2.texts.values().any(|t| t == "restored-ws-b-tab-sb2"),
+            "expected restored-ws-b-tab-sb2, got: {:?}",
+            app2.texts
+                .values()
+                .filter(|t| t.starts_with("bad:"))
+                .collect::<Vec<_>>()
+        );
     }
 }

@@ -712,6 +712,69 @@ mod disk {
     }
 
     #[test]
+    fn untouched_legacy_default_settings_load_without_losing_navigation_or_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("client-presentation");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = root.join("presentation.json");
+
+        let backend = BackendId::parse("local").unwrap();
+        let key = workspace("local", "a");
+        let p_a = project("/a");
+        let p_b = project("/b");
+        let mut doc = Document::default();
+        doc.reduce(Patch::Navigate {
+            window: WindowId(id(1)),
+            expected: Revision(0),
+            workspace: Some(key.clone()),
+        })
+        .unwrap();
+        doc.reduce(Patch::Order {
+            project: p_a.clone(),
+            expected: Revision(0),
+            intent: ProjectOrderIntent::Reconcile {
+                members: vec![key.clone()],
+            },
+        })
+        .unwrap();
+        doc.reduce(Patch::ProjectOrder {
+            backend: backend.clone(),
+            expected: Revision(0),
+            intent: ProjectListOrderIntent::Move {
+                moved: p_b.clone(),
+                before: Some(p_a.clone()),
+                visible: vec![p_a.clone(), p_b.clone()],
+            },
+        })
+        .unwrap();
+        let mut raw = serde_json::to_value(&doc).unwrap();
+        assert_eq!(raw["settings"]["revision"], 0);
+        raw["settings"]["value"]["themePreset"] = "teal".into();
+        let bytes = serde_json::to_vec(&raw).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let store = ClientStore::open_on(dir.path(), super::runtime()).unwrap();
+        assert_eq!(store.read(&Selector::settings()), Versioned::default());
+        assert_eq!(
+            store
+                .read(&Selector::navigation(WindowId(id(1))))
+                .value
+                .workspace,
+            Some(key.clone())
+        );
+        assert_eq!(
+            store.read(&Selector::order(p_a.clone())).value.workspaces,
+            vec![key.workspace]
+        );
+        assert_eq!(
+            store.read(&Selector::project_order(backend)).value.projects,
+            vec![p_b.project, p_a.project]
+        );
+    }
+
+    #[test]
     fn file_view_state_round_trips_through_the_private_presentation_document() {
         let dir = tempfile::tempdir().unwrap();
         let store = ClientStore::open_on(dir.path(), super::runtime()).unwrap();

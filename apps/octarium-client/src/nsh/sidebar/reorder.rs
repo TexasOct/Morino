@@ -106,6 +106,7 @@ struct DragFlight {
     from_index: usize,
     start_page_y: f32,
     last: Point<Points>,
+    compact: bool,
     released: bool,
     geometry: Option<Geometry>,
     row: Row,
@@ -151,7 +152,7 @@ struct WorkspaceOrder {
     moved: WorkspaceKey,
     service: ServiceId,
     request: u64,
-    registry: RegistryVersion,
+    registry: Option<RegistryVersion>,
     revision: Revision,
     visible: Vec<WorkspaceKey>,
 }
@@ -165,11 +166,10 @@ impl WorkspaceOrder {
             return None;
         };
         let service = row.service.clone()?;
-        let registry = state.link.model.with_untracked(|m| {
-            m.matches_registry(row.request, &service)
-                .then(|| m.registry_version.clone())
-                .flatten()
-        })?;
+        let registry = state
+            .link
+            .model
+            .with_untracked(|m| m.registry_version_for_row(row.request, &service))?;
         let project = ProjectKey {
             backend: service.backend.clone(),
             project: project.clone(),
@@ -243,9 +243,9 @@ impl WorkspaceOrder {
             project: self.project.project.clone(),
         };
         let members = state.link.model.with_untracked(|m| {
-            m.workspaces
-                .iter()
-                .filter(|r| r.key.backend == scope.backend)
+            let mut seen = std::collections::HashSet::new();
+            m.all_connected_workspaces()
+                .filter(|r| r.key.backend == scope.backend && seen.insert(r.key.clone()))
                 .map(|r| (r.key.workspace.clone(), r.project_id.clone()))
                 .collect::<Vec<_>>()
         });
@@ -435,6 +435,7 @@ impl DragFlight {
             from_index,
             start_page_y: at.y.0,
             last: at,
+            compact: false,
             released: false,
             geometry: None,
             row: row.clone(),
@@ -800,11 +801,15 @@ impl Targets {
         self.drag.sequence.set(nonce);
         let rows = cx.rows.get_untracked();
         let row = cx.row.get_untracked();
-        let Some(flight) =
+        let Some(mut flight) =
             DragFlight::begin(nonce, &cx.state, &row, cx.mode.get_untracked(), &rows, at)
         else {
             return;
         };
+        flight.compact = cx.compact.get_untracked();
+        if flight.compact {
+            nsh_core::element::haptic(nsh_core::Haptic::Selection);
+        }
         let measurements = {
             let elements = self.row_elements.borrow();
             let mut pairs = Vec::with_capacity(flight.visible.len());
@@ -960,6 +965,16 @@ impl Targets {
             moved_stride: geom.strides[flight.from_index],
             indices: geom.indices.clone(),
         };
+        let slot_changed = self.drag.displacement.with_untracked(|d| {
+            d.as_ref().is_some_and(|prev| {
+                prev.scope == next.scope
+                    && prev.moved == next.moved
+                    && prev.target_index != next.target_index
+            })
+        });
+        if slot_changed && flight.compact {
+            nsh_core::element::haptic(nsh_core::Haptic::Selection);
+        }
         batch(|| {
             if self
                 .drag
@@ -978,11 +993,12 @@ impl Targets {
         };
         let target_index =
             compute_target_index(flight.from_index, flight.last.y.0, &geom.midpoints);
+        const DROP_SLOP: f32 = 24.0;
         let inside = geom.horizontal.is_none_or(|(left, right)| {
-            flight.last.x.0 >= left
-                && flight.last.x.0 < right
-                && flight.last.y.0 >= geom.tops[0]
-                && flight.last.y.0 < geom.bottoms[geom.bottoms.len() - 1]
+            flight.last.x.0 >= left - DROP_SLOP
+                && flight.last.x.0 <= right + DROP_SLOP
+                && flight.last.y.0 >= geom.tops[0] - DROP_SLOP
+                && flight.last.y.0 <= geom.bottoms[geom.bottoms.len() - 1] + DROP_SLOP
         });
         if !inside || target_index == flight.from_index || !cx.visible.get_untracked() {
             self.schedule_return_settle(flight.scope, flight.row.target, true);
@@ -1028,7 +1044,8 @@ impl Targets {
         shell
             .claim_touches(TouchClaim::on_move().ask(move |r: &ClaimRequest| {
                 let d = r.event.gesture.delta;
-                if claim.visible.get_untracked()
+                if !claim.compact.get_untracked()
+                    && claim.visible.get_untracked()
                     && d.y.0.abs() >= 5.0
                     && d.y.0.abs() > d.x.0.abs()
                     && DragFlight::begin(
@@ -1052,11 +1069,54 @@ impl Targets {
                 release.release_drag(event.page, &cx)
             })
     }
+
+    pub(super) fn handle(&self, cx: TriggerContext, child: impl IntoElement) -> View {
+        let claim = cx.clone();
+        let grant = cx.clone();
+        let start = self.clone();
+        let track = self.clone();
+        let cancel = self.clone();
+        let release = self.clone();
+        view()
+            .flex_none()
+            .child(child)
+            .claim_touches(
+                TouchClaim::on_pan(PanActivation::vertical(px(5.0), px(16.0))).ask(
+                    move |r: &ClaimRequest| {
+                        if claim.visible.get_untracked()
+                            && DragFlight::begin(
+                                0,
+                                &claim.state,
+                                &claim.row.get_untracked(),
+                                claim.mode.get_untracked(),
+                                &claim.rows.get_untracked(),
+                                r.event.page,
+                            )
+                            .is_some()
+                        {
+                            r.claim();
+                        }
+                    },
+                ),
+            )
+            .keep_touches(true)
+            .on_responder_grant(move |event: &ResponderEvent| start.start_drag(&grant, event.page))
+            .on_responder_move(move |event: &ResponderEvent| track.move_drag(event.page))
+            .on_responder_terminate(move |_: &ResponderEvent| cancel.cancel_drag())
+            .on_responder_release(move |event: &ResponderEvent| {
+                release.release_drag(event.page, &cx)
+            })
+    }
+}
+
+pub(super) fn can_reorder(state: &Workspace, row: &Row, mode: Mode, rows: &[Row]) -> bool {
+    DragFlight::begin(0, state, row, mode, rows, Point::default()).is_some()
 }
 
 #[derive(Clone)]
 pub(super) struct TriggerContext {
     pub(super) visible: Memo<bool>,
+    pub(super) compact: Memo<bool>,
     pub(super) state: Workspace,
     pub(super) row: ReadSignal<Row>,
     pub(super) mode: Signal<Mode>,

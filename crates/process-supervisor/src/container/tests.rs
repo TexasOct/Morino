@@ -1,10 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
-use tokio::sync::watch;
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use tokio::{io::AsyncWriteExt, net::UnixStream, sync::watch};
 
-use super::client::{AttachedEvent, ContainerClient};
+use super::client::{AttachedEvent, AttachedReader, ContainerClient};
 use super::process::ContainerRegistry;
-use super::protocol::{MAX_META_BYTES, Mode, PROTOCOL_VERSION, WorkerHealth, WorkerStatus};
+use super::protocol::{
+    MAX_META_BYTES, Mode, PROTOCOL_VERSION, ServerFrame, WorkerHealth, WorkerStatus,
+};
 use super::server::{ContainerControl, ControlHandler, bind_container_socket, serve};
 
 fn start_server(
@@ -266,6 +269,104 @@ async fn shutdown_all_terminates_hosted_processes_and_cleans_runtime_dirs() {
     assert_eq!(registry.count(), 0);
     assert!(!rdir.exists());
 
+    let _ = shutdown_tx.send(true);
+    let _ = task.await;
+}
+
+#[tokio::test]
+async fn attached_reader_recv_is_cancel_safe_across_partial_large_frame() {
+    let (client_stream, server_stream) = UnixStream::pair().unwrap();
+    let (read_half, _write_half) = client_stream.into_split();
+    let (_server_read, mut server_write) = server_stream.into_split();
+    let mut reader = AttachedReader::from_read_half(read_half);
+
+    let payload: Vec<u8> = (0..32 * 1024).map(|i| (i % 251) as u8).collect();
+    let frame = ServerFrame::Stdout {
+        first: 0,
+        next: payload.len() as u64,
+        gap: false,
+        data_b64: B64.encode(&payload),
+    };
+    let mut line = serde_json::to_vec(&frame).unwrap();
+    line.push(b'\n');
+    let split = 4 * 1024;
+
+    server_write.write_all(&line[..split]).await.unwrap();
+    server_write.flush().await.unwrap();
+
+    let cancelled = tokio::select! {
+        _ = reader.recv() => panic!("recv completed before frame finished"),
+        () = tokio::time::sleep(Duration::from_millis(20)) => true,
+    };
+    assert!(cancelled);
+
+    let remainder = line[split..].to_vec();
+    let writer = tokio::spawn(async move {
+        server_write.write_all(&remainder).await.unwrap();
+        server_write.shutdown().await.unwrap();
+    });
+
+    match reader.recv().await.unwrap() {
+        Some(AttachedEvent::Stdout {
+            first,
+            next,
+            gap,
+            data,
+        }) => {
+            assert_eq!(first, 0);
+            assert_eq!(next, payload.len() as u64);
+            assert!(!gap);
+            assert_eq!(data, payload);
+        }
+        Some(AttachedEvent::Stderr(_)) => panic!("expected Stdout frame, got Stderr"),
+        Some(AttachedEvent::Exited(code)) => {
+            panic!("expected Stdout frame, got Exited({code:?})")
+        }
+        None => panic!("expected Stdout frame, got EOF"),
+    }
+    writer.await.unwrap();
+}
+
+#[tokio::test]
+async fn server_attach_handles_large_client_write_without_truncation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sock, _reg, shutdown_tx, task) = start_server(dir.path());
+    let client = ContainerClient::connect(&sock);
+
+    let summary = client
+        .proc_spawn(
+            "cat-large",
+            "shell",
+            Mode::Pipes {
+                stdout_limit_bytes: 64 * 1024,
+            },
+            vec!["/bin/sh".into(), "-c".into(), "cat".into()],
+            dir.path().display().to_string(),
+            vec![],
+            b"",
+        )
+        .await
+        .unwrap();
+
+    let (_attached, mut stream) = client.proc_attach(&summary.id, 0).await.unwrap();
+    let payload: Vec<u8> = (0..32 * 1024).map(|i| (i % 251) as u8).collect();
+    stream.write(&payload).await.unwrap();
+
+    let mut received = Vec::with_capacity(payload.len());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while received.len() < payload.len() {
+        let ev = tokio::time::timeout_at(deadline, stream.recv())
+            .await
+            .expect("timed out waiting for echoed payload")
+            .unwrap()
+            .expect("unexpected EOF");
+        if let AttachedEvent::Stdout { data, .. } = ev {
+            received.extend_from_slice(&data);
+        }
+    }
+    assert_eq!(received, payload);
+
+    let _ = stream.detach().await;
     let _ = shutdown_tx.send(true);
     let _ = task.await;
 }

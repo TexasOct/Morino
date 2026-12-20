@@ -6,7 +6,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context, use_context};
+use nsh_core::prelude::{
+    AnyElement, IntoElement, Memo, computed, provide_context, signal, use_context,
+};
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::{MessageId, UiText};
@@ -256,13 +258,16 @@ impl PanelProvider for BrowserProvider {
         let api = browser_api(state.clone(), &host);
 
         let copy: TabCopy = host.snapshot.locale;
-        let title: Memo<String> = computed(move || tab::title(copy));
+        let page_title = signal(None::<String>);
+        let title: Memo<String> =
+            computed(move || page_title.get().unwrap_or_else(|| tab::title(copy)));
         let chrome = view::browser::BrowserChrome::new(
             api,
             id.clone(),
             copy,
             host.snapshot.focused,
             feedback,
+            page_title,
         );
         Box::new(BrowserInstance {
             id,
@@ -430,6 +435,87 @@ mod tests {
     }
 
     #[component]
+    fn ChromiumBrowserHarness() -> impl IntoElement {
+        nsh_core::prelude::provide_context(crate::view::ChromiumHost(|| true));
+        let mut registry = PluginRegistry::new();
+        registry.install(&BrowserPlugin::new()).unwrap();
+        let provider = registry.provider(BROWSER_KIND).unwrap();
+        let id = BrowserTabId::new();
+        provider
+            .instantiate(tab::resource(&id), workspace_host())
+            .mount()
+    }
+
+    #[component]
+    fn BrowserWorkspaceHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        registry.install(&BrowserPlugin::new()).unwrap();
+        let provider = registry.provider(BROWSER_KIND).unwrap();
+        let id = BrowserTabId::new();
+        provider
+            .instantiate(tab::resource(&id), workspace_host())
+            .mount()
+    }
+
+    fn workspace_host() -> HostBridge {
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("backend").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        };
+        let ws_json = serde_json::to_string(&workspace).unwrap();
+        let mut snap = snapshot();
+        snap.workspace_id = computed(move || Some(ws_json.clone()));
+        HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})))
+    }
+
+    fn mounted_view_kinds<T: nsh_core::element::Component<Props = ()>>() -> Vec<nsh_core::ViewKind>
+    where
+        T::Event: 'static,
+    {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.0), Points(700.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<T>(|| ()));
+        let mut kinds = Vec::new();
+        while let Some(batch) = core.commit() {
+            for item in batch.items {
+                if let nsh_core::MountItem::Create { kind, .. } = item {
+                    kinds.push(kind);
+                }
+            }
+        }
+        kinds
+    }
+
+    #[test]
+    fn browser_mounts_the_chromium_component_without_a_web_view() {
+        let kinds = mounted_view_kinds::<ChromiumBrowserHarness>();
+        assert!(
+            kinds.contains(&nsh_core::ViewKind::Native),
+            "kinds: {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&nsh_core::ViewKind::WebView),
+            "kinds: {kinds:?}"
+        );
+    }
+
+    #[test]
+    fn browser_without_chromium_never_falls_back_to_a_web_view() {
+        let kinds = mounted_view_kinds::<BrowserWorkspaceHarness>();
+        assert!(
+            !kinds.contains(&nsh_core::ViewKind::Native),
+            "kinds: {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&nsh_core::ViewKind::WebView),
+            "kinds: {kinds:?}"
+        );
+    }
+
+    #[component]
     fn BrowserHeaderHarness() -> impl IntoElement {
         use nsh_core::element::ParentElement;
 
@@ -462,9 +548,11 @@ mod tests {
             ApproxTextEngine,
             nsh_core::Size::new(Points(900.0), Points(700.0)),
         );
-        let mut env = nsh_core::element::Environment::default();
-        env.os = nsh_core::platform::Os::MacOs;
-        env.idiom = nsh_core::platform::Idiom::Desktop;
+        let env = nsh_core::element::Environment {
+            os: nsh_core::platform::Os::MacOs,
+            idiom: nsh_core::platform::Idiom::Desktop,
+            ..Default::default()
+        };
         core.set_environment(env);
         core.set_components(nsh_base::registry());
         core.mount_root(&Root::new::<BrowserHeaderHarness>(|| ()));

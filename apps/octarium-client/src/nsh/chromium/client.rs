@@ -186,16 +186,19 @@ wrap_client! {
     struct ChromiumClient { events: Events }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(Lifespan::new())
+            Some(Lifespan::new(self.events.clone()))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(Navigation::new(self.events.clone()))
+        }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(Display::new(self.events.clone()))
         }
     }
 }
 
 wrap_life_span_handler! {
-    struct Lifespan;
+    struct Lifespan { events: Events }
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {
@@ -209,13 +212,43 @@ wrap_life_span_handler! {
         }
         fn on_before_popup(
             &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
-            _url: Option<&CefString>, _target: Option<&CefString>, _disposition: WindowOpenDisposition,
+            url: Option<&CefString>, _target: Option<&CefString>, _disposition: WindowOpenDisposition,
             _gesture: i32, _features: Option<&PopupFeatures>, _info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
             _extra: Option<&mut Option<DictionaryValue>>, _javascript: Option<&mut i32>,
         ) -> i32 {
             // Browser windows must have a Dock owner. DevTools has its own hook.
+            let url = url.map(|url| CefStringUtf8::from(url).to_string()).unwrap_or_default();
+            if url.is_empty() || url == "about:blank" || BrowserUrl::parse(&url).is_some() {
+                self.events.lock().expect("CEF mount events").push(("popup", json!(url)));
+            }
             1
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct Display { events: Events }
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(title) = title {
+                let title = CefStringUtf8::from(title).to_string();
+                if !title.is_empty() {
+                    self.events.lock().expect("CEF mount events").push(("title", json!(title)));
+                }
+            }
+        }
+        fn on_address_change(
+            &self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>,
+        ) {
+            if frame.is_some_and(|frame| frame.is_main() != 0)
+                && let Some(url) = url
+            {
+                let url = CefStringUtf8::from(url).to_string();
+                if !url.is_empty() {
+                    self.events.lock().expect("CEF mount events").push(("address", json!(url)));
+                }
+            }
         }
     }
 }

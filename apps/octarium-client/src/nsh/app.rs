@@ -504,7 +504,7 @@ pub fn App() -> impl IntoElement {
 }
 
 pub(in crate::nsh) fn app_view() -> impl IntoElement {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "cef-browser"))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     provide_context(octarium_ui_browser::view::ChromiumHost(
         crate::nsh::chromium::available,
     ));

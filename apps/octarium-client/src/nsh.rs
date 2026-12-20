@@ -8,7 +8,7 @@
 mod app;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app_host;
-#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "cef-browser"))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod chromium;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod hosts;

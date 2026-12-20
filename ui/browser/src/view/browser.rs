@@ -52,7 +52,7 @@ fn tool_icon(icon: &str) -> impl IntoElement {
         .accessibility_elements_hidden(true)
 }
 
-/// Shared reactive state connecting a browser pane's header chrome and webview body.
+/// Shared reactive state connecting a browser pane's header chrome and Chromium body.
 #[derive(Clone)]
 pub(crate) struct BrowserChrome {
     host: BrowserApi,
@@ -68,6 +68,7 @@ pub(crate) struct BrowserChrome {
     stopped: Signal<bool>,
     pane_width: Signal<f32>,
     has_dev_tools: Signal<bool>,
+    page_title: Signal<Option<String>>,
     surface: Rc<RefCell<Option<super::surface::Surface>>>,
     initial_source: Rc<String>,
 }
@@ -79,6 +80,7 @@ impl BrowserChrome {
         copy: TabCopy,
         interactive: Memo<bool>,
         feedback: Rc<dyn Fn(UiText, FeedbackLevel)>,
+        page_title: Signal<Option<String>>,
     ) -> Self {
         let initial = host
             .selected_workspace()
@@ -110,6 +112,7 @@ impl BrowserChrome {
             stopped: signal(false),
             pane_width: signal(0.0),
             has_dev_tools: signal(false),
+            page_title,
             surface: Rc::default(),
             initial_source: Rc::new(initial_source),
         }
@@ -425,9 +428,7 @@ impl BrowserChrome {
         *self.surface.borrow_mut() = Some(web);
         self.has_dev_tools.set(web.has_dev_tools());
         let available = self.available;
-        spawn(async move {
-            available.try_set(Some(web.available().await));
-        });
+        available.set(Some(web.available()));
         let occlusion = use_context::<Occlusion>();
         let interactive = self.interactive;
         let covered = move || !interactive.get() || occlusion.is_some_and(Occlusion::modal);
@@ -473,6 +474,9 @@ impl BrowserChrome {
         let address = self.address;
         let edited = self.edited;
         let source = (*self.initial_source).clone();
+        let page_title = self.page_title;
+        let popup_host = self.host.clone();
+        let popup_leaf = self.host.leaf_id();
         view()
             .flex_col()
             .flex_1()
@@ -535,6 +539,7 @@ impl BrowserChrome {
                     let host_save = host_save.clone();
                     let key = key.clone();
                     let notify = notify.clone();
+                    let popup_host = popup_host.clone();
                     web.render(
                         source.clone(),
                         covered,
@@ -581,6 +586,18 @@ impl BrowserChrome {
                                 }
                             }
                         },
+                        move |value: &str| {
+                            let title = value.trim();
+                            if !title.is_empty() {
+                                page_title.set(Some(title.to_owned()));
+                            }
+                        },
+                        move |url: &str| {
+                            let target = BrowserUrl::parse(url);
+                            if target.is_some() || url.is_empty() || url == "about:blank" {
+                                BrowserApi::open_browser_at(&popup_host, popup_leaf, target);
+                            }
+                        },
                     )
                 },
             ))
@@ -599,5 +616,5 @@ pub fn mount(
         Some(feedback) => Rc::new(move |message, level| (feedback.0)(message, level)),
         None => Rc::new(|_, _| {}),
     };
-    BrowserChrome::new(host, id, copy, interactive, cb).mount_body()
+    BrowserChrome::new(host, id, copy, interactive, cb, signal(None::<String>)).mount_body()
 }

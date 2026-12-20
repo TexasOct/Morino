@@ -37,7 +37,7 @@ impl nsh_core::element::Component for PresentedApp {
 
 fn components(focus_gate: native::FocusGate) -> Components {
     let components = Components::default();
-    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    #[cfg(target_arch = "aarch64")]
     {
         let gate = focus_gate.clone();
         components.register(
@@ -98,7 +98,7 @@ pub(crate) fn run() -> ExitCode {
         .tokens(octarium_ui_kit::style::tokens())
         .main_window(crate::nsh::app::main_window_options());
     let mtm = MainThreadMarker::new().expect("GPUI runner must start on the main thread");
-    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    #[cfg(target_arch = "aarch64")]
     if let Err(error) = crate::nsh::chromium::prepare(mtm, true) {
         eprintln!("Chromium unavailable: {error}");
     }

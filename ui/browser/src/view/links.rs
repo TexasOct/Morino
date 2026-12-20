@@ -1,4 +1,4 @@
-//! Window-owned workspace links dialog; it never navigates a WebView on refresh.
+//! Window-owned workspace links dialog; it never navigates a browser page on refresh.
 
 use std::{cell::Cell, time::Duration};
 

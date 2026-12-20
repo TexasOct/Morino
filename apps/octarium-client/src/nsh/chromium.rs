@@ -1,4 +1,4 @@
-//! The opt-in Chromium browser lives on the macOS application thread.
+//! The Chromium browser lives on the macOS application thread.
 mod application;
 mod client;
 
@@ -33,7 +33,6 @@ thread_local! {
 
 struct Runtime {
     _loader: LibraryLoader,
-    _cache: tempfile::TempDir,
     timer: Retained<NSTimer>,
     shutdown: Option<Shutdown>,
 }
@@ -76,6 +75,13 @@ pub(super) fn available() -> bool {
     AVAILABLE.load(Ordering::Acquire)
 }
 
+fn profile_directory() -> Result<PathBuf, &'static str> {
+    let directory = crate::persistence::preferences::client_directory().join("chromium");
+    octarium_paths::private::ensure_private_directory(&directory)
+        .map_err(|_| "could not create the Chromium profile directory")?;
+    Ok(directory)
+}
+
 fn initialize(executable: &std::path::Path) -> Result<(), &'static str> {
     let loader = LibraryLoader::new(executable, false);
     if !loader.load()
@@ -84,17 +90,16 @@ fn initialize(executable: &std::path::Path) -> Result<(), &'static str> {
     {
         return Err("CEF framework failed to load or has an incompatible API");
     }
-    let cache = tempfile::Builder::new()
-        .prefix("octarium-chromium-")
-        .tempdir()
-        .map_err(|_| "could not create Chromium runtime directory")?;
+    let profile = profile_directory()?;
+    let cache = profile.join("default");
     let args = cef::args::Args::new();
     let settings = cef::Settings {
         command_line_args_disabled: 1,
         external_message_pump: 1,
         remote_debugging_port: 0,
-        root_cache_path: cef::CefString::from(cache.path().to_string_lossy().as_ref()),
-        // An empty cache_path keeps the browser profile in memory.
+        root_cache_path: cef::CefString::from(profile.to_string_lossy().as_ref()),
+        cache_path: cef::CefString::from(cache.to_string_lossy().as_ref()),
+        persist_session_cookies: 1,
         ..Default::default()
     };
     if cef::initialize(
@@ -117,7 +122,6 @@ fn initialize(executable: &std::path::Path) -> Result<(), &'static str> {
     RUNTIME.with_borrow_mut(|runtime| {
         *runtime = Some(Runtime {
             _loader: loader,
-            _cache: cache,
             timer,
             shutdown: None,
         });

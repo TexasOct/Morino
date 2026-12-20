@@ -1,4 +1,4 @@
-//! Dock browser toolbar, embedded webview host, and workspace links dialog views.
+//! Dock browser toolbar, Chromium host, and workspace links dialog views.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ pub mod browser;
 pub mod links;
 mod surface;
 
-/// Installed by desktop hosts that register a native Chromium component.
+/// Installed by the desktop host; reports whether the bundled Chromium is ready.
 #[derive(Clone, Copy)]
 pub struct ChromiumHost(pub fn() -> bool);
 

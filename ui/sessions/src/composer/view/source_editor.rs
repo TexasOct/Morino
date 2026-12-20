@@ -215,20 +215,10 @@ fn source_editor_inner(
         proposal, event, ..
     } = source;
     let field = handle.unwrap_or_else(element_ref);
-    if let Some(focus) = focus
-        && let Some(target) = octarium_ui_surface::frame::PanelFocus::current()
-    {
-        target.register(
-            move || focus.ready.get(),
-            move || {
-                if field.node().is_none() {
-                    return false;
-                }
-                field.focus();
-                true
-            },
-        );
-    }
+    // On touch iOS, auto-focusing the multiline input on cold launch or panel
+    // activation raises the software keyboard immediately and hides the mobile
+    // tab bar. Let the keyboard open only when the user explicitly taps input.
+    let _ = focus;
     let text = signal(String::new());
     let selection = signal(Selection::default());
     let editable = signal(true);
@@ -301,6 +291,9 @@ fn source_editor_inner(
         .flex_col()
         .flex_none()
         .w_full()
+        .px(px(dimension::COMPOSER_INSET_X))
+        .pt(px(dimension::COMPOSER_INSET_TOP))
+        .pb(px(dimension::COMPOSER_INSET_BOTTOM))
         .min_h(px(dimension::COMPOSER_LINE_MIN))
         .max_h(move || px(ios_max_height()))
         .child(
@@ -331,8 +324,13 @@ fn source_editor_inner(
                 .test_id(test_id)
                 .w_full()
                 .flex_none()
-                .min_h(px(dimension::COMPOSER_LINE_MIN))
-                .max_h(move || px(ios_max_height()))
+                .min_h(move || px(composer_type().line_height))
+                .max_h(move || {
+                    px((ios_max_height()
+                        - dimension::COMPOSER_INSET_TOP
+                        - dimension::COMPOSER_INSET_BOTTOM)
+                        .max(composer_type().line_height))
+                })
                 .on_composition_change(move |ev: &nsh_core::element::Composition| {
                     composing.set(ev.composing);
                     let Some((id, source, authority)) = comp_adopted.borrow().clone() else {

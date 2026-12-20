@@ -195,8 +195,11 @@ pub(super) fn view_switcher(
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(dimension::MOBILE_TOUCH))
-                            .h(px(dimension::MOBILE_TOUCH))
+                        s.w(px(dimension::MOBILE_DIALOG_ACTION))
+                            .h(px(
+                                dimension::MOBILE_DIALOG_ACTION
+                                    - 2.0 * dimension::SEGMENTED_TRACK_INSET,
+                            ))
                     },
                 )
                 .rounded(px(shape::CONTROL))
@@ -224,10 +227,8 @@ pub(super) fn view_switcher(
         .style_when(
             move || compact.get(),
             |s| {
-                s.h(px(
-                    dimension::MOBILE_TOUCH + 2.0 * dimension::SEGMENTED_TRACK_INSET
-                ))
-                .bg(style::surface_fill(SurfaceRole::Card))
+                s.h(px(dimension::MOBILE_DIALOG_ACTION))
+                    .bg(style::surface_fill(SurfaceRole::Card))
             },
         )
         .gap(px(space::XXS))

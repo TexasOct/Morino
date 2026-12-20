@@ -78,6 +78,23 @@ pub struct DaemonRow {
     pub workspaces: Vec<WorkspaceRow>,
 }
 
+pub fn workspace_activity_rank(
+    activity: Option<&octarium_api::observe::summary::WorkspaceActivity>,
+) -> (u8, std::cmp::Reverse<usize>) {
+    use octarium_api::observe::summary::Activity;
+    use std::cmp::Reverse;
+    match activity {
+        Some(row) => match row.activity {
+            Activity::NeedsAttention => (0, Reverse(row.running)),
+            Activity::Active => (1, Reverse(row.running)),
+            Activity::Error => (2, Reverse(row.running)),
+            Activity::Completed => (3, Reverse(row.running)),
+            Activity::Idle | Activity::Unknown => (4, Reverse(0)),
+        },
+        None => (4, Reverse(0)),
+    }
+}
+
 /// Connection and workspace observation status; the window owns its copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -99,6 +116,7 @@ pub struct Snapshot {
     pub registry_request: Option<u64>,
     pub member_activity:
         Arc<HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>>,
+    pub populated_workspaces: Arc<std::collections::HashSet<WorkspaceKey>>,
     pub archive: ArchiveView,
     pub registry_version: Option<RegistryVersion>,
     pub status: Status,
@@ -154,6 +172,7 @@ impl Snapshot {
             service: None,
             registry_service: None,
             member_activity: Default::default(),
+            populated_workspaces: Default::default(),
             registry_request: None,
             registry_version: None,
             archive: Default::default(),
@@ -173,6 +192,17 @@ impl Snapshot {
     pub fn registry(&mut self, backend: &BackendId, registry: &RegistrySnapshot) {
         self.registry_version = registry.version.clone();
         let (projects, workspaces) = project_registry_rows(backend, registry);
+        self.populated_workspaces = Arc::new(
+            registry
+                .workspaces
+                .iter()
+                .filter(|ws| !ws.session_ids.is_empty())
+                .map(|ws| WorkspaceKey {
+                    backend: backend.clone(),
+                    workspace: ws.id.clone(),
+                })
+                .collect(),
+        );
         self.projects = projects;
         self.workspaces = workspaces;
     }
@@ -226,6 +256,55 @@ impl Snapshot {
         self.all_connected_workspaces()
             .next()
             .map(|row| row.key.clone())
+    }
+
+    pub fn preferred_available_workspace(&self) -> Option<WorkspaceKey> {
+        self.pick_preferred_workspace(None)
+    }
+
+    pub fn preferred_workspace_for_backend(&self, backend: &BackendId) -> Option<WorkspaceKey> {
+        self.pick_preferred_workspace(Some(backend))
+    }
+
+    fn pick_preferred_workspace(&self, backend: Option<&BackendId>) -> Option<WorkspaceKey> {
+        let mut seen = std::collections::HashSet::new();
+        let mut candidates = Vec::new();
+        for row in self.all_connected_workspaces() {
+            if backend.is_some_and(|target| &row.key.backend != target) {
+                continue;
+            }
+            if seen.insert(&row.key) {
+                candidates.push(row);
+            }
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        let non_archived: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|row| {
+                !self
+                    .projects_for_backend(&row.key.backend)
+                    .iter()
+                    .any(|project| project.id == row.project_id && project.archived)
+            })
+            .collect();
+        let pool = if non_archived.is_empty() {
+            &candidates
+        } else {
+            &non_archived
+        };
+        pool.iter()
+            .enumerate()
+            .min_by_key(|(idx, row)| {
+                (
+                    workspace_activity_rank(self.member_activity.get(&row.key)),
+                    !self.populated_workspaces.contains(&row.key),
+                    *idx,
+                )
+            })
+            .map(|(_, row)| row.key.clone())
     }
 
     pub fn unique_workspace_for_project_path(
@@ -339,7 +418,10 @@ impl Snapshot {
             .unwrap_or(0)
     }
 
-    pub fn project_registration_scope(&self, host_filter: Option<&str>) -> Option<(u64, ServiceId, bool)> {
+    pub fn project_registration_scope(
+        &self,
+        host_filter: Option<&str>,
+    ) -> Option<(u64, ServiceId, bool)> {
         if !self.connected {
             return None;
         }
@@ -614,6 +696,168 @@ mod tests {
         assert_eq!(
             model.project_registration_scope(None),
             Some((12, primary, true))
+        );
+    }
+
+    #[test]
+    fn preferred_available_workspace_ranks_attention_and_running_over_idle_and_archived() {
+        use octarium_api::observe::summary::{Activity, WorkspaceActivity};
+
+        let primary = test_service("primary", 1);
+        let secondary = test_service("secondary", 2);
+        let p_archived = ProjectId::from_persisted_path(std::path::Path::new("/tmp/arch")).unwrap();
+        let p_live = ProjectId::from_persisted_path(std::path::Path::new("/tmp/live")).unwrap();
+
+        let ws_arch = test_workspace_row(&primary, "ws-arch", "/tmp/arch");
+        let ws_idle = test_workspace_row(&primary, "ws-idle", "/tmp/live");
+        let ws_done = test_workspace_row(&primary, "ws-done", "/tmp/live");
+        let ws_err = test_workspace_row(&primary, "ws-err", "/tmp/live");
+        let ws_active_1 = test_workspace_row(&secondary, "ws-active-1", "/tmp/live");
+        let ws_active_2 = test_workspace_row(&secondary, "ws-active-2", "/tmp/live");
+        let ws_attention = test_workspace_row(&secondary, "ws-attention", "/tmp/live");
+
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_service = Some(primary.clone());
+        model.projects = vec![
+            ProjectRow {
+                id: p_archived,
+                title: "Archived".into(),
+                archived: true,
+                version: None,
+            },
+            ProjectRow {
+                id: p_live.clone(),
+                title: "Live".into(),
+                archived: false,
+                version: None,
+            },
+        ];
+        model.workspaces = vec![
+            ws_arch.clone(),
+            ws_idle.clone(),
+            ws_done.clone(),
+            ws_err.clone(),
+        ];
+        model.daemons = vec![DaemonRow {
+            id: None,
+            key: "sec".into(),
+            label: "Secondary".into(),
+            primary: false,
+            endpoint: DaemonEndpointSummary::Remote {
+                host: "127.0.0.1".into(),
+                port: 47879,
+            },
+            service: Some(secondary.clone()),
+            hostname: None,
+            verified_backend: None,
+            connecting: false,
+            connected: true,
+            connect_supported: true,
+            member_feed: MemberFeedState::Live,
+            link_health: None,
+            reconnect: ReconnectSnapshot::default(),
+            error: None,
+            registry_version: None,
+            projects: vec![ProjectRow {
+                id: p_live,
+                title: "Live".into(),
+                archived: false,
+                version: None,
+            }],
+            workspaces: vec![
+                ws_active_1.clone(),
+                ws_active_2.clone(),
+                ws_attention.clone(),
+            ],
+        }];
+
+        let mut activity = HashMap::new();
+        activity.insert(
+            ws_arch.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::NeedsAttention,
+                running: 3,
+            },
+        );
+        activity.insert(
+            ws_idle.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::Idle,
+                running: 0,
+            },
+        );
+        activity.insert(
+            ws_done.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::Completed,
+                running: 0,
+            },
+        );
+        activity.insert(
+            ws_err.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::Error,
+                running: 0,
+            },
+        );
+        activity.insert(
+            ws_active_1.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::Active,
+                running: 1,
+            },
+        );
+        activity.insert(
+            ws_active_2.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::Active,
+                running: 2,
+            },
+        );
+        activity.insert(
+            ws_attention.key.clone(),
+            WorkspaceActivity {
+                activity: Activity::NeedsAttention,
+                running: 1,
+            },
+        );
+        model.member_activity = Arc::new(activity);
+
+        assert_eq!(
+            model.preferred_available_workspace(),
+            Some(ws_attention.key.clone())
+        );
+        assert_eq!(
+            model.preferred_workspace_for_backend(&primary.backend),
+            Some(ws_err.key.clone())
+        );
+
+        // Removing attention drops to the busiest active workspace (2 running > 1 running).
+        let mut activity = (*model.member_activity).clone();
+        activity.remove(&ws_attention.key);
+        model.member_activity = Arc::new(activity);
+        assert_eq!(
+            model.preferred_available_workspace(),
+            Some(ws_active_2.key.clone())
+        );
+
+        // Error ranks above Completed, which ranks above Idle; archived stays skipped.
+        let mut activity = (*model.member_activity).clone();
+        activity.remove(&ws_active_1.key);
+        activity.remove(&ws_active_2.key);
+        model.member_activity = Arc::new(activity);
+        assert_eq!(
+            model.preferred_available_workspace(),
+            Some(ws_err.key.clone())
+        );
+
+        let mut activity = (*model.member_activity).clone();
+        activity.remove(&ws_err.key);
+        model.member_activity = Arc::new(activity);
+        assert_eq!(
+            model.preferred_available_workspace(),
+            Some(ws_done.key.clone())
         );
     }
 }

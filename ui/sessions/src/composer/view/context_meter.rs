@@ -60,24 +60,23 @@ fn meter_from_usage(
             }
         })
         .trigger(
-            style::round_icon_button()
-                .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
-                .test_id("session-context-meter")
-                .child(
-                    view()
-                        .opacity(move || {
-                            if focused.get() {
-                                1.0
-                            } else {
-                                style::surface::COMPOSER_INACTIVE_INK
-                            }
-                        })
-                        .child(style::progress_ring(
-                            ratio,
-                            dimension::COMPOSER_CONTEXT_METER,
-                            move || status_color(ratio()),
-                        )),
-                ),
+            style::round_icon_button_with(
+                view()
+                    .opacity(move || {
+                        if focused.get() {
+                            1.0
+                        } else {
+                            style::surface::COMPOSER_INACTIVE_INK
+                        }
+                    })
+                    .child(style::progress_ring(
+                        ratio,
+                        dimension::COMPOSER_CONTEXT_METER,
+                        move || status_color(ratio()),
+                    )),
+            )
+            .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
+            .test_id("session-context-meter"),
         )
         .child(dynamic(move || {
             view().child(guard.guard()).child(details(copy, usage))

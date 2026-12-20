@@ -104,6 +104,12 @@ pub fn composer_toolbar() -> View {
         .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
         .px(px(dimension::COMPOSER_TOOLBAR_INSET_X))
         .pb(px(dimension::COMPOSER_TOOLBAR_INSET_BOTTOM))
+        .style_when(style::is_mobile_layout, |s| {
+            s.gap(px(space::XXS))
+                .pt(px(0.0))
+                .px(px(space::XS))
+                .pb(px(space::XS))
+        })
         .style_when(
             move || density.get() == ComposerDensity::Tight,
             |s| s.gap(px(space::XXS)).px(px(space::XS)),

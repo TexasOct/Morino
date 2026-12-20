@@ -2603,3 +2603,99 @@ fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_t
         }
     }
 }
+
+#[test]
+fn provider_prioritizes_attention_running_and_recent_sessions_and_caps_initial_hydration() {
+    use octarium_api::SessionKey;
+    use octarium_domain::{RuntimeState, SessionId};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let base_key = key();
+    let ws = base_key.workspace.clone();
+    state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
+        request: 1,
+        service: Some(octarium_api::ServiceId {
+            backend: ws.backend.clone(),
+            epoch: 1,
+        }),
+        workspace: Some(ws.clone()),
+    });
+
+    let make_row = |id: &str, title: &str, runtime_state: RuntimeState, last_activity: u64| {
+        let sk = SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new(id),
+        };
+        let mut row = crate::reading::row::SessionRow::from_snapshot(
+            &crate::controller::test_snapshot(&sk),
+            Default::default(),
+            0,
+        );
+        row.title = title.into();
+        row.state = runtime_state;
+        let tab = crate::window::tab::SessionTabSnapshot {
+            last_activity: (last_activity != 0).then_some(last_activity),
+            ..Default::default()
+        };
+        (row, tab)
+    };
+
+    let entries = [
+        make_row("s-dormant-old", "Old dormant", RuntimeState::Dormant, 10),
+        make_row("s-idle-new", "New idle", RuntimeState::Idle, 999),
+        make_row("s-run-1", "Run 1", RuntimeState::Running, 50),
+        make_row("s-run-2", "Run 2", RuntimeState::Running, 100),
+        make_row("s-run-3", "Run 3", RuntimeState::Running, 200),
+        make_row("s-run-4", "Run 4", RuntimeState::Running, 300),
+        make_row("s-waiting", "Needs approval", RuntimeState::WaitingForInput, 1),
+    ];
+    state.window.store.update(|store| {
+        for (row, tab) in entries {
+            store.session_tabs.insert(row.key.clone(), tab);
+            store.rows.push(row);
+        }
+    });
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(SESSION_KIND).unwrap();
+
+    let expected_key = |id: &str| {
+        super::identity::resource(&SessionKey {
+            workspace: ws.clone(),
+            session: SessionId::new(id),
+        })
+    };
+
+    assert_eq!(provider.primary_resource(), Some(expected_key("s-waiting")));
+    assert_eq!(
+        provider.initial_workspace_resources(),
+        vec![
+            expected_key("s-waiting"),
+            expected_key("s-run-4"),
+            expected_key("s-run-3"),
+            expected_key("s-run-2"),
+        ],
+        "initial hydration puts attention first, fills remaining slots with newest active sessions up to cap of 4"
+    );
+
+    let all = provider.workspace_resources();
+    let ordered: Vec<&str> = all.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(
+        ordered,
+        vec![
+            "Needs approval",
+            "Run 4",
+            "Run 3",
+            "Run 2",
+            "Run 1",
+            "New idle",
+            "Old dormant",
+        ]
+    );
+    assert!(all[0].attention);
+    assert!(!all[1].attention);
+}

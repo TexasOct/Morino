@@ -168,6 +168,7 @@ impl WorkspaceNavigator {
         let include_primary = secondary_target.is_none();
 
         let mut groups = Vec::new();
+        let mut included_primary_service: Option<ServiceId> = None;
         if include_primary {
             let primary_daemon = model.daemons.iter().find(|d| d.primary);
             let primary_projects = if model.projects.is_empty()
@@ -190,6 +191,9 @@ impl WorkspaceNavigator {
                 .registry_service
                 .clone()
                 .or_else(|| primary_daemon.and_then(|d| d.service.clone()));
+            if !primary_projects.is_empty() || !primary_workspaces.is_empty() {
+                included_primary_service = primary_service.clone();
+            }
             let primary_backend = primary_service
                 .as_ref()
                 .map(|s| s.backend.clone())
@@ -247,7 +251,12 @@ impl WorkspaceNavigator {
             model
                 .daemons
                 .iter()
-                .filter(|d| !d.primary && (!d.projects.is_empty() || !d.workspaces.is_empty()))
+                .filter(|d| {
+                    !d.primary
+                        && (!d.projects.is_empty() || !d.workspaces.is_empty())
+                        && !(included_primary_service.is_some()
+                            && d.service == included_primary_service)
+                })
                 .collect()
         } else {
             Vec::new()
@@ -850,5 +859,94 @@ mod tests {
         assert_eq!(rows[2].title, "Orphan");
         assert_eq!(rows[2].status(), ActivityLevel::Normal);
         assert!(rows[2].section_start);
+    }
+
+    #[test]
+    fn promoted_secondary_host_is_not_duplicated_in_all_hosts_view() {
+        let backend_a = BackendId::parse("host-a").unwrap();
+        let backend_b = BackendId::parse("host-b").unwrap();
+        let service_a = ServiceId {
+            backend: backend_a.clone(),
+            epoch: 1,
+        };
+        let service_b = ServiceId {
+            backend: backend_b.clone(),
+            epoch: 1,
+        };
+        let project_a =
+            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-a")).unwrap();
+        let project_b =
+            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-b")).unwrap();
+        let row_a = ProjectRow {
+            id: project_a.clone(),
+            title: "Project A".into(),
+            archived: false,
+            version: None,
+        };
+        let row_b = ProjectRow {
+            id: project_b.clone(),
+            title: "Project B".into(),
+            archived: false,
+            version: None,
+        };
+
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_service = Some(service_a.clone());
+        model.projects = vec![row_a.clone()];
+        model.daemons = vec![
+            crate::snapshot::DaemonRow {
+                id: None,
+                key: "host-a".into(),
+                label: "Host A".into(),
+                primary: false,
+                endpoint: crate::snapshot::DaemonEndpointSummary::Remote {
+                    host: "192.168.1.10".into(),
+                    port: 47879,
+                },
+                service: Some(service_a),
+                hostname: None,
+                verified_backend: Some(backend_a),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: Default::default(),
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![row_a],
+                workspaces: vec![],
+            },
+            crate::snapshot::DaemonRow {
+                id: None,
+                key: "host-b".into(),
+                label: "Host B".into(),
+                primary: false,
+                endpoint: crate::snapshot::DaemonEndpointSummary::Remote {
+                    host: "192.168.1.11".into(),
+                    port: 47879,
+                },
+                service: Some(service_b),
+                hostname: None,
+                verified_backend: Some(backend_b),
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: Default::default(),
+                link_health: None,
+                reconnect: Default::default(),
+                error: None,
+                registry_version: None,
+                projects: vec![row_b],
+                workspaces: vec![],
+            },
+        ];
+
+        let mut nav = WorkspaceNavigator::default();
+        let rows = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "Project A");
+        assert_eq!(rows[1].title, "Project B");
     }
 }

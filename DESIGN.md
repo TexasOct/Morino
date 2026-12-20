@@ -137,7 +137,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 移动端 BottomSheet 下拉关闭 | 拖动抽屉顶栏/抓手向下超过 55 pt 或快速下甩（> 600 pt/s） | 拖动中 `translate_y` 1:1 跟随（0 ms）；松手未达阈值回弹至 0，达阈值走退出动画关闭 | `ui/surface/src/frame/workspace.rs` BottomSheet header `TouchClaim` 响应器 | 拖动中 `0 ms`；回弹 `OVERLAY_DRAWER_ENTER_MS`（165 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)`；退出 `DRAWER_EXIT_MS`（180 ms） | 再次按下立即接管当前位移；`reduce_motion` 或取消时瞬时归位/关闭 | 跳过回弹与滑出补间，瞬时开关并保留遮罩与焦点归还 |
 | 移动端输入态切换（软键盘升起/收起） | `keyboard_height > 100 pt` | 隐藏顶部打开标签栏与桌面快捷键提示、顶栏由 60→56 pt、收紧 Composer 与 Shelf 高度上限 | `apps/octarium-client/src/nsh/shell.rs` `keyboard_visible`、`app.rs`、`ui/sessions/src/composer/view/` | 跟随系统键盘高度与 `pb` 内边距同步调整，无独立多余位移补间 | 键盘动画中途反向收起时直接跟随最新高度 | 瞬时切换显隐与高度上限，保留当前草稿与发送键可见 |
 | 移动端横向滑动切栏 | 距屏幕边缘 > 24 pt，横向滑动 `|dx| >= 64 pt` 且 `|dx| >= 2 * |dy|` | 在已打开分栏之间切换活动叶并触发轻触觉反馈，不修改桌面分栏树 | `ui/surface/src/frame/workspace.rs` 移动端 stage 响应器 + `haptic(Haptic::Selection)` | 切换状态立即更新，不阻塞滚动与文本选区 | 手势取消或被纵向滚动抢占时忽略 | 不播放位移过渡，仍保留选中标签与触觉反馈 |
-| 移动端顶栏工作区箭头旋转 | 打开/收起全屏项目与工作区导航页 | 顶栏工作区标题旁箭头 `rotate(0° ↔ 180°)` | `apps/octarium-client/src/nsh/shell/titlebar.rs` `mobile-workspace-trigger` | `FEEDBACK_MS`（130 ms）+ `ease_out` | 连续点击反向插值 | 瞬时翻转箭头角度，保留 `expanded` 无障碍文案 |
+| 移动端顶栏导航切换与状态 | 打开/收起全屏项目与工作区导航页或切换设置返回页 | 左侧 `panel-left-open` / `arrow-left` / `chevron-left` 图标切换，标题置于状态副标题上方并显示在线/离线圆点 | `apps/octarium-client/src/nsh/shell/titlebar.rs` `mobile-workspace-trigger` | 无多余旋转动画，状态即时切换并配合悬停/按压反馈 | 连续点击立即切换目标态 | 瞬时切换，保留状态圆点、图标与无障碍文案 |
 
 ## 9. 修改与验收
 

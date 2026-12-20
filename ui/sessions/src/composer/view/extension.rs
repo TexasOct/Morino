@@ -368,6 +368,9 @@ fn card(
         .gap(px(space::SM))
         .px(px(dimension::COMPOSER_INSET_X))
         .py(px(space::MD))
+        .style_when(style::is_touch_layout, |s| {
+            s.pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+        })
         .rounded(px(style::shape::SHELF_CARD))
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
@@ -408,17 +411,12 @@ fn action_button(
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let accessible = label.clone();
-    octarium_ui_kit::button::labeled_button(tone, octarium_ui_kit::button::ButtonSize::Dense, icon)
-    .max_w(percentage(1.0))
-    .min_w(px(0.0))
-    .rounded(px(style::shape::COMPOSER_CONTROL))
-    .accessibility_label(move || Some(accessible().into()))
-    .disabled_style(move |s| s.opacity(move || style::availability_opacity(!enabled(), 1.0)))
-    .disabled(move || !enabled())
-    .on_press(press)
-    .child(
-        text(label)
-            .min_w(px(0.0))
-            .modern_type(typography::SECONDARY),
-    )
+    octarium_ui_kit::button::compact_action_button(tone, icon, label)
+        .accessibility_label(move || Some(accessible().into()))
+        .disabled_style(move |s| {
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .opacity(move || style::availability_opacity(!enabled(), 1.0))
+        })
+        .disabled(move || !enabled())
+        .on_press(press)
 }

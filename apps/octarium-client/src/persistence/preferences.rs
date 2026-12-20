@@ -41,12 +41,9 @@ pub fn open_profile_preferences(
     directory: std::path::PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
     move || {
-        let control = ClientControl::connect_profile(
-            profile.clone(),
-            "morino-ui",
-            env!("CARGO_PKG_VERSION"),
-        )
-        .map_err(|e| e.to_string())?;
+        let control =
+            ClientControl::connect_profile(profile.clone(), "morino-ui", env!("CARGO_PKG_VERSION"))
+                .map_err(|e| e.to_string())?;
         let backend = control
             .daemon_service_id()
             .map_err(|e| e.to_string())?
@@ -160,6 +157,44 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePrefe
 
     fn retry_open(&self) {
         self.0.retry_open();
+    }
+}
+
+/// Device-local file-tree preferences for clients without a local daemon
+/// preference store (e.g. iOS connecting to paired remote hosts).
+pub struct DeviceFileTreePreferences {
+    state: std::sync::Mutex<octarium_domain::settings::file_tree::FileTreePreferences>,
+}
+
+impl DeviceFileTreePreferences {
+    pub fn load(directory: &Path) -> Self {
+        let initial =
+            ClientPreferenceStore::read_local_document(&directory.join("client-state-v4.json"))
+                .ok()
+                .flatten()
+                .map(|document| document.file_tree)
+                .unwrap_or_default();
+        Self {
+            state: std::sync::Mutex::new(initial),
+        }
+    }
+}
+
+impl octarium_ui_files::runtime::FileTreePreferencesStore for DeviceFileTreePreferences {
+    fn file_tree(&self) -> Option<octarium_domain::settings::file_tree::FileTreePreferences> {
+        Some(*self.state.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    fn error(&self) -> Option<String> {
+        None
+    }
+
+    fn save_file_tree(
+        &self,
+        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+    ) -> Result<(), String> {
+        *self.state.lock().unwrap_or_else(|p| p.into_inner()) = preferences;
+        Ok(())
     }
 }
 
@@ -521,5 +556,21 @@ mod tests {
         assert!(open_remote_preferences(&peer.control, directory.path(), backend).is_err());
         assert_eq!(peer.count(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn device_file_tree_preferences_hydrate_immediately_and_update() {
+        use octarium_domain::settings::file_tree::FileTreePreferences;
+        use octarium_ui_files::runtime::FileTreePreferencesStore;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = DeviceFileTreePreferences::load(directory.path());
+        assert_eq!(store.file_tree(), Some(FileTreePreferences::default()));
+        assert_eq!(store.error(), None);
+
+        let mut updated = FileTreePreferences::default();
+        updated.show_hidden = !updated.show_hidden;
+        store.save_file_tree(updated).unwrap();
+        assert_eq!(store.file_tree(), Some(updated));
     }
 }

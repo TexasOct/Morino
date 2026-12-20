@@ -9,7 +9,7 @@ use std::{
 use nsh_core::{overlay::Align, prelude::*};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
-    badge::host_dot,
+    badge::{connection_dot, host_dot},
     button::{ButtonSize, ButtonTone, button},
     menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator},
     row::section_heading,
@@ -180,13 +180,31 @@ pub(in crate::nsh) fn host_menu_pill(
             |s| {
                 s.h(px(dimension::MOBILE_TOUCH))
                     .px(px(space::SM))
+                    .gap(px(space::SM))
             },
         )
+        .child(when(
+            move || compact.get(),
+            move || {
+                connection_dot(move || {
+                    model.with(|m| m.connected || m.daemons.iter().any(|d| d.connected))
+                })
+            },
+        ))
         .child(
             text(hostname)
                 .modern_type(typography::PROJECT)
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Link))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.text_size(px(typography::MOBILE_HOST.size))
+                            .line_height(px(typography::MOBILE_HOST.line_height))
+                            .font_weight(weight::BRAND)
+                            .text_color(style::color(ColorRole::Text))
+                    },
+                )
                 .truncate()
                 .min_w(px(0.0)),
         )
@@ -195,7 +213,15 @@ pub(in crate::nsh) fn host_menu_pill(
                 .flex_none()
                 .w(px(13.0))
                 .h(px(13.0))
-                .text_color(style::color(ColorRole::Link)),
+                .text_color(style::color(ColorRole::Link))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.w(px(16.0))
+                            .h(px(16.0))
+                            .text_color(style::color(ColorRole::Muted))
+                    },
+                ),
         );
     let host_menu_height = signal(None::<f32>);
     let host_menu = menu()

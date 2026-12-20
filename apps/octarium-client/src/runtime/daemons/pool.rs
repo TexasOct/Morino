@@ -45,6 +45,7 @@ pub(in crate::runtime) struct DaemonPool {
     pub(super) secondary: Vec<SecondaryDaemon>,
     pub(super) dials: Vec<SecondaryDial>,
     member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    populated_workspaces: std::sync::Arc<std::collections::HashSet<WorkspaceKey>>,
     stopping: bool,
     dirty: bool,
 }
@@ -801,6 +802,41 @@ impl DaemonPool {
                     self.dirty |= sec.cached.poll_members(owner, sec.connected);
                 }
             }
+            if self
+                .primary_cached
+                .poll_registry(primary, primary_connected, waker)
+            {
+                self.dirty = true;
+                if let Some(service) = &self.primary_cached.service
+                    && model.registry_service.as_ref() == Some(service)
+                {
+                    self.primary_cached.project_into(model);
+                    if model.status == snapshot::Status::NoWorkspaces
+                        && !model.workspaces.is_empty()
+                    {
+                        model.status = snapshot::Status::SelectWorkspace;
+                    }
+                    report.changed = true;
+                }
+            }
+            for sec in &mut self.secondary {
+                if let Some(owner) = &sec.owner
+                    && sec.cached.poll_registry(owner, sec.connected, waker)
+                {
+                    self.dirty = true;
+                    if let Some(service) = &sec.cached.service
+                        && model.registry_service.as_ref() == Some(service)
+                    {
+                        sec.cached.project_into(model);
+                        if model.status == snapshot::Status::NoWorkspaces
+                            && !model.workspaces.is_empty()
+                        {
+                            model.status = snapshot::Status::SelectWorkspace;
+                        }
+                        report.changed = true;
+                    }
+                }
+            }
         }
 
         // Sync active link_health & reconnect into top-level Snapshot.
@@ -840,12 +876,29 @@ impl DaemonPool {
             if *self.member_activity != activity {
                 self.member_activity = std::sync::Arc::new(activity);
             }
+            let populated: std::collections::HashSet<WorkspaceKey> =
+                std::iter::once(&self.primary_cached)
+                    .chain(
+                        self.secondary
+                            .iter()
+                            .filter(|sec| sec.connected)
+                            .map(|sec| &sec.cached),
+                    )
+                    .flat_map(|cached| cached.populated_workspaces.iter().cloned())
+                    .collect();
+            if *self.populated_workspaces != populated {
+                self.populated_workspaces = std::sync::Arc::new(populated);
+            }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
             report.changed = true;
         }
         if !std::sync::Arc::ptr_eq(&self.member_activity, &model.member_activity) {
             model.member_activity = self.member_activity.clone();
+            report.changed = true;
+        }
+        if !std::sync::Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {
+            model.populated_workspaces = self.populated_workspaces.clone();
             report.changed = true;
         }
         report
@@ -1076,6 +1129,14 @@ impl DaemonPool {
         fallback
     }
 
+    pub(in crate::runtime) fn workspace_has_sessions(&self, key: &WorkspaceKey) -> bool {
+        self.primary_cached.populated_workspaces.contains(key)
+            || self
+                .secondary
+                .iter()
+                .any(|sec| sec.connected && sec.cached.populated_workspaces.contains(key))
+    }
+
     pub(in crate::runtime) fn apply_secondary_to_model(
         &self,
         backend: &BackendId,
@@ -1115,9 +1176,18 @@ impl DaemonPool {
 
     pub(in crate::runtime) fn cancel_dials(&mut self) {
         self.stopping = true;
+        self.primary_cached.cancel_registry_refresh();
+        for sec in &mut self.secondary {
+            sec.cached.cancel_registry_refresh();
+        }
         for dial in &mut self.dials {
             dial.cancel("The worker stopped before connecting");
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn schedule_primary_registry_refresh_now(&mut self) {
+        self.primary_cached.schedule_registry_refresh_now();
     }
 
     pub(in crate::runtime) fn disconnect_all(&mut self) {

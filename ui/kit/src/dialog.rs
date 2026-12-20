@@ -216,8 +216,9 @@ pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
     reactive_button(move || tone.into(), ButtonSize::Default)
         .h(px(dimension::DIALOG_ACTION))
         .style_when(touch, |s| {
-            s.h(px(dimension::MOBILE_TOUCH))
+            s.h(px(dimension::MOBILE_DIALOG_ACTION))
                 .min_w(px(dimension::MOBILE_TOUCH))
+                .modern_type(typography::SEGMENTED)
         })
         .px(px(space::MD))
         .modern_type(typography::TAB)
@@ -229,8 +230,9 @@ pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonEl
     reactive_button(move || tone().into(), ButtonSize::Default)
         .h(px(dimension::DIALOG_ACTION))
         .style_when(touch, |s| {
-            s.h(px(dimension::MOBILE_TOUCH))
+            s.h(px(dimension::MOBILE_DIALOG_ACTION))
                 .min_w(px(dimension::MOBILE_TOUCH))
+                .modern_type(typography::SEGMENTED)
         })
         .px(px(space::MD))
         .modern_type(typography::TAB)

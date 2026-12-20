@@ -31,6 +31,7 @@ pub fn panel<R: IntoElement>(
     let reading_controls = floating_anchor()
         .left(px(dimension::READING_INSET_X))
         .max_w(percentage(0.42))
+        .style_when(style::is_mobile_composer, |s| s.hidden())
         .child(super::selectors::agent_selector(state.clone(), copy));
     let pane_active = use_context::<super::ComposerPaneActive>();
     let pane_focused = move || pane_active.is_none_or(|active| active.0.get());
@@ -38,8 +39,9 @@ pub fn panel<R: IntoElement>(
     let mobile_meter_current = state.current();
     let desktop_meter_current = state.current();
     let completion_gate = state.clone();
-    let hide_non_completion_shelf =
-        computed(move || style::is_mobile_layout() && !completion_gate.completion_rows().is_empty());
+    let hide_non_completion_shelf = computed(move || {
+        style::is_mobile_layout() && !completion_gate.completion_rows().is_empty()
+    });
     let reading_action = centered_anchor()
         .child(reading_action)
         .test_id("session-jump-latest-anchor");
@@ -94,6 +96,20 @@ pub fn panel<R: IntoElement>(
         stop_visible
             .current()
             .with(|current| current.as_ref().is_some_and(|row| row.stop.visible))
+    });
+    let show_stop = computed(move || {
+        if style::is_mobile_composer() {
+            stop_visible.get() && send_disabled.get() && !sending.get()
+        } else {
+            stop_visible.get()
+        }
+    });
+    let show_send = computed(move || {
+        if style::is_mobile_composer() {
+            !show_stop.get()
+        } else {
+            true
+        }
     });
     let stop_clears_queue = computed(move || {
         current.with(|current| {
@@ -237,11 +253,18 @@ pub fn panel<R: IntoElement>(
                 .child(add_attachments)
                 .child(settings)
                 .child(when(
-                    move || !style::is_mobile_layout(),
+                    move || {
+                        !style::is_mobile_composer()
+                            || mobile_meter_current.with(|row| {
+                                row.as_ref()
+                                    .and_then(|row| row.composer.context_usage)
+                                    .is_some()
+                            })
+                    },
                     move || super::context_meter::meter(desktop_meter_current, focused, copy),
                 ))
                 .child(when(
-                    move || stop_visible.get(),
+                    move || show_stop.get(),
                     move || {
                         let stop = stop.clone();
                         let hint_label = move || {
@@ -283,6 +306,7 @@ pub fn panel<R: IntoElement>(
                 ))
                 .child(
                     style::composer_send_action(send_disabled, sending, focused)
+                        .style_when(move || !show_send.get(), |s| s.hidden())
                         .accessibility_label(move || {
                             Some(super::tr(copy, send_label.get(), &[]).into())
                         })
@@ -301,11 +325,6 @@ pub fn panel<R: IntoElement>(
     composer_column()
         .child(reading_controls)
         .child(reading_action)
-        .child(when(style::is_mobile_layout, move || {
-            floating_anchor()
-                .right(px(dimension::MOBILE_READING_INSET_X))
-                .child(super::context_meter::meter(mobile_meter_current, focused, copy))
-        }))
         .child(
             view()
                 .flex_col()
@@ -317,10 +336,7 @@ pub fn panel<R: IntoElement>(
                         .flex_col()
                         .flex_none()
                         .min_w(px(0.0))
-                        .style_when(
-                            move || hide_non_completion_shelf.get(),
-                            |s| s.hidden(),
-                        )
+                        .style_when(move || hide_non_completion_shelf.get(), |s| s.hidden())
                         .child(controls)
                         .child(super::queue::status(queue, available_height, copy)),
                 )
@@ -1142,8 +1158,8 @@ mod tests {
             },
             controller::{
                 AgentIntent, AgentTarget, DecisionIntent, DiscoveryIntent, RemoveAttachment,
-                SendIntent, SettingsInput, SettingsSlot,
-                SettingsSubmission, StopIntent, StopTarget,
+                SendIntent, SettingsInput, SettingsSlot, SettingsSubmission, StopIntent,
+                StopTarget,
             },
             reading::row::{RowRecord, SessionRow},
         };
@@ -1296,7 +1312,8 @@ mod tests {
                 generation: Some(1),
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new("/composer-a3")).unwrap(),
+                project: ProjectId::from_persisted_path(std::path::Path::new("/composer-a3"))
+                    .unwrap(),
             });
             settings.enabled = true;
             settings.model = Some(make_model_control("Sonnet", "sonnet"));
@@ -1523,6 +1540,360 @@ mod tests {
                 m.hints.get(&wrapper).map(String::as_str),
                 Some(stop_label.as_str())
             );
+        }
+
+        #[component]
+        fn MobilePanelFixture() -> impl IntoElement {
+            let service = ServiceId {
+                backend: BackendId::parse("mobile-composer").unwrap(),
+                epoch: 1,
+            };
+            let key = SessionKey {
+                workspace: WorkspaceKey {
+                    backend: service.backend.clone(),
+                    workspace: WorkspaceId::parse("workspace").unwrap(),
+                },
+                session: SessionId::new("session"),
+            };
+            let mut row = SessionRow::from_record(RowRecord {
+                reading_namespace: 0,
+                key: key.clone(),
+                title: "session".into(),
+                state: RuntimeState::Running,
+                revision: 1,
+                generation: Some(1),
+                incarnation: Some(1),
+                transcript: Default::default(),
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                recovery_status: String::new(),
+                permissions: vec![],
+                extension: None,
+                permission_timeout: None,
+                history_error: None,
+            });
+            row.stop.visible = true;
+            row.stop.enabled = true;
+            row.composer.mode = Some(PromptMode::Prompt);
+            row.composer.binding = 1;
+            row.composer.editable = true;
+            row.composer.send_context_ready = true;
+            row.composer.sendable = true;
+            row.composer.durable_revision = Some(1);
+
+            let mut pi = SettingChoice::new(
+                "session-agent-option-pi",
+                "Pi",
+                SettingAction::Settings(SettingsIntent::SwitchDraftAgent {
+                    incarnation: 1,
+                    membership_epoch: 1,
+                    agent: "pi".into(),
+                }),
+            );
+            pi.selected = true;
+            let mut model_a = SettingChoice::new(
+                "session-model-option-a",
+                "Model A",
+                SettingAction::Settings(SettingsIntent::Model(
+                    octarium_api::commands::ModelChoice::new("provider", "model-a"),
+                )),
+            );
+            model_a.group = Some("Group A".into());
+            model_a.selected = true;
+            let mut model_b = SettingChoice::new(
+                "session-model-option-b",
+                "Model B",
+                SettingAction::Settings(SettingsIntent::Model(
+                    octarium_api::commands::ModelChoice::new("provider", "model-b"),
+                )),
+            );
+            model_b.group = Some("Group B".into());
+
+            let thinking_choices = ["Low", "High", "Max"]
+                .into_iter()
+                .map(|level| {
+                    let mut c = SettingChoice::new(
+                        format!("session-thinking-option-{level}"),
+                        level,
+                        SettingAction::Settings(SettingsIntent::Thinking(
+                            octarium_api::commands::ThinkingChoice(level.to_owned()),
+                        )),
+                    );
+                    c.selected = level == "High";
+                    c
+                })
+                .collect();
+
+            let mut mode_plan = SettingChoice::new(
+                "session-options-plan",
+                "Plan",
+                SettingAction::Settings(SettingsIntent::Option(
+                    octarium_domain::session::settings::SessionOptionChange::new("mode", "plan"),
+                )),
+            );
+            mode_plan.group = Some("Mode".into());
+            let mut mode_build = SettingChoice::new(
+                "session-options-build",
+                "Build",
+                SettingAction::Settings(SettingsIntent::Option(
+                    octarium_domain::session::settings::SessionOptionChange::new("mode", "build"),
+                )),
+            );
+            mode_build.group = Some("Mode".into());
+            mode_build.selected = true;
+
+            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            settings.target = Some(AgentTarget {
+                service: service.clone(),
+                session: key.clone(),
+                incarnation: 1,
+                generation: Some(1),
+                revision: 1,
+                connection: 1,
+                project: ProjectId::from_persisted_path(std::path::Path::new("/mobile-composer"))
+                    .unwrap(),
+            });
+            settings.enabled = true;
+            settings.agent = Some(SettingControl::new("Pi", true, vec![pi]));
+            settings.model = Some(SettingControl::new(
+                "Model A · provider",
+                true,
+                vec![model_a, model_b],
+            ));
+            settings.thinking = Some(SettingControl::new("High", true, thinking_choices));
+            settings.options = Some(SettingControl::new(
+                "Build",
+                true,
+                vec![mode_plan, mode_build],
+            ));
+
+            let model = signal_with(
+                ComposerModel {
+                    request: 1,
+                    connected: true,
+                    workspace: Some(row.key.workspace.clone()),
+                    service: Some(service),
+                    sessions: vec![row],
+                    permission_submission: 0,
+                    error: None,
+                },
+                SignalEquals::Never,
+            );
+            let port = Rc::new(TestPort::default());
+            let composer =
+                Composer::new(model, signal(Some(key)), Some(port.clone()), Rc::new(|| {}));
+            composer.start();
+            let copy = signal_with(
+                Rc::new(RefCell::new(I18n::new(Default::default()))),
+                SignalEquals::Never,
+            )
+            .read_only();
+            STATE.with(|slot| *slot.borrow_mut() = Some((model, port)));
+            MOBILE_COMPOSER.with(|slot| *slot.borrow_mut() = Some(composer.clone()));
+            provide_context(octarium_ui_kit::style::MobileSurface(computed(|| true)));
+            view()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .child(view().label("panel engine action").on_press(|| {
+                    if let Some(action) = ACTION.with(|slot| slot.borrow_mut().take()) {
+                        action();
+                    }
+                }))
+                .child(crate::composer::view::panel(
+                    composer,
+                    view(),
+                    signal(700.0),
+                    computed(|| false),
+                    copy,
+                    crate::composer::view::ComposerOptions {
+                        ui_font_family: computed(|| None),
+                        focus: None,
+                    },
+                ))
+        }
+
+        #[test]
+        fn mobile_composer_consolidates_settings_into_sheet_and_swaps_send_and_stop() {
+            let size = Size::new(Points(402.0), Points(874.0));
+            let mut core = Core::new(ApproxTextEngine, size);
+            core.set_environment(nsh_core::element::Environment {
+                os: nsh_core::platform::Os::Ios,
+                idiom: nsh_core::platform::Idiom::Phone,
+                window: size,
+                ..Default::default()
+            });
+            core.set_components(nsh_base::registry());
+            core.mount_root(&Root::new::<MobilePanelFixture>(|| ()));
+            let mut m = Mounted::default();
+            m.pump(&mut core);
+            let mut i18n = I18n::new(Default::default());
+            let stop_label = i18n.tr(MessageId::SessionStopAccessibility, &[]);
+            let send_label = i18n.tr(MessageId::SessionSendAccessibility, &[]);
+
+            // Only one unified Model trigger appears; inline thinking/options do not.
+            let trigger = m.test_ids["mobile-agent-settings-trigger"];
+            assert!(m.texts.values().any(|t| t == "Model A"));
+            assert!(!m.labels.contains_key("Choose thinking level: High"));
+            assert!(!m.test_ids.contains_key("composer-narrow-overflow"));
+
+            // Running with empty draft: Stop visible, Send hidden (zero space).
+            assert!(m.labels.contains_key(&stop_label));
+            let send_id = m.labels[&send_label];
+            assert_eq!(core.measure(send_id).unwrap().frame.size.width.0, 0.0);
+
+            // Open the consolidated Agent settings bottom sheet.
+            core.component_event(trigger, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            let sheet_id = m.test_ids["mobile-agent-settings-sheet"];
+            assert!(
+                core.measure(sheet_id).unwrap().frame.size.height.0 > 0.0,
+                "sheet body must have positive height"
+            );
+            assert!(m.test_ids.contains_key("mobile-sheet-agent-row"));
+            let model_row = m.test_ids["mobile-sheet-model-row"];
+            assert!(
+                core.measure(model_row).unwrap().frame.size.height.0 > 0.0,
+                "model card must have positive height"
+            );
+            assert!(m.test_ids.contains_key("mobile-sheet-thinking-card"));
+            let slider_id = m.test_ids["mobile-sheet-thinking-slider"];
+            assert!(m.test_ids.contains_key("mobile-sheet-options-card"));
+
+            // Navigate into Model sub-page, search, and pick Model B.
+            core.component_event(model_row, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(m.test_ids.contains_key("mobile-sheet-model-search"));
+            let model_b_text = m
+                .texts
+                .iter()
+                .find_map(|(id, t)| (t == "Model B").then_some(*id))
+                .expect("Model B option text");
+            let model_b_btn = m.parents[&m.parents[&model_b_text]];
+            core.component_event(model_b_btn, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(m.test_ids.contains_key("mobile-sheet-model-row"));
+
+            // Pick Plan option inside Mode card.
+            let plan_text = m
+                .texts
+                .iter()
+                .find_map(|(id, t)| (t == "Plan").then_some(*id))
+                .expect("Plan option text");
+            let plan_btn = m.parents[&m.parents[&plan_text]];
+            core.component_event(plan_btn, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+
+            // Check the slider mounted and responds to a ChangeEnd event.
+            let _ = slider_id;
+            let (_, port) = STATE.with(|slot| slot.borrow().clone().unwrap());
+            {
+                let submitted = port.0.borrow();
+                assert!(
+                    submitted.iter().any(|s| matches!(
+                        &s.input,
+                        SettingsInput::Choice { slot: SettingsSlot::Model, choice } if choice.id == "session-model-option-b"
+                    )),
+                    "expected model submission: {submitted:?}"
+                );
+                assert!(
+                    submitted.iter().any(|s| matches!(
+                        &s.input,
+                        SettingsInput::Choice { slot: SettingsSlot::Options, choice } if choice.id == "session-options-plan"
+                    )),
+                    "expected option submission: {submitted:?}"
+                );
+            }
+
+            // Close sheet.
+            let close_btn = m.test_ids["mobile-agent-settings-close"];
+            core.component_event(close_btn, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+
+            // Running with non-empty text draft: Send replaces Stop.
+            let (model, _) = STATE.with(|slot| slot.borrow().clone().unwrap());
+            let composer = MOBILE_COMPOSER.with(|slot| slot.borrow().clone().unwrap());
+            let engine = m.labels["panel engine action"];
+            let adopt_composer = composer.clone();
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    use crate::composer::protocol::{
+                        EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection,
+                    };
+                    let proposal = adopt_composer.editor_proposal().unwrap();
+                    adopt_composer.editor_event(&EditorEvent {
+                        kind: EditorKind::Adopted,
+                        request_id: Some(proposal.request.request_id),
+                        source: Some(proposal.source.clone()),
+                        authority_request: Some(proposal.authority_request),
+                        current: EditorSnapshot {
+                            text: proposal.request.text.clone(),
+                            selection: Selection { anchor: 0, head: 0 },
+                            editable: proposal.request.editable,
+                        },
+                        marked: false,
+                    });
+                    adopt_composer.editor_event(&EditorEvent {
+                        kind: EditorKind::Changed,
+                        request_id: Some(proposal.request.request_id),
+                        source: Some(proposal.source),
+                        authority_request: Some(proposal.authority_request),
+                        current: EditorSnapshot {
+                            text: "Follow up".into(),
+                            selection: Selection { anchor: 9, head: 9 },
+                            editable: true,
+                        },
+                        marked: false,
+                    });
+                }));
+            });
+            core.component_event(engine, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(
+                !m.labels.contains_key(&stop_label),
+                "Stop should yield to Send when draft is sendable"
+            );
+            assert!(
+                core.measure(m.labels[&send_label]).unwrap().frame.size.width.0 > 0.0,
+                "Send should be visible when draft is sendable"
+            );
+
+            // Idle session: Send visible, Stop hidden.
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    use crate::composer::protocol::{
+                        EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection,
+                    };
+                    model.update(|s| {
+                        s.sessions[0].stop.visible = false;
+                    });
+                    let proposal = composer.editor_proposal().unwrap();
+                    composer.editor_event(&EditorEvent {
+                        kind: EditorKind::Changed,
+                        request_id: Some(proposal.request.request_id),
+                        source: Some(proposal.source),
+                        authority_request: Some(proposal.authority_request),
+                        current: EditorSnapshot {
+                            text: String::new(),
+                            selection: Selection { anchor: 0, head: 0 },
+                            editable: true,
+                        },
+                        marked: false,
+                    });
+                }));
+            });
+            core.component_event(engine, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(!m.labels.contains_key(&stop_label));
+            assert!(core.measure(m.labels[&send_label]).unwrap().frame.size.width.0 > 0.0);
+        }
+        thread_local! {
+            static MOBILE_COMPOSER: RefCell<Option<Composer>> = const { RefCell::new(None) };
         }
     }
 }

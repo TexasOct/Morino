@@ -24,6 +24,14 @@ pub(super) fn local_row(
     blocked: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let model = state.link.model;
+    let online = computed(move || {
+        model.with(|m| {
+            HostTarget::Local
+                .row(&m.daemons)
+                .is_some_and(|r| r.connected)
+        })
+    });
+    let pair_state = state.clone();
     item_card()
         .rounded(px(shape::MEDIA))
         .border(px(0.0))
@@ -42,11 +50,18 @@ pub(super) fn local_row(
             .truncate(),
         )
         .child(
-            text(move || {
-                let id = model.with(|m| status(HostTarget::Local.row(&m.daemons)));
-                localize(copy, id)
-            })
-            .modern_secondary(),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(dimension::DETAIL_GAP))
+                .child(connection_dot(move || online.get()))
+                .child(
+                    text(move || {
+                        let id = model.with(|m| status(HostTarget::Local.row(&m.daemons)));
+                        localize(copy, id)
+                    })
+                    .modern_secondary(),
+                ),
         )
         .child(
             dialog::actions()
@@ -57,25 +72,28 @@ pub(super) fn local_row(
                     move || manager.busy.get(),
                     move || manager.inspect(HostTarget::Local),
                 ))
-                .child({
-                    let pair_state = state.clone();
-                    with_availability(
-                        dialog::action("link", Action::Primary)
-                            .test_id("host-pair-device-button")
-                            .accessibility_label(move || {
-                                Some(localize(copy, MessageId::NavigatorPairNewDevice).into())
-                            })
-                            .disabled(blocked)
-                            .on_press(move || {
-                                manager.host_pairing.begin(&pair_state);
-                                manager.show(Page::PairHost);
-                            })
-                            .child(text(move || {
-                                localize(copy, MessageId::NavigatorPairNewDevice)
-                            })),
-                        computed(move || manager.busy.get()),
-                    )
-                }),
+                .child(when(
+                    move || online.get(),
+                    move || {
+                        let pair_state = pair_state.clone();
+                        with_availability(
+                            dialog::action("link", Action::Neutral)
+                                .test_id("host-pair-device-button")
+                                .accessibility_label(move || {
+                                    Some(localize(copy, MessageId::NavigatorPairNewDevice).into())
+                                })
+                                .disabled(blocked)
+                                .on_press(move || {
+                                    manager.host_pairing.begin(&pair_state);
+                                    manager.show(Page::PairHost);
+                                })
+                                .child(text(move || {
+                                    localize(copy, MessageId::NavigatorPairNewDevice)
+                                })),
+                            computed(move || manager.busy.get()),
+                        )
+                    },
+                )),
         )
 }
 
@@ -88,6 +106,13 @@ pub(super) fn attached_row(
     let model = state.link.model;
     let has_attached =
         computed(move || model.with(|m| HostTarget::Attached.row(&m.daemons).is_some()));
+    let online = computed(move || {
+        model.with(|m| {
+            HostTarget::Attached
+                .row(&m.daemons)
+                .is_some_and(|r| r.connected)
+        })
+    });
     let state = state.clone();
     when(
         move || has_attached.get(),
@@ -110,11 +135,19 @@ pub(super) fn attached_row(
                     .truncate(),
                 )
                 .child(
-                    text(move || {
-                        let id = model.with(|m| status(HostTarget::Attached.row(&m.daemons)));
-                        localize(copy, id)
-                    })
-                    .modern_secondary(),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(dimension::DETAIL_GAP))
+                        .child(connection_dot(move || online.get()))
+                        .child(
+                            text(move || {
+                                let id =
+                                    model.with(|m| status(HostTarget::Attached.row(&m.daemons)));
+                                localize(copy, id)
+                            })
+                            .modern_secondary(),
+                        ),
                 )
                 .child(
                     dialog::actions()
@@ -125,21 +158,30 @@ pub(super) fn attached_row(
                             move || manager.busy.get(),
                             move || manager.inspect(HostTarget::Attached),
                         ))
-                        .child(with_availability(
-                            dialog::action("link", Action::Primary)
-                                .test_id("host-pair-device-button")
-                                .accessibility_label(move || {
-                                    Some(localize(copy, MessageId::NavigatorPairNewDevice).into())
-                                })
-                                .disabled(blocked)
-                                .on_press(move || {
-                                    manager.host_pairing.begin(&pair_state);
-                                    manager.show(Page::PairHost);
-                                })
-                                .child(text(move || {
-                                    localize(copy, MessageId::NavigatorPairNewDevice)
-                                })),
-                            computed(move || manager.busy.get()),
+                        .child(when(
+                            move || online.get(),
+                            move || {
+                                let pair_state = pair_state.clone();
+                                with_availability(
+                                    dialog::action("link", Action::Neutral)
+                                        .test_id("host-pair-device-button")
+                                        .accessibility_label(move || {
+                                            Some(
+                                                localize(copy, MessageId::NavigatorPairNewDevice)
+                                                    .into(),
+                                            )
+                                        })
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            manager.host_pairing.begin(&pair_state);
+                                            manager.show(Page::PairHost);
+                                        })
+                                        .child(text(move || {
+                                            localize(copy, MessageId::NavigatorPairNewDevice)
+                                        })),
+                                    computed(move || manager.busy.get()),
+                                )
+                            },
                         )),
                 )
         },

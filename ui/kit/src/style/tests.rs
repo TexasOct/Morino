@@ -1143,3 +1143,240 @@ fn reading_edge_fades_mount_non_interactive_canvas_matched_gradients() {
         check_mode(SurfaceMode::Vibrancy, &props_by_id, &styles);
     }
 }
+
+#[test]
+fn composer_action_caps_separate_mobile_touch_target_from_visual_circle() {
+    use nsh_core::{
+        element::Environment,
+        platform::{Appearance, Idiom, Os},
+    };
+
+    #[component]
+    fn ComposerActionsFixture() -> impl IntoElement {
+        view()
+            .flex_row()
+            .child(
+                composer_send_action(computed(|| false), computed(|| false), computed(|| true))
+                    .test_id("send-target")
+                    .accessibility_label("Send"),
+            )
+            .child(
+                stop_action()
+                    .test_id("stop-target")
+                    .accessibility_label("Stop"),
+            )
+    }
+
+    for (os, idiom, width, height, expected_target, expected_cap) in [
+        (
+            Os::MacOs,
+            Idiom::Desktop,
+            1200.0,
+            800.0,
+            dimension::COMPOSER_ACTION,
+            dimension::COMPOSER_ACTION,
+        ),
+        (
+            Os::Ios,
+            Idiom::Phone,
+            402.0,
+            874.0,
+            dimension::MOBILE_TOUCH,
+            dimension::MOBILE_COMPOSER_ACTION,
+        ),
+    ] {
+        let size = nsh_core::Size::new(Points(width), Points(height));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(Environment {
+            os,
+            idiom,
+            window: size,
+            ..Default::default()
+        });
+        core.set_appearance(Appearance::Light);
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<ComposerActionsFixture>(|| ()));
+
+        let mut test_ids = HashMap::<String, NodeId>::new();
+        let mut frames = HashMap::<NodeId, nsh_core::Bounds<Points>>::new();
+        for _ in 0..16 {
+            let Some(batch) = core.commit() else {
+                continue;
+            };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            test_ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::Frame { id, frame } => {
+                        frames.insert(id, frame);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for (target_id, cap_id) in [
+            ("send-target", "composer-send-cap"),
+            ("stop-target", "composer-stop-cap"),
+        ] {
+            let target = frames[&test_ids[target_id]];
+            let cap = frames[&test_ids[cap_id]];
+            assert_eq!(
+                target.size.width.0, expected_target,
+                "{idiom:?} {target_id} width"
+            );
+            assert_eq!(
+                target.size.height.0, expected_target,
+                "{idiom:?} {target_id} height"
+            );
+            assert_eq!(cap.size.width.0, expected_cap, "{idiom:?} {cap_id} width");
+            assert_eq!(cap.size.height.0, expected_cap, "{idiom:?} {cap_id} height");
+        }
+    }
+}
+
+#[test]
+fn mobile_button_primitives_separate_touch_targets_from_visual_caps() {
+    use nsh_core::{
+        element::Environment,
+        platform::{Appearance, Idiom, Os},
+    };
+
+    #[component]
+    fn MobileButtonsFixture() -> impl IntoElement {
+        view()
+            .flex_row()
+            .items_center()
+            .child(
+                crate::button::compact_action_button(
+                    crate::button::ButtonTone::AccentSoft,
+                    "check",
+                    || "Allow once".to_owned(),
+                )
+                .test_id("compact-action")
+                .accessibility_label("Allow once"),
+            )
+            .child(
+                elevated_round_icon_button("arrow-down")
+                    .test_id("jump-latest")
+                    .accessibility_label("Jump to latest"),
+            )
+            .child(
+                crate::dialog::action("link", crate::dialog::DialogAction::Primary)
+                    .test_id("dialog-action")
+                    .accessibility_label("Connect to host")
+                    .child(text("Connect to host")),
+            )
+    }
+
+    for (
+        os,
+        idiom,
+        width,
+        height,
+        expected_compact_target,
+        expected_compact_cap,
+        expected_round_target,
+        expected_round_cap,
+        expected_dialog_h,
+    ) in [
+        (
+            Os::MacOs,
+            Idiom::Desktop,
+            1200.0,
+            800.0,
+            dimension::DENSE_CONTROL_HEIGHT,
+            dimension::DENSE_CONTROL_HEIGHT,
+            dimension::COMPOSER_ACTION,
+            dimension::COMPOSER_ACTION,
+            dimension::DIALOG_ACTION,
+        ),
+        (
+            Os::Ios,
+            Idiom::Phone,
+            402.0,
+            874.0,
+            dimension::MOBILE_TOUCH,
+            dimension::MOBILE_COMPACT_ACTION,
+            dimension::MOBILE_TOUCH,
+            dimension::MOBILE_COMPOSER_ACTION,
+            dimension::MOBILE_DIALOG_ACTION,
+        ),
+    ] {
+        let size = nsh_core::Size::new(Points(width), Points(height));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(Environment {
+            os,
+            idiom,
+            window: size,
+            ..Default::default()
+        });
+        core.set_appearance(Appearance::Light);
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<MobileButtonsFixture>(|| ()));
+
+        let mut test_ids = HashMap::<String, NodeId>::new();
+        let mut parents = HashMap::<NodeId, NodeId>::new();
+        let mut frames = HashMap::<NodeId, nsh_core::Bounds<Points>>::new();
+        for _ in 0..16 {
+            let Some(batch) = core.commit() else {
+                continue;
+            };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            test_ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        parents.insert(child, parent);
+                    }
+                    MountItem::Frame { id, frame } => {
+                        frames.insert(id, frame);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let compact_id = test_ids["compact-action"];
+        let compact_cap = *parents
+            .iter()
+            .find(|(_, parent)| **parent == compact_id)
+            .expect("compact action cap")
+            .0;
+        assert_eq!(
+            frames[&compact_id].size.height.0, expected_compact_target,
+            "{idiom:?} compact outer height"
+        );
+        assert_eq!(
+            frames[&compact_cap].size.height.0, expected_compact_cap,
+            "{idiom:?} compact inner cap height"
+        );
+
+        let round_id = test_ids["jump-latest"];
+        let round_cap = *parents
+            .iter()
+            .find(|(_, parent)| **parent == round_id)
+            .expect("round icon cap")
+            .0;
+        assert_eq!(
+            frames[&round_id].size.height.0, expected_round_target,
+            "{idiom:?} round outer height"
+        );
+        assert_eq!(
+            frames[&round_cap].size.height.0, expected_round_cap,
+            "{idiom:?} round inner cap height"
+        );
+
+        let dialog_id = test_ids["dialog-action"];
+        assert_eq!(
+            frames[&dialog_id].size.height.0, expected_dialog_h,
+            "{idiom:?} dialog action height"
+        );
+    }
+}

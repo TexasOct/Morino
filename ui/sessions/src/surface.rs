@@ -23,7 +23,7 @@ use octarium_ui_surface::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
         HostBridge, HostCommand, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
         PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SearchEntry,
-        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
+        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
     },
 };
 use std::{
@@ -34,6 +34,63 @@ use std::{
 use worker::{SessionBinding, SharedState, shared_state};
 
 pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
+
+const MAX_INITIAL_HYDRATED_SESSIONS: usize = 4;
+
+fn session_priority_tier(
+    row: &crate::reading::row::SessionRow,
+    preferred: Option<&SessionKey>,
+) -> u8 {
+    use octarium_domain::RuntimeState;
+    if preferred == Some(&row.key) {
+        0
+    } else if SessionBinding::awaiting_permission(row) || row.extension.is_some() {
+        1
+    } else if matches!(
+        row.state,
+        RuntimeState::Running
+            | RuntimeState::Starting
+            | RuntimeState::Compacting
+            | RuntimeState::Retrying
+            | RuntimeState::Stopping
+    ) {
+        2
+    } else if matches!(row.state, RuntimeState::Crashed { .. }) {
+        3
+    } else {
+        4
+    }
+}
+
+fn prioritized_workspace_sessions(
+    store: &crate::store::SessionsStore,
+    workspace: &WorkspaceKey,
+    preferred: Option<&SessionKey>,
+) -> Vec<(SessionKey, u8)> {
+    use std::cmp::Reverse;
+    let mut ranked: Vec<_> = store
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| &row.key.workspace == workspace)
+        .map(|(idx, row)| {
+            let tier = session_priority_tier(row, preferred);
+            let tab = store.session_tabs.get(&row.key);
+            let last_activity = tab.and_then(|facts| facts.last_activity).unwrap_or(0);
+            let unread = tab.is_some_and(|facts| facts.unread);
+            (
+                (tier, Reverse(last_activity), !unread, idx),
+                row.key.clone(),
+                tier,
+            )
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _, _)| *rank);
+    ranked
+        .into_iter()
+        .map(|(_, key, tier)| (key, tier))
+        .collect()
+}
 
 /// Observed agent brand marks for the active workspace, published to the shell sidebar.
 pub struct WorkspaceAgents(
@@ -199,22 +256,84 @@ impl PanelProvider for SessionProvider {
     fn primary_resource(&self) -> Option<ResourceKey> {
         let state = shared_state(&self.state);
         let scope = state.scope.get();
+        let workspace = scope.workspace.as_ref()?;
         if state.drafts.busy.get() || state.drafts.editing.get() {
             return None;
         }
         let preferred = state.drafts.preferred.get();
         state.window.store.with(|store| {
-            if let Some(key) = preferred
-                && Some(&key.workspace) == scope.workspace.as_ref()
-                && store.row(&key).is_some()
-            {
-                return Some(identity::resource(&key));
+            prioritized_workspace_sessions(store, workspace, preferred.as_ref())
+                .into_iter()
+                .next()
+                .map(|(key, _)| identity::resource(&key))
+        })
+    }
+
+    fn initial_workspace_resources(&self) -> Vec<ResourceKey> {
+        let state = shared_state(&self.state);
+        let scope = state.scope.get();
+        let Some(workspace) = scope.workspace.as_ref() else {
+            return Vec::new();
+        };
+        if state.drafts.busy.get() || state.drafts.editing.get() {
+            return Vec::new();
+        }
+        let preferred = state.drafts.preferred.get();
+        state.window.store.with(|store| {
+            let ranked = prioritized_workspace_sessions(store, workspace, preferred.as_ref());
+            let Some((first, _)) = ranked.first() else {
+                return Vec::new();
+            };
+            let mut resources = vec![identity::resource(first)];
+            for (key, tier) in ranked.iter().skip(1) {
+                if resources.len() >= MAX_INITIAL_HYDRATED_SESSIONS {
+                    break;
+                }
+                if *tier <= 2 {
+                    resources.push(identity::resource(key));
+                }
             }
-            store
-                .rows
-                .iter()
-                .find(|row| Some(&row.key.workspace) == scope.workspace.as_ref())
-                .map(|row| identity::resource(&row.key))
+            resources
+        })
+    }
+
+    fn workspace_resources(&self) -> Vec<WorkspaceResourceSummary> {
+        let Some(state) = self.state.get() else {
+            return Vec::new();
+        };
+        let scope = state.scope.get();
+        let Some(workspace) = scope.workspace.as_ref() else {
+            return Vec::new();
+        };
+        let preferred = state.drafts.preferred.get();
+        let copy = *state.locale.borrow();
+        state.window.store.with(|store| {
+            prioritized_workspace_sessions(store, workspace, preferred.as_ref())
+                .into_iter()
+                .map(|(key, _)| {
+                    let row = store.row(&key);
+                    let title = SessionTab {
+                        facts: store.tab_facts(&key, None),
+                        state: row.map(|r| r.state.clone()),
+                        copy,
+                    }
+                    .title();
+                    let status = state
+                        .activity
+                        .try_with(|sig| sig.with(|ledger| ledger.indicator(&key).status))
+                        .unwrap_or(StatusLight::Normal);
+                    let attention = row.is_some_and(|r| {
+                        SessionBinding::awaiting_permission(r) || r.extension.is_some()
+                    });
+                    WorkspaceResourceSummary {
+                        resource: identity::resource(&key),
+                        title,
+                        icon: "message-square",
+                        status,
+                        attention,
+                    }
+                })
+                .collect()
         })
     }
 

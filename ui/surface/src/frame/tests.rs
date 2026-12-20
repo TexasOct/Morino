@@ -6610,3 +6610,288 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
     assert_eq!(frame.borrow().state.stages().len(), stages_before);
     assert_eq!(frame.borrow().state.panes().len(), panes_before);
 }
+
+#[test]
+fn mobile_tab_items_left_align_content_inside_tab_pills() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    #[component]
+    fn MobileLeftAlignTabsFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.inline", "Pending"),
+                PlacementHint::NewStage,
+            )
+            .unwrap();
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+                frame,
+                revision.read_only(),
+            ))
+    }
+    core.mount_root(&Root::new::<MobileLeftAlignTabsFixture>(|| ()));
+    let mut tab_id = None;
+    let mut text_id = None;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            match item {
+                MountItem::ViewProps { id, props }
+                    if props.test_id.as_deref() == Some("mobile-tab-item") =>
+                {
+                    tab_id = Some(id);
+                }
+                MountItem::Text { id, text, .. } if text.text.contains("Pending") => {
+                    text_id = Some(id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let tab = core.measure(tab_id.expect("mobile-tab-item")).unwrap();
+    let label = core.measure(text_id.expect("tab label")).unwrap();
+    let leading_offset = label.page.x.0 - tab.page.x.0;
+    assert!(
+        leading_offset < tab.frame.size.width.0 / 4.0,
+        "mobile tab content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
+    );
+}
+
+#[test]
+fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
+    struct ResourceListProvider {
+        resources: Rc<RefCell<Vec<crate::plugin::WorkspaceResourceSummary>>>,
+    }
+    impl PanelProvider for ResourceListProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.list", SurfaceSlot::Tiling, MountMode::Inline)
+                .primary_candidate(true)
+        }
+        fn workspace_resources(&self) -> Vec<crate::plugin::WorkspaceResourceSummary> {
+            self.resources.borrow().clone()
+        }
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(InlinePanel {
+                title: computed(move || resource.key.clone()),
+            })
+        }
+    }
+    struct InlinePanel {
+        title: Memo<String>,
+    }
+    impl PanelInstance for InlinePanel {
+        fn tab_presentation(&self) -> Option<TabPresentation> {
+            Some(TabPresentation {
+                title: self.title,
+                close_title: self.title,
+                accessibility: self.title,
+                dirty: computed(|| false),
+                decoration: Rc::new(|| view().into_element()),
+            })
+        }
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+    }
+
+    thread_local! {
+        static CAPTURED: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
+            const { RefCell::new(None) };
+    }
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock_guard = clock.enter();
+    #[component]
+    fn MobileOverflowFixture() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        let resources = Rc::new(RefCell::new(vec![
+            crate::plugin::WorkspaceResourceSummary {
+                resource: ResourceKey::new("mock.list", "active"),
+                title: "Active session".into(),
+                icon: "message-square",
+                status: octarium_ui_kit::style::StatusLight::Normal,
+                attention: false,
+            },
+            crate::plugin::WorkspaceResourceSummary {
+                resource: ResourceKey::new("mock.list", "pending"),
+                title: "Pending approval session".into(),
+                icon: "message-square",
+                status: octarium_ui_kit::style::StatusLight::Running,
+                attention: true,
+            },
+        ]));
+        registry
+            .register_provider(Rc::new(ResourceListProvider { resources }))
+            .unwrap();
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.list", "active"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let drain_frame = frame.clone();
+        CAPTURED.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+                frame,
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("test-drain-commands")
+                    .on_press(move || {
+                        let results = drain_frame.borrow_mut().drain_commands();
+                        assert!(results.iter().all(Result::is_ok), "results: {results:?}");
+                        revision.update(|n| *n += 1);
+                    }),
+            )
+    }
+    core.mount_root(&Root::new::<MobileOverflowFixture>(|| ()));
+    let mut alert_present = false;
+    let mut actions_id = None;
+    let mut drain_id = None;
+    let mut pending_item_id = None;
+    let mut parents = std::collections::HashMap::<NodeId, NodeId>::new();
+    let mut pending_text_id = None;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            match item {
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::ViewProps { id, props } => {
+                    if props.accessibility.label.as_deref() == Some("Pending approval session") {
+                        pending_item_id = Some(id);
+                    }
+                    match props.test_id.as_deref() {
+                        Some("mobile-tab-actions-alert") => alert_present = true,
+                        Some("mobile-tab-actions") => actions_id = Some(id),
+                        Some("test-drain-commands") => drain_id = Some(id),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        alert_present,
+        "unopened attention resource should show alert dot on mobile-tab-actions"
+    );
+    assert!(core.component_event(
+        actions_id.expect("actions button"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    for _ in 0..10 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            match item {
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::ViewProps { id, props }
+                    if props.accessibility.label.as_deref() == Some("Pending approval session") =>
+                {
+                    pending_item_id = Some(id);
+                }
+                MountItem::Text { id, text, .. } if text.text == "Pending approval session" => {
+                    pending_text_id = Some(id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let item_id = pending_item_id
+        .or_else(|| {
+            let mut cur = pending_text_id?;
+            while let Some(&parent) = parents.get(&cur) {
+                if core.component_event(
+                    parent,
+                    nsh_core::EventKind::Press,
+                    &nsh_core::EventPayload::None,
+                ) {
+                    return Some(parent);
+                }
+                cur = parent;
+            }
+            None
+        })
+        .expect("unopened session should appear in overflow menu");
+    if pending_item_id.is_some() {
+        assert!(core.component_event(
+            item_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ));
+    }
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert!(core.component_event(
+        drain_id.expect("drain button"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    let frame = CAPTURED.with(|slot| slot.borrow_mut().take()).expect("frame");
+    let active_leaf = frame.borrow().state.active_leaf();
+    let selected = frame
+        .borrow()
+        .state
+        .pane(active_leaf)
+        .and_then(|p| p.selected.clone());
+    assert_eq!(
+        selected,
+        Some(ResourceKey::new("mock.list", "pending")),
+        "selecting unopened resource should open and focus it"
+    );
+}

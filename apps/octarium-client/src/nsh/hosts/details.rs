@@ -289,7 +289,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             body = body.child(
                 manager
                     .host_pairing
-                    .paired_devices_section(state, copy, blocked),
+                    .paired_devices_section(state, copy, blocked, None),
             );
         }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {

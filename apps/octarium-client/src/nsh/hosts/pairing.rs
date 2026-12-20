@@ -11,7 +11,7 @@ use octarium_api::ServiceId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
     badge::connection_dot,
-    button::with_availability,
+    button::{ButtonSize, ButtonTone, reactive_button, with_availability},
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
     surface::item_card,
 };
@@ -336,6 +336,7 @@ impl HostPairing {
         let has_service = host_pairing_service(state).is_some();
         let copy_state = state.clone();
         let regen_state = state.clone();
+        let header_regen_state = state.clone();
         let decide_state = state.clone();
         let devices_state = state.clone();
         let mut body = view().flex_col().gap(px(space::MD)).w_full();
@@ -392,8 +393,31 @@ impl HostPairing {
                         .rounded(px(shape::MEDIA))
                         .bg(style::neutral(style::surface::BADGE))
                         .child(
-                            text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
-                                .modern_secondary(),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(space::SM))
+                                .child(
+                                    text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
+                                        .modern_secondary(),
+                                )
+                                .child(
+                                    text(move || {
+                                        tr_args(
+                                            copy,
+                                            MessageId::NavigatorPairExpiresIn,
+                                            &[(
+                                                "seconds",
+                                                UiValue::Text(
+                                                    self.remaining_secs.get().to_string(),
+                                                ),
+                                            )],
+                                        )
+                                    })
+                                    .modern_secondary()
+                                    .tabular_nums(),
+                                ),
                         )
                         .child(
                             text(move || {
@@ -402,23 +426,12 @@ impl HostPairing {
                                 })
                             })
                             .test_id("pair-host-code")
+                            .font_family(typography::KEYBOARD_FAMILY)
+                            .tabular_nums()
                             .text_size(px(34.0))
-                            .line_height(px(42.0))
+                            .line_height(px(44.0))
                             .font_weight(weight::STRONG)
                             .text_color(style::color(ColorRole::Text)),
-                        )
-                        .child(
-                            text(move || {
-                                tr_args(
-                                    copy,
-                                    MessageId::NavigatorPairExpiresIn,
-                                    &[(
-                                        "seconds",
-                                        UiValue::Text(self.remaining_secs.get().to_string()),
-                                    )],
-                                )
-                            })
-                            .modern_secondary(),
                         )
                         .child(
                             text(move || tr(copy, MessageId::NavigatorPairCodeHint))
@@ -426,28 +439,6 @@ impl HostPairing {
                         )
                         .child(
                             dialog::actions()
-                                .child(with_availability(
-                                    dialog::action("copy", Action::Neutral)
-                                        .test_id("pair-host-copy-link")
-                                        .disabled(blocked)
-                                        .on_press(move || {
-                                            if let Some(uri) = self.active.with_untracked(|s| {
-                                                s.as_ref().map(|s| s.pair_uri.clone())
-                                            }) {
-                                                let _ = nsh_core::element::set_clipboard_text(uri);
-                                                copy_state.notifications.try_publish_at(
-                                                    UiText::message(
-                                                        MessageId::NavigatorPairLinkCopied,
-                                                    ),
-                                                    octarium_ui_kit::design::FeedbackLevel::Info,
-                                                );
-                                            }
-                                        })
-                                        .child(text(move || {
-                                            tr(copy, MessageId::NavigatorPairCopyLink)
-                                        })),
-                                    computed(move || self.busy.get()),
-                                ))
                                 .child(with_availability(
                                     dialog::action("refresh-cw", Action::Neutral)
                                         .test_id("pair-host-regenerate")
@@ -457,25 +448,35 @@ impl HostPairing {
                                             tr(copy, MessageId::NavigatorPairNewCode)
                                         })),
                                     computed(move || self.busy.get()),
+                                ))
+                                .child(with_availability(
+                                    dialog::text_action(move || {
+                                        if self.pending.get().is_some() {
+                                            Action::Neutral
+                                        } else {
+                                            Action::Primary
+                                        }
+                                    })
+                                    .test_id("pair-host-copy-link")
+                                    .disabled(blocked)
+                                    .on_press(move || {
+                                        if let Some(uri) = self.active.with_untracked(|s| {
+                                            s.as_ref().map(|s| s.pair_uri.clone())
+                                        }) {
+                                            let _ = nsh_core::element::set_clipboard_text(uri);
+                                            copy_state.notifications.try_publish_at(
+                                                UiText::message(MessageId::NavigatorPairLinkCopied),
+                                                octarium_ui_kit::design::FeedbackLevel::Info,
+                                            );
+                                        }
+                                    })
+                                    .child(style::icon("copy").accessibility_elements_hidden(true))
+                                    .child(text(move || {
+                                        tr(copy, MessageId::NavigatorPairCopyLink)
+                                    })),
+                                    computed(move || self.busy.get()),
                                 )),
                         )
-                },
-            ))
-            .child(when(
-                move || self.active.get().is_none() && !self.busy.get(),
-                {
-                    let regen_state = state.clone();
-                    move || {
-                        let regen_state = regen_state.clone();
-                        dialog::actions().child(with_availability(
-                            dialog::action("refresh-cw", Action::Primary)
-                                .test_id("pair-host-regenerate")
-                                .disabled(blocked)
-                                .on_press(move || self.begin(&regen_state))
-                                .child(text(move || tr(copy, MessageId::NavigatorPairNewCode))),
-                            computed(move || self.busy.get()),
-                        ))
-                    }
                 },
             ))
             .child(when(
@@ -492,8 +493,58 @@ impl HostPairing {
                         .flex_col()
                         .gap(px(space::SM))
                         .child(
-                            text(move || tr(copy, MessageId::NavigatorPairPendingTitle))
-                                .modern_type(typography::HEADING),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(space::SM))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(space::XS))
+                                        .min_w(px(0.0))
+                                        .flex_1()
+                                        .child(
+                                            style::icon("circle-check")
+                                                .w(px(dimension::ICON))
+                                                .h(px(dimension::ICON))
+                                                .text_color(style::color(ColorRole::Accent))
+                                                .accessibility_elements_hidden(true),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                tr(copy, MessageId::NavigatorPairPendingTitle)
+                                            })
+                                            .modern_type(typography::HEADING)
+                                            .truncate(),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .flex_none()
+                                        .px(px(space::SM))
+                                        .py(px(space::XXS))
+                                        .rounded(px(shape::CONTROL))
+                                        .bg(style::neutral(style::surface::BADGE))
+                                        .border(px(dimension::BORDER))
+                                        .border_color(style::tint(ColorRole::Accent, 0.45))
+                                        .child(
+                                            text(move || {
+                                                self.pending.with(|p| {
+                                                    p.as_ref()
+                                                        .map(|p| format_code(&p.verification_code))
+                                                        .unwrap_or_default()
+                                                })
+                                            })
+                                            .test_id("pair-host-pending-code")
+                                            .font_family(typography::KEYBOARD_FAMILY)
+                                            .tabular_nums()
+                                            .modern_type(typography::PROJECT)
+                                            .font_weight(weight::STRONG)
+                                            .text_color(style::color(ColorRole::Text)),
+                                        ),
+                                ),
                         )
                         .child(
                             text(move || {
@@ -508,22 +559,12 @@ impl HostPairing {
                                     &[("device", UiValue::Text(device))],
                                 )
                             })
-                            .modern_type(typography::PROJECT),
+                            .modern_type(typography::PROJECT)
+                            .font_weight(weight::MEDIUM),
                         )
                         .child(
-                            text(move || {
-                                let code = self.pending.with(|p| {
-                                    p.as_ref()
-                                        .map(|p| format_code(&p.verification_code))
-                                        .unwrap_or_default()
-                                });
-                                format!(
-                                    "{}  {}",
-                                    tr(copy, MessageId::NavigatorPairVerifyCode),
-                                    code
-                                )
-                            })
-                            .modern_secondary(),
+                            text(move || tr(copy, MessageId::NavigatorPairVerifyCode))
+                                .modern_secondary(),
                         )
                         .child(
                             dialog::actions()
@@ -562,7 +603,16 @@ impl HostPairing {
                         )
                 },
             ))
-            .child(self.paired_devices_section(&devices_state, copy, blocked))
+            .child(when(
+                move || self.active.get().is_some() || self.pending.get().is_some(),
+                style::divider,
+            ))
+            .child(self.paired_devices_section(
+                &devices_state,
+                copy,
+                blocked,
+                Some(std::rc::Rc::new(move || self.begin(&header_regen_state))),
+            ))
             .child(
                 dialog::actions().child(with_availability(
                     dialog::action("arrow-left", Action::Neutral)
@@ -583,14 +633,46 @@ impl HostPairing {
         state: &ShellState,
         copy: Locale,
         blocked: impl Fn() -> bool + Copy + 'static,
+        on_new_code: Option<std::rc::Rc<dyn Fn()>>,
     ) -> View {
         let state = state.clone();
+        let has_new_code = on_new_code.is_some();
         view()
             .flex_col()
             .gap(px(space::XS))
             .child(
-                text(move || tr(copy, MessageId::NavigatorPairDevicesTitle))
-                    .modern_type(typography::HEADING),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(space::SM))
+                    .child(
+                        text(move || tr(copy, MessageId::NavigatorPairDevicesTitle))
+                            .modern_type(typography::HEADING),
+                    )
+                    .child(when(
+                        move || has_new_code && self.active.get().is_none() && !self.busy.get(),
+                        {
+                            let on_new_code = on_new_code.clone();
+                            move || {
+                                let cb = on_new_code.clone();
+                                with_availability(
+                                    dialog::action("refresh-cw", Action::Primary)
+                                        .test_id("pair-host-regenerate")
+                                        .disabled(blocked)
+                                        .on_press(move || {
+                                            if let Some(f) = &cb {
+                                                f();
+                                            }
+                                        })
+                                        .child(text(move || {
+                                            tr(copy, MessageId::NavigatorPairNewCode)
+                                        })),
+                                    computed(move || self.busy.get()),
+                                )
+                            }
+                        },
+                    )),
             )
             .child(dynamic(move || {
                 let devices = self.devices.get();
@@ -1042,46 +1124,67 @@ impl ClientPairing {
                                     .first()
                                     .map(|e| format!("{e}:{}", host.port))
                                     .unwrap_or_default();
-                                item_card()
-                                    .test_id("pair-nearby-host")
-                                    .min_h(px(dimension::MOBILE_TOUCH))
-                                    .rounded(px(shape::MEDIA))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .bg(style::neutral(style::surface::BADGE))
-                                    .style_when(
-                                        move || selected.get(),
-                                        |s| {
-                                            s.border_color(style::color(ColorRole::Accent))
-                                                .bg(style::tint(ColorRole::Accent, 0.1))
-                                        },
-                                    )
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(space::SM))
-                                    .on_press(move || {
-                                        if !waiting() {
-                                            self.selected_pin.set(Some(pin.clone()));
+                                let label_name = host.host_name.clone();
+                                let label_endpoint = endpoint.clone();
+                                reactive_button(
+                                    move || {
+                                        if selected.get() {
+                                            ButtonTone::AccentSoft
+                                        } else {
+                                            ButtonTone::Surface
                                         }
-                                    })
-                                    .child(
-                                        style::icon("server")
+                                    },
+                                    ButtonSize::Default,
+                                )
+                                .test_id("pair-nearby-host")
+                                .accessibility_label(move || {
+                                    Some(format!("{label_name} {label_endpoint}").into())
+                                })
+                                .w_full()
+                                .h(px(dimension::MOBILE_TOUCH + space::MD))
+                                .px(px(space::MD))
+                                .py(px(space::SM))
+                                .justify_start()
+                                .rounded(px(shape::MEDIA))
+                                .disabled(disabled)
+                                .disabled_style(|s| s.opacity(1.0))
+                                .on_press(move || {
+                                    if !waiting() {
+                                        self.selected_pin.set(Some(pin.clone()));
+                                    }
+                                })
+                                .child(
+                                    style::icon("server")
+                                        .w(px(dimension::ICON))
+                                        .h(px(dimension::ICON))
+                                        .flex_none()
+                                        .text_color(style::color(ColorRole::Accent))
+                                        .accessibility_elements_hidden(true),
+                                )
+                                .child(
+                                    view()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .items_start()
+                                        .child(
+                                            text(host.host_name)
+                                                .modern_type(typography::PROJECT)
+                                                .truncate(),
+                                        )
+                                        .child(text(endpoint).modern_secondary().truncate()),
+                                )
+                                .child(when(
+                                    move || selected.get(),
+                                    move || {
+                                        style::icon("check")
                                             .w(px(dimension::ICON))
                                             .h(px(dimension::ICON))
-                                            .text_color(style::color(ColorRole::Accent)),
-                                    )
-                                    .child(
-                                        view()
-                                            .flex_col()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .child(
-                                                text(host.host_name)
-                                                    .modern_type(typography::PROJECT)
-                                                    .truncate(),
-                                            )
-                                            .child(text(endpoint).modern_secondary().truncate()),
-                                    )
+                                            .flex_none()
+                                            .text_color(style::color(ColorRole::Accent))
+                                            .accessibility_elements_hidden(true)
+                                    },
+                                ))
                             })
                             .collect::<Vec<_>>(),
                     )
@@ -1097,7 +1200,6 @@ impl ClientPairing {
                     )
                     .child(
                         dialog::field()
-                            .h(px(dimension::MOBILE_TOUCH))
                             .label(move || tr(copy, MessageId::NavigatorPairDeviceName))
                             .value(move || self.device_name.get())
                             .disabled(disabled)
@@ -1122,7 +1224,8 @@ impl ClientPairing {
                         .child(
                             dialog::field()
                                 .test_id("pair-code-input")
-                                .h(px(dimension::MOBILE_TOUCH))
+                                .font_family(typography::KEYBOARD_FAMILY)
+                                .tabular_nums()
                                 .placeholder(move || {
                                     tr(copy, MessageId::NavigatorPairCodePlaceholder)
                                 })
@@ -1153,6 +1256,7 @@ impl ClientPairing {
                         )
                 },
             ))
+            .child(style::divider())
             .child(
                 view()
                     .flex_col()
@@ -1164,7 +1268,6 @@ impl ClientPairing {
                     .child(
                         dialog::field()
                             .test_id("pair-link-input")
-                            .h(px(dimension::MOBILE_TOUCH))
                             .placeholder(move || tr(copy, MessageId::NavigatorPairLinkPlaceholder))
                             .label(move || tr(copy, MessageId::NavigatorPairLinkHeading))
                             .value(move || self.link.get())
@@ -1188,7 +1291,6 @@ impl ClientPairing {
                     .child(
                         dialog::field()
                             .test_id("pair-remote-address-input")
-                            .h(px(dimension::MOBILE_TOUCH))
                             .placeholder(move || {
                                 tr(copy, MessageId::NavigatorPairRemoteAddressPlaceholder)
                             })
@@ -1209,13 +1311,20 @@ impl ClientPairing {
                     )
                     .child(
                         dialog::actions().child(with_availability(
-                            dialog::action("link", Action::Neutral)
-                                .test_id("pair-submit-link")
-                                .disabled(disabled)
-                                .on_press(move || self.submit_link(copy))
-                                .child(text(move || {
-                                    tr(copy, MessageId::NavigatorPairConnectWithLink)
-                                })),
+                            dialog::text_action(move || {
+                                if self.selected_pin.get().is_none() {
+                                    Action::Primary
+                                } else {
+                                    Action::Neutral
+                                }
+                            })
+                            .test_id("pair-submit-link")
+                            .disabled(disabled)
+                            .on_press(move || self.submit_link(copy))
+                            .child(style::icon("link").accessibility_elements_hidden(true))
+                            .child(text(move || {
+                                tr(copy, MessageId::NavigatorPairConnectWithLink)
+                            })),
                             busy,
                         )),
                     ),

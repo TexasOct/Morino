@@ -358,8 +358,9 @@ pub(in crate::nsh) fn add_project_button(
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.h(px(dimension::MOBILE_TOUCH))
-                            .min_h(px(dimension::MOBILE_TOUCH))
+                        s.h(px(dimension::MOBILE_DIALOG_ACTION))
+                            .min_h(px(dimension::MOBILE_DIALOG_ACTION))
+                            .px(px(space::MD))
                             .bg(style::surface_fill(SurfaceRole::Card))
                     },
                 )

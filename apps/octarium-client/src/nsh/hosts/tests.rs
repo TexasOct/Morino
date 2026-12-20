@@ -258,21 +258,17 @@ fn pair_host_and_client_pages_keep_modal_open() {
     app.press("Show hosts");
     app.press("Manage hosts");
     assert!(app.has_test_id("host-manager"));
-    wait_for(&clock, &mut app, |app| {
-        app.has_test_id("host-pair-device-button")
-    });
-
-    app.press("Pair new device");
-    assert!(app.has_test_id("host-manager"));
-    assert!(app.labels.contains_key("Back"));
-    app.press("Back");
-
     wait_for(&clock, &mut app, |app| app.has_test_id("host-manager-pair"));
+    // Offline hosts must not advertise pairing as available.
+    assert!(!app.has_test_id("host-pair-device-button"));
+
     app.press("Pair with host");
     assert!(app.has_test_id("host-manager"));
     assert!(app.has_test_id("pair-link-input"));
     assert!(app.has_test_id("pair-remote-address-input"));
     assert!(app.has_test_id("pair-refresh-nearby"));
+    app.press("Back");
+    wait_for(&clock, &mut app, |app| app.has_test_id("host-manager-pair"));
 
     app.escape();
     assert!(!app.has_test_id("host-manager"));

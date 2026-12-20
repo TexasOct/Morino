@@ -395,23 +395,8 @@ pub(super) fn add_button(
     label: MessageId,
     unavailable: Memo<bool>,
 ) -> nsh_base::ButtonElement {
-    octarium_ui_kit::button::with_availability(
-        octarium_ui_kit::button::icon_button(
-            octarium_ui_kit::button::ButtonTone::Ghost,
-            octarium_ui_kit::button::ButtonSize::Dense,
-            "paperclip",
-        )
-        .size(px(dimension::COMPOSER_ACTION))
-        .rounded_full()
-        .bg(style::wash_surface())
-        .hover(|s| {
-            s.bg(style::tile_surface())
-                .text_color(style::color(style::ColorRole::Text))
-        })
-        .active(|s| s.bg(style::raised_surface())),
-        unavailable,
-    )
-    .accessibility_label(move || Some(tr(copy, label, &[]).into()))
+    octarium_ui_kit::button::with_availability(style::composer_attach_action(), unavailable)
+        .accessibility_label(move || Some(tr(copy, label, &[]).into()))
 }
 
 pub(super) fn add(state: Composer, copy: Translations) -> impl IntoElement {

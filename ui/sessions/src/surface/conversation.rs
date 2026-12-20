@@ -422,10 +422,41 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         .child(when(
             move || session.get().is_none() && !connected.get(),
             move || {
-                octarium_ui_kit::surface::pane_notice(
-                    octarium_ui_kit::style::ColorRole::Warning,
+                let connect =
+                    use_context::<octarium_ui_surface::frame::dialog::ConnectHostTrigger>();
+                let has_connect = connect.is_some();
+                octarium_ui_kit::surface::empty_state(
+                    "message-square",
                     move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellNotConnected, &[])),
+                    move || {
+                        copy.with(|i| {
+                            i.borrow_mut()
+                                .tr(MessageId::NavigatorHostConnectionClosed, &[])
+                        })
+                    },
                 )
+                .test_id("session-disconnected-empty")
+                .child(when(
+                    move || has_connect,
+                    move || {
+                        let connect = connect.clone();
+                        octarium_ui_surface::frame::dialog::action(
+                            "link",
+                            octarium_ui_surface::frame::dialog::Action::Primary,
+                        )
+                        .test_id("session-connect-host")
+                        .on_press(move || {
+                            if let Some(trigger) = &connect {
+                                (trigger.0)();
+                            }
+                        })
+                        .child(text(move || {
+                            copy.with(|i| {
+                                i.borrow_mut().tr(MessageId::NavigatorPairConnectHost, &[])
+                            })
+                        }))
+                    },
+                ))
             },
         ))
         .child(when(

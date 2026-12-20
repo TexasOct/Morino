@@ -19,6 +19,7 @@ use crate::{
     controller::{AgentTarget, SettingsInput, SettingsSlot, SettingsSubmission},
 };
 
+mod mobile_sheet;
 mod search;
 
 use octarium_ui_kit::viewport;
@@ -101,9 +102,16 @@ pub(super) fn agent_selector(state: Composer, copy: Translations) -> impl IntoEl
 
 /// Model and thinking choices for the current session.
 pub(super) fn toolbar(state: Composer, copy: Translations) -> impl IntoElement {
-    super::composer_picker_group()
-        .child(selector_rows(state.clone(), copy))
-        .child(secondary_overflow(state, copy))
+    dynamic(move || {
+        if style::is_mobile_composer() {
+            mobile_sheet::trigger_and_sheet(state.clone(), copy).into_element()
+        } else {
+            super::composer_picker_group()
+                .child(selector_rows(state.clone(), copy))
+                .child(secondary_overflow(state.clone(), copy))
+                .into_element()
+        }
+    })
 }
 
 pub(super) fn settings_feedback(state: Composer) -> Memo<String> {
@@ -825,9 +833,13 @@ fn picker_with_options(
         .flex_shrink(1.0)
         .min_w(px(0.0))
         .min_h(px(dimension::COMPOSER_ACTION))
-        .style_when(style::is_touch_layout, |s| {
-            s.h(px(dimension::MOBILE_TOUCH))
-                .min_h(px(dimension::MOBILE_TOUCH))
+        .style_when(style::is_touch_layout, move |s| {
+            let h = if pill {
+                dimension::MOBILE_DIALOG_ACTION
+            } else {
+                dimension::MOBILE_TOUCH
+            };
+            s.h(px(h)).min_h(px(h))
         })
         .px(px(dimension::COMPOSER_PICKER_INSET_X))
         .py(px(dimension::COMPOSER_PICKER_INSET_Y))

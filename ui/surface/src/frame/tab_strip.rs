@@ -219,7 +219,7 @@ fn render_mobile_tab_bar(
     frame: Rc<RefCell<WorkspaceFrame>>,
     revision: ReadSignal<u64>,
 ) -> impl IntoElement {
-    let (specs, tucked, sink, locale, guards, closing) = {
+    let (specs, tucked, sink, locale, guards, closing, providers) = {
         let f = frame.borrow();
         (
             collect_stage_specs(&f),
@@ -228,6 +228,7 @@ fn render_mobile_tab_bar(
             f.state.snapshot().locale,
             f.state.guards().clone(),
             f.state.close_queue().pending() > 0,
+            f.state.registry().providers().cloned().collect::<Vec<_>>(),
         )
     };
     let changes = guards.snapshot();
@@ -243,6 +244,40 @@ fn render_mobile_tab_bar(
             spec.leaves.into_iter().map(move |leaf| (stage_id, leaf))
         })
         .collect();
+    let mut open_resources: std::collections::HashSet<ResourceKey> = flat_panes
+        .iter()
+        .map(|(_, leaf)| leaf.resource.clone())
+        .collect();
+    for item in &tucked {
+        open_resources.insert(item.resource.clone());
+    }
+    let alert_providers = providers.clone();
+    let alert_open = open_resources.clone();
+    let unopened_alert = computed(move || {
+        let mut best: Option<(u8, ColorRole)> = None;
+        for provider in &alert_providers {
+            for item in provider.workspace_resources() {
+                if alert_open.contains(&item.resource) {
+                    continue;
+                }
+                let candidate = if item.attention {
+                    Some((0, ColorRole::Warning))
+                } else if item.status == StatusLight::Error {
+                    Some((1, ColorRole::Danger))
+                } else if item.status == StatusLight::Running {
+                    Some((2, ColorRole::Accent))
+                } else {
+                    None
+                };
+                if let Some((rank, role)) = candidate
+                    && best.is_none_or(|(best_rank, _)| rank < best_rank)
+                {
+                    best = Some((rank, role));
+                }
+            }
+        }
+        best.map(|(_, role)| role)
+    });
     let scroll_tabs = flat_panes.len() > 3;
     let active_frame = frame.clone();
     let active_pair = computed(move || {
@@ -290,9 +325,9 @@ fn render_mobile_tab_bar(
             .min_w(px(if scroll_tabs { 108.0 } else { 0.0 }))
             .flex_row()
             .items_center()
-            .justify_center()
+            .justify_start()
             .gap(px(6.0))
-            .px(px(6.0))
+            .px(px(space::MD))
             .rounded(px(style::shape::MOBILE_TAB))
             .text_color(move || {
                 style::color(if is_active.get() {
@@ -422,6 +457,7 @@ fn render_mobile_tab_bar(
         .trigger(
             nsh_base::button()
                 .test_id("mobile-tab-actions")
+                .relative()
                 .flex_none()
                 .w(px(dimension::MOBILE_TOUCH))
                 .h(px(dimension::MOBILE_TOUCH))
@@ -451,7 +487,24 @@ fn render_mobile_tab_bar(
                     style::icon("ellipsis")
                         .size(px(dimension::MOBILE_HEADER_ICON))
                         .accessibility_elements_hidden(true),
-                ),
+                )
+                .child(when(
+                    move || unopened_alert.get().is_some(),
+                    move || {
+                        view()
+                            .test_id("mobile-tab-actions-alert")
+                            .pointer_events(nsh_core::element::PointerEvents::None)
+                            .absolute()
+                            .top(px(8.0))
+                            .right(px(8.0))
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(move || {
+                                style::color(unopened_alert.get().unwrap_or(ColorRole::Accent))
+                            })
+                    },
+                )),
         )
         .child(each(
             move || vec![menu_opening.get()],
@@ -508,6 +561,59 @@ fn render_mobile_tab_bar(
                         })
                         .into_element(),
                     );
+                }
+                let mut seen_unopened = std::collections::HashSet::new();
+                let mut unopened_items = Vec::new();
+                for provider in &providers {
+                    for item in provider.workspace_resources() {
+                        if open_resources.contains(&item.resource)
+                            || !seen_unopened.insert(item.resource.clone())
+                        {
+                            continue;
+                        }
+                        unopened_items.push(item);
+                        if unopened_items.len() >= 8 {
+                            break;
+                        }
+                    }
+                    if unopened_items.len() >= 8 {
+                        break;
+                    }
+                }
+                if !unopened_items.is_empty() {
+                    rows.push(menu_separator().into_element());
+                    for item in unopened_items {
+                        let (icon_name, icon_color) = if item.attention {
+                            ("circle-dot", ColorRole::Warning)
+                        } else if item.status == StatusLight::Error {
+                            ("alert-circle", ColorRole::Danger)
+                        } else if item.status == StatusLight::Running {
+                            ("circle-dot", ColorRole::Accent)
+                        } else {
+                            (item.icon, ColorRole::Muted)
+                        };
+                        let res = item.resource;
+                        let open_sink = menu_sink.clone();
+                        rows.push(
+                            menu_item_with_leading(
+                                style::icon(icon_name)
+                                    .w(px(dimension::MENU_ICON))
+                                    .h(px(dimension::MENU_ICON))
+                                    .text_color(style::color(icon_color)),
+                                item.title,
+                            )
+                            .disabled_style(|s| s.opacity(1.0))
+                            .disabled(move || blocked.get())
+                            .on_select(move || {
+                                open_sink(HostCommand::OpenPanel {
+                                    slot: SurfaceSlot::Tiling,
+                                    resource: res.clone(),
+                                    placement: PlacementHint::NewStage,
+                                });
+                            })
+                            .into_element(),
+                        );
+                    }
                 }
                 let active_close = {
                     let f = menu_frame.borrow();

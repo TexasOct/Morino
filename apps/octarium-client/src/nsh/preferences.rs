@@ -94,6 +94,7 @@ pub(super) fn install(
     // preference store is reached.
     let directory = crate::persistence::preferences::client_directory();
     let local_directory = directory.clone();
+    let file_tree_directory = directory.clone();
     let syntax_directory = directory.join("syntax-resources");
     #[cfg(not(target_os = "ios"))]
     let open_remote = crate::persistence::preferences::open_profile_preferences(
@@ -113,11 +114,20 @@ pub(super) fn install(
     if let Ok(preferences) = &preferences {
         crate::nsh::process::retain_preference_shutdown(preferences.shutdown_handle());
     }
-    let file_tree = preferences.as_ref().ok().map(|prefs| {
-        Arc::new(crate::persistence::preferences::LocalFileTreePreferences(
-            prefs.local_state(),
-        )) as Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>
-    });
+    #[cfg(not(target_os = "ios"))]
+    let file_tree = {
+        let _ = &file_tree_directory;
+        preferences.as_ref().ok().map(|prefs| {
+            Arc::new(crate::persistence::preferences::LocalFileTreePreferences(
+                prefs.local_state(),
+            )) as Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>
+        })
+    };
+    #[cfg(target_os = "ios")]
+    let file_tree: Option<Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>> =
+        Some(Arc::new(
+            crate::persistence::preferences::DeviceFileTreePreferences::load(&file_tree_directory),
+        ));
     let version = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
         .filter(|value| !value.is_empty())
         .unwrap_or(env!("CARGO_PKG_VERSION"));

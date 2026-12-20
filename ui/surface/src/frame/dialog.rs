@@ -11,6 +11,10 @@ pub use shared::{
     actions, backdrop, card, close_button, gutter, heading, marker, notice, notice_text, overlay,
 };
 
+/// Optional shell-provided callback to open the host connection / pairing flow.
+#[derive(Clone)]
+pub struct ConnectHostTrigger(pub std::rc::Rc<dyn Fn()>);
+
 #[derive(Clone, Copy)]
 pub enum Action {
     Neutral,
@@ -36,6 +40,13 @@ pub fn text_action(tone: impl Fn() -> Action + Copy + 'static) -> nsh_base::Butt
     shared::text_action(move || tone().into())
 }
 
+fn touch() -> bool {
+    matches!(
+        idiom(),
+        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
+    )
+}
+
 pub fn field() -> nsh_core::element::Input {
     input()
         .modern_type(typography::UI)
@@ -43,6 +54,7 @@ pub fn field() -> nsh_core::element::Input {
         .w_full()
         .min_w(px(0.0))
         .h(px(dimension::DIALOG_FIELD))
+        .style_when(touch, |s| s.h(px(dimension::MOBILE_TOUCH)))
         .px(px(space::MD))
         .placeholder_color(placeholder_quiet)
         .bg(style::surface_fill(SurfaceRole::DialogField))

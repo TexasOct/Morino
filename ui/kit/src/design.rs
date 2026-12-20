@@ -113,6 +113,7 @@ pub enum ColorRole {
     AttachmentRemoveInk,
     Composer,
     ComposerBorder,
+    ControlThumb,
 }
 
 /// The preview's semantic palette, with no per-feature color literals.
@@ -174,6 +175,7 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::AttachmentRemoveHover => (0x243b4d, 0x243b4d),
         ColorRole::Composer => (0xffffff, 0x34424c),
         ColorRole::ComposerBorder => (0xd0dfe9, 0x465a68),
+        ColorRole::ControlThumb => (0xffffff, 0xf4f8fc),
     };
     ColorPair { light, dark }
 }
@@ -485,7 +487,7 @@ pub mod surfaces {
             (Vibrancy, Canvas) => (paint(p.pane_vib.light, 0.88), paint(p.pane_vib.dark, 0.84)),
             (Vibrancy, Card) => (paint(p.ink.light, 0.03), paint(p.ink.dark, 0.035)),
             (Vibrancy, Popover) => (paint(p.chrome.light, 0.95), paint(p.chrome.dark, 0.92)),
-            (Vibrancy, Modal) => (paint(p.pane.light, 0.98), paint(p.chrome.dark, 0.96)),
+            (Vibrancy, Modal) => (paint(p.pane.light, 1.0), paint(p.chrome.dark, 1.0)),
         };
         let (light_edge, dark_edge) = match (mode, role) {
             (_, Shell) => (0.0, 0.0),
@@ -878,11 +880,11 @@ pub mod typography {
     };
     pub const MOBILE_BAR_TITLE: TypeRole = TypeRole {
         size: 16.0,
-        line_height: 22.0,
+        line_height: 20.0,
     };
     pub const MOBILE_BAR_SUBTITLE: TypeRole = TypeRole {
         size: 12.0,
-        line_height: 16.0,
+        line_height: 15.0,
     };
     pub const MOBILE_HOST: TypeRole = TypeRole {
         size: 18.0,
@@ -1034,8 +1036,18 @@ pub mod dimension {
     pub const MOBILE_TABS_HEIGHT: f32 = 52.0;
     pub const MOBILE_TABS_SHORT: f32 = 50.0;
     pub const MOBILE_TAB_BUTTON: f32 = 40.0;
-    pub const MOBILE_ADD_CIRCLE: f32 = 34.0;
-    pub const MOBILE_HEADER_ICON: f32 = 21.0;
+    pub const MOBILE_ADD_CIRCLE: f32 = 32.0;
+    /// Visual diameter of circular composer actions centered inside a `MOBILE_TOUCH` hit target.
+    pub const MOBILE_COMPOSER_ACTION: f32 = 32.0;
+    /// Visual height of compact inline/card buttons (permissions, extension actions)
+    /// centered inside a `MOBILE_TOUCH` hit target.
+    pub const MOBILE_COMPACT_ACTION: f32 = 32.0;
+    /// Vertical transparent hit halo above and below a `MOBILE_COMPACT_ACTION` cap
+    /// inside a `MOBILE_TOUCH` touch target.
+    pub const MOBILE_COMPACT_ACTION_HALO_Y: f32 = (MOBILE_TOUCH - MOBILE_COMPACT_ACTION) / 2.0;
+    /// Visual height of dialog, CTA, and compact toolbar buttons on touch layouts.
+    pub const MOBILE_DIALOG_ACTION: f32 = 36.0;
+    pub const MOBILE_HEADER_ICON: f32 = 19.0;
     pub const MOBILE_INSET_X: f32 = 6.0;
     pub const MOBILE_INSET_BOTTOM: f32 = 6.0;
     pub const MOBILE_READING_INSET_X: f32 = 18.0;
@@ -1811,6 +1823,13 @@ mod tests {
         assert_eq!(dimension::COMPOSER_TEXTAREA, 45.0);
         assert_eq!(dimension::DENSE_CONTROL_HEIGHT, 28.0);
         assert_eq!(dimension::COMPOSER_ACTION, 30.0);
+        assert_eq!(dimension::MOBILE_ADD_CIRCLE, 32.0);
+        assert_eq!(dimension::MOBILE_COMPOSER_ACTION, 32.0);
+        assert_eq!(dimension::MOBILE_COMPACT_ACTION, 32.0);
+        assert_eq!(dimension::MOBILE_COMPACT_ACTION_HALO_Y, 6.0);
+        assert_eq!(dimension::MOBILE_DIALOG_ACTION, 36.0);
+        assert!(dimension::MOBILE_COMPACT_ACTION < dimension::MOBILE_DIALOG_ACTION);
+        assert!(dimension::MOBILE_DIALOG_ACTION < dimension::MOBILE_TOUCH);
         assert_eq!(dimension::STATUS_DOT, 6.0);
         assert_eq!(state::DISABLED_OPACITY, 0.45);
     }

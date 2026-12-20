@@ -367,3 +367,114 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
     drop(worker);
     server.join().unwrap();
 }
+
+#[test]
+fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
+    use std::sync::{Arc, Mutex};
+
+    use octarium_api::snapshots::{RegistrySnapshot, RegistryVersion};
+    use octarium_domain::workspace::{ProjectId, ProjectMetadata};
+    use octarium_protocol::Outcome;
+    use octarium_wire::{
+        catalog::WireRegistrySnapshot,
+        ids::{WireBackendId, WireServiceId},
+        lifecycle::OPERATION_REGISTRY_SNAPSHOT,
+    };
+
+    let initial = RegistrySnapshot {
+        version: Some(RegistryVersion {
+            generation: "gen-1".into(),
+            revision: 1,
+        }),
+        ..Default::default()
+    };
+    let project_id =
+        ProjectId::from_persisted_path(std::path::Path::new("/tmp/demo-repo")).unwrap();
+    let updated = RegistrySnapshot {
+        version: Some(RegistryVersion {
+            generation: "gen-1".into(),
+            revision: 2,
+        }),
+        projects: vec![ProjectMetadata {
+            id: project_id.clone(),
+            display_name: "demo-repo".into(),
+            description: None,
+        }],
+        ..Default::default()
+    };
+    let current = Arc::new(Mutex::new(WireRegistrySnapshot::from(&initial)));
+    let served = current.clone();
+    let service_wire = WireServiceId {
+        backend: WireBackendId {
+            value: "idle-sync".into(),
+        },
+        epoch: 3,
+    };
+    let peer = crate::ipc::fixtures::ScriptedControl::with_registry_at(
+        octarium_wire::registry::WireClientImport {
+            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            backend: WireBackendId {
+                value: "idle-sync".into(),
+            },
+            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+            bytes: vec![],
+        },
+        service_wire,
+        move |request| {
+            if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT {
+                let body = serde_json::to_value(served.lock().unwrap().clone()).unwrap();
+                return Some(Outcome::Completed { body });
+            }
+            None
+        },
+    );
+    let service = peer.control.daemon_service_id().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut primary = BackendOwner::new(
+        crate::management::LocalProfile::attach(peer.socket.clone()),
+        directory.path().join("client"),
+    );
+    primary.install_test_control(peer.control.clone());
+
+    let mut pool = DaemonPool::default();
+    pool.set_primary_connected(service.clone(), &initial, None);
+    let mut model = Snapshot::connecting(1);
+    model.connected = true;
+    assert!(pool.apply_primary_to_model(&mut model));
+    assert!(model.projects.is_empty());
+
+    *current.lock().unwrap() = WireRegistrySnapshot::from(&updated);
+    pool.schedule_primary_registry_refresh_now();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = runtime.enter();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        pool.poll(
+            &mut primary,
+            None,
+            &ReconnectState::default(),
+            Some(&service.backend),
+            &mut model,
+            Waker::noop(),
+        );
+        if model.projects.iter().any(|p| p.id == project_id) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "idle daemon registry did not refresh"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(model.registry_version.as_ref().map(|v| v.revision), Some(2));
+    assert!(
+        model
+            .daemons
+            .iter()
+            .any(|row| row.primary && row.projects.iter().any(|p| p.id == project_id))
+    );
+}

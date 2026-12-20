@@ -21,11 +21,13 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use crate::ClientControl;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::ipc::fixtures::scripted_registry_daemon;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use crate::ipc::{CompletedPairing, PairInput, pair_with_host};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::management::{LocalLaunch, LocalProfile, ensure_private_directory};
 pub use crate::persistence::preferences::{
-    ClientDraftPersistenceHost, LocalFileTreePreferences, load_local_preferences,
-    open_profile_preferences, open_remote_preferences,
+    ClientDraftPersistenceHost, DeviceFileTreePreferences, LocalFileTreePreferences,
+    load_local_preferences, open_profile_preferences, open_remote_preferences,
 };
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use crate::runtime::{ClientInstaller, Feature, FeatureOwner};
@@ -240,6 +242,15 @@ impl Connection {
         url: String,
     ) -> Result<Receiver<Result<(), String>>, String> {
         self.0.add_daemon_url(id, label, url)
+    }
+
+    /// Persist a freshly paired TLS profile and connect it inside the worker.
+    pub fn add_paired_and_connect(
+        &self,
+        draft: crate::daemon::ProfileDraft,
+        expected_backend: octarium_api::BackendId,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        self.0.add_paired_and_connect(draft, expected_backend)
     }
 
     /// Return the currently attached workspace lane for `workspace`, if any.

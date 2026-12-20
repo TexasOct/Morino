@@ -113,7 +113,12 @@ pub(super) fn install_effects(
         .providers()
         .find(|p| p.descriptor().primary_candidate)
         .cloned();
-    let candidate = computed(move || primary.as_ref().and_then(|p| p.primary_resource()));
+    let candidate = computed(move || {
+        primary
+            .as_ref()
+            .map(|p| p.initial_workspace_resources())
+            .unwrap_or_default()
+    });
     effect(move || {
         restored_revision.get();
         let Some(id) = scope.get() else {
@@ -122,9 +127,10 @@ pub(super) fn install_effects(
         if active_scope.borrow().as_deref() != Some(id.as_str()) {
             return;
         }
-        let Some(resource) = candidate.get() else {
+        let resources = candidate.get();
+        if resources.is_empty() {
             return;
-        };
+        }
         untracked(|| {
             if current
                 .frame
@@ -137,9 +143,19 @@ pub(super) fn install_effects(
                 current.mutate(|frame| {
                     let _ = frame.state_mut().open_panel(
                         SurfaceSlot::Tiling,
-                        resource,
+                        resources[0].clone(),
                         PlacementHint::ActivePane,
                     );
+                    for resource in &resources[1..] {
+                        let _ = frame.state_mut().open_panel(
+                            SurfaceSlot::Tiling,
+                            resource.clone(),
+                            PlacementHint::NewStage,
+                        );
+                    }
+                    if resources.len() > 1 {
+                        let _ = frame.state_mut().focus_resource(&resources[0]);
+                    }
                 });
             }
         });
@@ -189,11 +205,15 @@ fn install_startup_workspace_navigation(shell: &ShellState) {
             return;
         }
         let candidate = model.with(|m| {
-            if !m.connected || m.registry_request != Some(m.request) {
-                return None;
-            }
             if m.selected.is_some() {
                 return Some(None);
+            }
+            let ready = (m.connected && m.registry_request == Some(m.request))
+                || m.daemons
+                    .iter()
+                    .any(|d| d.connected && !d.workspaces.is_empty());
+            if !ready {
+                return None;
             }
             let saved = startup_store
                 .read(&Selector::navigation(MAIN_WINDOW))
@@ -201,8 +221,8 @@ fn install_startup_workspace_navigation(shell: &ShellState) {
                 .workspace;
             let chosen = saved
                 .filter(|key| m.workspace_available(key))
-                .or_else(|| m.first_available_workspace());
-            Some(chosen)
+                .or_else(|| m.preferred_available_workspace());
+            chosen.map(Some)
         });
         if let Some(chosen) = candidate {
             restored.set(true);

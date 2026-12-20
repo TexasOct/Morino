@@ -90,6 +90,11 @@ impl ShellModals {
     fn install(state: &ShellState, _copy: Locale) -> Self {
         let hosts = hosts::HostManager::new(state.notifications);
         hosts.bind_guards(state.guards().clone());
+        if state.link.connection.is_some() {
+            provide_context(octarium_ui_surface::frame::dialog::ConnectHostTrigger(
+                std::rc::Rc::new(move || hosts.open_pair_client()),
+            ));
+        }
         let archive = archive::ArchiveState::new();
         let naming = naming::NamingState::new();
         let removal = project_actions::Removal::new();
@@ -174,6 +179,13 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let model = state.link.model;
     let empty = state.clone();
     let idle = state.clone();
+    let empty_overlay = computed(move || {
+        empty.read(|s| {
+            s.main_page().is_none()
+                && s.panes().values().all(|p| p.items.is_empty())
+                && !s.drawer_stage().visible
+        })
+    });
     let has_connection = state.link.connection.is_some();
     let page_check = state.clone();
     let showing_page = computed(move || page_check.read(|s| s.main_page().is_some()));
@@ -305,15 +317,20 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                     |s| s.px(px(dimension::MOBILE_INSET_X)),
                                 )
                                 .bg(AdaptiveColor::TRANSPARENT)
-                                .child(state.mount())
+                                .child(
+                                    view()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .min_h(px(0.0))
+                                        .style_when(
+                                            move || empty_overlay.get(),
+                                            |s| s.opacity(0.0),
+                                        )
+                                        .child(state.mount()),
+                                )
                                 .child(when(
-                                    move || {
-                                        empty.read(|s| {
-                                            s.main_page().is_none()
-                                                && s.panes().values().all(|p| p.items.is_empty())
-                                                && !s.drawer_stage().visible
-                                        })
-                                    },
+                                    move || empty_overlay.get(),
                                     move || {
                                         let idle = idle.clone();
                                         let loading = computed(move || {
@@ -409,23 +426,34 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                             },
                                                             move || {
                                                                 model.with(|m| {
-                                                                    m.error
-                                                                        .clone()
-                                                                        .unwrap_or_else(|| {
+                                                                    match m.error.as_deref() {
+                                                                        Some(err)
+                                                                            if !m.connected
+                                                                                && (err.starts_with("the daemon connection ended")
+                                                                                    || err.contains("transport is closed")
+                                                                                    || err.contains("connection reset")
+                                                                                    || err.to_ascii_lowercase().contains("unexpected eof")) =>
+                                                                        {
                                                                             tr(
                                                                                 copy,
-                                                                                if !m.connected {
-                                                                                    T::NavigatorNotConnectedHint
-                                                                                } else if m
-                                                                                    .selected
-                                                                                    .is_some()
-                                                                                {
-                                                                                    T::ShellNoSessionsDetail
-                                                                                } else {
-                                                                                    T::ShellNoWorkspaceDetail
-                                                                                },
+                                                                                T::NavigatorHostConnectionClosed,
                                                                             )
-                                                                        })
+                                                                        }
+                                                                        Some(err) => err.to_owned(),
+                                                                        None => tr(
+                                                                            copy,
+                                                                            if !m.connected {
+                                                                                T::NavigatorNotConnectedHint
+                                                                            } else if m
+                                                                                .selected
+                                                                                .is_some()
+                                                                            {
+                                                                                T::ShellNoSessionsDetail
+                                                                            } else {
+                                                                                T::ShellNoWorkspaceDetail
+                                                                            },
+                                                                        ),
+                                                                    }
                                                                 })
                                                             },
                                                         )
@@ -441,14 +469,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                                     octarium_ui_surface::frame::dialog::Action::Primary,
                                                                 )
                                                                 .test_id("empty-connect-host")
-                                                                .style_when(
-                                                                    move || compact.get(),
-                                                                    |s| {
-                                                                        s.min_h(px(
-                                                                            dimension::MOBILE_TOUCH,
-                                                                        ))
-                                                                    },
-                                                                )
                                                                 .on_press(move || {
                                                                     host_manager.open_pair_client();
                                                                 })
@@ -1766,5 +1786,82 @@ mod tests {
         app.press("Settings");
         assert!(app.labels.contains_key("Back"));
         assert!(app.back_press());
+    }
+
+    #[test]
+    fn mobile_header_places_title_above_subtitle_and_scopes_actions_by_state() {
+        let insets = nsh_core::EdgeInsets {
+            top: Points(59.0),
+            right: Points(0.0),
+            bottom: Points(34.0),
+            left: Points(0.0),
+        };
+        let is_hidden = |app: &Harness, id: &str| {
+            app.ids
+                .get(id)
+                .and_then(|node| app.frames.get(node))
+                .is_none_or(|frame| frame.size.width.0 == 0.0)
+        };
+
+        // Disconnected phone: title above subtitle, search hidden, tools stays visible until sidebar opens.
+        let mut offline = Harness::phone(&Root::new::<OfflineShell>(|| ()), 402., 874., insets, 0.0);
+        let offline_title = offline
+            .core
+            .measure(offline.ids["mobile-header-title"])
+            .unwrap();
+        let offline_subtitle = offline
+            .core
+            .measure(offline.ids["mobile-header-subtitle"])
+            .unwrap();
+        assert!(
+            offline_title.page.y.0 < offline_subtitle.page.y.0,
+            "mobile header title must sit above status subtitle"
+        );
+        assert!(is_hidden(&offline, "mobile-search-button"));
+        assert!(!is_hidden(&offline, "mobile-tools-button"));
+        assert!(is_hidden(&offline, "mobile-add-button"));
+
+        press_test_id(&mut offline, "mobile-workspace-trigger");
+        assert!(is_hidden(&offline, "mobile-tools-button"));
+        assert!(offline.back_press());
+        assert!(!is_hidden(&offline, "mobile-tools-button"));
+
+        // Connected phone with workspace: title above subtitle, all canvas actions visible, hidden when sidebar opens.
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mut connected =
+            Harness::phone(&Root::new::<SeededShell>(|| ()), 402., 874., insets, 0.0);
+        let title = connected
+            .core
+            .measure(connected.ids["mobile-header-title"])
+            .unwrap();
+        let subtitle = connected
+            .core
+            .measure(connected.ids["mobile-header-subtitle"])
+            .unwrap();
+        assert!(
+            title.page.y.0 < subtitle.page.y.0,
+            "connected mobile header title must sit above metadata subtitle"
+        );
+        for id in [
+            "mobile-search-button",
+            "mobile-tools-button",
+            "mobile-add-button",
+        ] {
+            let width = connected.frames[&connected.ids[id]].size.width.0;
+            assert_eq!(width, dimension::MOBILE_TOUCH, "{id} should be visible");
+        }
+
+        press_test_id(&mut connected, "mobile-workspace-trigger");
+        for id in [
+            "mobile-search-button",
+            "mobile-tools-button",
+            "mobile-add-button",
+        ] {
+            assert!(
+                is_hidden(&connected, id),
+                "{id} must hide while full-screen sidebar is open"
+            );
+        }
     }
 }

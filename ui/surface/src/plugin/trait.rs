@@ -267,6 +267,16 @@ pub trait PanelInstance: 'static {
     fn on_lifecycle(&self, _event: LifecycleEvent) {}
 }
 
+/// A summary of a workspace-scoped resource offered by a provider for quick switching.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceResourceSummary {
+    pub resource: ResourceKey,
+    pub title: String,
+    pub icon: &'static str,
+    pub status: StatusLight,
+    pub attention: bool,
+}
+
 /// A factory for one kind of panel.
 pub trait PanelProvider: 'static {
     fn descriptor(&self) -> PanelDescriptor;
@@ -304,6 +314,16 @@ pub trait PanelProvider: 'static {
     /// The initial resource a primary provider offers for an empty pane.
     fn primary_resource(&self) -> Option<ResourceKey> {
         Some(ResourceKey::new(self.descriptor().kind, "primary"))
+    }
+
+    /// Resources to hydrate when opening a cold workspace (first item stays focused).
+    fn initial_workspace_resources(&self) -> Vec<ResourceKey> {
+        self.primary_resource().into_iter().collect()
+    }
+
+    /// Workspace resources available for quick switching, ordered by priority.
+    fn workspace_resources(&self) -> Vec<WorkspaceResourceSummary> {
+        Vec::new()
     }
 
     /// Contributions this provider adds to a tiling pane's `+` menu.

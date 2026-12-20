@@ -1593,6 +1593,46 @@ pub fn send_action_with_status(
     composer_send_action(unavailable, sending, computed(|| true))
 }
 
+fn composer_action_target() -> nsh_base::ButtonElement {
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .w(px(dimension::COMPOSER_ACTION))
+        .h(px(dimension::COMPOSER_ACTION))
+        .style_when(is_touch_layout, |s| {
+            s.w(px(dimension::MOBILE_TOUCH))
+                .h(px(dimension::MOBILE_TOUCH))
+        })
+        .rounded_full()
+        .bg(AdaptiveColor::TRANSPARENT)
+        .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
+        .active(|s| {
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
+        })
+        .focus_visible(|s| {
+            s.outline(px(dimension::FOCUS_RING))
+                .outline_color(color(ColorRole::Focus))
+        })
+}
+
+fn composer_action_cap() -> nsh_core::element::View {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .w(px(dimension::COMPOSER_ACTION))
+        .h(px(dimension::COMPOSER_ACTION))
+        .style_when(is_touch_layout, |s| {
+            s.w(px(dimension::MOBILE_COMPOSER_ACTION))
+                .h(px(dimension::MOBILE_COMPOSER_ACTION))
+        })
+        .rounded_full()
+}
+
 pub fn composer_send_action(
     unavailable: Memo<bool>,
     sending: Memo<bool>,
@@ -1627,68 +1667,100 @@ pub fn composer_send_action(
             neutral(surface::COMPOSER_ACTION_EDGE)
         }
     };
-    quiet_button()
-        .w(px(dimension::COMPOSER_ACTION))
-        .h(px(dimension::COMPOSER_ACTION))
-        .style_when(is_touch_layout, |s| {
-            s.w(px(dimension::MOBILE_TOUCH))
-                .h(px(dimension::MOBILE_TOUCH))
-        })
-        .rounded_full()
-        .bg(background)
-        .border(px(dimension::BORDER))
-        .border_color(edge)
-        .text_color(foreground)
-        .hover(|style| {
-            style
-                .bg(color(ColorRole::AccentHover))
-                .text_color(color(ColorRole::OnAccent))
-        })
-        .active(|style| {
-            style
-                .bg(color(ColorRole::Accent))
-                .text_color(color(ColorRole::OnAccent))
-                .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
-        })
-        .disabled_style(|style| style.bg(background).text_color(foreground).opacity(1.0))
-        .child(dynamic(move || {
-            if sending.get() {
-                icon("loader-circle")
-                    .w(px(dimension::COMPOSER_ACTION_ICON))
-                    .h(px(dimension::COMPOSER_ACTION_ICON))
-                    .style_when(animations_active, |s| s.animate_spin())
-                    .into_element()
-            } else {
-                icon("arrow-up")
-                    .w(px(dimension::COMPOSER_ACTION_ICON))
-                    .h(px(dimension::COMPOSER_ACTION_ICON))
-                    .into_element()
-            }
-        }))
+    composer_action_target()
+        .disabled_style(|style| style.bg(AdaptiveColor::TRANSPARENT).opacity(1.0))
+        .child(
+            composer_action_cap()
+                .test_id("composer-send-cap")
+                .bg(background)
+                .border(px(dimension::BORDER))
+                .border_color(edge)
+                .text_color(foreground)
+                .hover(move |style| {
+                    style
+                        .bg(move || {
+                            if ready() {
+                                color(ColorRole::AccentHover).into()
+                            } else {
+                                background()
+                            }
+                        })
+                        .text_color(move || {
+                            if ready() {
+                                color(ColorRole::OnAccent)
+                            } else {
+                                foreground()
+                            }
+                        })
+                })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
+                .child(dynamic(move || {
+                    if sending.get() {
+                        icon("loader-circle")
+                            .w(px(dimension::COMPOSER_ACTION_ICON))
+                            .h(px(dimension::COMPOSER_ACTION_ICON))
+                            .style_when(animations_active, |s| s.animate_spin())
+                            .into_element()
+                    } else {
+                        icon("arrow-up")
+                            .w(px(dimension::COMPOSER_ACTION_ICON))
+                            .h(px(dimension::COMPOSER_ACTION_ICON))
+                            .into_element()
+                    }
+                })),
+        )
 }
 
 /// The running session's stop command (C22). Caller owns whether it is shown,
 /// its accessible name and cancellation callback; no running state is created.
 pub fn stop_action() -> nsh_base::ButtonElement {
-    quiet_button()
-        .size(px(dimension::COMPOSER_ACTION))
-        .style_when(is_touch_layout, |s| s.size(px(dimension::MOBILE_TOUCH)))
-        .rounded_full()
-        .bg(neutral(surface::COMPOSER_ACTION_FILL))
-        .border(px(dimension::BORDER))
-        .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
-        .text_color(color(ColorRole::StopMark))
-        .hover(|s| {
-            s.bg(neutral(surface::ACTION_HOVER))
-                .text_color(color(ColorRole::Text))
-        })
-        .active(|s| s.bg(neutral(surface::GLASS_ACTIVE)))
-        .disabled_style(|s| s.opacity(disabled_opacity()))
+    composer_action_target()
+        .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
         .child(
-            view()
-                .size(px(dimension::COMPOSER_STOP_MARK))
-                .rounded(px(shape::STOP_MARK))
-                .bg(color(ColorRole::StopMark)),
+            composer_action_cap()
+                .test_id("composer-stop-cap")
+                .bg(neutral(surface::COMPOSER_ACTION_FILL))
+                .border(px(dimension::BORDER))
+                .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
+                .text_color(color(ColorRole::StopMark))
+                .hover(|s| {
+                    s.bg(neutral(surface::ACTION_HOVER))
+                        .text_color(color(ColorRole::Text))
+                })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
+                .child(
+                    view()
+                        .size(px(dimension::COMPOSER_STOP_MARK))
+                        .rounded(px(shape::STOP_MARK))
+                        .bg(color(ColorRole::StopMark)),
+                ),
+        )
+}
+
+/// Circular composer attachment trigger sharing the same hit-target and cap geometry.
+pub fn composer_attach_action() -> nsh_base::ButtonElement {
+    composer_action_target()
+        .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
+        .child(
+            composer_action_cap()
+                .bg(wash_surface())
+                .text_color(color(ColorRole::Muted))
+                .hover(|s| s.bg(tile_surface()).text_color(color(ColorRole::Text)))
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
+                .child(
+                    icon("paperclip")
+                        .size(px(dimension::COMPACT_ICON))
+                        .accessibility_elements_hidden(true),
+                ),
         )
 }
 
@@ -1747,6 +1819,54 @@ pub fn round_icon_button() -> nsh_base::ButtonElement {
             s.bg(neutral(surface::ACTION_HOVER))
                 .text_color(color(ColorRole::Text))
         })
+}
+
+pub fn round_icon_button_with(content: impl IntoElement) -> nsh_base::ButtonElement {
+    composer_action_target()
+        .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
+        .child(
+            composer_action_cap()
+                .bg(neutral(surface::COMPOSER_ACTION_FILL))
+                .border(px(dimension::BORDER))
+                .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
+                .text_color(color(ColorRole::Muted))
+                .hover(|s| {
+                    s.bg(neutral(surface::ACTION_HOVER))
+                        .text_color(color(ColorRole::Text))
+                })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
+                .child(content),
+        )
+}
+
+/// Elevated floating circular icon button (e.g. jump-to-latest) keeping a
+/// refined visual circle centered inside a `MOBILE_TOUCH` hit target.
+pub fn elevated_round_icon_button(icon_name: &str) -> nsh_base::ButtonElement {
+    composer_action_target()
+        .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
+        .child(
+            composer_action_cap()
+                .modern_popover()
+                .rounded_full()
+                .text_color(color(ColorRole::Accent))
+                .hover(|s| s.bg(wash_surface()))
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
+                .child(
+                    icon(icon_name)
+                        .w(px(dimension::FILE_TREE_ICON))
+                        .h(px(dimension::FILE_TREE_ICON))
+                        .style_when(is_touch_layout, |s| {
+                            s.w(px(dimension::ICON)).h(px(dimension::ICON))
+                        })
+                        .accessibility_elements_hidden(true),
+                ),
+        )
 }
 
 pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
@@ -1826,6 +1946,12 @@ pub fn is_sheet_menu() -> bool {
     idiom() == nsh_core::platform::Idiom::Phone
         || (idiom() == nsh_core::platform::Idiom::Pad
             && horizontal_size_class() == nsh_core::platform::SizeClass::Compact)
+}
+
+/// Whether the composer uses mobile phone consolidation (bottom-sheet
+/// agent/model/thinking/mode controls and a single adaptive Send/Stop slot).
+pub fn is_mobile_composer() -> bool {
+    use_context::<MobileSurface>().is_some_and(|surface| surface.0.get()) && is_sheet_menu()
 }
 
 /// A real, already-bound shortcut hint. This recipe invents no key binding.

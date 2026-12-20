@@ -127,11 +127,9 @@ fn tone_bg(tone: ButtonTone, hover: bool) -> AdaptiveColor {
         ButtonTone::Surface if hover => style::hover_surface(),
         ButtonTone::Surface => style::color(ColorRole::Pane).into(),
         ButtonTone::AccentSoft => style::selection_surface().into(),
-        ButtonTone::SuccessSoft => style::tint(
-            ColorRole::Success,
-            if hover { 0.22 } else { 0.14 },
-        )
-        .into(),
+        ButtonTone::SuccessSoft => {
+            style::tint(ColorRole::Success, if hover { 0.22 } else { 0.14 }).into()
+        }
         ButtonTone::Danger => style::color(ColorRole::Danger).into(),
         ButtonTone::DangerSoft => style::tint(
             ColorRole::DangerWash,
@@ -345,7 +343,7 @@ pub fn pill_button(tone: ButtonTone, size: ButtonSize) -> ButtonElement {
 }
 
 /// Button with a reactive tone selector (e.g. confirm dialogs switching between Primary/Danger).
-pub(crate) fn reactive_button(
+pub fn reactive_button(
     tone: impl Fn() -> ButtonTone + Copy + 'static,
     size: ButtonSize,
 ) -> ButtonElement {
@@ -371,6 +369,100 @@ pub fn labeled_button(tone: ButtonTone, size: ButtonSize, icon_name: &str) -> Bu
             .h(px(icon_px))
             .accessibility_elements_hidden(true),
     )
+}
+
+/// Compact inline/card action button that keeps a refined visual cap inside a
+/// `MOBILE_TOUCH` transparent hit target on touch layouts.
+pub fn compact_action_button(
+    tone: ButtonTone,
+    icon_name: &str,
+    label: impl Fn() -> String + 'static,
+) -> ButtonElement {
+    let cap = view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .max_w(percentage(1.0))
+        .min_w(px(0.0))
+        .min_h(px(ButtonSize::Dense.height()))
+        .px(px(ButtonSize::Dense.padding_x()))
+        .gap(px(ButtonSize::Dense.gap()))
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(px(dimension::MOBILE_COMPACT_ACTION))
+                .py(px(space::XS))
+                .px(px(space::MD))
+                .gap(px(dimension::COMPOSER_PICKER_GAP))
+        })
+        .rounded(px(shape::COMPOSER_CONTROL))
+        .border(px(dimension::BORDER))
+        .bg(tone_bg(tone, false))
+        .border_color(tone_border(tone, false))
+        .text_color(tone_ink(tone, false))
+        .hover(move |s| {
+            let s = s
+                .bg(tone_bg(tone, true))
+                .border_color(tone_border(tone, true))
+                .text_color(tone_ink(tone, true));
+            match tone {
+                ButtonTone::Danger => s.opacity(0.88),
+                _ => s,
+            }
+        })
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
+        .child(
+            style::icon(icon_name)
+                .w(px(dimension::COMPACT_ICON))
+                .h(px(dimension::COMPACT_ICON))
+                .flex_none()
+                .accessibility_elements_hidden(true),
+        )
+        .child(
+            text(label)
+                .min_w(px(0.0))
+                .modern_type(typography::SECONDARY)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::COMPOSER_PICKER)
+                        .font_weight(style::weight::MEDIUM)
+                }),
+        );
+
+    focus_ring(raw_button())
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .max_w(percentage(1.0))
+        .min_w(px(0.0))
+        .min_h(px(ButtonSize::Dense.height()))
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(px(dimension::MOBILE_TOUCH))
+                .min_w(px(dimension::MOBILE_TOUCH))
+        })
+        .rounded(px(shape::COMPOSER_CONTROL))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
+        .active(move |s| match tone {
+            ButtonTone::Primary => s
+                .bg(AdaptiveColor::TRANSPARENT)
+                .brightness(state::SEND_PRESSED_BRIGHTNESS),
+            ButtonTone::Danger => s.bg(AdaptiveColor::TRANSPARENT).opacity(0.76),
+            _ => s
+                .bg(AdaptiveColor::TRANSPARENT)
+                .opacity(state::DIALOG_PRESSED_OPACITY),
+        })
+        .disabled_style(|s| {
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .opacity(state::DISABLED_OPACITY)
+        })
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
+        .child(cap)
 }
 
 /// Square icon-only button with consistent hit target, focus ring, and disabled state.

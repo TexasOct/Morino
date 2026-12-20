@@ -1916,21 +1916,13 @@ pub fn jump_latest(
     let label = || MessageId::SessionJumpLatest;
     // The composer centers this circular action; the transcript's final
     // inset clears its floating hit region.
-    octarium_ui_kit::button::icon_button(
-        octarium_ui_kit::button::ButtonTone::ElevatedRound,
-        octarium_ui_kit::button::ButtonSize::Dense,
-        "arrow-down",
-    )
-    .size(px(dimension::COMPOSER_ACTION))
-    .style_when(octarium_ui_kit::style::is_touch_layout, |s| {
-        s.size(px(dimension::MOBILE_TOUCH))
-    })
-    .style_when(
-        move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
-        |s| s.hidden(),
-    )
-    .accessibility_label(move || Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into()))
-    .on_press(move || {
+    octarium_ui_kit::style::elevated_round_icon_button("arrow-down")
+        .style_when(
+            move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
+            |s| s.hidden(),
+        )
+        .accessibility_label(move || Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into()))
+        .on_press(move || {
         let Some(source) = source.get_untracked() else {
             return;
         };

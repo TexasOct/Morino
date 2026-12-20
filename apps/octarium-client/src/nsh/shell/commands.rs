@@ -23,6 +23,7 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                     .pane(before_leaf)
                     .and_then(|pane| pane.selected.clone());
                 let before_drawer = frame.state().drawer_stage().visible;
+                let before_drawer_active = frame.state().drawer().active;
                 let before_page = frame.state().main_page().cloned();
                 for result in frame.state_mut().drain_commands() {
                     if let Err(error) = result {
@@ -37,16 +38,29 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                     .state()
                     .pane(after_leaf)
                     .and_then(|pane| pane.selected.clone());
-                let after_drawer = frame.state().drawer_stage().visible;
+                let after_drawer_stage = frame.state().drawer_stage();
+                let after_drawer = after_drawer_stage.visible;
+                let after_drawer_active = frame.state().drawer().active;
                 let after_page = frame.state().main_page().cloned();
-                if current.sidebar_mode.get_untracked()
-                    == super::SidebarPresentation::FullScreen
+                let workspace_navigated = before_stage != after_stage
+                    || before_leaf != after_leaf
+                    || before_selected != after_selected
+                    || before_page != after_page;
+                if before_drawer
+                    && after_drawer
+                    && after_drawer_stage.mode.is_overlay()
+                    && before_drawer_active == after_drawer_active
+                    && workspace_navigated
+                {
+                    if reduce_motion() {
+                        frame.state_mut().close_drawer();
+                    } else {
+                        frame.state_mut().begin_close_drawer();
+                    }
+                }
+                if current.sidebar_mode.get_untracked() == super::SidebarPresentation::FullScreen
                     && current.overlay.get_untracked()
-                    && (before_stage != after_stage
-                        || before_leaf != after_leaf
-                        || before_selected != after_selected
-                        || (!before_drawer && after_drawer)
-                        || before_page != after_page)
+                    && (workspace_navigated || (!before_drawer && after_drawer))
                 {
                     dismiss_fullscreen_sidebar = true;
                 }

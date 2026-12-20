@@ -174,6 +174,24 @@ static UI_FEEDBACK: EventSpec = EventSpec::new(
     ],
 );
 
+static UPDATE_INSTALL_FAILED: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Warn,
+    "client.update.install_failed",
+    "Client update installation could not complete",
+    &[FieldSpec::new(
+        "stage",
+        FieldKind::Label(&[
+            "stage",
+            "stage_worker",
+            "checkpoint",
+            "browser_shutdown",
+            "swap",
+            "commit_worker",
+        ]),
+    )],
+);
+
 static HISTORY_QUERY: EventSpec = EventSpec::new(
     "octarium::client::history",
     Level::Info,
@@ -282,6 +300,7 @@ static INVENTORY: &[&EventSpec] = &[
     &SESSION_READING,
     &HISTORY_QUERY,
     &UI_FEEDBACK,
+    &UPDATE_INSTALL_FAILED,
     &CLIENT_STARTED,
     &CLIENT_RUN_COMPLETED,
     &CLIENT_CONNECTED,
@@ -382,6 +401,13 @@ pub(crate) fn ui_feedback(level: octarium_ui_kit::design::FeedbackLevel, queued:
     emit(&UI_FEEDBACK, |fields| {
         fields.label("outcome", if queued { "queued" } else { "admitted" });
         fields.label("severity", level.label());
+    });
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn update_install_failed(stage: &'static str) {
+    emit(&UPDATE_INSTALL_FAILED, |fields| {
+        fields.label("stage", stage);
     });
 }
 

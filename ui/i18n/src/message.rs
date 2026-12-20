@@ -121,6 +121,7 @@ messages! {
     SettingsUpdatesInstallRestart,
     SettingsUpdatesOpeningDmg,
     SettingsUpdatesDmgFailed,
+    SettingsUpdatesInstallFailed,
     SettingsSyntaxPreview,
     AppearanceColorHeading,
     AppearanceLight,

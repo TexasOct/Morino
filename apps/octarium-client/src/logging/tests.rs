@@ -26,6 +26,16 @@ fn lifecycle_events_encode_without_invalid_fields() {
     ui_feedback(octarium_ui_kit::design::FeedbackLevel::Info, false);
     ui_feedback(octarium_ui_kit::design::FeedbackLevel::Warning, true);
     ui_feedback(octarium_ui_kit::design::FeedbackLevel::Error, false);
+    for stage in [
+        "stage",
+        "stage_worker",
+        "checkpoint",
+        "browser_shutdown",
+        "swap",
+        "commit_worker",
+    ] {
+        update_install_failed(stage);
+    }
     completed(Duration::from_millis(1), false);
     assert_eq!(logger.health().invalid_fields(), 0);
 }

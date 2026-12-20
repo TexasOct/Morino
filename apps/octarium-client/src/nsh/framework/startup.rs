@@ -104,6 +104,6 @@ pub(crate) fn release_desktop_resources() {
 #[cfg_attr(not(feature = "gpui"), allow(dead_code))]
 pub(crate) fn finish(session: Session, code: ExitCode) -> ExitCode {
     crate::nsh::framework::tray::clear();
-    let _ = crate::nsh::process::finish_preferences(false);
+    let _ = crate::nsh::process::finish_preferences();
     crate::logging::finish(session.logging, session.started.elapsed(), code)
 }

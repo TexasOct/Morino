@@ -258,6 +258,7 @@ type PreferenceCompletion = Arc<(Mutex<Option<Result<(), String>>>, Condvar)>;
 #[derive(Clone)]
 pub struct PreferenceShutdown {
     stop: Arc<AtomicBool>,
+    opened: Arc<AtomicBool>,
     deadline: Arc<Mutex<Option<Instant>>>,
     wake: Arc<Notify>,
     completion: PreferenceCompletion,
@@ -293,6 +294,17 @@ impl PreferenceShutdown {
                 .wait_timeout(result, remaining)
                 .unwrap_or_else(|p| p.into_inner())
                 .0;
+        }
+    }
+
+    /// Waits for admitted preference writes to persist before an OTA swap.
+    /// A store that never completed bootstrap has no admitted writes to lose
+    /// and must not block the client from installing a newer build.
+    pub fn wait_for_install(&self) -> Result<(), String> {
+        match self.wait() {
+            Ok(()) => Ok(()),
+            Err(_) if !self.opened.load(Ordering::Acquire) => Ok(()),
+            Err(error) => Err(error),
         }
     }
 }
@@ -407,8 +419,10 @@ impl Preferences {
         let stopped = stop.clone();
         let deadline = Arc::new(Mutex::new(None));
         let closing_deadline = deadline.clone();
+        let opened_flag = Arc::new(AtomicBool::new(false));
         let shutdown = PreferenceShutdown {
             stop,
+            opened: opened_flag.clone(),
             deadline,
             wake: Arc::new(Notify::new()),
             completion: Arc::new((Mutex::new(None), Condvar::new())),
@@ -570,6 +584,7 @@ impl Preferences {
                         }
                     }
                 };
+                opened_flag.store(true, Ordering::Release);
                 completion.result =
                     Err("Client preference task stopped without a persistence receipt".into());
                 {
@@ -1615,6 +1630,7 @@ mod tests {
         let deadline = Instant::now() - Duration::from_millis(1);
         let shutdown = PreferenceShutdown {
             stop: Arc::new(AtomicBool::new(false)),
+            opened: Arc::new(AtomicBool::new(false)),
             deadline: Arc::new(Mutex::new(Some(deadline))),
             wake: Arc::new(Notify::new()),
             completion: Arc::new((Mutex::new(Some(Ok(()))), Condvar::new())),
@@ -1999,6 +2015,47 @@ mod tests {
             let shutdown = worker.shutdown_handle();
             drop(worker);
             assert_eq!(shutdown.wait(), Err("bootstrap unavailable".into()));
+        }
+
+        #[test]
+        fn wait_for_install_allows_bootstrap_failure_while_preserving_wait_error() {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_time()
+                .build()
+                .unwrap();
+            let worker = Preferences::start_with_local_retry_on(
+                runtime.handle(),
+                || Ok(SettingsPreferences::default()),
+                || Err::<ClientPreferenceStore, _>("bootstrap unavailable".into()),
+            )
+            .unwrap();
+            assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
+            worker.activate();
+            assert!(matches!(next(&worker), Update::Error(_)));
+            let shutdown = worker.shutdown_handle();
+            assert_eq!(shutdown.wait(), Err("bootstrap unavailable".into()));
+            assert_eq!(shutdown.wait_for_install(), Ok(()));
+            assert_eq!(shutdown.wait_for_install(), Ok(()));
+        }
+
+        #[test]
+        fn wait_for_install_propagates_write_errors_after_open_and_is_repeatable_on_success() {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let shutdown = PreferenceShutdown {
+                stop: Arc::new(AtomicBool::new(false)),
+                opened: Arc::new(AtomicBool::new(true)),
+                deadline: Arc::new(Mutex::new(Some(deadline))),
+                wake: Arc::new(Notify::new()),
+                completion: Arc::new((
+                    Mutex::new(Some(Err("write failed".into()))),
+                    Condvar::new(),
+                )),
+            };
+            assert_eq!(shutdown.wait_for_install(), Err("write failed".into()));
+            *shutdown.completion.0.lock().unwrap() = Some(Ok(()));
+            assert_eq!(shutdown.wait_for_install(), Ok(()));
+            assert_eq!(shutdown.wait_for_install(), Ok(()));
         }
     }
 }

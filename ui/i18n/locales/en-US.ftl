@@ -96,6 +96,7 @@ settings-updates-open-dmg = Open Disk Image
 settings-updates-install-restart = Install and Restart
 settings-updates-opening-dmg = Preparing the update…
 settings-updates-dmg-failed = Could not prepare the update.
+settings-updates-install-failed = Could not install the update: { $reason }
 settings-syntax-preview = Rust highlighting preview
 appearance-color-heading = COLOR
 appearance-light = Light

@@ -96,6 +96,7 @@ settings-updates-open-dmg = 打开磁盘映像
 settings-updates-install-restart = 安装并重启
 settings-updates-opening-dmg = 正在准备更新…
 settings-updates-dmg-failed = 无法准备更新。
+settings-updates-install-failed = 无法安装更新：{ $reason }
 settings-syntax-preview = Rust 高亮预览
 appearance-color-heading = 颜色
 appearance-light = 浅色

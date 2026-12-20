@@ -16,8 +16,9 @@ use nsh_core::{
     keymap::When,
     prelude::*,
 };
-use octarium_i18n::message::MessageId;
+use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
+    design::FeedbackLevel,
     occlusion::{modal as occlusion_modal, region},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
@@ -76,6 +77,7 @@ pub(in crate::nsh) struct Desktop {
     pub open: Signal<bool>,
     opened: Rc<Cell<bool>>,
     quit: Signal<Quit>,
+    staging: Rc<Cell<bool>>,
     app_owner: Owner,
     host: Host,
     quit_origin: Rc<Cell<Presentation>>,
@@ -95,6 +97,7 @@ impl Desktop {
             open: signal(false),
             opened: Rc::default(),
             quit: signal(Quit::Idle),
+            staging: Rc::default(),
             app_owner: Owner::current(),
             host,
             quit_origin: Rc::new(Cell::new(Presentation::Closed)),
@@ -280,20 +283,33 @@ impl Desktop {
         }
     }
 
+    fn report_install_failure(&self, stage: &'static str, reason: impl Into<String>) {
+        let reason = reason.into();
+        eprintln!("OTA install failed ({stage}): {reason}");
+        crate::logging::update_install_failed(stage);
+        self.state.notifications.try_publish_at(
+            UiText::message(MessageId::SettingsUpdatesInstallFailed)
+                .with_arg("reason", UiValue::Text(reason)),
+            FeedbackLevel::Error,
+        );
+    }
+
     pub(in crate::nsh) fn stage_install(
         &self,
         updates: crate::updates::Updates,
         id: crate::updates::ReleaseId,
     ) {
-        if self.quit.get_untracked() != Quit::Idle {
+        if self.quit.get_untracked() != Quit::Idle || self.staging.replace(true) {
             return;
         }
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
-            match blocking(move || updates.stage_for_install(id)).await {
+            let result = blocking(move || updates.stage_for_install(id)).await;
+            desktop.staging.set(false);
+            match result {
                 Ok(Ok(staged)) => desktop.confirm_install_exit(staged),
-                Ok(Err(error)) => eprintln!("OTA staging: {error}"),
-                Err(error) => eprintln!("OTA staging worker: {error:?}"),
+                Ok(Err(error)) => desktop.report_install_failure("stage", error),
+                Err(error) => desktop.report_install_failure("stage_worker", error.to_string()),
             }
         });
     }
@@ -321,8 +337,7 @@ impl Desktop {
     fn finish_install_exit(&self, staged: nsh_updater::install::Staged) {
         crate::nsh::install_exit::begin_install();
         if let Err(error) = self.state.checkpoint_for_install() {
-            eprintln!("OTA client exit: {error}");
-            crate::nsh::install_exit::reset_install_state();
+            self.report_install_failure("checkpoint", error);
             self.cancel_quit();
             return;
         }
@@ -331,7 +346,10 @@ impl Desktop {
         spawn_quit_task(&self.app_owner, async move {
             #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
             if !crate::nsh::chromium::shutdown().await {
-                crate::nsh::install_exit::reset_install_state();
+                desktop.report_install_failure(
+                    "browser_shutdown",
+                    "embedded browser did not shut down cleanly",
+                );
                 desktop.cancel_quit();
                 return;
             }
@@ -352,14 +370,12 @@ impl Desktop {
                     #[cfg(feature = "gpui")]
                     framework::quit::end(desktop.host).await;
                 }
-                Ok(Err(error)) => {
-                    eprintln!("OTA client exit: {error}");
-                    crate::nsh::install_exit::reset_install_state();
+                Ok(Err(failure)) => {
+                    desktop.report_install_failure(failure.stage, failure.message);
                     desktop.cancel_quit();
                 }
                 Err(error) => {
-                    eprintln!("OTA client exit worker: {error:?}");
-                    crate::nsh::install_exit::reset_install_state();
+                    desktop.report_install_failure("commit_worker", error.to_string());
                     desktop.cancel_quit();
                 }
             }
@@ -400,6 +416,7 @@ impl Desktop {
     }
 
     fn cancel_quit(&self) {
+        self.staging.set(false);
         crate::nsh::install_exit::reset_install_state();
         framework::quit::cancel(self.host);
         batch(|| {
@@ -459,7 +476,7 @@ impl Desktop {
             let can_quit = true;
             if can_quit {
                 desktop.state.flush_persistence();
-                let _ = blocking(|| crate::nsh::process::finish_preferences(false)).await;
+                let _ = blocking(crate::nsh::process::finish_preferences).await;
                 let _ = run_on_main_thread(|| {
                     framework::tray::clear();
                     framework::startup::release_desktop_resources();
@@ -712,5 +729,20 @@ mod tests {
                 TrayAction::QuitWithoutStopping,
             ]
         );
+    }
+
+    #[test]
+    fn install_failure_copy_formats_in_english_and_chinese() {
+        let message = UiText::message(MessageId::SettingsUpdatesInstallFailed)
+            .with_arg("reason", UiValue::Text("disk full".into()));
+        let mut en = I18n::new(SupportedLocale::EnUs);
+        let en_text = en.render(&message);
+        assert!(en_text.contains("disk full"), "{en_text}");
+        assert!(en_text.contains("Could not install"), "{en_text}");
+
+        let mut zh = I18n::new(SupportedLocale::ZhCn);
+        let zh_text = zh.render(&message);
+        assert!(zh_text.contains("disk full"), "{zh_text}");
+        assert!(zh_text.contains("无法安装更新"), "{zh_text}");
     }
 }

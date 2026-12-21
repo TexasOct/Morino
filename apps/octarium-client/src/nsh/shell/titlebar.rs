@@ -69,6 +69,9 @@ pub(in crate::nsh) fn titlebar(
     let back = state.clone();
     let page = computed(move || back.read(|s| s.main_page().map(|k| k.resource.kind)));
     let showing_page = computed(move || page.get().is_some());
+    let is_settings =
+        computed(move || page.get() == Some(octarium_ui_settings::surface::SETTINGS_KIND));
+    let settings_back = state.clone();
     let strip_state = state.clone();
     let has_selected_workspace = computed(move || model.with(|m| m.selected.is_some()));
     let sidebar_trigger = element_ref();
@@ -138,8 +141,45 @@ pub(in crate::nsh) fn titlebar(
                                 .window_drag(false)
                                 .flex_shrink(1.0)
                                 .min_w(px(0.0))
+                                .style_when(move || showing_page.get(), |s| s.hidden())
                                 .child(host_pill()),
-                        ),
+                        )
+                        .child(when(move || is_settings.get(), {
+                            let settings_back = settings_back.clone();
+                            move || {
+                                let settings_back = settings_back.clone();
+                                view()
+                                    .flex_row()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(space::XS))
+                                    .child(when(move || !visible.get(), {
+                                        let settings_back = settings_back.clone();
+                                        move || {
+                                            let settings_back = settings_back.clone();
+                                            view().window_drag(false).flex_none().child(
+                                                octarium_ui_kit::button::labeled_button(
+                                                    octarium_ui_kit::button::ButtonTone::Ghost,
+                                                    octarium_ui_kit::button::ButtonSize::Compact,
+                                                    "chevron-left",
+                                                )
+                                                .accessibility_label(move || {
+                                                    Some(tr(copy, T::ShellBack).into())
+                                                })
+                                                .on_press(move || settings_back.close_page())
+                                                .child(text(move || tr(copy, T::ShellBack))),
+                                            )
+                                        }
+                                    }))
+                                    .child(
+                                        text(move || tr(copy, T::SettingsTitle))
+                                            .modern_type(typography::SETTINGS_NOTE)
+                                            .font_weight(weight::EMPHASIS)
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .style_when(move || visible.get(), |s| s.hidden()),
+                                    )
+                            }
+                        })),
                 )
                 .child(
                     view()
@@ -162,7 +202,7 @@ pub(in crate::nsh) fn titlebar(
                         .pl(px(space::SM))
                         .pr(px(dimension::TITLE_ACTION_INSET))
                         .child(view().window_drag(false).flex_none().child(rename_status()))
-                        .child(when(move || showing_page.get(), {
+                        .child(when(move || showing_page.get() && !is_settings.get(), {
                             let inspect = inspect.clone();
                             move || {
                                 let inspect = inspect.clone();

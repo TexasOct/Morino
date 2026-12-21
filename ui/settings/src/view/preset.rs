@@ -19,7 +19,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     }
     octarium_ui_kit::row::setting_row(
         move || copy.text(T::SettingsThemeColors),
-        Some(move || copy.text(T::SettingsPresetHint)),
+        None::<fn() -> String>,
         options,
     )
 }

@@ -9,7 +9,7 @@ use std::{
 use nsh_core::{Color, prelude::*};
 use octarium_domain::settings::fonts::FontTarget;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 use octarium_ui_syntax::{
     highlight::Rgba,
     preview::{self, Preview, PreviewPaint},
@@ -97,94 +97,86 @@ pub(in crate::view) fn attach(
             })
             .child(
                 view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .border_b(px(dimension::BORDER))
-                    .border_color(move || preview_color(ColorRole::SoftBorder, dark))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                style::icon("code")
-                                    .w(px(12.0))
-                                    .h(px(12.0))
-                                    .text_color(move || preview_color(ColorRole::Muted, dark)),
-                            )
-                            .child(
-                                text(move || copy.text(MessageId::SettingsSyntaxPreview))
-                                    .modern_type(typography::SETTINGS_NOTE)
-                                    .text_color(move || preview_color(ColorRole::Muted, dark)),
-                            ),
-                    )
-                    .child(
-                        view()
-                            .min_w(px(0.0))
-                            .flex_shrink(1.0)
-                            .px(px(6.0))
-                            .rounded(px(style::shape::INLINE))
-                            .bg(if dark {
-                                style::surface_tint().dark
-                            } else {
-                                style::surface_tint().light
-                            })
-                            .style_when(
-                                move || names.with(|names| names[usize::from(dark)].is_none()),
-                                |s| s.hidden(),
-                            )
-                            .child(
-                                text(move || {
-                                    names.with(|names| {
-                                        names[usize::from(dark)].clone().unwrap_or_default()
-                                    })
-                                })
-                                .min_w(px(0.0))
-                                .truncate()
-                                .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(move || preview_color(ColorRole::Muted, dark)),
-                            ),
-                    ),
-            )
-            .child(
-                view()
+                    .relative()
                     .flex_col()
                     .min_w(px(0.0))
                     .px(px(14.0))
                     .py(px(12.0))
-                    .child(dynamic(move || {
-                        let paint = selected.get();
-                        text(if paint.runs.is_empty() {
-                            preview::SOURCE
-                        } else {
-                            ""
-                        })
-                        .font_family(move || family.get())
-                        .text_size(move || px(metrics().size))
-                        .line_height(move || px(metrics().line_height))
-                        .children(paint.runs.into_iter().map(|run| {
-                            let fragment = text(run.text)
-                                .text_color(color_value(run.style.color))
-                                .font_weight(if run.style.bold {
-                                    FontWeight::BOLD
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_start()
+                            .justify_between()
+                            .gap(px(space::SM))
+                            .child(dynamic(move || {
+                                let paint = selected.get();
+                                text(if paint.runs.is_empty() {
+                                    preview::SOURCE
                                 } else {
-                                    FontWeight::NORMAL
-                                });
-                            let fragment = if run.style.italic {
-                                fragment.italic()
-                            } else {
-                                fragment
-                            };
-                            if run.style.underline {
-                                fragment.underline()
-                            } else {
-                                fragment
-                            }
-                        }))
-                    }))
+                                    ""
+                                })
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .font_family(move || family.get())
+                                .text_size(move || px(metrics().size))
+                                .line_height(move || px(metrics().line_height))
+                                .children(
+                                    paint.runs.into_iter().map(|run| {
+                                        let fragment = text(run.text)
+                                            .text_color(color_value(run.style.color))
+                                            .font_weight(if run.style.bold {
+                                                FontWeight::BOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            });
+                                        let fragment = if run.style.italic {
+                                            fragment.italic()
+                                        } else {
+                                            fragment
+                                        };
+                                        if run.style.underline {
+                                            fragment.underline()
+                                        } else {
+                                            fragment
+                                        }
+                                    }),
+                                )
+                            }))
+                            .child(
+                                view()
+                                    .flex_none()
+                                    .max_w(percentage(0.45))
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .rounded(px(style::shape::INLINE))
+                                    .bg(if dark {
+                                        style::surface_tint().dark
+                                    } else {
+                                        style::surface_tint().light
+                                    })
+                                    .border(px(dimension::BORDER))
+                                    .border_color(move || {
+                                        preview_color(ColorRole::SoftBorder, dark)
+                                    })
+                                    .style_when(
+                                        move || {
+                                            names.with(|names| names[usize::from(dark)].is_none())
+                                        },
+                                        |s| s.hidden(),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            names.with(|names| {
+                                                names[usize::from(dark)].clone().unwrap_or_default()
+                                            })
+                                        })
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .modern_type(typography::SETTINGS_NOTE)
+                                        .text_color(move || preview_color(ColorRole::Muted, dark)),
+                                    ),
+                            ),
+                    )
                     .child(
                         text(move || {
                             let paint = selected.get();
@@ -686,11 +678,15 @@ mod tests {
             assert_eq!(service.retained_source(), 0);
             ui.press("Settings");
             ui.press("Code highlighting");
-            ui.until(|ui| ui.preview(false).is_some() && ui.preview(true).is_some());
-            let dark = ui.preview(true).unwrap().clone();
+            ui.until(|ui| ui.preview(false).is_some());
             let light = ui.preview(false).unwrap().clone();
+            ui.press("Dark");
+            ui.until(|ui| ui.preview(true).is_some());
+            let dark = ui.preview(true).unwrap().clone();
             assert_ne!(light.spans, dark.spans);
             assert_eq!(light.text, preview::SOURCE);
+            ui.press("Light");
+            ui.until(|ui| ui.preview(false).is_some());
             ui.press("Light highlight theme");
             ui.key("home");
             let index = initial_catalog
@@ -714,6 +710,8 @@ mod tests {
                         .as_deref()
                         == Some(theme.id.as_str())
             });
+            ui.press("Dark");
+            ui.until(|ui| ui.preview(true).is_some());
             assert_eq!(ui.preview(true).unwrap(), &dark);
             assert!(store.load_document().unwrap().syntax_themes.dark.is_none());
             assert_eq!(service.live_bindings(), 1);
@@ -738,15 +736,9 @@ mod tests {
             // before testing its virtualized options, not just the service snapshot.
             let imported_catalog = catalog(&service);
             let count = imported_catalog.themes().len().to_string();
-            let grammar = imported_catalog.status().syntax_revision.to_string();
-            let revision = imported_catalog.status().theme_revision.to_string();
             let resources = I18n::new(SupportedLocale::EnUs).tr(
-                octarium_i18n::message::MessageId::SettingsSyntaxResourcesCount,
-                &[
-                    ("count", octarium_i18n::message::UiValue::Text(count)),
-                    ("used", octarium_i18n::message::UiValue::Text(grammar)),
-                    ("window", octarium_i18n::message::UiValue::Text(revision)),
-                ],
+                octarium_i18n::message::MessageId::SettingsSyntaxThemesCount,
+                &[("count", octarium_i18n::message::UiValue::Text(count))],
             );
             ui.until(|ui| ui.texts.values().any(|text| text.text == resources));
             // Reveal the imported option with the same keyboard path as a native host.

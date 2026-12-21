@@ -16,8 +16,8 @@ pub(in crate::view) enum Section {
     SyntaxLight,
     SyntaxDark,
     Resources,
-    Language,
     Shortcuts,
+    Language,
     Updates,
 }
 impl Section {
@@ -32,8 +32,8 @@ impl Section {
         Self::SyntaxLight,
         Self::SyntaxDark,
         Self::Resources,
-        Self::Language,
         Self::Shortcuts,
+        Self::Language,
         Self::Updates,
     ];
     pub(in crate::view) fn id(self) -> &'static str {
@@ -279,11 +279,15 @@ mod tests {
             Section::Theme,
             Section::UnifiedFont,
             Section::SyntaxLight,
+            Section::Shortcuts,
             Section::Language,
         ] {
             let offset = anchors[expected.index()].unwrap();
-            assert_eq!(section_at(&anchors, offset, 200.0, 1300.0), expected);
+            assert_eq!(section_at(&anchors, offset, 200.0, 1400.0), expected);
         }
-        assert_eq!(section_at(&anchors, 900.0, 400.0, 1300.0), Section::Updates);
+        assert_eq!(
+            section_at(&anchors, 1000.0, 400.0, 1400.0),
+            Section::Updates
+        );
     }
 }

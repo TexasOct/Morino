@@ -5,33 +5,24 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_domain::settings::fonts::{
-    FontPreferences, FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
+    FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
 };
 use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, weight};
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    style::{self, ColorRole, ModernStyled, dimension, space, weight},
+};
 
-use super::{copy::Copy, panel::SettingsPanel};
+use super::panel::SettingsPanel;
 
 #[cfg(test)]
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
-    let copy = panel.copy;
     view()
         .flex_col()
-        .child(
-            text(move || copy.text(T::SettingsFontsHint))
-                .modern_type(style::typography::SETTINGS_INTRO)
-                .text_color(style::color(ColorRole::Muted))
-                .mb(px(dimension::SETTINGS_PARAGRAPH_GAP)),
-        )
         .child(row(panel.clone(), FontTarget::Unified))
         .child(row(panel.clone(), FontTarget::Ui))
         .child(row(panel.clone(), FontTarget::File))
-        .child(row(panel.clone(), FontTarget::Terminal))
-        .child(
-            text(move || copy.text(T::SettingsFontEntryHint))
-                .modern_secondary()
-                .mt(px(space::LG)),
-        )
+        .child(row(panel, FontTarget::Terminal))
 }
 
 pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
@@ -51,13 +42,17 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
     let choose = panel.clone();
     let inventory = panel.font_catalog;
     let apply = panel.clone();
-    let family = panel.font_family(target);
     let title = title(target);
     let stepper = font_size_stepper(panel.clone(), target);
     let controls_width =
         dimension::SETTINGS_FONT_SELECT + dimension::SETTINGS_FONT_STEPPER + space::SM;
-    let resolved_size = panel.resolved_font_size(target);
     let reset = panel.clone();
+    let is_modified = computed(move || {
+        feedback.with(|f| {
+            f.preferences.fonts.get(target).is_some()
+                || f.preferences.fonts.size_override(target).is_some()
+        })
+    });
     let inherit = if target == FontTarget::Unified {
         T::SettingsFontSystem
     } else {
@@ -66,18 +61,20 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
     view()
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
-        .py(px(dimension::SETTINGS_FONT_ROW_INSET_Y))
+        .py(px(space::MD))
         // Wrap against the space the form gives this row, not window(): GPUI
         // Fast can report the hidden runner instead of the visible window.
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
-                .items_start()
-                .gap(px(dimension::SETTINGS_SECTION_GAP))
+                .items_center()
+                .gap(px(space::SM))
                 .child(
                     view()
-                        .flex_col()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
                         .w(px(dimension::SETTINGS_LABEL_MIN))
                         .flex_grow(1.0)
                         .min_w(px(0.0))
@@ -85,8 +82,43 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .child(
                             text(move || copy.text(title))
                                 .modern_type(style::typography::SETTINGS_TITLE)
-                                .font_weight(weight::EMPHASIS),
+                                .font_weight(weight::EMPHASIS)
+                                .truncate(),
+                        )
+                        .child(
+                            view()
+                                .w(px(5.0))
+                                .h(px(5.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(style::color(ColorRole::Accent))
+                                .style_when(move || !is_modified.get(), |s| s.hidden())
+                                .accessibility_elements_hidden(true),
                         ),
+                )
+                .child(
+                    icon_button(ButtonTone::Ghost, ButtonSize::Dense, "undo-2")
+                        .flex_none()
+                        .style_when(move || !is_modified.get(), |s| s.hidden())
+                        .accessibility_label(move || {
+                            Some(
+                                format!(
+                                    "{} — {}",
+                                    copy.text(title),
+                                    copy.text(T::SettingsFontSizeReset)
+                                )
+                                .into(),
+                            )
+                        })
+                        .disabled_style(|s| s.opacity(1.0))
+                        .disabled(move || interaction_blocked.get())
+                        .on_press(move || {
+                            if !interaction_blocked.get() {
+                                style::animate_disclosure();
+                                reset.choose_font_size(target, None);
+                                reset.choose_font(target, None);
+                            }
+                        }),
                 )
                 .child(
                     view()
@@ -189,8 +221,12 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                 return;
                                             }
                                             match value.as_ref().map(AsRef::as_ref) {
-                                                Some("custom") => custom.set(true),
+                                                Some("custom") => {
+                                                    style::animate_disclosure();
+                                                    custom.set(true);
+                                                }
                                                 Some("inherit") => {
+                                                    style::animate_disclosure();
                                                     choose.choose_font(target, None);
                                                     custom.set(false);
                                                 }
@@ -203,6 +239,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                             })
                                                         })
                                                     {
+                                                        style::animate_disclosure();
                                                         choose.choose_font(
                                                             target,
                                                             Some(name.to_owned()),
@@ -272,119 +309,41 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .mt(px(space::SM))
                 .style_when(move || !custom.get(), |s| s.hidden())
                 .child(
-                    octarium_ui_kit::button::labeled_button(
-                        octarium_ui_kit::button::ButtonTone::Secondary,
-                        octarium_ui_kit::button::ButtonSize::Default,
-                        "check",
-                    )
-                    .accessibility_label(move || Some(copy.text(T::SessionSettingsApply).into()))
-                    .disabled_style(move |s| {
-                        s.opacity(move || {
-                            style::availability_opacity(draft.get().trim().is_empty(), 1.0)
+                    labeled_button(ButtonTone::Secondary, ButtonSize::Default, "check")
+                        .accessibility_label(move || {
+                            Some(copy.text(T::SessionSettingsApply).into())
                         })
-                    })
-                    .disabled(move || interaction_blocked.get() || draft.get().trim().is_empty())
-                    .on_press(move || {
-                        if !interaction_blocked.get() {
-                            apply.choose_font(target, Some(draft.get()));
-                            custom.set(false);
-                        }
-                    })
-                    .child(text(move || copy.text(T::SessionSettingsApply))),
+                        .disabled_style(move |s| {
+                            s.opacity(move || {
+                                style::availability_opacity(draft.get().trim().is_empty(), 1.0)
+                            })
+                        })
+                        .disabled(move || {
+                            interaction_blocked.get() || draft.get().trim().is_empty()
+                        })
+                        .on_press(move || {
+                            if !interaction_blocked.get() {
+                                style::animate_disclosure();
+                                apply.choose_font(target, Some(draft.get()));
+                                custom.set(false);
+                            }
+                        })
+                        .child(text(move || copy.text(T::SessionSettingsApply))),
                 )
                 .child(
-                    octarium_ui_kit::button::labeled_button(
-                        octarium_ui_kit::button::ButtonTone::Secondary,
-                        octarium_ui_kit::button::ButtonSize::Default,
-                        "close",
-                    )
-                    .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || interaction_blocked.get())
-                    .on_press(move || {
-                        if !interaction_blocked.get() {
-                            custom.set(false);
-                        }
-                    })
-                    .child(text(move || copy.text(T::SessionCancel))),
+                    labeled_button(ButtonTone::Secondary, ButtonSize::Default, "close")
+                        .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
+                        .disabled_style(|s| s.opacity(1.0))
+                        .disabled(move || interaction_blocked.get())
+                        .on_press(move || {
+                            if !interaction_blocked.get() {
+                                style::animate_disclosure();
+                                custom.set(false);
+                            }
+                        })
+                        .child(text(move || copy.text(T::SessionCancel))),
                 ),
         )
-        .child(
-            view()
-                .flex_col()
-                .w_full()
-                .min_w(px(0.0))
-                .gap(px(3.0))
-                .mt(px(space::SM))
-                .pl(px(12.0))
-                .border_l(px(2.0))
-                .border_l_color(style::color(ColorRole::SoftBorder))
-                .child(
-                    text(move || copy.text(T::SettingsFontSample))
-                        .max_w(percentage(1.0))
-                        .min_w(px(0.0))
-                        .font_family(move || family.get())
-                        .text_size(move || {
-                            px(resolved_size
-                                .get()
-                                .map_or(style::typography::SETTINGS_ROW.size, f32::from))
-                        })
-                        .line_height(move || {
-                            px(resolved_size
-                                .get()
-                                .map_or(style::typography::SETTINGS_ROW.line_height, |size| {
-                                    f32::from(size) * 1.5
-                                }))
-                        })
-                        .text_color(style::color(ColorRole::Body)),
-                )
-                .child(
-                    text(move || resolution(copy, &feedback.get().preferences.fonts, target))
-                        .max_w(percentage(1.0))
-                        .min_w(px(0.0))
-                        .modern_type(style::typography::SETTINGS_NOTE)
-                        .text_size(px(11.0))
-                        .text_color(style::color(ColorRole::Quiet)),
-                ),
-        )
-        .child(when(
-            move || feedback.with(|f| f.preferences.fonts.size_override(target).is_some()),
-            move || {
-                let reset = reset.clone();
-                view().flex_row().justify_end().child(
-                    octarium_ui_kit::button::labeled_button(
-                        octarium_ui_kit::button::ButtonTone::Secondary,
-                        octarium_ui_kit::button::ButtonSize::Default,
-                        "rotate-ccw",
-                    )
-                    .accessibility_label(move || {
-                        Some(
-                            format!(
-                                "{} — {}",
-                                copy.text(title),
-                                copy.text(T::SettingsFontSizeReset)
-                            )
-                            .into(),
-                        )
-                    })
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || interaction_blocked.get())
-                    .on_press(move || {
-                        if !interaction_blocked.get() {
-                            reset.choose_font_size(target, None);
-                        }
-                    })
-                    .child(text(move || copy.text(T::SettingsFontSizeReset))),
-                )
-            },
-        ))
-        .when(target == FontTarget::Terminal, |s| {
-            s.child(
-                text(move || copy.text(T::SettingsTerminalHint))
-                    .modern_secondary()
-                    .mt(px(space::XS)),
-            )
-        })
 }
 fn parse_font_size(text: &str) -> Option<u8> {
     text.trim()
@@ -522,20 +481,6 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
         ))
 }
 
-fn resolution(copy: Copy, fonts: &FontPreferences, target: FontTarget) -> String {
-    let requested = match fonts.get(target) {
-        Some(name) => copy.format(T::SettingsFontRequested, &[("name", name.into())]),
-        None if target == FontTarget::Unified => copy.text(T::SettingsFontSystem),
-        None => copy.text(T::SettingsFontInherit),
-    };
-    let resolved = fonts
-        .resolve(target)
-        .map_or_else(|| copy.text(T::SettingsFontSystem), |s| s.to_owned());
-    copy.format(
-        T::SettingsFontResolution,
-        &[("setting", requested), ("value", resolved)],
-    )
-}
 fn title(target: FontTarget) -> T {
     match target {
         FontTarget::Unified => T::SettingsFontUnified,

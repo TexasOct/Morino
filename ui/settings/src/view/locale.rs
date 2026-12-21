@@ -22,7 +22,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let choose = panel;
     view().flex_col().child(setting_row(
         move || copy.text(T::SettingsLanguageHint),
-        Some(move || copy.text(T::SettingsLanguageNote)),
+        None::<fn() -> String>,
         style::settings_select()
             .items(move || {
                 [LocalePreference::System]

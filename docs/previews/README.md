@@ -11,6 +11,7 @@
 | [phase-b-workspace-interaction.html](phase-b-workspace-interaction.html) | Phase B 交互设计稿（沿用 `项目与工作区` + `<当前工作区> · 会话` 结构与 Dia 顶部多分屏胶囊条，覆盖分屏树、拖拽合并/拆出、工作区切换与会话队列示例） |
 | [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 移动端三屏并列对照稿（内嵌加载桌面主稿的窄屏示例），供后续移动端专项探索，不作为本轮桌面交付定稿条件 |
 | [stream-error-style-prototype.html](stream-error-style-prototype.html) | 会话流 error / warning 样式提案：改造前 / 改造后与深浅色切换，含组内失败、剥离出活动组的一级错误、重复错误合并 |
+| [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置页面重设计交互样稿：扁平 6 分类导航、内联快捷键录制与冲突替换、紧凑零高度跳变更新卡片与分段切换器 |
 
 ## Git 窗口交互样稿
 
@@ -45,6 +46,7 @@ python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 | `mobile-workspace-prototype.html` | 移动端三屏对照稿 |
 | `git-window-prototype.html` | 独立 Git 窗口交互样稿 |
 | `stream-error-style-prototype.html` | 会话流 error / warning 样式提案与分组剥离规则 |
+| `settings-redesign-prototype.html` | 设置页面重设计交互样稿 |
 | `git-workspace.css` / `git-workspace.mjs` | 桌面稿与 Git 窗口共享的样式与交互脚本 |
 
 ## 验证

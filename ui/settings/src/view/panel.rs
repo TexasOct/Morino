@@ -625,6 +625,33 @@ impl SettingsPanel {
             AppearancePreference::Dark
         });
     }
+    pub(super) fn page_is_modified(&self, page: Page) -> Memo<bool> {
+        let feedback = self.feedback;
+        computed(move || {
+            let prefs = feedback.get().preferences;
+            match page {
+                Page::Appearance => {
+                    prefs.appearance != AppearancePreference::default()
+                        || prefs.theme_preset != ThemePreset::default()
+                        || prefs.materials
+                            != octarium_domain::settings::material::MaterialPreferences::default()
+                }
+                Page::Fonts => {
+                    prefs.fonts != octarium_domain::settings::fonts::FontPreferences::default()
+                }
+                Page::Syntax => {
+                    prefs.syntax
+                        != octarium_domain::settings::syntax::SyntaxThemePreferences::default()
+                }
+                Page::Shortcuts => {
+                    prefs.shortcuts
+                        != octarium_domain::settings::shortcuts::ShortcutPreferences::default()
+                }
+                Page::Language => prefs.locale_override.is_some(),
+                Page::About => false,
+            }
+        })
+    }
     pub(super) fn reset_category(&self, category: Page) {
         match category {
             Page::Appearance => {
@@ -661,7 +688,7 @@ impl SettingsPanel {
         let copy = self.copy;
         view().flex_col().child(octarium_ui_kit::row::setting_row(
             move || copy.text(T::SettingsTheme),
-            Some(move || copy.text(T::SettingsAppearanceHint)),
+            None::<fn() -> String>,
             view()
                 .flex_row()
                 .flex_wrap()
@@ -1025,13 +1052,35 @@ mod tests {
 
         #[test]
         fn indented_sidebar_entries_keep_the_same_trailing_inset_as_their_category() {
-            let ui = DocumentUi::new();
-            let bounds = |label| ui.ui.core.measure(ui.ui.target(label)).unwrap();
-            let category = bounds("Appearance");
-            let entry = bounds("Appearance · Theme");
-            assert!(entry.page.x.0 > category.page.x.0);
-            let right = |bounds: nsh_core::Measurement| bounds.page.x.0 + bounds.frame.size.width.0;
-            assert!((right(entry) - right(category)).abs() <= 1.0);
+            let mut ui = DocumentUi::new();
+            let bounds = |ui: &DocumentUi, label| ui.ui.core.measure(ui.ui.target(label)).unwrap();
+            let first = bounds(&ui, "Appearance");
+            let right = |b: nsh_core::Measurement| b.page.x.0 + b.frame.size.width.0;
+            for label in [
+                "Fonts",
+                "Code highlighting",
+                "Keyboard shortcuts",
+                "Language",
+                "About & Updates",
+            ] {
+                let row = bounds(&ui, label);
+                assert!((row.page.x.0 - first.page.x.0).abs() <= 1.0, "{label}");
+                assert!((right(row) - right(first)).abs() <= 1.0, "{label}");
+            }
+            let _ = ui.marker("settings-nav-indicator");
+            let dot = ui.marker("settings-nav-update-dot");
+            assert_eq!(ui.ui.core.measure(dot).unwrap().frame.size.width.0, 0.0);
+            ui.ui.engine(|panel| {
+                panel.set_updates(crate::view::updates::UpdateView {
+                    status: crate::view::updates::UpdateStatus::Release {
+                        version: "2.0.0".into(),
+                        phase: crate::view::updates::ReleasePhase::Available,
+                    },
+                    ..Default::default()
+                });
+            });
+            ui.settle();
+            assert!(ui.ui.core.measure(dot).unwrap().frame.size.width.0 > 0.0);
         }
 
         #[test]
@@ -1039,20 +1088,16 @@ mod tests {
             let mut ui = DocumentUi::new();
             let viewport = ui.viewport();
             let ids = Section::ALL.map(|section| ui.marker(section.id()));
-            for section in Section::ALL {
-                let label = ui.ui.engine(move |panel| {
-                    if matches!(
-                        section.page(),
-                        Page::Language | Page::Shortcuts | Page::About
-                    ) {
-                        return panel.copy.text(section.page().caption());
-                    }
-                    format!(
-                        "{} · {}",
-                        panel.copy.text(section.page().caption()),
-                        panel.copy.text(section.caption())
-                    )
-                });
+            for page in [
+                Page::Appearance,
+                Page::Fonts,
+                Page::Syntax,
+                Page::Shortcuts,
+                Page::Language,
+                Page::About,
+            ] {
+                let section = Section::first(page);
+                let label = ui.ui.engine(move |panel| panel.copy.text(page.caption()));
                 ui.press(&label);
                 assert_eq!(ui.active(), section);
                 assert!(
@@ -1086,7 +1131,7 @@ mod tests {
                 ui.ui.engine(|panel| panel.title().get()),
                 Page::About.caption()
             );
-            ui.press("Appearance · Theme");
+            ui.press("Appearance");
             assert_eq!(ui.active(), Section::Theme);
             assert_eq!(
                 ui.scrolls[&viewport].0.y.0,
@@ -1178,7 +1223,7 @@ mod tests {
                 "repeated selection also closes the shell drawer"
             );
             ui.ui.engine(|panel| panel.composing.set(true));
-            ui.press("Appearance · Theme");
+            ui.press("Appearance");
             assert_eq!(
                 ui.ui.engine(|panel| panel.navigation_requests().get()),
                 2,
@@ -1310,7 +1355,7 @@ mod tests {
                 &*font,
                 "Light highlight theme",
                 "Dark highlight theme",
-                "Choose the language used in the Morino interface.",
+                "Interface language",
                 "Unified font",
             ] {
                 assert!(
@@ -1330,13 +1375,23 @@ mod tests {
         #[test]
         fn category_reset_is_explicit_and_independent_of_the_active_anchor() {
             let mut ui = DocumentUi::new();
+            let reset_btn = ui.ui.target("Reset · Appearance");
+            assert_eq!(
+                ui.ui.core.measure(reset_btn).unwrap().frame.size.height.0,
+                0.0,
+                "reset stays hidden while Appearance matches defaults"
+            );
             ui.ui.engine(|panel| {
                 panel.choose(AppearancePreference::Dark);
                 panel.choose_font(FontTarget::Unified, Some("Keep Font".into()));
                 panel.document.jump(Section::Language);
             });
             ui.settle();
-            ui.press("Reset group · Appearance");
+            assert!(
+                ui.ui.core.measure(reset_btn).unwrap().frame.size.height.0 > 0.0,
+                "reset appears once Appearance differs from defaults"
+            );
+            ui.press("Reset · Appearance");
             assert_eq!(
                 ui.ui
                     .engine(|panel| panel.feedback.get().preferences.appearance),
@@ -1489,8 +1544,9 @@ mod tests {
             use octarium_i18n::message::MessageId;
 
             CATEGORY.with(|slot| *slot.borrow_mut() = Page::About);
-            for (model, label, check_disabled, primary_disabled) in [
-                (UpdateView::default(), "Update", true, true),
+            let mut hero_height: Option<f32> = None;
+            for (model, expected_label, expected_disabled) in [
+                (UpdateView::default(), "Check for Updates", true),
                 (
                     UpdateView {
                         status: UpdateStatus::Current,
@@ -1499,9 +1555,33 @@ mod tests {
                         set_nightly_channel: Some(Rc::new(|_| {})),
                         ..Default::default()
                     },
-                    "Update",
+                    "Check for Updates",
                     false,
+                ),
+                (
+                    UpdateView {
+                        status: UpdateStatus::Checking,
+                        check: Some(Rc::new(|| {})),
+                        ..Default::default()
+                    },
+                    "Checking for updates…",
                     true,
+                ),
+                (
+                    UpdateView {
+                        status: UpdateStatus::Release {
+                            version: "2.0.0".into(),
+                            phase: ReleasePhase::Available,
+                        },
+                        check: Some(Rc::new(|| {})),
+                        primary: Some(UpdateAction {
+                            label: MessageId::SettingsUpdatesDownload,
+                            run: Rc::new(|| {}),
+                        }),
+                        ..Default::default()
+                    },
+                    "Download Update",
+                    false,
                 ),
                 (
                     UpdateView {
@@ -1516,8 +1596,32 @@ mod tests {
                         }),
                         ..Default::default()
                     },
-                    "Cancel Download",
-                    true,
+                    "Cancel",
+                    false,
+                ),
+                (
+                    UpdateView {
+                        status: UpdateStatus::Release {
+                            version: "2.0.0".into(),
+                            phase: ReleasePhase::Ready,
+                        },
+                        check: Some(Rc::new(|| {})),
+                        primary: Some(UpdateAction {
+                            label: MessageId::SettingsUpdatesInstallRestart,
+                            run: Rc::new(|| {}),
+                        }),
+                        ..Default::default()
+                    },
+                    "Install and Restart",
+                    false,
+                ),
+                (
+                    UpdateView {
+                        status: UpdateStatus::Failed,
+                        check: Some(Rc::new(|| {})),
+                        ..Default::default()
+                    },
+                    "Retry",
                     false,
                 ),
             ] {
@@ -1534,10 +1638,14 @@ mod tests {
                 core.set_components(nsh_base::registry());
                 core.mount_root(&Root::new::<GeometryFixture>(|| ()));
                 let mut buttons = HashMap::new();
+                let mut markers = HashMap::new();
                 let mut version = None;
                 for item in core.commit().unwrap().items {
                     match item {
                         MountItem::ViewProps { id, props } => {
+                            if let Some(test_id) = props.test_id {
+                                markers.insert(test_id.to_string(), id);
+                            }
                             if let Some(name) = props.accessibility.label {
                                 buttons.insert(
                                     name.to_string(),
@@ -1546,38 +1654,34 @@ mod tests {
                             }
                         }
                         MountItem::Text { id, text, .. }
-                            if text.text == "Version 2.3.4-nightly.202612041920+0200169523b6" =>
+                            if text.text == "2.3.4-nightly.202612041920+0200169523b6" =>
                         {
                             version = Some(id);
                         }
                         _ => {}
                     }
                 }
-                let (check, is_check_disabled) = buttons["Check for Updates"];
-                let (primary, is_primary_disabled) = buttons[label];
-                assert_eq!(
-                    (is_check_disabled, is_primary_disabled),
-                    (check_disabled, primary_disabled)
-                );
-                let check = core.measure(check).unwrap();
-                let primary = core.measure(primary).unwrap();
+                let (action_id, is_disabled) = buttons[expected_label];
+                assert_eq!(is_disabled, expected_disabled, "{expected_label}");
+                assert_eq!(action_id, markers["settings-update-action"]);
+                let action = core.measure(action_id).unwrap();
+                let hero = core.measure(markers["settings-about-hero"]).unwrap();
                 let version = core
                     .measure(version.expect("About shows the installed version"))
                     .unwrap();
-                assert!(version.page.y.0 < check.page.y.0);
-                assert!(check.page.x.0 >= 370.0, "{check:?}");
-                assert!(check.page.x.0 + check.frame.size.width.0 <= primary.page.x.0);
-                assert!((check.page.y.0 - primary.page.y.0).abs() <= 0.1);
-                if has_channel {
-                    let channel = core.measure(buttons["Update channel"].0).unwrap();
-                    assert!(channel.page.x.0 + channel.frame.size.width.0 <= check.page.x.0);
-                    let center = |y: f32, height: f32| y + height / 2.0;
+                assert!(action.page.x.0 >= 370.0, "{action:?}");
+                assert!(version.page.x.0 + version.frame.size.width.0 <= action.page.x.0);
+                if let Some(expected_height) = hero_height {
                     assert!(
-                        (center(channel.page.y.0, channel.frame.size.height.0)
-                            - center(check.page.y.0, check.frame.size.height.0))
-                        .abs()
-                            <= 1.0
+                        (hero.frame.size.height.0 - expected_height).abs() <= 0.5,
+                        "hero height jumped for {expected_label}: {hero:?} vs {expected_height}"
                     );
+                } else {
+                    hero_height = Some(hero.frame.size.height.0);
+                }
+                if has_channel {
+                    let channel = core.measure(markers["settings-update-channel"]).unwrap();
+                    assert!(channel.page.y.0 >= hero.page.y.0 + hero.frame.size.height.0);
                 }
             }
         }
@@ -2493,12 +2597,17 @@ mod tests {
         ui.press("Settings");
         ui.press("Keyboard shortcuts");
         let open = |ui: &mut Ui| {
-            ui.press("Shortcut options: Send message");
-            ui.press("Rebind");
+            let pill = ui
+                .labels
+                .values()
+                .find(|label| label.starts_with("Send message:"))
+                .unwrap()
+                .clone();
+            ui.press(&pill);
         };
         let platform = Platform::current();
         let send_key = |ui: &mut Ui, key: &str, shift| {
-            let target = ui.target("Press the new key combination.");
+            let target = ui.target("Press shortcut…");
             let mut event = KeyEvent::default();
             event.key = key.to_owned().into();
             event.modifiers = Modifiers {
@@ -2514,16 +2623,22 @@ mod tests {
             );
             ui.commit();
         };
-        let binding = |ui: &mut Ui| {
-            ui.engine(|panel| {
-                panel
-                    .shortcuts()
-                    .get()
-                    .override_for(Shortcut::ComposerSend)
-                    .cloned()
-            })
+        let send_escape = |ui: &mut Ui| {
+            let target = ui.target("Press shortcut…");
+            let mut event = KeyEvent::default();
+            event.key = "Escape".to_owned().into();
+            event.default_prevented = true;
+            assert!(
+                ui.core
+                    .component_event(target, EventKind::KeyDown, &EventPayload::Key(event))
+            );
+            ui.commit();
+        };
+        let binding = |ui: &mut Ui, action| {
+            ui.engine(move |panel| panel.shortcuts().get().override_for(action).cloned())
         };
 
+        // Conflict shows inline banner and requires explicit replacement.
         open(&mut ui);
         send_key(&mut ui, "B", true);
         assert!(
@@ -2531,24 +2646,50 @@ mod tests {
                 .values()
                 .any(|value| value == "Already assigned to Toggle sidebar.")
         );
-        send_key(&mut ui, "J", true);
-        assert_eq!(binding(&mut ui), None);
-        ui.press("Cancel");
-        assert_eq!(binding(&mut ui), None);
+        assert_eq!(binding(&mut ui, Shortcut::ComposerSend), None);
+        ui.press("Replace binding");
+        let conflict_stroke = if platform == Platform::MacOs {
+            "cmd-shift-b"
+        } else {
+            "ctrl-shift-b"
+        };
+        assert_eq!(
+            binding(&mut ui, Shortcut::ComposerSend),
+            Some(ShortcutOverride::Bound(conflict_stroke.into()))
+        );
+        assert_eq!(
+            binding(&mut ui, Shortcut::ToggleSidebar),
+            Some(ShortcutOverride::Unbound)
+        );
+        ui.press("Reset · Keyboard shortcuts");
 
+        // Escape cancels without changing binding.
+        open(&mut ui);
+        send_escape(&mut ui);
+        assert_eq!(binding(&mut ui, Shortcut::ComposerSend), None);
+
+        // Valid non-conflicting chord commits immediately.
         open(&mut ui);
         send_key(&mut ui, "J", true);
-        assert_eq!(binding(&mut ui), None);
-        ui.press("Save shortcut");
         let expected = if platform == Platform::MacOs {
             "cmd-shift-j"
         } else {
             "ctrl-shift-j"
         };
         assert_eq!(
-            binding(&mut ui),
+            binding(&mut ui, Shortcut::ComposerSend),
             Some(ShortcutOverride::Bound(expected.into()))
         );
+
+        // Clear unbinds and per-row reset restores default.
+        open(&mut ui);
+        ui.press("Clear");
+        assert_eq!(
+            binding(&mut ui, Shortcut::ComposerSend),
+            Some(ShortcutOverride::Unbound)
+        );
+        ui.press("Send message — Use default");
+        assert_eq!(binding(&mut ui, Shortcut::ComposerSend), None);
     }
 
     #[test]
@@ -2986,7 +3127,13 @@ mod tests {
             intensity: MaterialIntensity::new(88).unwrap(),
         };
         assert_eq!(store.load_materials().unwrap(), expected);
-        ui.drag_intensity(52, |_| {});
+        let collapsed = ui.target("Frosted intensity");
+        assert_eq!(
+            ui.core.measure(collapsed).unwrap().frame.size.width.0,
+            0.0,
+            "intensity row collapses while transparent shell is disabled"
+        );
+        ui.adjust_intensity();
         assert_eq!(
             ui.engine(|panel| panel.material_preferences().get()),
             expected,
@@ -3017,7 +3164,7 @@ mod tests {
             37
         );
         SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
-        ui.press("Reset group · Appearance");
+        ui.press("Reset · Appearance");
         ui.poll_until(|feedback| {
             !feedback.appearance.unsaved && !feedback.preset.unsaved && !feedback.materials.unsaved
         });
@@ -3042,7 +3189,7 @@ mod tests {
             panel.choose_syntax_theme(false, Some("real-light-id".into()));
             panel.choose_syntax_theme(true, Some("real-dark-id".into()));
         });
-        ui.press("Reset group · Appearance");
+        ui.press("Reset · Appearance");
         let feedback = ui.engine(|panel| panel.feedback.get());
         assert_eq!(
             feedback.preferences.appearance,
@@ -3069,7 +3216,7 @@ mod tests {
             MaterialPreferences::default()
         );
         ui.press("Code highlighting");
-        ui.press("Reset group · Code highlighting");
+        ui.press("Reset · Code highlighting");
         let feedback = ui.engine(|panel| panel.feedback.get());
         assert_eq!(
             feedback.preferences.syntax,
@@ -3081,13 +3228,13 @@ mod tests {
             Some("Retained Font")
         );
         ui.press("Fonts");
-        ui.press("Reset group · Fonts");
+        ui.press("Reset · Fonts");
         assert_eq!(
             ui.engine(|panel| panel.feedback.get().preferences.fonts),
             octarium_domain::settings::fonts::FontPreferences::default()
         );
         ui.press("Language");
-        ui.press("Reset group · Language");
+        ui.press("Reset · Language");
         assert_eq!(
             ui.engine(|panel| panel.feedback.get().preferences.locale_override),
             None
@@ -3112,9 +3259,9 @@ mod tests {
         );
         ui.commit();
         ui.press("Fonts");
-        ui.press("Reset group · Appearance");
+        ui.press("Reset · Appearance");
         ui.press("Dark");
-        let locale = ui.target("Choose the language used in the Morino interface.");
+        let locale = ui.target("Interface language");
         assert!(ui.props[&locale].accessibility.state.disabled);
         assert!(
             !ui.props[&locale]

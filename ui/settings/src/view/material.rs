@@ -18,21 +18,22 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     let vibrancy = style::vibrancy_active();
     let unavailable =
         computed(move || !feedback.get().preferences.materials.enabled || !vibrancy());
+    let enabled = computed(move || feedback.get().preferences.materials.enabled);
     let choose = panel.clone();
     let change_intensity = panel.clone();
     view()
         .flex_col()
         .py(px(dimension::SETTINGS_ROW_INSET_Y))
         .modern_type(style::typography::SETTINGS_ROW)
-        .gap(px(space::SM))
         .child(
             switch(
-                move || feedback.get().preferences.materials.enabled,
+                move || enabled.get(),
                 move || blocked.get(),
                 move || copy.text(T::SettingsMaterial),
-                move |enabled| {
+                move |next| {
                     if !blocked.get() {
-                        choose.choose_material_enabled(enabled);
+                        style::animate_disclosure();
+                        choose.choose_material_enabled(next);
                     }
                 },
             )
@@ -44,18 +45,17 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
             ),
         )
         .child(
-            text(move || copy.text(T::SettingsMaterialHint))
-                .modern_type(style::typography::SETTINGS_NOTE)
-                .text_color(style::color(ColorRole::Muted)),
-        )
-        .child(
             view()
                 .flex_row()
                 .justify_between()
                 .items_center()
                 .w_full()
                 .mt(px(space::SM))
+                .pt(px(space::SM))
+                .border_t(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
                 .gap(px(space::MD))
+                .style_when(move || !enabled.get(), |s| s.hidden())
                 .opacity(move || if unavailable.get() { 0.4_f32 } else { 1.0 })
                 .child(
                     text(move || copy.text(T::SettingsMaterialIntensity))

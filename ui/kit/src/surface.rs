@@ -1,7 +1,9 @@
 //! Unified surfaces, inset code panels, callouts, banners, empty/loading states, and progress.
 
-use crate::style::{self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, typography};
-use nsh_core::prelude::*;
+use crate::style::{
+    self, ColorRole, ModernStyled, RoleColor, dimension, motion, shape, space, typography,
+};
+use nsh_core::{element::ImageSrc, prelude::*};
 
 /// Apply bordered inset code-box skin onto any `StyleRefinement`.
 pub fn style_code_box(
@@ -225,4 +227,62 @@ pub fn progress_bar(
         .overflow_hidden()
         .bg(style::color(ColorRole::Raised))
         .child(fill)
+}
+
+const APP_ICON_LIGHT: &str = include_str!("../../../assets/icons/morino/morino-app-icon-light.svg");
+const APP_ICON_DARK: &str = include_str!("../../../assets/icons/morino/morino-app-icon-dark.svg");
+
+/// Morino application icon mark that adapts between light and dark appearances.
+pub fn brand_app_icon(size: f32) -> impl IntoElement {
+    svg(move || {
+        ImageSrc::svg_markup(if dark() {
+            APP_ICON_DARK
+        } else {
+            APP_ICON_LIGHT
+        })
+    })
+    .flex_none()
+    .w(px(size))
+    .h(px(size))
+    .rounded(px(shape::CONTROL))
+    .overflow_hidden()
+    .accessibility_elements_hidden(true)
+}
+
+/// Zero-height-shift indeterminate progress bar anchored along a card's bottom edge.
+pub fn edge_progress_bar(
+    active: impl Fn() -> bool + Copy + 'static,
+    test_id: Option<&'static str>,
+) -> View {
+    let mut bar = view()
+        .absolute()
+        .left(px(space::MD))
+        .right(px(space::MD))
+        .bottom(px(0.0))
+        .h(px(2.5))
+        .rounded_full()
+        .overflow_hidden()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .opacity(move || if active() { 1.0_f32 } else { 0.0_f32 })
+        .style_when(
+            || !reduce_motion(),
+            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+        )
+        .bg(style::color(ColorRole::Raised))
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .rounded_full()
+                .bg(style::color(ColorRole::Accent))
+                .style_when(
+                    move || active() && style::animations_active(),
+                    |s| s.animate_pulse(),
+                ),
+        );
+    if let Some(id) = test_id {
+        bar = bar.test_id(id);
+    }
+    bar
 }

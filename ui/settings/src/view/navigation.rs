@@ -1,17 +1,19 @@
-//! One retained Settings document, with a directory that reveals stable anchors.
-use nsh_core::{element::Composition, prelude::*};
+//! One retained Settings document, with a flat 6-category directory.
+use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, labeled_button},
+    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    design::{breakpoint, motion, weight},
     input::{search_field_frame, search_inner_input},
     row::section_heading,
-};
-use octarium_ui_kit::{
-    design::{breakpoint, weight},
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography},
 };
 
-use super::{copy::Copy, panel::SettingsPanel};
+use super::{
+    copy::Copy,
+    panel::SettingsPanel,
+    updates::{ReleasePhase, UpdateStatus},
+};
 
 pub(super) mod document;
 use document::Section;
@@ -27,7 +29,25 @@ pub(super) enum Page {
 }
 impl Page {
     const INTERFACE: [Self; 3] = [Self::Appearance, Self::Fonts, Self::Syntax];
-    const PREFERENCES: [Self; 3] = [Self::Language, Self::Shortcuts, Self::About];
+    const PREFERENCES: [Self; 3] = [Self::Shortcuts, Self::Language, Self::About];
+    const ALL: [Self; 6] = [
+        Self::Appearance,
+        Self::Fonts,
+        Self::Syntax,
+        Self::Shortcuts,
+        Self::Language,
+        Self::About,
+    ];
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::Appearance => 0,
+            Self::Fonts => 1,
+            Self::Syntax => 2,
+            Self::Shortcuts => 3,
+            Self::Language => 4,
+            Self::About => 5,
+        }
+    }
     pub(super) fn caption(self) -> T {
         match self {
             Self::Appearance => T::SettingsAppearance,
@@ -128,6 +148,23 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         composing.get() || picker_open.get() || syntax_picker_open.get()
                     }),
             )
+            .child(
+                icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
+                    .w(px(18.0))
+                    .h(px(18.0))
+                    .test_id("settings-search-clear")
+                    .accessibility_label(move || Some(copy.text(T::SettingsSearchClear).into()))
+                    .style_when(move || search.get().is_empty(), |s| s.hidden())
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || {
+                        composing.get() || picker_open.get() || syntax_picker_open.get()
+                    })
+                    .on_press(move || {
+                        if !composing.get() && !picker_open.get() && !syntax_picker_open.get() {
+                            search.set(String::new());
+                        }
+                    }),
+            )
             .gap(px(dimension::SETTINGS_SEARCH_GAP))
             .mx(px(dimension::SETTINGS_SEARCH_MARGIN_X))
             .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
@@ -140,33 +177,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
             octarium_ui_kit::style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
-                .child(
-                    view()
-                        .flex_col()
-                        .px(px(dimension::SETTINGS_NAV_INSET_X))
-                        .py(px(dimension::SETTINGS_NAV_INSET_Y))
-                        .child(group(panel.clone(), &Page::INTERFACE, T::SettingsInterface))
-                        .child(group(
-                            panel.clone(),
-                            &Page::PREFERENCES,
-                            T::SettingsPreferences,
-                        ))
-                        .child(
-                            text(move || copy.text(T::SettingsSearchEmpty))
-                                .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Muted))
-                                .p(px(space::LG))
-                                .style_when(
-                                    move || {
-                                        Page::INTERFACE
-                                            .into_iter()
-                                            .chain(Page::PREFERENCES)
-                                            .any(|page| matches(copy, page, &search.get()))
-                                    },
-                                    |s| s.hidden(),
-                                ),
-                        ),
-                ),
+                .child(nav_list(panel.clone())),
         )
         .child(
             view()
@@ -175,10 +186,12 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 .border_t(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
                 .child(
-                    labeled_button(ButtonTone::Secondary, ButtonSize::Medium, "chevron-left")
+                    labeled_button(ButtonTone::Ghost, ButtonSize::Medium, "chevron-left")
                         .w_full()
-                        .rounded(px(style::shape::INPUT))
+                        .justify_start()
+                        .rounded(px(shape::INPUT))
                         .modern_type(typography::SIDEBAR_FOOTER)
+                        .text_color(style::color(ColorRole::Muted))
                         .px(px(space::SM))
                         .accessibility_label(move || Some(copy.text(T::SettingsReturn).into()))
                         .disabled_style(|s| s.opacity(1.0))
@@ -192,137 +205,209 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 ),
         )
 }
-fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoElement {
+
+fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let search = panel.search;
     let blocked = panel.interaction_blocked();
     let document = panel.document;
     let detail = panel.detail;
-    let mut group = view()
-        .flex_col()
-        .style_when(
-            move || !items.iter().any(|item| matches(copy, *item, &search.get())),
-            |s| s.hidden(),
-        )
-        .child(
-            text(move || copy.text(caption))
-                .modern_type(typography::SIDEBAR_HEADING)
-                .font_weight(weight::STRONG)
-                .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
-                .text_color(style::color(ColorRole::Quiet))
-                .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                .pt(px(space::MD))
-                .pb(px(space::XS)),
-        );
-    for &item in items {
-        let mut category = view()
-            .flex_col()
-            .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
-            .child(
-                style::settings_nav()
-                    .w_full()
-                    .justify_start()
-                    .selected(move || {
-                        matches!(item, Page::Language | Page::Shortcuts | Page::About)
-                            && document.active.get() == Section::first(item)
-                    })
-                    .selected_style(|s| {
-                        s.bg(style::raised_surface())
-                            .text_color(style::color(ColorRole::Text))
-                    })
-                    .modern_type(typography::SETTINGS_NAV)
-                    .font_weight(weight::EMPHASIS)
-                    .text_color(style::color(ColorRole::Body))
-                    .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                    .py(px(6.5))
-                    .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || blocked.get())
-                    .accessibility_label(move || Some(copy.text(item.caption()).into()))
-                    .on_press(move || {
-                        if !blocked.get() {
-                            document.jump(Section::first(item));
-                            detail.set(true);
-                        }
-                    })
-                    .child(
-                        style::icon(match item {
-                            Page::Appearance => "palette",
-                            Page::Fonts => "case-sensitive",
-                            Page::Syntax => "code",
-                            Page::Language => "globe",
-                            Page::Shortcuts => "keyboard",
-                            Page::About => "info",
-                        })
-                        .w(px(14.0))
-                        .h(px(14.0))
-                        .text_color(style::color(ColorRole::Quiet)),
-                    )
-                    .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
-            );
-        for section in sections(SOLID_ONLY).filter(|section| {
-            section.page() == item
-                && !matches!(item, Page::Language | Page::Shortcuts | Page::About)
-        }) {
-            category = category.child(
-                style::settings_nav()
-                    .justify_start()
-                    .w(auto())
-                    .self_stretch()
-                    .ml(px(dimension::SETTINGS_NAV_CHILD_INSET))
-                    .pl(px(10.0))
-                    .pr(px(space::SM))
-                    .py(px(5.0))
-                    .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
-                    .rounded(px(style::shape::CONTROL))
-                    .border(px(dimension::BORDER))
-                    .border_color(AdaptiveColor::TRANSPARENT)
-                    .modern_type(typography::SETTINGS_NOTE)
-                    .text_color(style::color(ColorRole::Muted))
-                    .selected(move || document.active.get() == section)
-                    .selected_style(|s| {
-                        s.bg(style::raised_surface())
-                            .border_color(style::surface_border())
-                            .text_color(style::color(ColorRole::Text))
-                            .font_weight(weight::EMPHASIS)
-                    })
-                    .hover(|s| {
-                        s.bg(AdaptiveColor::TRANSPARENT)
-                            .text_color(style::color(ColorRole::Text))
-                            .selected(|s| {
-                                s.bg(style::raised_surface())
-                                    .border_color(style::surface_border())
-                                    .text_color(style::color(ColorRole::Text))
-                            })
-                    })
-                    .disabled_style(|s| s.opacity(1.0))
-                    .disabled(move || blocked.get())
-                    .style_when(
-                        move || !section_matches(copy, section, &search.get()),
-                        |s| s.hidden(),
-                    )
-                    .accessibility_label(move || {
-                        Some(
-                            format!(
-                                "{} · {}",
-                                copy.text(item.caption()),
-                                copy.text(section.caption())
-                            )
-                            .into(),
-                        )
-                    })
-                    .on_press(move || {
-                        if !blocked.get() {
-                            document.jump(section);
-                            detail.set(true);
-                        }
-                    })
-                    .child(text(move || copy.text(section.caption())).min_w(px(0.0))),
-            );
+    let updates = panel.updates;
+    let active_page = computed(move || document.active.get().page());
+    let row_frames = signal([None::<(f32, f32)>; Page::ALL.len()]);
+    let indicator = computed(move || {
+        let active = active_page.get();
+        if !matches(copy, active, &search.get()) {
+            return None;
         }
-        group = group.child(category);
+        row_frames.with(|frames| frames[active.index()])
+    });
+    let has_update_badge = computed(move || {
+        updates.with(|model| {
+            matches!(
+                model.status,
+                UpdateStatus::Release {
+                    phase: ReleasePhase::Available | ReleasePhase::Ready,
+                    ..
+                }
+            )
+        })
+    });
+    let heading = |caption: T, items: &'static [Page], top_pad: f32| {
+        text(move || copy.text(caption))
+            .modern_type(typography::SIDEBAR_HEADING)
+            .font_weight(weight::STRONG)
+            .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
+            .text_color(style::color(ColorRole::Quiet))
+            .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+            .pt(px(top_pad))
+            .pb(px(space::XS))
+            .style_when(
+                move || !items.iter().any(|item| matches(copy, *item, &search.get())),
+                |s| s.hidden(),
+            )
+    };
+    let show_divider = move || {
+        Page::INTERFACE
+            .iter()
+            .any(|item| matches(copy, *item, &search.get()))
+            && Page::PREFERENCES
+                .iter()
+                .any(|item| matches(copy, *item, &search.get()))
+    };
+    let mut list = view()
+        .relative()
+        .flex_col()
+        .gap(px(2.0))
+        .mx(px(dimension::SETTINGS_NAV_INSET_X))
+        .my(px(dimension::SETTINGS_NAV_INSET_Y))
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .top(move || px(indicator.get().map_or(0.0, |(y, _)| y)))
+                .h(move || px(indicator.get().map_or(0.0, |(_, h)| h)))
+                .rounded(px(shape::CONTROL))
+                .bg(style::color(ColorRole::SelectedRow))
+                .border(px(dimension::BORDER))
+                .border_color(style::line_border())
+                .shadow(style::selected_row_shadows())
+                .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+                .style_when(move || indicator.get().is_none(), |s| s.opacity(0.0))
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .test_id("settings-nav-indicator"),
+        )
+        .child(heading(T::SettingsInterface, &Page::INTERFACE, space::XS));
+
+    let make_row = |item: Page| {
+        let index = item.index();
+        style::settings_nav()
+            .w_full()
+            .justify_start()
+            .gap(px(space::SM))
+            .selected(move || active_page.get() == item)
+            .selected_style(|s| {
+                s.bg(AdaptiveColor::TRANSPARENT)
+                    .border_color(AdaptiveColor::TRANSPARENT)
+                    .text_color(style::color(ColorRole::Text))
+                    .font_weight(weight::EMPHASIS)
+            })
+            .hover(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+                    .selected(|s| s.bg(AdaptiveColor::TRANSPARENT))
+            })
+            .modern_type(typography::SETTINGS_NAV)
+            .font_weight(weight::MEDIUM)
+            .text_color(style::color(ColorRole::Body))
+            .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+            .py(px(7.0))
+            .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
+            .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
+            .disabled_style(|s| s.opacity(1.0))
+            .disabled(move || blocked.get())
+            .accessibility_label(move || Some(copy.text(item.caption()).into()))
+            .on_layout(move |bounds: &Bounds<Points>| {
+                let rect = (bounds.origin.y.0, bounds.size.height.0);
+                if rect.1 <= 0.0 {
+                    return;
+                }
+                let changed = row_frames.with_untracked(|frames| frames[index] != Some(rect));
+                if changed {
+                    row_frames.update(|frames| frames[index] = Some(rect));
+                }
+            })
+            .on_press(move || {
+                if !blocked.get() {
+                    if !reduce_motion() && active_page.get_untracked() != item {
+                        animate_layout(nsh_core::LayoutAnimation {
+                            update: Some(LayoutTransition::new(
+                                LayoutCurve::FittedSpring {
+                                    damping_ratio: motion::TAB_INDICATOR_DAMPING,
+                                },
+                                motion::TAB_INDICATOR_MS,
+                            )),
+                            ..nsh_core::LayoutAnimation::default()
+                        });
+                    }
+                    document.jump(Section::first(item));
+                    detail.set(true);
+                }
+            })
+            .child(
+                style::icon(match item {
+                    Page::Appearance => "palette",
+                    Page::Fonts => "case-sensitive",
+                    Page::Syntax => "code",
+                    Page::Shortcuts => "keyboard",
+                    Page::Language => "globe",
+                    Page::About => "info",
+                })
+                .w(px(14.0))
+                .h(px(14.0))
+                .flex_none()
+                .style_when(
+                    move || active_page.get() == item,
+                    |s| s.text_color(style::color(ColorRole::Accent)),
+                )
+                .style_when(
+                    move || active_page.get() != item,
+                    |s| s.text_color(style::color(ColorRole::Quiet)),
+                ),
+            )
+            .child(
+                text(move || copy.text(item.caption()))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate(),
+            )
+            .child((item == Page::About).then(|| {
+                view()
+                    .test_id("settings-nav-update-dot")
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(style::color(ColorRole::Accent))
+                    .style_when(move || !has_update_badge.get(), |s| s.hidden())
+                    .accessibility_elements_hidden(true)
+            }))
+    };
+
+    for item in Page::INTERFACE {
+        list = list.child(make_row(item));
     }
-    group
+    list = list
+        .child(
+            style::divider()
+                .my(px(space::SM))
+                .mx(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+                .style_when(move || !show_divider(), |s| s.hidden()),
+        )
+        .child(heading(
+            T::SettingsPreferences,
+            &Page::PREFERENCES,
+            space::XXS,
+        ));
+    for item in Page::PREFERENCES {
+        list = list.child(make_row(item));
+    }
+    list.child(
+        text(move || copy.text(T::SettingsSearchEmpty))
+            .modern_type(typography::SETTINGS_NOTE)
+            .text_color(style::color(ColorRole::Muted))
+            .p(px(space::LG))
+            .style_when(
+                move || {
+                    Page::ALL
+                        .into_iter()
+                        .any(|page| matches(copy, page, &search.get()))
+                },
+                |s| s.hidden(),
+            ),
+    )
 }
 
 /// Direct children of the content column: layout origins are content-relative.
@@ -378,6 +463,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
     let copy = panel.copy;
     let blocked = panel.interaction_blocked();
     let reset = panel.clone();
+    let modified = panel.page_is_modified(page);
     view()
         .flex_row()
         .items_center()
@@ -402,6 +488,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
                 .text_color(style::color(ColorRole::Quiet))
+                .style_when(move || !modified.get(), |s| s.hidden())
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
@@ -506,12 +593,6 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         octarium_domain::settings::fonts::FontTarget::Terminal,
                     ),
                 ))
-                .child(
-                    text(move || copy.text(T::SettingsFontEntryHint))
-                        .modern_secondary()
-                        .mt(px(space::SM))
-                        .px(px(4.0)),
-                )
                 .child(anchor(
                     &panel,
                     Section::SyntaxLight,
@@ -529,13 +610,13 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                 ))
                 .child(anchor(
                     &panel,
-                    Section::Language,
-                    super::locale::category(panel.clone()),
+                    Section::Shortcuts,
+                    super::shortcuts::category(panel.clone()),
                 ))
                 .child(anchor(
                     &panel,
-                    Section::Shortcuts,
-                    super::shortcuts::category(panel.clone()),
+                    Section::Language,
+                    super::locale::category(panel.clone()),
                 ))
                 .child(anchor(
                     &panel,
@@ -547,17 +628,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         .flex_row()
                         .flex_wrap()
                         .items_center()
+                        .justify_end()
                         .gap(px(space::SM))
                         .mt(px(dimension::SETTINGS_GROUP_GAP))
                         .pt(px(space::MD))
                         .px(px(4.0))
-                        .child(
-                            text(move || copy.text(T::SettingsImmediate))
-                                .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Quiet))
-                                .flex_1()
-                                .min_w(px(dimension::CONTROL_HEIGHT * 3.0)),
-                        )
+                        .style_when(move || !feedback.get().can_save(), |s| s.hidden())
                         .child(
                             labeled_button(
                                 ButtonTone::AccentSoft,
@@ -567,7 +643,6 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                             .accessibility_label(move || {
                                 Some(copy.text(T::SettingsRetrySave).into())
                             })
-                            .style_when(move || !feedback.get().can_save(), |s| s.hidden())
                             .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_press(move || save.save())

@@ -182,6 +182,12 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 移动端输入态切换（软键盘升起/收起） | `keyboard_height > 100 pt` | 隐藏顶部打开标签栏与桌面快捷键提示、顶栏由 60→56 pt、收紧 Composer 与 Shelf 高度上限 | `apps/octarium-client/src/nsh/shell.rs` `keyboard_visible`、`app.rs`、`ui/sessions/src/composer/view/` | 跟随系统键盘高度与 `pb` 内边距同步调整，无独立多余位移补间 | 键盘动画中途反向收起时直接跟随最新高度 | 瞬时切换显隐与高度上限，保留当前草稿与发送键可见 |
 | 移动端横向滑动切栏 | 距屏幕边缘 > 24 pt，横向滑动 `|dx| >= 64 pt` 且 `|dx| >= 2 * |dy|` | 在已打开分栏之间切换活动叶并触发轻触觉反馈，不修改桌面分栏树 | `ui/surface/src/frame/workspace.rs` 移动端 stage 响应器 + `haptic(Haptic::Selection)` | 切换状态立即更新，不阻塞滚动与文本选区 | 手势取消或被纵向滚动抢占时忽略 | 不播放位移过渡，仍保留选中标签与触觉反馈 |
 | 移动端顶栏导航切换与状态 | 打开/收起全屏项目与工作区导航页或切换设置返回页 | 左侧 `panel-left-open` / `arrow-left` / `chevron-left` 图标切换，标题置于状态副标题上方并显示在线/离线圆点 | `apps/octarium-client/src/nsh/shell/titlebar.rs` `mobile-workspace-trigger` | 无多余旋转动画，状态即时切换并配合悬停/按压反馈 | 连续点击立即切换目标态 | 瞬时切换，保留状态圆点、图标与无障碍文案 |
+| 设置侧栏选中滑块 | 点击左侧 6 个扁平分类或滚动同步 `active` 变化 | 浮起胶囊指示器沿 Y 轴滑动到目标行并匹配高度 | `ui/settings/src/view/navigation.rs` `settings-nav-indicator`（`on_layout` + `animate_layout`） | `LayoutCurve::FittedSpring`（`motion::TAB_INDICATOR_DAMPING`、`motion::TAB_INDICATOR_MS`） | 连续点击或快速滚动由新布局目标接管；搜索无结果时隐藏 | 瞬时切换位置与显隐，保留选中态与文字对比 |
+| 设置透明外壳展开/收起 | 切换「透明外壳」开关 | 磨砂强度行与分割线按条件展开/收起 | `ui/settings/src/view/material.rs` + `style::animate_disclosure()` | `motion::DISCLOSURE_MS` 缓动 | 再次切换反向收敛；禁用期间保持已保存强度值 | 瞬时显示/隐藏，保留开关与滑块状态 |
+| 设置字体自定义输入与行重置 | 选择自定义字体或修改/重置单行字体与字号 | 内联自定义字体输入框与行左侧 `↺` 重置按钮按需显现 | `ui/settings/src/view/fonts.rs` + `style::animate_disclosure()` | `motion::DISCLOSURE_MS` 缓动 | 取消/应用立即收起输入行；输入法组字期间锁定导航 | 瞬时显隐，保留输入草稿与右侧对齐线 |
+| 设置快捷键内联录制与冲突条 | 点击快捷键胶囊开始录制、触发冲突或取消/清除 | 胶囊切换为强调色边框与浅底录制框，呼吸圆点提示等待按键；冲突时展开内联冲突条与替换按钮 | `ui/settings/src/view/shortcuts.rs` + `style::animate_disclosure()`、`animate_pulse()`（受 `animations_active()` 门控） | `motion::FEEDBACK_MS` / `motion::DISCLOSURE_MS` | 切换录制行自动取消上一行；`Esc` 取消、`⌫` 清除 | 静态强调色边框与实心圆点，保留冲突提示与操作按钮 |
+| 设置更新卡片底边进度条与状态按钮 | 开始检查、下载更新、就绪或失败 | 卡片高度固定（0 pt 抖动），底边 `2.5 pt` 绝对定位细条淡入并柔和呼吸；右侧单一按钮切换文案、色调与旋转图标 | `ui/settings/src/view/updates.rs` + `ui/kit/src/surface.rs` `edge_progress_bar` / `spinner`（受 `animations_active()` 门控） | `motion::FEEDBACK_MS` 透明度过渡 + 脉冲/旋转动画 | 完成/取消/失败后底边进度条立即淡出，单按钮收敛至终态 | 静态底边强调细条与静止图标，保留完整状态文案与操作 |
+| 设置分段切换器（更新通道 / 高亮预览明暗） | 切换 `Stable` / `Nightly` 或预览 `浅色` / `深色` | 凹槽内白/浮起胶囊滑块水平滑动 | `ui/kit/src/control.rs` `segmented_toggle`（`on_layout` + `animate_layout`） | `LayoutCurve::FittedSpring`（`motion::TAB_INDICATOR_DAMPING`、`motion::TAB_INDICATOR_MS`） | 连续点击或窗口缩放直接重算滑块位置 | 瞬时切换选中块，保留无障碍选中状态与图标 |
 
 ## 9. 修改与验收
 

@@ -40,8 +40,8 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             Page::Appearance,
             Page::Fonts,
             Page::Syntax,
-            Page::Language,
             Page::Shortcuts,
+            Page::Language,
             Page::About,
         ]
     );
@@ -51,8 +51,8 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             T::SettingsAppearance,
             T::SettingsFonts,
             T::SettingsCodeHighlighting,
-            T::LocaleAccessibility,
             T::SettingsShortcuts,
+            T::LocaleAccessibility,
             T::SettingsAbout,
         ]
     );

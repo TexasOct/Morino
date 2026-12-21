@@ -702,7 +702,12 @@ mod tests {
         app.press("Hide sidebar");
         app.press("Show sidebar");
         app.press("Settings");
+        assert!(!app.labels.contains_key("Back"));
+        assert!(app.labels.contains_key("Return to workspace"));
+        app.press("Hide sidebar");
         assert!(app.labels.contains_key("Back"));
+        app.press("Show sidebar");
+        assert!(!app.labels.contains_key("Back"));
         app.press("Return to workspace");
         app.press("Show tools panel");
         app.press("Hide tools panel");
@@ -1871,7 +1876,11 @@ mod tests {
         app.press("Hide sidebar");
         app.press("Show sidebar");
         app.press("Settings");
+        assert!(!app.labels.contains_key("Back"));
+        assert!(app.labels.contains_key("Return to workspace"));
+        app.press("Hide sidebar");
         assert!(app.labels.contains_key("Back"));
+        app.press("Show sidebar");
         assert!(app.back_press());
     }
 

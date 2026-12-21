@@ -9,10 +9,7 @@ use octarium_domain::settings::syntax::SyntaxThemePreferences;
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
-use super::{
-    copy::Copy,
-    panel::{Feedback, SettingsPanel},
-};
+use super::{copy::Copy, panel::SettingsPanel};
 
 pub(super) mod resources;
 
@@ -544,29 +541,92 @@ impl SyntaxResourceState {
 }
 
 pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
-    let feedback = panel.feedback;
-    let catalog = panel.catalog;
     let copy = panel.copy;
     let preview = panel.syntax_preview;
+    let is_dark = panel.is_dark();
+    let blocked = panel.interaction_blocked();
+    let preview_override = signal(None::<bool>);
+    let preview_dark = computed(move || preview_override.get().unwrap_or_else(|| is_dark.get()));
     let title = if dark {
         T::SyntaxDarkTheme
     } else {
         T::SyntaxLightTheme
     };
-    view()
+    let content = view()
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
         .child(octarium_ui_kit::row::setting_row(
             move || copy.text(title),
-            Some(move || stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark)),
+            None::<fn() -> String>,
             options(panel, dark),
-        ))
-        .child(dynamic(move || {
-            preview.get().map_or_else(
-                || view().into_element(),
-                |render| view().pb(px(space::MD)).child(render(dark)).into_element(),
-            )
-        }))
+        ));
+    if !dark {
+        return content;
+    }
+    content.child(dynamic(move || {
+        preview.get().map_or_else(
+            || view().into_element(),
+            |render| {
+                view()
+                    .flex_col()
+                    .gap(px(space::SM))
+                    .pb(px(dimension::SETTINGS_ROW_INSET_Y))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(space::SM))
+                            .pt(px(space::XS))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        style::icon("code")
+                                            .w(px(13.0))
+                                            .h(px(13.0))
+                                            .text_color(style::color(ColorRole::Quiet)),
+                                    )
+                                    .child(
+                                        text(move || copy.text(T::SettingsSyntaxPreview))
+                                            .modern_type(style::typography::SETTINGS_NOTE)
+                                            .font_weight(style::weight::EMPHASIS)
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .truncate(),
+                                    ),
+                            )
+                            .child(octarium_ui_kit::control::segmented_toggle(
+                                vec![
+                                    octarium_ui_kit::control::SegmentedOption {
+                                        icon: "sun",
+                                        label: Rc::new(move || {
+                                            copy.text(T::SettingsSyntaxPreviewLight)
+                                        }),
+                                        test_id: "syntax-preview-toggle-light",
+                                    },
+                                    octarium_ui_kit::control::SegmentedOption {
+                                        icon: "moon",
+                                        label: Rc::new(move || {
+                                            copy.text(T::SettingsSyntaxPreviewDark)
+                                        }),
+                                        test_id: "syntax-preview-toggle-dark",
+                                    },
+                                ],
+                                move || usize::from(preview_dark.get()),
+                                move || blocked.get(),
+                                || false,
+                                move |index| preview_override.set(Some(index == 1)),
+                                "syntax-preview-mode-toggle",
+                            )),
+                    )
+                    .child(dynamic(move || render(preview_dark.get())))
+                    .into_element()
+            },
+        )
+    }))
 }
 
 fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
@@ -687,12 +747,8 @@ fn resources(
                     text(move || match catalog.get() {
                         None => copy.text(T::SettingsSyntaxResourcesNone),
                         Some(view) => copy.format(
-                            T::SettingsSyntaxResourcesCount,
-                            &[
-                                ("count", view.themes.len().to_string()),
-                                ("used", view.syntax_revision.to_string()),
-                                ("window", view.theme_revision.to_string()),
-                            ],
+                            T::SettingsSyntaxThemesCount,
+                            &[("count", view.themes.len().to_string())],
                         ),
                     })
                     .modern_type(style::typography::SETTINGS_NOTE)
@@ -828,35 +884,6 @@ fn action_buttons(
                     .child(text(move || copy.text(T::SettingsSyntaxImport)))
             },
         ))
-}
-
-/// Current choice, pending write and persisted evidence are separate statements:
-/// "Persisted" requires a loaded snapshot with no pending or failed write.
-fn stored_text(
-    copy: Copy,
-    feedback: &Feedback,
-    catalog: Option<&SyntaxCatalogView>,
-    dark: bool,
-) -> String {
-    let Some(id) = stored_id(&feedback.preferences.syntax, dark) else {
-        return copy.format(
-            T::SettingsSyntaxStored,
-            &[("name", copy.text(T::SyntaxDefault))],
-        );
-    };
-    let detail = match catalog {
-        None => Some(T::SettingsSyntaxResourcesNone),
-        Some(view) if view.themes.iter().any(|theme| theme.id == id) => None,
-        Some(_) => Some(T::SyntaxMissingTheme),
-    };
-    if let Some(detail) = detail {
-        copy.format(
-            T::SettingsSyntaxStoredDetail,
-            &[("name", id), ("reason", copy.text(detail))],
-        )
-    } else {
-        copy.format(T::SettingsSyntaxStored, &[("name", id)])
-    }
 }
 
 fn stored_id(syntax: &SyntaxThemePreferences, dark: bool) -> Option<String> {

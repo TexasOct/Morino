@@ -63,6 +63,12 @@ pub(crate) enum CheckError {
     Storage,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DownloadProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Status {
     Disabled,
@@ -70,7 +76,7 @@ pub(crate) enum Status {
     Checking,
     UpToDate,
     Available(Candidate),
-    Downloading(Candidate),
+    Downloading(Candidate, DownloadProgress),
     Ready(Candidate),
     #[allow(dead_code)]
     Opening(Candidate),
@@ -89,15 +95,15 @@ pub(crate) struct Snapshot {
 #[cfg(target_os = "macos")]
 type TransportFetch = dyn Fn(&str, usize) -> Result<Vec<u8>, CheckError> + Send + Sync;
 #[cfg(target_os = "macos")]
-type ArchiveDownload =
-    dyn Fn(&str, &Path, &str, Option<u64>, &AtomicBool) -> Result<(), transport::DownloadError>
-        + Send
-        + Sync;
+type ProgressSink<'a> = &'a (dyn Fn(DownloadProgress) + Sync);
 #[cfg(target_os = "macos")]
-type PatchFetch =
-    dyn Fn(&str, &str, u64, &AtomicBool) -> Result<Vec<u8>, transport::DownloadError>
-        + Send
-        + Sync;
+type ArchiveDownload = dyn Fn(&str, &Path, &str, Option<u64>, &AtomicBool, ProgressSink<'_>) -> Result<(), transport::DownloadError>
+    + Send
+    + Sync;
+#[cfg(target_os = "macos")]
+type PatchFetch = dyn Fn(&str, &str, u64, &AtomicBool, ProgressSink<'_>) -> Result<Vec<u8>, transport::DownloadError>
+    + Send
+    + Sync;
 
 #[cfg(target_os = "macos")]
 struct RuntimeConfig {
@@ -222,7 +228,7 @@ impl Updates {
                 if snapshot.nightly_channel == Some(nightly)
                     || matches!(
                         snapshot.status,
-                        Status::Checking | Status::Downloading(_) | Status::Opening(_)
+                        Status::Checking | Status::Downloading(..) | Status::Opening(_)
                     )
                 {
                     return false;
@@ -328,9 +334,13 @@ impl Updates {
             admission.cancel = Some(cancel.clone());
             admission.downloaded = None;
             let downloads_dir = runtime.downloads_dir.clone();
+            let initial_progress = DownloadProgress {
+                downloaded: 0,
+                total: candidate.available.size.filter(|&n| n > 0),
+            };
             self.0
                 .snapshot
-                .send_modify(|s| s.status = Status::Downloading(candidate.clone()));
+                .send_modify(|s| s.status = Status::Downloading(candidate.clone(), initial_progress));
             drop(admission);
 
             let service = self.clone();
@@ -354,12 +364,12 @@ impl Updates {
         #[cfg(target_os = "macos")]
         {
             let mut admission = self.0.admission.lock().unwrap();
-            if matches!(&self.0.snapshot.borrow().status, Status::Downloading(c) if c.id == id) {
+            if matches!(&self.0.snapshot.borrow().status, Status::Downloading(c, _) if c.id == id) {
                 if let Some(flag) = admission.cancel.take() {
                     flag.store(true, Ordering::Release);
                 }
                 self.0.snapshot.send_modify(|s| {
-                    if let Status::Downloading(c) = &s.status
+                    if let Status::Downloading(c, _) = &s.status
                         && c.id == id
                     {
                         s.status = Status::Available(c.clone());
@@ -443,7 +453,7 @@ impl Updates {
         let snapshot = self.0.snapshot.borrow();
         if matches!(
             snapshot.status,
-            Status::Checking | Status::Downloading(_) | Status::Opening(_)
+            Status::Checking | Status::Downloading(..) | Status::Opening(_)
         ) || (!manual
             && (!snapshot.automatic
                 || matches!(&snapshot.status, Status::Ready(_))
@@ -557,6 +567,20 @@ impl Updates {
             .as_ref()
             .ok_or(transport::DownloadError::Failed)?;
 
+        let candidate_id = candidate.id;
+        let report = |progress: DownloadProgress| {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            self.0.snapshot.send_modify(|s| {
+                if let Status::Downloading(c, current) = &mut s.status
+                    && c.id == candidate_id
+                {
+                    *current = progress;
+                }
+            });
+        };
+
         // Try zstd delta patch first if the installed app matches `delta.base`.
         if let Some(delta) = &candidate.available.delta
             && let Some(install) = (runtime.installation)(&runtime.base.id, &runtime.raw_bytes)
@@ -565,7 +589,7 @@ impl Updates {
             if let Ok(base_hash) = install.delta_base(&mut base_tar)
                 && base_hash.eq_ignore_ascii_case(&delta.base)
                 && let Ok(patch_bytes) =
-                    (runtime.fetch_patch)(&delta.url, &delta.sha256, delta.size, cancel)
+                    (runtime.fetch_patch)(&delta.url, &delta.sha256, delta.size, cancel, &report)
             {
                 let tar_path = downloads_dir.join(format!("{}.tar", hex_id(&candidate.id)));
                 if let Ok(()) = apply_delta_to_file(&base_tar, &patch_bytes, &tar_path, &delta.result)
@@ -581,6 +605,10 @@ impl Updates {
             .sha256
             .as_deref()
             .ok_or(transport::DownloadError::Failed)?;
+        report(DownloadProgress {
+            downloaded: 0,
+            total: candidate.available.size.filter(|&n| n > 0),
+        });
         let dest = downloads_dir.join(format!("{}.tar.gz", hex_id(&candidate.id)));
         (runtime.download_file)(
             &candidate.available.url,
@@ -588,6 +616,7 @@ impl Updates {
             sha256,
             candidate.available.size,
             cancel,
+            &report,
         )?;
         Ok(dest)
     }
@@ -613,21 +642,21 @@ impl Updates {
             Ok(Ok(path)) => {
                 admission.downloaded = Some((candidate.id, path));
                 self.0.snapshot.send_modify(|s| {
-                    if matches!(&s.status, Status::Downloading(c) if c.id == candidate.id) {
+                    if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::Ready(candidate);
                     }
                 });
             }
             Ok(Err(transport::DownloadError::Cancelled)) => {
                 self.0.snapshot.send_modify(|s| {
-                    if matches!(&s.status, Status::Downloading(c) if c.id == candidate.id) {
+                    if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::Available(candidate);
                     }
                 });
             }
             Ok(Err(_)) | Err(_) => {
                 self.0.snapshot.send_modify(|s| {
-                    if matches!(&s.status, Status::Downloading(c) if c.id == candidate.id) {
+                    if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::DownloadFailed(candidate);
                     }
                 });

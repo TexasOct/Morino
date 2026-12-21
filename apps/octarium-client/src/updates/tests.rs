@@ -52,13 +52,22 @@ fn sample_runtime(
                 Ok(manifest.clone())
             }
         }),
-        download_file: Box::new(|_, dest, sha, _, _| {
+        download_file: Box::new(|_, dest, sha, expected, _, on_progress| {
             let bytes = b"fake-archive";
             assert_eq!(nsh_updater::sha256(bytes), sha);
+            let total = expected.filter(|&n| n > 0).or(Some(bytes.len() as u64));
+            on_progress(DownloadProgress {
+                downloaded: 6,
+                total,
+            });
+            on_progress(DownloadProgress {
+                downloaded: bytes.len() as u64,
+                total,
+            });
             fs::create_dir_all(dest.parent().unwrap()).unwrap();
             fs::write(dest, bytes).map_err(|_| transport::DownloadError::Failed)
         }),
-        fetch_patch: Box::new(|_, _, _, _| Err(transport::DownloadError::Failed)),
+        fetch_patch: Box::new(|_, _, _, _, _| Err(transport::DownloadError::Failed)),
         installation: Box::new(move |_, _| {
             writable
                 .then(|| nsh_updater::install::Installation::directory(&app_root, &exe))
@@ -240,4 +249,145 @@ fn download_and_snooze_transitions_work() {
     assert!(matches!(updates.snapshot().status, Status::Available(_)));
     updates.remind_later(id);
     assert!(matches!(updates.snapshot().status, Status::Idle));
+}
+
+#[test]
+fn download_emits_progress_updates_before_ready() {
+    let dir = TempDir::new().unwrap();
+    let sha = nsh_updater::sha256(b"fake-archive");
+    let (raw, sig) = signed_manifest(
+        SECRET_A,
+        "0.2.0",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        &sha,
+        12,
+    );
+    let updates = sample_runtime(&dir, "0.1.0", PUBLIC_A, vec![], raw, sig, true);
+    let fetched = updates.fetch(false).unwrap();
+    let candidate = fetched.0.clone().unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let recorded_cb = Arc::clone(&recorded);
+    let mut base = nsh_updater::Config::default();
+    base.id = "app.morino.client".into();
+    base.version = "0.1.0".into();
+    base.name = Some("Morino".into());
+    base.github = Some(GITHUB_REPO.into());
+    base.public_key = Some(PUBLIC_A.into());
+    base.validate().unwrap();
+    let raw_bytes = serde_json::to_vec(&base).unwrap();
+    let app_root = dir.path().join("Morino2.app");
+    let exe = app_root.join("Contents/MacOS/Morino");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"bin").unwrap();
+    let runtime = RuntimeConfig {
+        base,
+        raw_bytes,
+        extra_keys: vec![],
+        platform: "macos-aarch64".into(),
+        downloads_dir: dir.path().join("downloads2"),
+        channel_file: None,
+        fetch: Box::new(|_, _| Err(CheckError::Invalid)),
+        download_file: Box::new(move |_, dest, sha, expected, _, on_progress| {
+            let bytes = b"fake-archive";
+            assert_eq!(nsh_updater::sha256(bytes), sha);
+            let total = expected.filter(|&n| n > 0).or(Some(bytes.len() as u64));
+            for step in [4_u64, 8_u64, bytes.len() as u64] {
+                let p = DownloadProgress {
+                    downloaded: step,
+                    total,
+                };
+                recorded_cb.lock().unwrap().push(p);
+                on_progress(p);
+            }
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, bytes).map_err(|_| transport::DownloadError::Failed)
+        }),
+        fetch_patch: Box::new(|_, _, _, _, _| Err(transport::DownloadError::Failed)),
+        installation: Box::new(move |_, _| {
+            nsh_updater::install::Installation::directory(&app_root, &exe)
+        }),
+        now: Box::new(|| Utc.with_ymd_and_hms(2026, 12, 18, 12, 0, 0).unwrap()),
+    };
+    let updates2 = Updates::from_runtime(Some(runtime));
+    updates2.0.snapshot.send_modify(|s| {
+        s.status = Status::Downloading(
+            candidate.clone(),
+            DownloadProgress {
+                downloaded: 0,
+                total: Some(12),
+            },
+        );
+    });
+    let dest = updates2
+        .perform_download(&candidate, &dir.path().join("downloads2"), &cancel)
+        .unwrap();
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        vec![
+            DownloadProgress {
+                downloaded: 4,
+                total: Some(12),
+            },
+            DownloadProgress {
+                downloaded: 8,
+                total: Some(12),
+            },
+            DownloadProgress {
+                downloaded: 12,
+                total: Some(12),
+            },
+        ]
+    );
+    assert!(matches!(
+        updates2.snapshot().status,
+        Status::Downloading(c, p)
+            if c.id == candidate.id
+                && p == DownloadProgress {
+                    downloaded: 12,
+                    total: Some(12),
+                }
+    ));
+    updates2.finish_download(candidate, cancel, Ok(Ok(dest)));
+    assert!(matches!(updates2.snapshot().status, Status::Ready(_)));
+}
+
+#[test]
+fn transport_download_reports_content_length_progress() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let payload = vec![b'x'; 200 * 1024];
+    let sha = nsh_updater::sha256(&payload);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let body = payload.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut req = [0u8; 1024];
+        let _ = stream.read(&mut req);
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(header.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let dest = dir.path().join("archive.bin");
+    let cancel = AtomicBool::new(false);
+    let events = Mutex::new(Vec::new());
+    let url = format!("http://{addr}/archive.bin");
+    transport::download_to_file(&url, &dest, &sha, None, &cancel, &|p| {
+        events.lock().unwrap().push(p);
+    })
+    .unwrap();
+    server.join().unwrap();
+
+    let events = events.into_inner().unwrap();
+    assert!(!events.is_empty());
+    assert!(events.iter().all(|p| p.total == Some(payload.len() as u64)));
+    assert_eq!(events.last().unwrap().downloaded, payload.len() as u64);
+    assert_eq!(fs::read(&dest).unwrap().len(), payload.len());
 }

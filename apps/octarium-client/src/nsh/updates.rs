@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_settings::view::{
     panel::SettingsPanel,
-    updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView},
+    updates::{ReleasePhase, UpdateAction, UpdateProgress, UpdateStatus, UpdateView},
 };
 
 #[cfg(target_os = "macos")]
@@ -97,13 +97,19 @@ fn view(
             ReleasePhase::Available,
             on_install,
         ),
-        Status::Downloading(candidate) => release(
-            updates,
-            &mut model,
-            candidate,
-            ReleasePhase::Downloading,
-            on_install,
-        ),
+        Status::Downloading(candidate, progress) => {
+            model.progress = Some(UpdateProgress {
+                downloaded_bytes: progress.downloaded,
+                total_bytes: progress.total,
+            });
+            release(
+                updates,
+                &mut model,
+                candidate,
+                ReleasePhase::Downloading,
+                on_install,
+            )
+        }
         Status::Ready(candidate) => release(
             updates,
             &mut model,

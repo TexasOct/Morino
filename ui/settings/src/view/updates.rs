@@ -8,7 +8,7 @@ use octarium_ui_kit::{
     control::{SegmentedOption, segmented_toggle, switch},
     row::setting_row,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
-    surface::{brand_app_icon, edge_progress_bar, spinner},
+    surface::{EdgeProgress, brand_app_icon, edge_progress_bar, spinner},
 };
 
 use super::panel::SettingsPanel;
@@ -17,6 +17,73 @@ use super::panel::SettingsPanel;
 pub struct UpdateAction {
     pub label: T,
     pub run: Rc<dyn Fn()>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct UpdateProgress {
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+impl UpdateProgress {
+    pub fn ratio(&self) -> Option<f32> {
+        let total = self.total_bytes.filter(|&n| n > 0)?;
+        if self.downloaded_bytes == 0 {
+            return None;
+        }
+        Some((self.downloaded_bytes as f64 / total as f64).clamp(0.0, 1.0) as f32)
+    }
+
+    pub fn percent(&self) -> Option<u8> {
+        self.ratio().map(|ratio| (ratio * 100.0).round() as u8)
+    }
+}
+
+fn format_size_with_unit(bytes: u64, divisor: f64, decimals: bool) -> String {
+    let value = bytes as f64 / divisor;
+    if decimals {
+        format!("{value:.1}")
+    } else {
+        format!("{}", value.round() as u64)
+    }
+}
+
+fn format_transfer(progress: UpdateProgress) -> Option<(String, Option<String>)> {
+    if progress.downloaded_bytes == 0 {
+        return None;
+    }
+    if let Some(total) = progress.total_bytes.filter(|&n| n > 0) {
+        let (unit, divisor, decimals) = if total >= 1024 * 1024 * 1024 {
+            ("GB", (1024.0 * 1024.0 * 1024.0), true)
+        } else if total >= 1024 * 1024 {
+            ("MB", (1024.0 * 1024.0), true)
+        } else if total >= 1024 {
+            ("KB", 1024.0, false)
+        } else {
+            ("B", 1.0, false)
+        };
+        let done = format_size_with_unit(progress.downloaded_bytes.min(total), divisor, decimals);
+        let total_str = format_size_with_unit(total, divisor, decimals);
+        let pct = progress.percent().map(|p| format!("{p}%"));
+        Some((format!("{done} / {total_str} {unit}"), pct))
+    } else {
+        let (unit, divisor, decimals) = if progress.downloaded_bytes >= 1024 * 1024 * 1024 {
+            ("GB", (1024.0 * 1024.0 * 1024.0), true)
+        } else if progress.downloaded_bytes >= 1024 * 1024 {
+            ("MB", (1024.0 * 1024.0), true)
+        } else if progress.downloaded_bytes >= 1024 {
+            ("KB", 1024.0, false)
+        } else {
+            ("B", 1.0, false)
+        };
+        Some((
+            format!(
+                "{} {unit}",
+                format_size_with_unit(progress.downloaded_bytes, divisor, decimals)
+            ),
+            None,
+        ))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +122,34 @@ impl UpdateStatus {
         )
     }
 
+    fn shows_spinner(&self) -> bool {
+        matches!(
+            self,
+            Self::Checking
+                | Self::Release {
+                    phase: ReleasePhase::Opening,
+                    ..
+                }
+        )
+    }
+
+    fn edge_progress(&self, progress: Option<UpdateProgress>) -> EdgeProgress {
+        match self {
+            Self::Checking
+            | Self::Release {
+                phase: ReleasePhase::Opening,
+                ..
+            } => EdgeProgress::Indeterminate,
+            Self::Release {
+                phase: ReleasePhase::Downloading,
+                ..
+            } => progress
+                .and_then(|p| p.ratio())
+                .map_or(EdgeProgress::Indeterminate, EdgeProgress::Determinate),
+            _ => EdgeProgress::Idle,
+        }
+    }
+
     fn note(&self) -> T {
         match self {
             Self::Disabled => T::SettingsUpdatesDisabled,
@@ -86,9 +181,13 @@ impl UpdateStatus {
                 ..
             } => "triangle-alert",
             Self::Idle | Self::Disabled => "info",
+            Self::Release {
+                phase: ReleasePhase::Downloading,
+                ..
+            } => "download",
             Self::Checking
             | Self::Release {
-                phase: ReleasePhase::Downloading | ReleasePhase::Opening,
+                phase: ReleasePhase::Opening,
                 ..
             } => "loader-circle",
         }
@@ -120,6 +219,7 @@ impl UpdateStatus {
 #[derive(Clone, Default)]
 pub struct UpdateView {
     pub status: UpdateStatus,
+    pub progress: Option<UpdateProgress>,
     pub automatic: bool,
     pub nightly_channel: Option<bool>,
     pub set_nightly_channel: Option<Rc<dyn Fn(bool)>>,
@@ -229,16 +329,29 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
 
     let status_line = view()
         .flex_row()
-        .flex_wrap()
         .items_center()
         .gap(px(space::XS))
         .min_w(px(0.0))
+        .style_when(
+            move || {
+                !updates.with(|model| {
+                    matches!(
+                        model.status,
+                        UpdateStatus::Release {
+                            phase: ReleasePhase::Downloading,
+                            ..
+                        }
+                    )
+                })
+            },
+            |s| s.flex_wrap(),
+        )
         .child(dynamic(move || {
             updates.with(|model| {
-                let busy = model.status.busy();
+                let shows_spinner = model.status.shows_spinner();
                 let icon_name = model.status.icon();
                 let tone = model.status.tone();
-                if busy {
+                if shows_spinner {
                     view()
                         .flex_none()
                         .text_color(style::color(tone))
@@ -273,9 +386,59 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             })
             .modern_type(typography::SETTINGS_NOTE)
             .text_color(move || updates.with(|model| style::color(model.status.tone())))
+            .flex_shrink(1.0)
             .min_w(px(0.0))
             .truncate(),
         )
+        .child(dynamic(move || {
+            let meta = updates.with(|model| {
+                if matches!(
+                    model.status,
+                    UpdateStatus::Release {
+                        phase: ReleasePhase::Downloading,
+                        ..
+                    }
+                ) {
+                    model.progress.and_then(format_transfer)
+                } else {
+                    None
+                }
+            });
+            let Some((size_text, pct_text)) = meta else {
+                return view().hidden().into_element();
+            };
+            let mut row = view()
+                .test_id("settings-update-progress-meta")
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(4.0))
+                .pl(px(space::XXS))
+                .child(
+                    text(size_text)
+                        .modern_type(typography::SETTINGS_NOTE)
+                        .font_family(style::typography::KEYBOARD_FAMILY)
+                        .tabular_nums()
+                        .text_color(style::color(ColorRole::Quiet)),
+                );
+            if let Some(pct) = pct_text {
+                row = row
+                    .child(
+                        text("·")
+                            .modern_type(typography::SETTINGS_NOTE)
+                            .text_color(style::color(ColorRole::Quiet)),
+                    )
+                    .child(
+                        text(pct)
+                            .modern_type(typography::SETTINGS_NOTE)
+                            .font_family(style::typography::KEYBOARD_FAMILY)
+                            .tabular_nums()
+                            .font_weight(weight::MEDIUM)
+                            .text_color(style::color(ColorRole::Text)),
+                    );
+            }
+            row.into_element()
+        }))
         .child(dynamic(move || {
             let model = updates.get();
             view()
@@ -419,7 +582,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(space::MD))
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
+        .pt(px(dimension::SETTINGS_ROW_INSET_Y))
+        .pb(px(dimension::SETTINGS_ROW_INSET_Y + 4.0))
         .style_when(
             || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
             |s| s.flex_col().items_stretch().gap(px(space::SM)),
@@ -466,8 +630,11 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .child(action_button),
         )
         .child(edge_progress_bar(
-            move || updates.with(|model| model.status.busy()),
+            move || updates.with(|model| model.status.edge_progress(model.progress)),
+            6.0,
+            0.0,
             Some("settings-update-edge-progress"),
+            Some("settings-update-edge-progress-fill"),
         ));
 
     let channel_row = when(
@@ -477,6 +644,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 updates.with(|model| model.status.busy() || model.set_nightly_channel.is_none())
             };
             view()
+                .test_id("settings-update-channel-row")
                 .border_t(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
                 .child(setting_row(
@@ -516,7 +684,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let automatic_row = view()
         .border_t(px(dimension::BORDER))
         .border_color(style::color(ColorRole::SoftBorder))
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
+        .pt(px(dimension::SETTINGS_ROW_INSET_Y))
+        .pb(px(dimension::SETTINGS_ROW_INSET_Y + 4.0))
         .child(
             switch(
                 move || updates.with(|model| model.automatic),

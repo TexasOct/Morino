@@ -1541,12 +1541,13 @@ mod tests {
 
         #[test]
         fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
+            use super::super::super::updates::UpdateProgress;
             use octarium_i18n::message::MessageId;
 
             CATEGORY.with(|slot| *slot.borrow_mut() = Page::About);
             let mut hero_height: Option<f32> = None;
-            for (model, expected_label, expected_disabled) in [
-                (UpdateView::default(), "Check for Updates", true),
+            for (model, expected_label, expected_disabled, expected_fill_ratio) in [
+                (UpdateView::default(), "Check for Updates", true, None),
                 (
                     UpdateView {
                         status: UpdateStatus::Current,
@@ -1557,6 +1558,7 @@ mod tests {
                     },
                     "Check for Updates",
                     false,
+                    None,
                 ),
                 (
                     UpdateView {
@@ -1566,6 +1568,7 @@ mod tests {
                     },
                     "Checking for updates…",
                     true,
+                    Some(0.36_f32),
                 ),
                 (
                     UpdateView {
@@ -1582,6 +1585,7 @@ mod tests {
                     },
                     "Download Update",
                     false,
+                    None,
                 ),
                 (
                     UpdateView {
@@ -1589,7 +1593,10 @@ mod tests {
                             version: "2.0.0".into(),
                             phase: ReleasePhase::Downloading,
                         },
+                        progress: None,
                         check: Some(Rc::new(|| {})),
+                        nightly_channel: Some(true),
+                        set_nightly_channel: Some(Rc::new(|_| {})),
                         primary: Some(UpdateAction {
                             label: MessageId::SettingsUpdatesCancelDownload,
                             run: Rc::new(|| {}),
@@ -1598,6 +1605,30 @@ mod tests {
                     },
                     "Cancel",
                     false,
+                    Some(0.36_f32),
+                ),
+                (
+                    UpdateView {
+                        status: UpdateStatus::Release {
+                            version: "2.0.0".into(),
+                            phase: ReleasePhase::Downloading,
+                        },
+                        progress: Some(UpdateProgress {
+                            downloaded_bytes: 14_300_000,
+                            total_bytes: Some(28_600_000),
+                        }),
+                        check: Some(Rc::new(|| {})),
+                        nightly_channel: Some(true),
+                        set_nightly_channel: Some(Rc::new(|_| {})),
+                        primary: Some(UpdateAction {
+                            label: MessageId::SettingsUpdatesCancelDownload,
+                            run: Rc::new(|| {}),
+                        }),
+                        ..Default::default()
+                    },
+                    "Cancel",
+                    false,
+                    Some(0.5_f32),
                 ),
                 (
                     UpdateView {
@@ -1614,6 +1645,7 @@ mod tests {
                     },
                     "Install and Restart",
                     false,
+                    None,
                 ),
                 (
                     UpdateView {
@@ -1623,6 +1655,7 @@ mod tests {
                     },
                     "Retry",
                     false,
+                    None,
                 ),
             ] {
                 let has_channel = model.nightly_channel.is_some();
@@ -1632,6 +1665,7 @@ mod tests {
                     nsh_core::Size::new(Points(740.0), Points(400.0)),
                 );
                 core.set_environment(nsh_core::element::Environment {
+                    reduce_motion: true,
                     window: nsh_core::Size::new(Points(1024.0), Points(400.0)),
                     ..Default::default()
                 });
@@ -1679,11 +1713,95 @@ mod tests {
                 } else {
                     hero_height = Some(hero.frame.size.height.0);
                 }
+                let track = core
+                    .measure(markers["settings-update-edge-progress"])
+                    .unwrap();
+                assert!(
+                    (track.frame.size.width.0 - hero.frame.size.width.0).abs() <= 0.5,
+                    "progress bar should match hero content width: track={track:?} hero={hero:?}"
+                );
+                if let Some(expected_ratio) = expected_fill_ratio {
+                    let fill = core
+                        .measure(markers["settings-update-edge-progress-fill"])
+                        .unwrap();
+                    let ratio = fill.frame.size.width.0 / track.frame.size.width.0;
+                    assert!(
+                        (ratio - expected_ratio).abs() <= 0.02,
+                        "unexpected fill ratio for {expected_label}: {ratio} vs {expected_ratio}"
+                    );
+                }
+                if let Some(meta_id) = markers.get("settings-update-progress-meta") {
+                    let meta = core.measure(*meta_id).unwrap();
+                    assert!(
+                        meta.page.x.0 + meta.frame.size.width.0 <= action.page.x.0,
+                        "progress meta collided with action button: meta={meta:?} action={action:?}"
+                    );
+                }
                 if has_channel {
+                    let channel_row = core
+                        .measure(markers["settings-update-channel-row"])
+                        .unwrap();
+                    let progress_bottom = track.page.y.0 + track.frame.size.height.0;
+                    assert!(
+                        progress_bottom <= channel_row.page.y.0 - 4.0,
+                        "progress bar overlaps channel divider: track={track:?} channel_row={channel_row:?}"
+                    );
                     let channel = core.measure(markers["settings-update-channel"]).unwrap();
                     assert!(channel.page.y.0 >= hero.page.y.0 + hero.frame.size.height.0);
                 }
             }
+            // Verify determinate download readout also fits at the narrowest 320pt window.
+            UPDATES.with(|slot| {
+                *slot.borrow_mut() = UpdateView {
+                    status: UpdateStatus::Release {
+                        version: "2.3.4-nightly.202612211457".into(),
+                        phase: ReleasePhase::Downloading,
+                    },
+                    progress: Some(UpdateProgress {
+                        downloaded_bytes: 14_300_000,
+                        total_bytes: Some(28_600_000),
+                    }),
+                    check: Some(Rc::new(|| {})),
+                    nightly_channel: Some(true),
+                    set_nightly_channel: Some(Rc::new(|_| {})),
+                    primary: Some(UpdateAction {
+                        label: MessageId::SettingsUpdatesCancelDownload,
+                        run: Rc::new(|| {}),
+                    }),
+                    ..Default::default()
+                };
+            });
+            let mut narrow = Core::new(
+                ApproxTextEngine,
+                nsh_core::Size::new(Points(284.0), Points(400.0)),
+            );
+            narrow.set_environment(nsh_core::element::Environment {
+                reduce_motion: true,
+                window: nsh_core::Size::new(Points(320.0), Points(400.0)),
+                ..Default::default()
+            });
+            narrow.set_components(nsh_base::registry());
+            narrow.mount_root(&Root::new::<GeometryFixture>(|| ()));
+            let mut narrow_markers = HashMap::new();
+            for item in narrow.commit().unwrap().items {
+                if let MountItem::ViewProps { id, props } = item
+                    && let Some(test_id) = props.test_id
+                {
+                    narrow_markers.insert(test_id.to_string(), id);
+                }
+            }
+            let hero = narrow
+                .measure(narrow_markers["settings-about-hero"])
+                .unwrap();
+            let meta = narrow
+                .measure(narrow_markers["settings-update-progress-meta"])
+                .unwrap();
+            assert!(
+                meta.page.x.0 >= hero.page.x.0 - 0.1
+                    && meta.page.x.0 + meta.frame.size.width.0
+                        <= hero.page.x.0 + hero.frame.size.width.0 + 0.1,
+                "narrow progress meta escapes hero: meta={meta:?} hero={hero:?}"
+            );
         }
 
         #[test]

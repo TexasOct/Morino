@@ -1,5 +1,7 @@
 //! Unified surfaces, inset code panels, callouts, banners, empty/loading states, and progress.
 
+use std::time::Duration;
+
 use crate::style::{
     self, ColorRole, ModernStyled, RoleColor, dimension, motion, shape, space, typography,
 };
@@ -249,40 +251,254 @@ pub fn brand_app_icon(size: f32) -> impl IntoElement {
     .accessibility_elements_hidden(true)
 }
 
-/// Zero-height-shift indeterminate progress bar anchored along a card's bottom edge.
+/// State of [`edge_progress_bar`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EdgeProgress {
+    Idle,
+    Indeterminate,
+    Determinate(f32),
+}
+
+fn ease_in_out_cubic(t: f32) -> f32 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Zero-height-shift progress bar anchored cleanly above a card's bottom divider.
+///
+/// Supports both a sweeping indeterminate capsule (36% width) and a smooth
+/// determinate gradient fill with a specular sheen sweep, matching the
+/// Settings update preview while honoring `reduce_motion()`.
 pub fn edge_progress_bar(
-    active: impl Fn() -> bool + Copy + 'static,
+    state: impl Fn() -> EdgeProgress + Copy + 'static,
+    bottom_inset: f32,
+    horizontal_inset: f32,
     test_id: Option<&'static str>,
+    fill_test_id: Option<&'static str>,
 ) -> View {
+    const INDETERMINATE_RATIO: f32 = 0.36;
+    const INDETERMINATE_STATIC_OFFSET: f32 = 0.32;
+    const SHEEN_RATIO: f32 = 0.45;
+    const FRAME_MS: u64 = 16;
+    const INDETERMINATE_CYCLE_MS: f32 = 1250.0;
+    const SHEEN_CYCLE_MS: f32 = 1400.0;
+
+    let track_width = signal(0.0_f32);
+    let phase = signal(0.0_f32);
+    let task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let cleanup_task = std::rc::Rc::clone(&task);
+    cleanup(move || {
+        if let Some(handle) = cleanup_task.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+    effect(move || {
+        if let Some(handle) = task.borrow_mut().take() {
+            handle.cancel();
+        }
+        let mode = state();
+        let cycle_ms = match mode {
+            EdgeProgress::Indeterminate => Some(INDETERMINATE_CYCLE_MS),
+            EdgeProgress::Determinate(r) if r > 0.0 && r < 1.0 => Some(SHEEN_CYCLE_MS),
+            _ => None,
+        };
+        if let Some(cycle) = cycle_ms
+            && style::animations_active()
+        {
+            phase.set(0.0);
+            let step = (FRAME_MS as f32) / cycle;
+            *task.borrow_mut() = Some(set_interval(Duration::from_millis(FRAME_MS), move || {
+                phase.update(|p| {
+                    *p = (*p + step).rem_euclid(1.0);
+                });
+            }));
+        } else {
+            phase.set(0.0);
+        }
+    });
+
+    let mut sheen = view()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .w(percentage(SHEEN_RATIO))
+        .pointer_events(PointerEvents::None)
+        .bg_linear_to_r()
+        .gradient_from(AdaptiveColor::TRANSPARENT)
+        .gradient_via(style::drag_sheen())
+        .gradient_to(AdaptiveColor::TRANSPARENT)
+        .style_when(
+            move || {
+                !matches!(state(), EdgeProgress::Determinate(r) if r > 0.0 && r < 1.0)
+                    || !style::animations_active()
+            },
+            |s| s.hidden(),
+        )
+        .translate_x(move || {
+            let ratio = match state() {
+                EdgeProgress::Determinate(r) => r.clamp(0.0, 1.0),
+                _ => 0.0,
+            };
+            let fill_w = track_width.get() * ratio;
+            let start = -SHEEN_RATIO * fill_w;
+            let end = fill_w;
+            px(start + (end - start) * phase.get())
+        });
+    sheen = sheen.accessibility_elements_hidden(true);
+
+    let mut fill = view()
+        .relative()
+        .h_full()
+        .rounded_full()
+        .overflow_hidden()
+        .bg_linear_to_r()
+        .gradient_from(move || style::color(ColorRole::Accent).opacity(0.82))
+        .gradient_to(style::color(ColorRole::Accent))
+        .w(move || match state() {
+            EdgeProgress::Determinate(r) => percentage(r.clamp(0.0, 1.0)),
+            EdgeProgress::Indeterminate => percentage(INDETERMINATE_RATIO),
+            EdgeProgress::Idle => percentage(0.0),
+        })
+        .translate_x(move || match state() {
+            EdgeProgress::Indeterminate => {
+                let width = track_width.get();
+                if style::animations_active() {
+                    let eased = ease_in_out_cubic(phase.get());
+                    let start = -INDETERMINATE_RATIO * width;
+                    let end = width;
+                    px(start + (end - start) * eased)
+                } else {
+                    px(INDETERMINATE_STATIC_OFFSET * width)
+                }
+            }
+            EdgeProgress::Determinate(_) | EdgeProgress::Idle => px(0.0),
+        })
+        .child(sheen);
+    if let Some(id) = fill_test_id {
+        fill = fill.test_id(id);
+    }
+
     let mut bar = view()
         .absolute()
-        .left(px(space::MD))
-        .right(px(space::MD))
-        .bottom(px(0.0))
-        .h(px(2.5))
+        .left(px(horizontal_inset))
+        .right(px(horizontal_inset))
+        .bottom(px(bottom_inset))
+        .h(px(3.0))
         .rounded_full()
         .overflow_hidden()
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
-        .opacity(move || if active() { 1.0_f32 } else { 0.0_f32 })
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let width = bounds.size.width.0.max(0.0);
+            if (track_width.get_untracked() - width).abs() > 0.5 {
+                track_width.set(width);
+            }
+        })
+        .opacity(move || {
+            if matches!(state(), EdgeProgress::Idle) {
+                0.0_f32
+            } else {
+                1.0_f32
+            }
+        })
         .style_when(
             || !reduce_motion(),
-            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+            |s| s.transition().duration(motion::FAST_MS).ease_out(),
         )
-        .bg(style::color(ColorRole::Raised))
-        .child(
-            view()
-                .w_full()
-                .h_full()
-                .rounded_full()
-                .bg(style::color(ColorRole::Accent))
-                .style_when(
-                    move || active() && style::animations_active(),
-                    |s| s.animate_pulse(),
-                ),
-        );
+        .bg(style::tint(ColorRole::Accent, 0.16))
+        .child(fill);
     if let Some(id) = test_id {
         bar = bar.test_id(id);
     }
     bar
+}
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
+
+    use super::*;
+
+    thread_local! {
+        static EDGE_STATE: std::cell::Cell<EdgeProgress> =
+            const { std::cell::Cell::new(EdgeProgress::Idle) };
+    }
+
+    #[component]
+    fn EdgeProgressFixture() -> impl IntoElement {
+        let state = signal(EDGE_STATE.with(std::cell::Cell::get));
+        view()
+            .relative()
+            .w(px(400.0))
+            .h(px(64.0))
+            .child(edge_progress_bar(
+                move || state.get(),
+                6.0,
+                0.0,
+                Some("edge-track"),
+                Some("edge-fill"),
+            ))
+    }
+
+    fn measure_fill_ratio(state: EdgeProgress) -> (f32, f32, f32, f32) {
+        EDGE_STATE.with(|slot| slot.set(state));
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(400.0), Points(64.0)),
+        );
+        core.set_environment(nsh_core::element::Environment {
+            reduce_motion: true,
+            window: nsh_core::Size::new(Points(800.0), Points(600.0)),
+            ..Default::default()
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<EdgeProgressFixture>(|| ()));
+        let mut track_id = None;
+        let mut fill_id = None;
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                if let MountItem::ViewProps { id, props } = item {
+                    match props.test_id.as_deref() {
+                        Some("edge-track") => track_id = Some(id),
+                        Some("edge-fill") => fill_id = Some(id),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let track = core.measure(track_id.expect("track mounted")).unwrap();
+        let fill = core.measure(fill_id.expect("fill mounted")).unwrap();
+        (
+            track.frame.size.width.0,
+            fill.frame.size.width.0,
+            track.page.y.0 + track.frame.size.height.0,
+            track.frame.size.height.0,
+        )
+    }
+
+    #[test]
+    fn edge_progress_scales_determinate_and_indeterminate_widths() {
+        for (state, expected_ratio) in [
+            (EdgeProgress::Determinate(0.0), 0.0),
+            (EdgeProgress::Determinate(0.5), 0.5),
+            (EdgeProgress::Determinate(1.0), 1.0),
+            (EdgeProgress::Determinate(1.5), 1.0),
+            (EdgeProgress::Indeterminate, 0.36),
+        ] {
+            let (track_w, fill_w, bottom, height) = measure_fill_ratio(state);
+            assert!((track_w - 400.0).abs() <= 0.5, "track_w={track_w}");
+            assert!((height - 3.0).abs() <= 0.5, "height={height}");
+            assert!((bottom - 58.0).abs() <= 0.5, "bottom={bottom}");
+            let actual_ratio = fill_w / track_w;
+            assert!(
+                (actual_ratio - expected_ratio).abs() <= 0.02,
+                "{state:?}: expected {expected_ratio}, got {actual_ratio} (fill={fill_w}, track={track_w})"
+            );
+        }
+    }
 }

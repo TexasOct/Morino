@@ -34,7 +34,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
         use MessageId as T;
         let (candidate, note) = match status.get() {
             Status::Available(c) => (c, None),
-            Status::Downloading(c) => (c, Some(T::SettingsUpdatesDownloading)),
+            Status::Downloading(c, _) => (c, Some(T::SettingsUpdatesDownloading)),
             Status::Ready(c) => (c, Some(T::SettingsUpdatesDmgReady)),
             Status::Opening(c) => (c, Some(T::SettingsUpdatesOpeningDmg)),
             Status::DownloadFailed(c) => (c, Some(T::SettingsUpdatesDmgFailed)),
@@ -49,7 +49,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
             .clone()
             .filter(|_| matches!(phase, Status::Ready(_)) && service.can_install());
         let primary = match phase {
-            Status::Downloading(_) => {
+            Status::Downloading(..) => {
                 Some((T::SettingsUpdatesCancelDownload, "x", ButtonTone::Secondary))
             }
             Status::Opening(_) => None,
@@ -72,7 +72,7 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
             _ => None,
         };
         let dismiss = service.clone();
-        let closable = !matches!(phase, Status::Opening(_) | Status::Downloading(_));
+        let closable = !matches!(phase, Status::Opening(_) | Status::Downloading(..));
         let manual_page = (matches!(phase, Status::Ready(_))
             && cfg!(target_os = "macos")
             && candidate.can_open_page())

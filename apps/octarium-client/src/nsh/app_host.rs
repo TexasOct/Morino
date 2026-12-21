@@ -18,9 +18,12 @@ use octarium_ui_core::runtime::{
 };
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
-    plugin::{HostSnapshot, PluginRegistry, start_workers},
+    plugin::{HostSnapshot, LinkPhase, PluginRegistry, start_workers},
 };
-use octarium_ui_workspace::snapshot::Snapshot;
+use octarium_ui_workspace::{
+    hosts::{HostConnectionPhase, selected_link_phase},
+    snapshot::Snapshot,
+};
 use std::{
     rc::Rc,
     sync::{Arc, atomic::AtomicBool},
@@ -52,6 +55,17 @@ impl AppHost {
     ) -> ClientLink {
         let model = signal(Snapshot::connecting(1));
         snapshot.connected = computed(move || model.with(|m| m.connected));
+        snapshot.link_phase = computed(move || {
+            model.with(|m| match selected_link_phase(m) {
+                HostConnectionPhase::Connected => LinkPhase::Connected,
+                HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                HostConnectionPhase::Connecting => LinkPhase::Connecting,
+                HostConnectionPhase::Reconnecting => LinkPhase::Reconnecting,
+                HostConnectionPhase::Disconnected | HostConnectionPhase::Unsupported => {
+                    LinkPhase::Disconnected
+                }
+            })
+        });
         snapshot.connection_epoch = computed(move || model.with(|m| m.request));
         snapshot.workspace_id = computed(move || {
             model.with(|m| {

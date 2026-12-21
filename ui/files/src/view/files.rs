@@ -183,10 +183,28 @@ fn contents(
         ))
         .child(when(
             move || model.with(|model| model.selected().is_some() && !model.connected()),
-            move || {
-                octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::ShellNotConnected, &[]))
-                })
+            {
+                let link_state = use_context::<super::FilesLinkState>();
+                move || {
+                    dynamic(move || {
+                        let phase = link_state
+                            .map(|state| state.0.get())
+                            .unwrap_or(octarium_ui_surface::plugin::LinkPhase::Disconnected);
+                        let (tone, id) = if phase.is_recovering() {
+                            (
+                                ColorRole::Muted,
+                                phase
+                                    .panel_notice_message()
+                                    .unwrap_or(MessageId::ShellReconnecting),
+                            )
+                        } else {
+                            (ColorRole::Warning, MessageId::ShellNotConnected)
+                        };
+                        octarium_ui_kit::surface::pane_notice(tone, move || {
+                            copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+                        })
+                    })
+                }
             },
         ))
         .child(when(

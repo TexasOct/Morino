@@ -41,8 +41,7 @@ impl DaemonLink {
     /// fetching the workspace registry yet.
     pub(crate) fn connect(&mut self) -> Result<ServiceId, RemoteError> {
         self.disconnect();
-        let admitted =
-            dial::connect_target(&self.target, "morino-ui", env!("CARGO_PKG_VERSION"))?;
+        let admitted = dial::connect_target(&self.target, "morino-ui", env!("CARGO_PKG_VERSION"))?;
         self.control = Some(admitted.control);
         Ok(admitted.service)
     }
@@ -57,6 +56,16 @@ impl DaemonLink {
 
     pub(crate) fn is_default_local_socket(&self) -> bool {
         self.target.is_default_local_socket()
+    }
+
+    pub(crate) fn supports_host_pairing(&self) -> bool {
+        self.target.supports_host_pairing()
+    }
+
+    pub(crate) fn endpoint_summary(
+        &self,
+    ) -> octarium_ui_workspace::snapshot::DaemonEndpointSummary {
+        self.target.endpoint_summary()
     }
 
     pub(crate) fn link_health(&self) -> Option<LinkHealthSnapshot> {

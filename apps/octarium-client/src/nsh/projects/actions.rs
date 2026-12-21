@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::dialog::confirm_dialog;
 use octarium_ui_surface::plugin::{GuardKind, GuardLease};
@@ -197,9 +197,53 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                             })
                         });
                     if let Err(error) = result {
-                        submit
-                            .notifications
-                            .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
+                        let phase = submit.link.model.with_untracked(|m| {
+                            match octarium_ui_workspace::hosts::selected_link_phase(m) {
+                                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
+                                    octarium_ui_surface::plugin::LinkPhase::Connected
+                                }
+                                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
+                                    octarium_ui_surface::plugin::LinkPhase::Syncing
+                                }
+                                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
+                                    octarium_ui_surface::plugin::LinkPhase::Connecting
+                                }
+                                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
+                                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                                }
+                                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
+                                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                                    octarium_ui_surface::plugin::LinkPhase::Disconnected
+                                }
+                            }
+                        });
+                        match octarium_ui_surface::plugin::evaluate_error_text(
+                            octarium_ui_surface::plugin::RequestKind::Mutation,
+                            &error,
+                            phase,
+                        ) {
+                            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                if let Some(connection) = &submit.link.connection {
+                                    connection.probe_offline_daemons();
+                                }
+                            }
+                            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(
+                                text,
+                            ) => {
+                                if let Some(connection) = &submit.link.connection {
+                                    connection.probe_offline_daemons();
+                                }
+                                submit
+                                    .notifications
+                                    .try_publish_at(text, FeedbackLevel::Error);
+                            }
+                            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                                submit
+                                    .notifications
+                                    .try_publish_at(text, FeedbackLevel::Error);
+                            }
+                        }
                     }
                 },
             )

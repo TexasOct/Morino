@@ -12,6 +12,7 @@ mod native;
 mod preferences;
 mod registry;
 mod request;
+pub mod request_policy;
 mod resource;
 mod service;
 mod r#trait;
@@ -38,6 +39,13 @@ pub use native::{NativeBodyCx, NativeHost};
 pub use preferences::ClientPreferencesService;
 pub use registry::{PluginRegistry, RegistryError};
 pub use request::RequestBus;
+pub use request_policy::{
+    FailureDisposition, LinkPhase, RequestFailureKind, RequestKind, classify_backend_error,
+    classify_error_text, contains_internal_jargon, evaluate_backend_error, evaluate_error_text,
+    evaluate_failure, failure_to_ui_text, format_user_error_text, is_link_failure_code,
+    is_link_failure_text, is_major_unrecoverable_failure, is_uncertain_outcome_code,
+    should_silence_background_error,
+};
 pub use resource::ResourceKey;
 pub use service::ServiceContainer;
 pub use r#trait::{

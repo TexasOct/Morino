@@ -176,6 +176,21 @@ fn install_wires_handle_and_feature_lifecycle() {
         let updated = handle.try_take().expect("dismiss updates view");
         assert!(updated.value.view.setup.dismissed_worktree);
 
+        // LinkLost clears foreground authority without blanking the published Git view.
+        feature.event(
+            WorkerEvent::ScopeDetached {
+                scope: &attachment,
+                reason: DetachReason::LinkLost,
+            },
+            &mut host,
+        );
+        let retained = handle.try_take().expect("link-lost keeps published view");
+        assert_eq!(
+            retained.value.view.scope.as_ref().map(|s| &s.workspace),
+            Some(&workspace)
+        );
+        assert!(retained.value.view.setup.dismissed_worktree);
+
         feature.event(
             WorkerEvent::ScopeDetached {
                 scope: &attachment,

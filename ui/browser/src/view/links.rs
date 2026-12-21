@@ -11,7 +11,7 @@ use octarium_ui_kit::{
     design::FeedbackLevel,
     style::{self, ColorRole, dimension, space},
 };
-use octarium_ui_surface::plugin::PendingRpc;
+use octarium_ui_surface::plugin::{LinkPhase, PendingRpc, should_silence_background_error};
 
 use crate::{
     tab::TabCopy,
@@ -50,6 +50,8 @@ struct PendingReply {
     write: bool,
     feedback: Option<Stored<Option<BrowserFeedback>>>,
     valid: std::rc::Rc<dyn Fn() -> bool>,
+    link_phase: Memo<LinkPhase>,
+    request_reconnect: std::rc::Rc<dyn Fn()>,
 }
 
 impl Links {
@@ -100,7 +102,16 @@ impl Links {
                         watched.loaded.set(true);
                         watched.error.set(false);
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        if !pending.write
+                            && should_silence_background_error(
+                                &error,
+                                pending.link_phase.get_untracked(),
+                            )
+                        {
+                            (pending.request_reconnect)();
+                            return;
+                        }
                         watched.error.set(true);
                         if let Some(feedback) = pending.feedback {
                             feedback.with(|feedback| {
@@ -205,6 +216,8 @@ impl Links {
             write: is_write,
             feedback,
             valid,
+            link_phase: host.link_phase,
+            request_reconnect: host.request_reconnect.clone(),
         }));
     }
 

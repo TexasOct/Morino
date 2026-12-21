@@ -30,6 +30,7 @@ pub mod conversation;
 pub mod error;
 pub mod files;
 pub mod git;
+pub mod host_paths;
 pub mod ids;
 pub mod lifecycle;
 pub mod local_tls;

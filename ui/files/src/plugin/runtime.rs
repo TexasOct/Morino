@@ -224,7 +224,12 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         Ok((acquired_directory(attached.owner.clone()), daemon))
     }
 
-    fn withdraw_foreground(&mut self, active_request: u64, host: &mut dyn WorkerHost) {
+    fn withdraw_foreground(
+        &mut self,
+        active_request: u64,
+        host: &mut dyn WorkerHost,
+        retain_view: bool,
+    ) {
         host.tasks().cancel_owner(SEED_TASK_OWNER);
         self.file_creates.withdraw();
         if let Some(attached) = &self.attached
@@ -241,7 +246,11 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             workspace: attached.owner.key().clone(),
             root: attached.owner.workspace_root().to_path_buf(),
         });
-        self.files.withdraw(cache_key, &mut self.view);
+        if retain_view {
+            self.files.detach_retaining_view(cache_key, &self.view);
+        } else {
+            self.files.withdraw(cache_key, &mut self.view);
+        }
         self.attached = None;
         self.pending_control = None;
         self.pending_select = None;
@@ -627,10 +636,15 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
 
     fn on_scope_detached(
         &mut self,
-        _reason: octarium_ui_core::runtime::worker::DetachReason,
+        reason: octarium_ui_core::runtime::worker::DetachReason,
         host: &mut dyn WorkerHost,
     ) {
-        self.withdraw_foreground(host.request(), host);
+        let retain_view = matches!(
+            reason,
+            octarium_ui_core::runtime::worker::DetachReason::LinkLost
+                | octarium_ui_core::runtime::worker::DetachReason::Reconnect
+        );
+        self.withdraw_foreground(host.request(), host, retain_view);
     }
 
     fn on_prewarm_start(
@@ -683,7 +697,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             .as_ref()
             .is_some_and(|attached| attached.owner.key() == key)
         {
-            self.withdraw_foreground(host.request(), host);
+            self.withdraw_foreground(host.request(), host, false);
         } else if self
             .view
             .scope
@@ -702,7 +716,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         while self.commands.try_recv().is_ok() {}
         self.prewarms.drain_cancel();
         self.requests.lock_or_recover().clear();
-        self.withdraw_foreground(host.request(), host);
+        self.withdraw_foreground(host.request(), host, false);
     }
 }
 

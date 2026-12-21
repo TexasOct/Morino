@@ -1,7 +1,6 @@
 //! Shell command draining and top-level navigation/panel actions.
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::plugin::{HostCommand, PlacementHint, ResourceKey, SurfaceSlot};
 
@@ -25,13 +24,7 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
                 let before_drawer = frame.state().drawer_stage().visible;
                 let before_drawer_active = frame.state().drawer().active;
                 let before_page = frame.state().main_page().cloned();
-                for result in frame.state_mut().drain_commands() {
-                    if let Err(error) = result {
-                        current
-                            .notifications
-                            .publish_at(UiText::verbatim(error.to_string()), FeedbackLevel::Error);
-                    }
-                }
+                for _ in frame.state_mut().drain_commands() {}
                 let after_stage = frame.state().active_stage();
                 let after_leaf = frame.state().active_leaf();
                 let after_selected = frame
@@ -281,7 +274,47 @@ impl ShellState {
                     let _ = pending.try_set(false);
                 }
                 if let Err(reason) = result {
-                    notifications.try_publish_at(UiText::verbatim(reason), FeedbackLevel::Error);
+                    let phase = shell.link.model.with_untracked(|m| {
+                        match octarium_ui_workspace::hosts::selected_link_phase(m) {
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
+                                octarium_ui_surface::plugin::LinkPhase::Connected
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => {
+                                octarium_ui_surface::plugin::LinkPhase::Syncing
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
+                                octarium_ui_surface::plugin::LinkPhase::Connecting
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
+                                octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                            }
+                            octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
+                            | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                                octarium_ui_surface::plugin::LinkPhase::Disconnected
+                            }
+                        }
+                    });
+                    match octarium_ui_surface::plugin::evaluate_error_text(
+                        octarium_ui_surface::plugin::RequestKind::Mutation,
+                        &reason,
+                        phase,
+                    ) {
+                        octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+                        octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                            if let Some(connection) = &shell.link.connection {
+                                connection.probe_offline_daemons();
+                            }
+                        }
+                        octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                            if let Some(connection) = &shell.link.connection {
+                                connection.probe_offline_daemons();
+                            }
+                            notifications.try_publish_at(text, FeedbackLevel::Error);
+                        }
+                        octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                            notifications.try_publish_at(text, FeedbackLevel::Error);
+                        }
+                    }
                 }
             });
         });

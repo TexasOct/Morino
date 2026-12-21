@@ -108,16 +108,22 @@ impl GitFeature {
             .publish(self.current_scope(active_request), next)
     }
 
-    fn withdraw_foreground(&mut self, active_request: u64) {
+    fn withdraw_foreground(&mut self, active_request: u64, retain_view: bool) {
         let foreground = self.foreground.as_mut().map(|fg| Foreground {
             service: &fg.service,
             observation: &mut fg.observation,
         });
-        self.runtime
-            .register(&|| active_request, foreground, &mut self.published_view)
-            .withdraw();
+        let current = || active_request;
+        let registration = self
+            .runtime
+            .register(&current, foreground, &mut self.published_view);
+        if retain_view {
+            registration.withdraw_retaining_view();
+        } else {
+            registration.withdraw();
+            self.published_view = GitView::default();
+        }
         self.foreground = None;
-        self.published_view = GitView::default();
     }
 
     fn maybe_refresh_summaries(&mut self, host: &mut dyn WorkerHost, now: Instant) {
@@ -143,7 +149,7 @@ impl GitFeature {
 
     fn on_scope_attached(&mut self, scope: &ScopeAttachment<'_>) {
         if self.foreground.is_some() {
-            self.withdraw_foreground(scope.request);
+            self.withdraw_foreground(scope.request, false);
         }
         let service = RemoteGit::new(
             scope.requests.clone(),
@@ -182,8 +188,17 @@ impl GitFeature {
         self.publish(scope.request);
     }
 
-    fn on_scope_detached(&mut self, active_request: u64) {
-        self.withdraw_foreground(active_request);
+    fn on_scope_detached(
+        &mut self,
+        reason: octarium_ui_core::runtime::worker::DetachReason,
+        active_request: u64,
+    ) {
+        let retain_view = matches!(
+            reason,
+            octarium_ui_core::runtime::worker::DetachReason::LinkLost
+                | octarium_ui_core::runtime::worker::DetachReason::Reconnect
+        );
+        self.withdraw_foreground(active_request, retain_view);
         self.publish(active_request);
     }
 
@@ -227,7 +242,7 @@ impl GitFeature {
             .as_ref()
             .is_some_and(|fg| &fg.workspace == key)
         {
-            self.withdraw_foreground(active_request);
+            self.withdraw_foreground(active_request, false);
         }
         self.publish(active_request);
     }
@@ -236,7 +251,7 @@ impl GitFeature {
         host.tasks().cancel_owner("git:summary");
         while self.intents.try_recv().is_ok() {}
         self.prewarms.drain_cancel();
-        self.withdraw_foreground(active_request);
+        self.withdraw_foreground(active_request, false);
         self.publish(active_request);
     }
 }
@@ -250,7 +265,9 @@ impl WorkerPlugin for GitFeature {
         match event {
             WorkerEvent::ScopeAttached { scope } => self.on_scope_attached(scope),
             WorkerEvent::ScopeRevealed { scope } => self.on_scope_revealed(scope),
-            WorkerEvent::ScopeDetached { .. } => self.on_scope_detached(host.request()),
+            WorkerEvent::ScopeDetached { reason, .. } => {
+                self.on_scope_detached(reason, host.request());
+            }
             WorkerEvent::PrewarmStart { target } => self.on_prewarm_start(target),
             WorkerEvent::PrewarmPoll { workspace, service } => {
                 self.on_prewarm_poll(workspace, service, host);

@@ -1,7 +1,8 @@
 //! Wire protocol, pairing URI codec, and discovery beacon for remote device pairing.
 //!
 //! Pairing sessions are short-lived and memory-only on the daemon. Host-side
-//! management operations require an authenticated local Unix lane (`can_manage_host`).
+//! management operations require an authenticated local Unix lane or an
+//! already-paired mTLS device (`can_manage_pairing`).
 use serde::{Deserialize, Serialize};
 
 use crate::ids::WireServiceId;

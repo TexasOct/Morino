@@ -51,6 +51,14 @@ pub enum DetachReason {
     Archived,
     /// Another workspace became the selection.
     Unselected,
+    /// The physical daemon link was lost.
+    LinkLost,
+    /// The same workspace is being reacquired on reconnect.
+    Reconnect,
+    /// The daemon released the workspace observation lease.
+    Released,
+    /// The runtime is resetting selection state.
+    Reset,
     /// The runtime is stopping.
     Stopped,
 }

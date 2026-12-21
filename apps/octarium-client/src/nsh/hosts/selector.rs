@@ -1,4 +1,4 @@
-//! Sidebar host filter pill, host menu projection, and connect/disconnect actions.
+//! Sidebar host filter pill, host menu projection, and connect/retry actions.
 
 use std::{
     cell::RefCell,
@@ -7,7 +7,7 @@ use std::{
 };
 
 use nsh_core::{overlay::Align, prelude::*};
-use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
     badge::{connection_dot, host_dot},
     button::{ButtonSize, ButtonTone, button},
@@ -19,10 +19,12 @@ use octarium_ui_kit::{
     occlusion::menu,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
 };
-use octarium_ui_surface::plugin::GuardKind;
-use octarium_ui_workspace::{
-    hosts::{HostMenuAction as HostAction, host_menu_entries, profile_action},
-    snapshot::ATTACHED_DAEMON_ROW,
+use octarium_ui_surface::plugin::{
+    GuardKind, LinkPhase, RequestFailureKind, classify_error_text, failure_to_ui_text,
+    format_user_error_text, is_major_unrecoverable_failure,
+};
+use octarium_ui_workspace::hosts::{
+    HostConnectionPhase, HostMenuAction as HostAction, host_menu_entries, profile_action,
 };
 
 use super::{editor::localize, manager::HostManager};
@@ -107,7 +109,10 @@ pub(in crate::nsh) fn host_menu_pill(
     let connection = state.link.connection.clone();
     let notifications = state.notifications;
     let report_error = move |message: String| {
-        notifications.try_publish_at(UiText::verbatim(message), FeedbackLevel::Error);
+        notifications.try_publish_at(
+            format_user_error_text(&message, LinkPhase::Disconnected),
+            FeedbackLevel::Error,
+        );
     };
     let replies = stored(RefCell::new(
         Vec::<(ProfileId, Receiver<Result<(), String>>)>::new(),
@@ -117,11 +122,24 @@ pub(in crate::nsh) fn host_menu_pill(
             replies.with(|replies| {
                 replies
                     .borrow_mut()
-                    .retain(|(_, reply)| match reply.try_recv() {
+                    .retain(|(profile_id, reply)| match reply.try_recv() {
                         Ok(Ok(())) | Err(TryRecvError::Disconnected) => false,
                         Ok(Err(error)) => {
-                            if error != DAEMON_DISCONNECTED {
-                                report_error(error);
+                            let reconnecting = model.with_untracked(|m| {
+                                m.daemons
+                                    .iter()
+                                    .find(|row| row.id.as_ref() == Some(profile_id))
+                                    .is_some_and(|row| row.reconnect.active)
+                            });
+                            let kind = classify_error_text(&error, LinkPhase::Disconnected);
+                            if error != DAEMON_DISCONNECTED
+                                && kind != RequestFailureKind::Cancelled
+                                && (!reconnecting || is_major_unrecoverable_failure(&kind))
+                            {
+                                notifications.try_publish_at(
+                                    failure_to_ui_text(&kind),
+                                    FeedbackLevel::Error,
+                                );
                             }
                             false
                         }
@@ -300,26 +318,10 @@ pub(in crate::nsh) fn host_menu_pill(
                         } else {
                             MessageId::NavigatorHostRemote
                         });
-                        let status_text = tr(if entry.observation_unavailable {
-                            MessageId::NavigatorHostObservationUnavailable
-                        } else if online {
-                            MessageId::NavigatorHostOnline
-                        } else if entry.connecting {
-                            MessageId::NavigatorHostConnecting
-                        } else if entry.action.is_none()
-                            && !entry.local
-                            && entry.key != ATTACHED_DAEMON_ROW
-                            && !entry.verified
+                        let status_text = tr(super::details::phase_message(entry.phase));
+                        let subtitle = if entry.phase == HostConnectionPhase::Connected
+                            && entry.activity_stale
                         {
-                            MessageId::NavigatorHostUnsupported
-                        } else if entry.verified {
-                            MessageId::NavigatorHostVerified
-                        } else if entry.action.is_some() {
-                            MessageId::NavigatorHostSaved
-                        } else {
-                            MessageId::NavigatorHostOffline
-                        });
-                        let subtitle = if entry.activity_stale {
                             let stale = tr(MessageId::NavigatorHostActivityStale);
                             format!("{role_text} · {status_text} · {stale}")
                         } else {
@@ -348,9 +350,6 @@ pub(in crate::nsh) fn host_menu_pill(
                         {
                             let (icon, label) = match action {
                                 HostAction::Connect => ("link", MessageId::NavigatorHostConnect),
-                                HostAction::Disconnect => {
-                                    ("close", MessageId::NavigatorHostDisconnect)
-                                }
                                 HostAction::Retry => ("refresh-cw", MessageId::NavigatorHostRetry),
                             };
                             let label = tr_args(label, &[("host", UiValue::Text(entry.name))]);
@@ -372,12 +371,6 @@ pub(in crate::nsh) fn host_menu_pill(
                                                 .flatten()
                                         });
                                         let Some(id) = id else { return };
-                                        if action == HostAction::Disconnect {
-                                            if let Err(error) = connection.disconnect_daemon(id) {
-                                                report_error(error);
-                                            }
-                                            return;
-                                        }
                                         replies.with(|replies| {
                                             let mut replies = replies.borrow_mut();
                                             if !replies.iter().any(|(pending, _)| pending == &id) {

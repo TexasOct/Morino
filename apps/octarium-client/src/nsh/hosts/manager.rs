@@ -6,11 +6,13 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::navigation_blocked,
-    plugin::{GuardArbitrator, GuardKind, GuardLease},
+    plugin::{
+        FailureDisposition, GuardArbitrator, GuardKind, GuardLease, LinkPhase, RequestKind,
+        evaluate_error_text,
+    },
 };
 use octarium_ui_workspace::runtime::HostReply;
 
@@ -41,7 +43,10 @@ pub(super) enum Page {
     Add,
     Edit(ProfileRecord),
     Remove(ProfileRecord),
-    PairHost,
+    PairHost {
+        target: HostTarget,
+        return_to_details: bool,
+    },
     PairClient,
 }
 
@@ -132,8 +137,13 @@ impl HostManager {
     pub(super) fn fail(self, error: impl Into<String>) {
         let error = error.into();
         self.error.set(Some(error.clone()));
-        self.notifications
-            .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
+        if !self.open.get_untracked()
+            && let FailureDisposition::WakeAndNotify(text) | FailureDisposition::Notify(text) =
+                evaluate_error_text(RequestKind::Mutation, &error, LinkPhase::Disconnected)
+        {
+            self.notifications
+                .try_publish_at(text, FeedbackLevel::Error);
+        }
     }
 
     pub(super) fn clear_error(self) {
@@ -217,7 +227,7 @@ impl HostManager {
             | Page::Details(_)
             | Page::Project(..)
             | Page::Name { .. }
-            | Page::PairHost
+            | Page::PairHost { .. }
             | Page::PairClient => return,
             Page::Add => {
                 ProfileDraft::from_url(name.trim(), address.trim()).map(ProfileChange::Add)

@@ -82,9 +82,9 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 
 桌面端宿主与移动端/远端客户端通过统一的 TLS 1.3 + SPKI 固定 + 单设备 mTLS 证书完成配对与访问：
 
-- **配对监听与双向 ALPN**：非 `--unix-only` 的 daemon 按需启动远程 TLS 监听（默认端口 `47879`，可通过 `MORINO_PAIR_BIND` 覆盖；仅在存在已配对设备或活跃配对会话时打开）。同一端口通过 ALPN 区分配对通道（`octarium-pair/1`，校验服务端 SPKI pin、允许无客户端证书）与业务/PTY 通道（`octarium-remote-tls/1`，强制校验由 daemon 持久 CA 签发的设备叶子证书）。
-- **发起与确认**：宿主机通过受 `can_manage_host` 限制的本地 Unix IPC（`host.pairing_*`）发起 180 秒一次性配对会话，生成 6 位配对码、一次性 token 和 `morino-pair://v1?...` 链接，并在局域网与回环 UDP `47878` 响应发现探测；连错 3 次自动作废。新设备提交 CSR 后须经宿主显式允许才签发证书并写入 `0600` 的 `<data>/remote-tls/devices.json`。
-- **地址通告、多网卡发现与并发建连**：宿主端端点列表优先包含 `MORINO_PAIR_ADVERTISE_HOSTS`（逗号分隔的公网域名或 IP），其次是按字典序去重的活动 IPv4 局域网/VPN 地址，最后才是 `127.0.0.1`。客户端 UDP 发现除回环与 `255.255.255.255` 外还会探测各活动 IPv4 子网定向广播地址，并在非回环响应中剔除 loopback 端点；TLS 建连并发竞速所有候选端点（存在非回环候选时回环延迟 `75ms` 以优先走局域网/VPN）。通过配对链接连接公网端口映射宿主时，可填写可选的自定义主机地址（`host[:port]` 或 `[ipv6]:port`）覆盖连接目标与重连端口，仍保留完整 SPKI pin 校验。
+- **配对监听与双向 ALPN**：非 `--unix-only` 的 daemon（含默认独立宿主 `systemd`/`launchd` 模板；容器镜像保留 `--unix-only`）按需启动远程 TLS 监听（默认端口 `47879`，可通过 `MORINO_PAIR_BIND` 覆盖；仅在存在已配对设备或活跃配对会话时打开）。重启时若已存在配对设备，监听绑定对 `AddrInUse` 做有界重试且不漂移至随机端口，恢复失败会后台重试。同一端口通过 ALPN 区分配对通道（`octarium-pair/1`，校验服务端 SPKI pin、允许无客户端证书）与业务/PTY 通道（`octarium-remote-tls/1`，强制校验由 daemon 持久 CA 签发的设备叶子证书）。
+- **发起与确认**：宿主机或已配对的 mTLS 设备通过受 `can_manage_pairing` 限制的 IPC（`host.pairing_*`）发起 180 秒一次性配对会话，生成 6 位配对码、一次性 token 和 `morino-pair://v1?...` 链接，并在局域网与回环 UDP `47878` 响应发现探测；连错 3 次自动作废。新设备提交 CSR 后须经宿主或已配对管理端显式允许才签发证书并写入 `0600` 的 `<data>/remote-tls/devices.json`。
+- **地址通告、多网卡发现与并发建连**：宿主端端点列表优先包含 `MORINO_PAIR_ADVERTISE_HOSTS`（逗号分隔的公网域名或 IP），其次是过滤掉 `docker`/`virbr`/`br-`/`veth`/`podman`/`cni`/`flannel` 等虚拟网桥后的活动 IPv4 局域网/VPN 地址（保留 `utun`/`tailscale`/`wg` 等 VPN），最后才是 `127.0.0.1`。客户端 UDP 发现除回环与 `255.255.255.255` 外还会探测各活动 IPv4 子网定向广播地址，并在非回环响应中剔除 loopback 端点；TLS 建连并发竞速所有候选端点（存在非回环候选时回环延迟 `75ms`，成功端点记录为 sticky 优先目标并给予 `120ms` 先手窗口；全部失败时按 `InvalidData/PermissionDenied > ConnectionRefused > 其他 > UnexpectedEof > TimedOut` 返回带 `host:port` 的最佳诊断错误）。客户端与服务端 TCP 套接字均开启 `TCP_NODELAY` 与内核 keepalive（空闲 `15s`、间隔 `5s`、探测 `3` 次）。通过配对链接连接公网端口映射宿主时，可填写可选的自定义主机地址（`host[:port]` 或 `[ipv6]:port`）覆盖连接目标与重连端口，仍保留完整 SPKI pin 校验。
 - **凭据与实时撤销**：客户端将设备私钥与证书原子写入 `0600` 的 `<client_dir>/paired-credentials/<device_id>.json`（移除主机登记时同步删除）。宿主撤销设备后立即触发对应 `watch` 信号断开所有在册业务与 PTY 流，并拒绝后续重连。
 
 ## 安装与启动解析
@@ -171,6 +171,18 @@ daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一�
 
 ## 失败与恢复
 
+- **连接保活与重连闭环**：
+  1. **传输层**：两端 TCP 开启 `SO_KEEPALIVE`（`15s / 5s × 3`）+ `TCP_NODELAY`，应用层 `Ping`/`Pong` 空闲 `15s` 探测、`10s` 超时进入 `Suspect` 后改为 `2s` 快速复核，连续 `3` 次未响应断开僵尸链路并触发重连。
+  2. **宿主连接层**：主连接保持有界退避（`schedule`）；已验证的 secondary 主机在启动拨号（`sync_catalog`）、断链与重试失败时进入持续低频保活（`schedule_keepalive`：`500ms → 30s` 退避后持续每 `30s` 探测，永不 `exhausted`），显式 `Disconnect` 立即停止探测；应用回到 `Lifecycle::Active` 发送 `Command::ProbeOffline`，点击离线远程项目经 `probe_backend_now` 立即唤醒重连。
+  3. **观察与业务恢复层**：`Worker::withdraw_workspace_bindings_with` 按 6→6 语义映射 `DetachReason`（不再将 `LinkLost`/`Reconnect`/`Released`/`Reset` 误映射为 `Archived`），`Sessions`/`Terminal`/`Files`/`Git` 在 `LinkLost`/`Reconnect` 下保留现有视图、草稿与终端绑定；`observation_lost` 经独立的 `observation_retry` 持续重获取并携带保留的 `retained_hints` 会话提示；添加项目对话框在目标主机重新上线时自动拉取目录列表。
+- **统一状态词汇、静默重试与插件请求契约**：
+  - **状态真源**：`octarium_ui_workspace::hosts` 定义 `HostConnectionPhase`（`Connected / Syncing / Connecting / Reconnecting / Disconnected / Unsupported`）与 `selected_link_phase`，并映射到 `octarium_ui_surface::plugin::LinkPhase` 经 `HostSnapshot::link_phase` 下发至所有插件；全端文案统一为「已连接 / 同步中 / 连接中 / 重连中 / 已断连」（英文 `Connected / Syncing / Connecting / Reconnecting / Disconnected`），断连与同步中不再误显「活动状态可能已过期」，也不透出 `the daemon lane failed`、`tls handshake eof`、`observation`、`RuntimeLease` 等内部实现措辞。
+  - **静默自动重试与通知去重**：自动重连退避期，空画布、侧栏、文件树和会话视图保持温和等待态（不甩原始传输报错或闪烁「重新连接」按钮）；`WindowNotifications::publish_at` 对可见及待出队队列中的相同 `(message, level)` 通知去重，避免多面板同时断链刷屏。
+  - **统一请求分类（`octarium_ui_surface::plugin::request_policy`）**：各插件（`Git` / `Files` / `Sessions` / `Terminal` / `Browser` 及宿主弹窗）统一按 `RequestKind` 映射到 4 态 `FailureDisposition`（`Silent / WakeSilently / WakeAndNotify / Notify`）：
+    - **静默降噪原则**：仅在无法自动恢复的重大错误（如权限/证书失效、冲突、不支持、结果未知）或阻断显式写操作时才弹 Toast；静默重试、取消操作、后台读失败、恢复期交互读中断、布局竞态以及已在打开弹窗内联渲染的错误均不弹 Toast。
+    - `BackgroundRead`（后台轮询、目录流、状态/日志/图/代理发现/链接拉取）：遇到断链返回 `WakeSilently`（静默唤醒不弹 Toast），遇到重连中/超时/状态变更/忙碌/取消返回 `Silent` 保留现有视图，仅权限失效等不可恢复错误返回 `Notify`。
+    - `InteractiveRead`（用户触发的详情读取、文件打开）：恢复期中断返回 `WakeSilently`，非恢复期断链返回 `WakeAndNotify`（经 `HostCommand::RequestReconnect` 立即唤醒重连并提示统一本地化文案）。
+    - `Mutation`（提交、写操作、启停、创建、克隆）：取消返回 `Silent`，断链返回 `WakeAndNotify`，涉及 `UnknownOutcome` 明确提示核对最新状态，**绝不自动重放**。
 - **socket 陈旧**：连接的实现会求出部署状态，必要时让 supervisor 重新拉起 daemon；
   客户端不直接 kill 任何进程。
 - **握手拒绝**：版本或限值不兼容、token 不匹配都会在握手期失败，产生结构化拒绝原因，

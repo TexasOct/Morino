@@ -70,13 +70,20 @@ impl SecondaryDaemon {
             ProfileEndpoint::Unix { socket } => snapshot::DaemonEndpointSummary::Unix {
                 socket: socket.clone(),
             },
-            ProfileEndpoint::Remote { host, port, .. }
-            | ProfileEndpoint::PairedTls { host, port, .. } => {
-                snapshot::DaemonEndpointSummary::Remote {
-                    host: host.clone(),
-                    port: *port,
-                }
-            }
+            ProfileEndpoint::Remote { host, port, .. } => snapshot::DaemonEndpointSummary::Remote {
+                host: host.clone(),
+                port: *port,
+            },
+            ProfileEndpoint::PairedTls {
+                host,
+                port,
+                device_id,
+                ..
+            } => snapshot::DaemonEndpointSummary::PairedTls {
+                host: host.clone(),
+                port: *port,
+                device_id: device_id.clone(),
+            },
             endpoint @ ProfileEndpoint::Url { .. } => {
                 let (_, host, port) = endpoint
                     .remote_tcp()
@@ -133,8 +140,10 @@ impl SecondaryDaemon {
             last_round_trip: self.link_health.and_then(|h| h.last_round_trip),
         });
         self.error = Some(reason);
-        if self.cached.service.is_some() && !self.explicitly_disconnected {
-            self.reconnect.schedule(Instant::now());
+        if (self.cached.service.is_some() || self.record.expected_backend.is_some())
+            && !self.explicitly_disconnected
+        {
+            self.reconnect.schedule_keepalive(Instant::now());
         }
     }
 }

@@ -19,7 +19,10 @@ use octarium_i18n::{I18n, message::MessageId as T};
 use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, typography,
 };
-use octarium_ui_workspace::snapshot::Status;
+use octarium_ui_workspace::{
+    hosts::{HostConnectionPhase, selected_link_phase},
+    snapshot::Status,
+};
 
 use super::{
     hosts,
@@ -86,6 +89,9 @@ struct ShellModals {
     removal: project_actions::Removal,
 }
 
+#[derive(Clone)]
+pub(in crate::nsh) struct AddProjectTrigger(pub std::rc::Rc<dyn Fn(Option<String>)>);
+
 impl ShellModals {
     fn install(state: &ShellState, _copy: Locale) -> Self {
         let hosts = hosts::HostManager::new(state.notifications);
@@ -98,12 +104,16 @@ impl ShellModals {
         let archive = archive::ArchiveState::new();
         let naming = naming::NamingState::new();
         let removal = project_actions::Removal::new();
-        let remote_add = projects::registration::AddRemoteProject::new();
+        let add_project = projects::registration::AddProjectModal::new();
         provide_context(hosts);
         provide_context(archive);
         provide_context(naming);
         provide_context(removal);
-        provide_context(remote_add);
+        provide_context(add_project);
+        let add_project_state = state.clone();
+        provide_context(AddProjectTrigger(std::rc::Rc::new(move |host_key| {
+            add_project.open(&add_project_state, host_key, std::rc::Rc::new(|| {}));
+        })));
         Self {
             #[cfg(test)]
             naming,
@@ -137,6 +147,11 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             )
         {
             flush_state.flush_persistence();
+        } else if !was_active
+            && phase == nsh_core::platform::Lifecycle::Active
+            && let Some(connection) = &flush_state.link.connection
+        {
+            connection.probe_offline_daemons();
         }
         let active = phase == nsh_core::platform::Lifecycle::Active
             && nsh_core::element::desktop::window_state()
@@ -348,9 +363,14 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                         let loading = computed(move || {
                                             model.with(|m| {
                                                 matches!(
+                                                    selected_link_phase(m),
+                                                    HostConnectionPhase::Connecting
+                                                        | HostConnectionPhase::Reconnecting
+                                                        | HostConnectionPhase::Syncing
+                                                ) || (matches!(
                                                     m.status,
                                                     Status::Connecting | Status::OpeningWorkspace
-                                                ) && m.error.is_none()
+                                                ) && m.error.is_none())
                                             })
                                         });
                                         view()
@@ -383,12 +403,23 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                     octarium_ui_kit::surface::loading_state(move || {
                                                         tr(
                                                             copy,
-                                                            if model.with(|m| m.selected.is_some())
-                                                            {
-                                                                T::StatusOpeningWorkspace
-                                                            } else {
-                                                                T::NavigatorHostConnecting
-                                                            },
+                                                            model.with(|m| {
+                                                                match selected_link_phase(m) {
+                                                                    HostConnectionPhase::Reconnecting => {
+                                                                        T::ShellReconnecting
+                                                                    }
+                                                                    HostConnectionPhase::Syncing => {
+                                                                        T::ShellSyncing
+                                                                    }
+                                                                    HostConnectionPhase::Connecting => {
+                                                                        T::NavigatorHostConnecting
+                                                                    }
+                                                                    _ if m.selected.is_some() => {
+                                                                        T::StatusOpeningWorkspace
+                                                                    }
+                                                                    _ => T::NavigatorHostConnecting,
+                                                                }
+                                                            }),
                                                         )
                                                     })
                                                 },
@@ -439,19 +470,17 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                             move || {
                                                                 model.with(|m| {
                                                                     match m.error.as_deref() {
-                                                                        Some(err)
-                                                                            if !m.connected
-                                                                                && (err.starts_with("the daemon connection ended")
-                                                                                    || err.contains("transport is closed")
-                                                                                    || err.contains("connection reset")
-                                                                                    || err.to_ascii_lowercase().contains("unexpected eof")) =>
-                                                                        {
-                                                                            tr(
-                                                                                copy,
-                                                                                T::NavigatorHostConnectionClosed,
-                                                                            )
+                                                                        Some(err) => {
+                                                                            let formatted = octarium_ui_surface::plugin::format_user_error_text(
+                                                                                err,
+                                                                                if selected_link_phase(m) == HostConnectionPhase::Reconnecting {
+                                                                                    octarium_ui_surface::plugin::LinkPhase::Reconnecting
+                                                                                } else {
+                                                                                    octarium_ui_surface::plugin::LinkPhase::Disconnected
+                                                                                },
+                                                                            );
+                                                                            copy.with(|i| i.borrow_mut().render(&formatted))
                                                                         }
-                                                                        Some(err) => err.to_owned(),
                                                                         None => tr(
                                                                             copy,
                                                                             if !m.connected {
@@ -506,7 +535,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         .child(naming::modal(state.clone(), copy))
         .child(archive::modal(state.clone(), copy))
         .child(project_actions::modal(state.clone(), copy))
-        .child(projects::registration::add_remote_modal(state.clone(), copy))
+        .child(projects::registration::add_project_modal(state.clone(), copy))
         .child(state.notifications.host(copy))
 }
 
@@ -1043,6 +1072,7 @@ mod tests {
                 },
             ],
             error: None,
+            hosts: Vec::new(),
             deselected: None,
         };
         (snap, service, project_a, key_running)

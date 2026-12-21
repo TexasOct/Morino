@@ -85,17 +85,23 @@ impl Worker {
         } else {
             self.daemons.apply_primary_to_model(&mut self.model);
         }
-        let control = self
+        let control = match self
             .daemons
             .control_for_backend(&self.backend, &key.backend)
-            .map_err(|detail| {
-                if self.daemons.owns_backend(&key.backend)
+            .cloned()
+        {
+            Ok(control) => control,
+            Err(detail) => {
+                if self.daemons.owns_backend(&key.backend) {
+                    self.daemons.probe_backend_now(&key.backend);
+                }
+                let is_link = self.daemons.owns_backend(&key.backend)
                     || self.model.registry_service.is_some()
                     || self.retained_service.is_some()
                     || self.reconnect.next_at.is_some()
                     || self.reconnect.attempts > 0
-                    || self.daemons.primary_backend().is_some()
-                {
+                    || self.daemons.primary_backend().is_some();
+                return Err(if is_link {
                     Failure::new(
                         crate::logging::FailureCause::Link(
                             crate::InvalidationReason::EndOfStream,
@@ -105,9 +111,9 @@ impl Worker {
                     )
                 } else {
                     Failure::from(detail)
-                }
-            })?
-            .clone();
+                });
+            }
+        };
         let expected_daemon = control.daemon_service_id()?;
         if expected
             .as_ref()
@@ -115,7 +121,14 @@ impl Worker {
         {
             return Err("The original daemon service changed".into());
         }
-        let hints = ui_hints;
+        if !retain || !ui_hints.is_empty() {
+            self.retained_hints = ui_hints.clone();
+        }
+        let hints = if ui_hints.is_empty() && retain {
+            self.retained_hints.clone()
+        } else {
+            ui_hints
+        };
         {
             let scope_healthy = self.scope_healthy();
             self.with_workspace_runtime(|worker, ws| {
@@ -387,10 +400,14 @@ impl Worker {
         } else {
             observation.initial_hints = Some(hints);
         }
+        if self.retained_hints.is_empty() {
+            self.retained_hints = observation.workspace.cached_session_keys();
+        }
         self.observation = Some(observation);
         // A validated workspace observation is the recovery success boundary;
         // a control-only reconnect must not reset the retry budget.
         self.reconnect.clear();
+        self.observation_retry.clear();
         self.model.reconnect = self.reconnect.snapshot();
     }
 

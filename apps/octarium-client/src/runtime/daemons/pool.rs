@@ -157,6 +157,29 @@ impl DaemonPool {
         }
     }
 
+    pub(in crate::runtime) fn probe_backend_now(&mut self, backend: &BackendId) {
+        let now = Instant::now();
+        if let Some(sec) = self
+            .secondary
+            .iter_mut()
+            .find(|sec| sec.backend_id() == Some(backend))
+        {
+            let in_flight = self
+                .dials
+                .iter()
+                .any(|dial| dial.admission.is_some() && dial.attempted.id == sec.record.id);
+            if !sec.connected
+                && !sec.explicitly_disconnected
+                && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                && !sec.record.configuration.endpoint.is_unsupported()
+                && !in_flight
+            {
+                sec.reconnect.retry_now(now);
+                self.dirty = true;
+            }
+        }
+    }
+
     pub(in crate::runtime) fn apply_primary_to_model(&self, model: &mut Snapshot) -> bool {
         let Some(service) = &self.primary_cached.service else {
             return false;
@@ -225,7 +248,7 @@ impl DaemonPool {
             .map(|sec| sec.record.id.clone())
             .collect();
         for id in ids {
-            let _ = self.start_secondary(&id, primary, None, false);
+            let _ = self.start_secondary(&id, primary, None, true);
         }
     }
 
@@ -382,6 +405,24 @@ impl DaemonPool {
                     sec.disconnect(true);
                     sec.error = None;
                     self.dirty = true;
+                }
+            }
+            Command::ProbeOffline => {
+                let now = Instant::now();
+                for sec in &mut self.secondary {
+                    let in_flight = self
+                        .dials
+                        .iter()
+                        .any(|dial| dial.admission.is_some() && dial.attempted.id == sec.record.id);
+                    if !sec.connected
+                        && !sec.explicitly_disconnected
+                        && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                        && !sec.record.configuration.endpoint.is_unsupported()
+                        && !in_flight
+                    {
+                        sec.reconnect.retry_now(now);
+                        self.dirty = true;
+                    }
                 }
             }
             #[cfg(any(test, feature = "service-tests"))]
@@ -686,8 +727,11 @@ impl DaemonPool {
     fn record_dial_failure(&mut self, index: usize, error: &str, reconnect: bool) {
         let sec = &mut self.secondary[index];
         sec.error = Some(error.to_owned());
-        if reconnect && !sec.explicitly_disconnected {
-            sec.reconnect.schedule(Instant::now());
+        if (reconnect || sec.record.expected_backend.is_some())
+            && !sec.explicitly_disconnected
+            && error != ProfileError::Conflict.to_string()
+        {
+            sec.reconnect.schedule_keepalive(Instant::now());
         }
         self.dirty = true;
     }
@@ -949,19 +993,17 @@ impl DaemonPool {
                         .unwrap_or_else(|| "Attached host".into())
                 },
                 primary: true,
-                endpoint: snapshot::DaemonEndpointSummary::Unix {
-                    socket: primary
-                        .local_socket()
-                        .map(std::path::Path::to_path_buf)
-                        .unwrap_or_default(),
-                },
+                endpoint: primary.endpoint_summary(),
                 service: self.primary_cached.service.clone(),
                 hostname: self
                     .primary_cached
                     .host_name
                     .clone()
                     .or_else(|| self.primary_hostname.clone()),
-                verified_backend: self.primary_backend().cloned(),
+                verified_backend: self
+                    .primary_backend()
+                    .or(self.primary_cached.member_backend.as_ref())
+                    .cloned(),
                 connecting: self.primary_reconnect.active,
                 connected: primary_connected,
                 connect_supported: false,
@@ -1048,15 +1090,29 @@ impl DaemonPool {
     }
 
     pub(in crate::runtime) fn pairing_control_at<'a>(
-        &self,
+        &'a self,
         primary: &'a BackendOwner,
         service: &ServiceId,
     ) -> Result<&'a ClientControl, &'static str> {
-        if primary.local_socket().is_some() && self.primary_cached.service.as_ref() == Some(service)
+        if let Some(sec) = self.secondary.iter().find(|sec| {
+            sec.connected
+                && sec.cached.service.as_ref() == Some(service)
+                && matches!(
+                    sec.record.configuration.endpoint,
+                    ProfileEndpoint::Unix { .. } | ProfileEndpoint::PairedTls { .. }
+                )
+        }) {
+            return sec
+                .owner
+                .as_ref()
+                .ok_or("Daemon connection unavailable")?
+                .control();
+        }
+        if primary.supports_host_pairing() && self.primary_cached.service.as_ref() == Some(service)
         {
             primary.control()
         } else {
-            Err("Host pairing is only available on a connected local daemon")
+            Err("Host pairing is only available on a connected local or paired host")
         }
     }
 
@@ -1089,6 +1145,31 @@ impl DaemonPool {
                 .secondary
                 .iter()
                 .any(|sec| sec.connected && sec.cached.service.as_ref() == Some(service))
+    }
+
+    pub(in crate::runtime) fn connected_services(&self, primary: &BackendOwner) -> Vec<ServiceId> {
+        let mut services = Vec::new();
+        if let Some(service) = &self.primary_cached.service
+            && primary
+                .control()
+                .is_ok_and(|control| control.client().closed_reason().is_none())
+        {
+            services.push(service.clone());
+        }
+        for sec in &self.secondary {
+            if sec.connected
+                && let Some(service) = &sec.cached.service
+                && sec
+                    .owner
+                    .as_ref()
+                    .and_then(|owner| owner.control().ok())
+                    .is_some_and(|control| control.client().closed_reason().is_none())
+                && !services.contains(service)
+            {
+                services.push(service.clone());
+            }
+        }
+        services
     }
 
     pub(in crate::runtime) fn projects_for_backend<'a>(

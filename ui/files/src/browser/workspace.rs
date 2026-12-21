@@ -100,6 +100,19 @@ impl TreeCache {
         }
     }
 
+    pub fn remember_retained(&mut self, key: TreeCacheKey, view: &FilesView) {
+        if view
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.workspace == key.workspace)
+            && view.loading.as_ref() != Some(&FilesTreePath::Root)
+            && view.error.is_none()
+            && let Some(tree) = view.tree.as_ref()
+        {
+            self.remember(key, tree.clone());
+        }
+    }
+
     fn remember(&mut self, key: TreeCacheKey, tree: TreeProjectionItem) {
         const MAX_WORKSPACES: usize = 16;
         const MAX_TOTAL_NODES: usize = 100_000;
@@ -224,6 +237,14 @@ impl Runtime {
         self.browser = None;
         self.admission_error = None;
         *view = FilesView::default();
+    }
+
+    pub fn detach_retaining_view(&mut self, key: Option<TreeCacheKey>, view: &FilesView) {
+        if let Some(key) = key {
+            self.cache.remember_retained(key, view);
+        }
+        self.browser = None;
+        self.admission_error = None;
     }
 
     pub fn reveal(&self, key: &TreeCacheKey, view: &mut FilesView) {

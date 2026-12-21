@@ -20,11 +20,13 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameState, WorkspaceFrame, WorkspaceStatusRollup},
-    plugin::{HostCommand, HostSnapshot, PlacementHint, ResourceKey, SearchEntry, SurfaceSlot},
+    plugin::{
+        FailureDisposition, HostCommand, HostSnapshot, LinkPhase, PlacementHint, RequestKind,
+        ResourceKey, SearchEntry, SurfaceSlot, evaluate_error_text,
+    },
 };
 
 use super::app_host::{AppHost, ClientLink};
@@ -121,8 +123,7 @@ impl ShellState {
             }
         });
         let sidebar_overlay = computed(move || {
-            compact.get()
-                || width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY
+            compact.get() || width.get() <= octarium_ui_kit::design::breakpoint::SIDEBAR_OVERLAY
         });
         let single_pane = computed(move || {
             compact.get() || width.get() <= octarium_ui_kit::design::breakpoint::SINGLE_PANE
@@ -262,16 +263,59 @@ impl ShellState {
     }
 
     pub(in crate::nsh) fn service<T: 'static>(&self) -> Option<Rc<T>> {
-        self.frame.borrow().state().services().services.service::<T>()
+        self.frame
+            .borrow()
+            .state()
+            .services()
+            .services
+            .service::<T>()
     }
 
     pub(super) fn refresh(&self, frame: &mut WorkspaceFrame) {
+        if frame.state_mut().take_reconnect_request()
+            && let Some(connection) = &self.link.connection
+        {
+            connection.probe_offline_daemons();
+        }
+        let link_phase = self.link.model.with_untracked(|m| {
+            match octarium_ui_workspace::hosts::selected_link_phase(m) {
+                octarium_ui_workspace::hosts::HostConnectionPhase::Connected => {
+                    LinkPhase::Connected
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Syncing => LinkPhase::Syncing,
+                octarium_ui_workspace::hosts::HostConnectionPhase::Connecting => {
+                    LinkPhase::Connecting
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Reconnecting => {
+                    LinkPhase::Reconnecting
+                }
+                octarium_ui_workspace::hosts::HostConnectionPhase::Disconnected
+                | octarium_ui_workspace::hosts::HostConnectionPhase::Unsupported => {
+                    LinkPhase::Disconnected
+                }
+            }
+        });
         for (message, level) in frame.state_mut().take_toasts() {
             self.notifications.publish_at(message, level);
         }
         for (_, reason) in frame.state_mut().take_close_errors() {
-            self.notifications
-                .publish_at(UiText::verbatim(reason), FeedbackLevel::Error);
+            match evaluate_error_text(RequestKind::Mutation, &reason, link_phase) {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
+                    if let Some(connection) = &self.link.connection {
+                        connection.probe_offline_daemons();
+                    }
+                }
+                FailureDisposition::WakeAndNotify(text) => {
+                    if let Some(connection) = &self.link.connection {
+                        connection.probe_offline_daemons();
+                    }
+                    self.notifications.publish_at(text, FeedbackLevel::Error);
+                }
+                FailureDisposition::Notify(text) => {
+                    self.notifications.publish_at(text, FeedbackLevel::Error);
+                }
+            }
         }
         if let Some(path) = frame.state_mut().take_workspace_switch() {
             commands::handle_workspace_switch(&self.link, &path);
@@ -372,10 +416,8 @@ impl ShellState {
             .map(|entry| (entry.workspace.clone(), entry.resource.clone()))
             .collect();
 
-        let workspace_titles: HashMap<WorkspaceKey, (String, String)> = self
-            .link
-            .model
-            .with_untracked(|m| {
+        let workspace_titles: HashMap<WorkspaceKey, (String, String)> =
+            self.link.model.with_untracked(|m| {
                 m.all_connected_workspaces()
                     .map(|ws| (ws.key.clone(), (ws.title.clone(), ws.project.clone())))
                     .collect()
@@ -419,10 +461,7 @@ impl ShellState {
                     {
                         continue;
                     }
-                    let icon = state
-                        .registry()
-                        .descriptor(kind)
-                        .and_then(|d| d.icon);
+                    let icon = state.registry().descriptor(kind).and_then(|d| d.icon);
                     seen.insert((ws_key.clone(), resource.clone()));
                     entries.push(SearchEntry {
                         workspace: ws_key.clone(),
@@ -484,7 +523,6 @@ impl ShellState {
             .child(content)
     }
 }
-
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests;

@@ -166,6 +166,8 @@ impl Connection {
                 has_observed_content: false,
                 model: Snapshot::connecting(1),
                 reconnect: ReconnectState::default(),
+                observation_retry: ReconnectState::default(),
+                retained_hints: Vec::new(),
                 retained_service: None,
                 retain_content: false,
                 pane_intents,
@@ -307,7 +309,10 @@ impl Worker {
             requests: observation.workspace.requests(),
             owner: &owner,
             store: self.presentation.get(),
-            reconnecting: false,
+            reconnecting: matches!(
+                reason,
+                octarium_ui_core::runtime::scope::DetachReason::Reconnect
+            ),
             hints: &(),
             map_request_error: crate::ipc::backend::map_request_error,
         };
@@ -330,7 +335,18 @@ impl Worker {
                     octarium_ui_core::runtime::scope::DetachReason::Navigate => {
                         octarium_ui_core::runtime::worker::DetachReason::Unselected
                     }
-                    _ => octarium_ui_core::runtime::worker::DetachReason::Archived,
+                    octarium_ui_core::runtime::scope::DetachReason::LinkLost => {
+                        octarium_ui_core::runtime::worker::DetachReason::LinkLost
+                    }
+                    octarium_ui_core::runtime::scope::DetachReason::Reconnect => {
+                        octarium_ui_core::runtime::worker::DetachReason::Reconnect
+                    }
+                    octarium_ui_core::runtime::scope::DetachReason::Released => {
+                        octarium_ui_core::runtime::worker::DetachReason::Released
+                    }
+                    octarium_ui_core::runtime::scope::DetachReason::Reset => {
+                        octarium_ui_core::runtime::worker::DetachReason::Reset
+                    }
                 },
             },
             &mut turn,
@@ -347,6 +363,15 @@ impl Worker {
         })
     }
 
+    fn capture_retained_hints(&mut self) {
+        if let Some(observation) = &self.observation {
+            let keys = observation.workspace.cached_session_keys();
+            if !keys.is_empty() {
+                self.retained_hints = keys;
+            }
+        }
+    }
+
     fn withdraw_link_authority(&mut self, reason: octarium_ui_core::runtime::scope::DetachReason) {
         let _ = self.withdraw_workspace_bindings(reason);
         self.retain_content = false;
@@ -357,6 +382,7 @@ impl Worker {
     }
 
     fn fail(&mut self, error: String) {
+        self.observation_retry.clear();
         self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::LinkLost);
         self.model.error = Some(error);
         self.model.service = None;
@@ -368,6 +394,8 @@ impl Worker {
     }
 
     fn release(&mut self, error: String) {
+        self.observation_retry.clear();
+        self.retained_hints.clear();
         self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::Released);
         self.has_observed_content = false;
         self.retained_service = None;
@@ -390,6 +418,8 @@ impl Worker {
         if self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
+        self.capture_retained_hints();
+        self.observation_retry.clear();
         self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::LinkLost);
         if self.selected_is_secondary() {
             if let Some(key) = &self.model.selected {
@@ -440,18 +470,23 @@ impl Worker {
         self.model.registry_request = None;
         self.model.registry_service = None;
         self.observation_lost(DAEMON_DISCONNECTED.into());
+        self.observation_retry.clear();
     }
 
     /// The control link may still be alive; only this workspace observation is
     /// unavailable. Navigation and retained readings stay visible.
-    fn observation_lost(&mut self, error: String) {
+    pub(super) fn observation_lost(&mut self, error: String) {
         if self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
+        self.capture_retained_hints();
         self.withdraw_link_authority(octarium_ui_core::runtime::scope::DetachReason::LinkLost);
         self.model.error = Some(error);
         self.model.service = None;
         self.model.status = Status::ObservationUnavailable;
+        if !self.stop.load(Ordering::Acquire) && self.model.selected.is_some() {
+            self.observation_retry.schedule_keepalive(Instant::now());
+        }
         self.publish();
     }
 
@@ -540,6 +575,37 @@ impl Worker {
                     self.publish();
                 }
             }
+        }
+        true
+    }
+
+    fn maybe_reacquire_observation(&mut self) -> bool {
+        if self.stop.load(Ordering::Acquire)
+            || self.observation.is_some()
+            || self.model.status != Status::ObservationUnavailable
+            || !self.observation_retry.take_due(Instant::now())
+        {
+            return false;
+        }
+        let Some(key) = self.model.selected.clone() else {
+            return false;
+        };
+        let request = self.model.request;
+        if self.request.load(Ordering::Acquire) != request {
+            return false;
+        }
+        let control_live = self
+            .daemons
+            .control_for_backend(&self.backend, &key.backend)
+            .is_ok_and(|control| control.client().closed_reason().is_none());
+        if control_live {
+            let started = Instant::now();
+            if let Err(error) = self.begin_select(request, key, None, self.retained_hints.clone()) {
+                self.report_failure("reacquire", error, started.elapsed());
+            }
+        } else {
+            self.link_lost(DAEMON_DISCONNECTED.into());
+            self.schedule_reconnect(Instant::now());
         }
         true
     }
@@ -641,10 +707,12 @@ impl Worker {
                         let (stage, result) = match action {
                             Action::Connect(request) => {
                                 self.reconnect.clear();
+                                self.observation_retry.clear();
                                 self.model.reconnect = self.reconnect.snapshot();
                                 ("connect", self.connect(request))
                             }
                             Action::Select(request, key, expected, hints) => {
+                                self.observation_retry.clear();
                                 ("select", self.begin_select(request, key, expected, hints))
                             }
                         };
@@ -669,6 +737,7 @@ impl Worker {
                     changed |= self.with_workspace_runtime(|worker, ws| ws.drain(worker));
                 }
                 changed |= self.maybe_reconnect();
+                changed |= self.maybe_reacquire_observation();
                 changed |= self.with_workspace_runtime(|worker, ws| ws.poll_renames(worker));
                 self.apply_locale();
                 let catalog =
@@ -720,15 +789,15 @@ impl Worker {
                 if changed && !stopping {
                     self.publish();
                 }
-                let next_deadline = match (self.reconnect.next_at, self.daemons.next_deadline()) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
-                let next_deadline =
-                    match (next_deadline, self.workspace_runtime_ref().next_deadline()) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    };
+                let next_deadline = [
+                    self.reconnect.next_at,
+                    self.observation_retry.next_at,
+                    self.daemons.next_deadline(),
+                    self.workspace_runtime_ref().next_deadline(),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
                 Some(next_deadline.map_or(POLL_INTERVAL, |deadline| {
                     POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
                 }))

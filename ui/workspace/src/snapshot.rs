@@ -14,11 +14,19 @@ use octarium_ui_core::ipc::outbound::LinkHealthSnapshot;
 use octarium_ui_core::runtime::profile::ProfileId;
 pub(crate) use octarium_ui_core::runtime::reconnect::ReconnectSnapshot;
 
+#[derive(Clone, PartialEq)]
+pub struct HostArchive {
+    pub service: ServiceId,
+    pub version: RegistryVersion,
+    pub rows: Vec<WorkspaceDefinition>,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct ArchiveView {
     pub scope: Option<(u64, ServiceId)>,
     pub version: Option<RegistryVersion>,
     pub rows: Vec<WorkspaceDefinition>,
+    pub hosts: Vec<HostArchive>,
     pub error: Option<String>,
     pub deselected: Option<WorkspaceKey>,
 }
@@ -39,8 +47,44 @@ pub enum HostChange {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DaemonEndpointSummary {
-    Unix { socket: std::path::PathBuf },
-    Remote { host: String, port: u16 },
+    Unix {
+        socket: std::path::PathBuf,
+    },
+    Remote {
+        host: String,
+        port: u16,
+    },
+    PairedTls {
+        host: String,
+        port: u16,
+        device_id: String,
+    },
+}
+
+impl DaemonEndpointSummary {
+    pub fn is_local(&self) -> bool {
+        matches!(self, Self::Unix { .. })
+    }
+
+    pub fn supports_host_pairing(&self) -> bool {
+        matches!(self, Self::Unix { .. } | Self::PairedTls { .. })
+    }
+
+    pub fn paired_device_id(&self) -> Option<&str> {
+        match self {
+            Self::PairedTls { device_id, .. } => Some(device_id.as_str()),
+            Self::Unix { .. } | Self::Remote { .. } => None,
+        }
+    }
+
+    pub fn remote_address(&self) -> Option<(&str, u16)> {
+        match self {
+            Self::Remote { host, port } | Self::PairedTls { host, port, .. } => {
+                Some((host.as_str(), *port))
+            }
+            Self::Unix { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -213,6 +257,24 @@ impl Snapshot {
             .then(|| (self.request, service.clone()))
     }
 
+    pub fn archive_scope(&self) -> Option<(u64, ServiceId)> {
+        self.current_registry_scope().or_else(|| {
+            self.daemons
+                .iter()
+                .find_map(|d| d.connected.then(|| d.service.clone()).flatten())
+                .map(|service| (self.request, service))
+        })
+    }
+
+    pub fn can_manage_archive_for(&self, request: u64, service: &ServiceId) -> bool {
+        self.matches_registry(request, service)
+            || (self.request == request
+                && self
+                    .daemons
+                    .iter()
+                    .any(|d| d.connected && d.service.as_ref() == Some(service)))
+    }
+
     pub fn registry_version_for_row(
         &self,
         request: u64,
@@ -349,7 +411,12 @@ impl Snapshot {
         service: &ServiceId,
         project: &ProjectId,
     ) -> Option<RemoveProject> {
-        if self.request != request || !self.matches_registry(request, service) {
+        let daemon_live = self.request == request
+            && self
+                .daemons
+                .iter()
+                .any(|d| d.connected && d.service.as_ref() == Some(service));
+        if self.request != request || (!self.matches_registry(request, service) && !daemon_live) {
             return None;
         }
         let version = self
@@ -373,17 +440,35 @@ impl Snapshot {
         project: &ProjectId,
         key: &WorkspaceKey,
     ) -> Option<RegistryVersion> {
-        if !self.matches_registry(request, service) {
+        if self.matches_registry(request, service) {
+            let version = self.registry_version.clone()?;
+            return self
+                .workspaces
+                .iter()
+                .any(|row| &row.key == key && &row.project_id == project)
+                .then_some(version);
+        }
+        if self.request != request {
             return None;
         }
-        let version = self.registry_version.clone()?;
-        self.workspaces
+        let daemon = self
+            .daemons
+            .iter()
+            .find(|d| d.connected && d.service.as_ref() == Some(service))?;
+        let version = daemon.registry_version.clone()?;
+        daemon
+            .workspaces
             .iter()
             .any(|row| &row.key == key && &row.project_id == project)
             .then_some(version)
     }
 
     pub fn daemon_display_name(&self, backend: &BackendId) -> String {
+        let secondary_active = self.registry_service.is_some()
+            && self
+                .daemons
+                .iter()
+                .any(|d| !d.primary && d.service == self.registry_service);
         self.daemons
             .iter()
             .find(|d| {
@@ -394,7 +479,11 @@ impl Snapshot {
             .and_then(|d| {
                 d.hostname
                     .clone()
-                    .or_else(|| d.primary.then(|| self.server_hostname.clone()).flatten())
+                    .or_else(|| {
+                        (d.primary && !secondary_active)
+                            .then(|| self.server_hostname.clone())
+                            .flatten()
+                    })
                     .or_else(|| Some(d.label.clone()))
             })
             .or_else(|| {

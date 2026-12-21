@@ -415,6 +415,26 @@ fn the_worker_attaches_a_scope_publishes_preferences_and_reacts_to_lifecycle() {
         };
         assert!(files.submit(stale_intent).is_err());
 
+        // LinkLost withdraws active attachment while preserving the visible tree scope.
+        feature.event(
+            WorkerEvent::ScopeDetached {
+                scope: &attachment,
+                reason: octarium_ui_core::runtime::worker::DetachReason::LinkLost,
+            },
+            &mut host,
+        );
+        assert_eq!(
+            files
+                .snapshot()
+                .value
+                .view
+                .scope
+                .as_ref()
+                .map(|s| &s.workspace),
+            Some(&workspace)
+        );
+        assert!(feature.settled());
+
         feature.event(
             WorkerEvent::ScopeDetached {
                 scope: &attachment,

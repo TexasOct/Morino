@@ -32,14 +32,17 @@ impl<O: BindingOwner + Send + Sync + 'static> WorkerPlugin for TerminalFeature<O
             }
             WorkerEvent::ScopeDetached { scope, reason } => {
                 match reason {
-                    DetachReason::Archived => self.retained.withdraw_current(scope.workspace),
-                    DetachReason::Unselected if scope.reconnecting => {
+                    DetachReason::Archived | DetachReason::LinkLost => {
+                        self.retained.withdraw_current(scope.workspace);
+                    }
+                    DetachReason::Stopped | DetachReason::Reset | DetachReason::Released => {
                         let _ = self.retained.clear_current();
                     }
-                    DetachReason::Stopped => {
-                        let _ = self.retained.clear_current();
+                    DetachReason::Reconnect | DetachReason::Unselected => {
+                        if matches!(reason, DetachReason::Unselected) && scope.reconnecting {
+                            let _ = self.retained.clear_current();
+                        }
                     }
-                    _ => {}
                 }
                 self.retained.park_current();
             }

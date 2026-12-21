@@ -298,6 +298,27 @@ pub fn reading_edge_fades() -> [View; 2] {
     ]
 }
 
+/// Reading edge fades whose bottom scrim height follows a reactive bound
+/// (used by the terminal to match its single-row bottom scrollback clearance
+/// so the last live row clears the fade at rest and scrolled history dissolves
+/// into it).
+pub fn reading_edge_fades_with_bottom(bottom_height: impl Fn() -> f32 + 'static) -> [View; 2] {
+    let top = reading_edge_fade("reading-fade-top", dimension::READING_FADE_TOP, false);
+    let bottom = view()
+        .test_id("reading-fade-bottom")
+        .absolute()
+        .left(px(0.0))
+        .right(px(space::SM))
+        .bottom(px(0.0))
+        .h(move || px(bottom_height().max(0.0)))
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .bg_linear_to_t()
+        .gradient_from(surfaces::canvas_fade_from())
+        .gradient_to(surfaces::canvas_fade_to());
+    [top, bottom]
+}
+
 /// Subtle translucent fill for pill controls and chips, blended over any surface.
 pub fn neutral([light, dark]: [f32; 2]) -> AdaptiveColor {
     translucent(light, dark)
@@ -988,7 +1009,13 @@ pub fn toolbar_filter_trigger(
         .rounded(px(shape::CONTROL))
         .border(px(0.0))
         .bg(AdaptiveColor::TRANSPARENT)
-        .text_color(move || color(if active() { ColorRole::Link } else { ColorRole::Muted }))
+        .text_color(move || {
+            color(if active() {
+                ColorRole::Link
+            } else {
+                ColorRole::Muted
+            })
+        })
         .style_when(active, |style| style.bg(selection_surface()))
         .hover(|style| style.bg(wash_surface()).text_color(color(ColorRole::Text)))
         .active(|style| style.bg(raised_surface()))

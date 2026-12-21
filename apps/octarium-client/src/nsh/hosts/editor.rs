@@ -239,7 +239,7 @@ pub(super) fn action(
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     labeled_action(
         label,
         move || localize(copy, label),
@@ -277,7 +277,7 @@ fn labeled_action(
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     let (icon, tone) = match label {
         MessageId::NavigatorHostAdd => ("plus", Action::Primary),
         MessageId::SettingsSave => ("check", Action::Primary),

@@ -13,6 +13,7 @@ use octarium_sync::PoisonExt;
 use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
 
 const IDLE: Duration = Duration::from_secs(15);
+const SUSPECT_RETRY: Duration = Duration::from_secs(2);
 pub(super) const ADMISSION: Duration = Duration::from_secs(2);
 const RESPONSE: Duration = Duration::from_secs(10);
 const SCHEDULER_GAP: Duration = Duration::from_secs(5);
@@ -93,8 +94,13 @@ impl Heartbeat {
                     LinkHealth::Suspect
                 };
                 self.pending = None;
-                // Remain bounded even when a legacy peer never echoes Pong.
-                self.retry_at = now + IDLE;
+                // Confirm suspected dead links quickly without increasing healthy idle traffic.
+                self.retry_at = now
+                    + if self.snapshot.health == LinkHealth::Suspect {
+                        SUSPECT_RETRY
+                    } else {
+                        IDLE
+                    };
             }
         }
         if self.pending.is_none() && now >= self.retry_at {
@@ -365,6 +371,26 @@ mod tests {
         assert_eq!(state.snapshot.consecutive_misses, 0);
         state.pong(&[1; 16], wake);
         assert!(state.pending.is_some());
+    }
+
+    #[test]
+    fn suspect_probe_schedules_fast_confirmation_retry() {
+        let now = Instant::now();
+        let mut state = Heartbeat::new(now);
+        advance(&mut state, now, 14);
+        assert_eq!(state.tick(now + IDLE, [2; 16]), Some([2; 16]));
+        state.sent(&[2; 16], now + IDLE);
+        advance(&mut state, now + IDLE, 9);
+        let missed = now + IDLE + RESPONSE;
+        assert!(state.tick(missed, [3; 16]).is_none());
+        assert_eq!(state.snapshot.health, LinkHealth::Suspect);
+        assert_eq!(state.snapshot.consecutive_misses, 1);
+        assert!(
+            state
+                .tick(missed + Duration::from_secs(1), [4; 16])
+                .is_none()
+        );
+        assert_eq!(state.tick(missed + SUSPECT_RETRY, [5; 16]), Some([5; 16]));
     }
 
     #[test]

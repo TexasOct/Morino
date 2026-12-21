@@ -36,7 +36,7 @@ use crate::{
 };
 
 use crate::view::{
-    GitFeedback,
+    GitFeedback, GitLinkState, GitReconnect,
     git::{
         self, GitCopy, GitDockProps, GitWorkspaceOpen, OpenGitBeside, Submit,
         header::GitHeader,
@@ -54,6 +54,8 @@ pub const GIT_KIND: &str = "git";
 #[derive(Clone)]
 pub struct GitViewServices {
     pub connected: Rc<dyn Fn() -> bool>,
+    pub link_phase: Memo<octarium_ui_surface::plugin::LinkPhase>,
+    pub request_reconnect: Rc<dyn Fn()>,
     pub copy: GitCopy,
     pub active: Rc<dyn Fn() -> Memo<bool>>,
     pub maximized: Rc<dyn Fn() -> Memo<bool>>,
@@ -266,6 +268,8 @@ fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
     let open_host = host.clone();
     let toggle_host = host.clone();
     let toast_host = host.clone();
+    let reconnect_host = host.clone();
+    let link_phase = host.snapshot.link_phase;
     let handle = binding.handle.clone();
     let submit: Submit = Rc::new(move |intent: GitIntent| match &handle {
         Some(handle) => handle.submit(intent),
@@ -281,6 +285,8 @@ fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
     };
     GitViewServices {
         connected: Rc::new(move || connected.get()),
+        link_phase,
+        request_reconnect: Rc::new(move || reconnect_host.dispatch(HostCommand::RequestReconnect)),
         copy: host.snapshot.locale,
         active: Rc::new(move || active),
         maximized: Rc::new(move || maximized),
@@ -382,6 +388,7 @@ fn tile_header(
         head,
         changed_paths,
         connected: host.snapshot.connected,
+        link_phase: host.snapshot.link_phase,
         composing,
         blocked: services.blocked,
         activate,
@@ -407,6 +414,8 @@ impl PanelInstance for GitInstance {
                 toast_host.dispatch(HostCommand::ShowToast { message, level });
             },
         )));
+        provide_context(GitLinkState(self.services.link_phase));
+        provide_context(GitReconnect(self.services.request_reconnect.clone()));
         let open_worktree = self.services.open_worktree.clone();
         provide_context(GitWorkspaceOpen(Rc::new(
             move |path: std::path::PathBuf| {

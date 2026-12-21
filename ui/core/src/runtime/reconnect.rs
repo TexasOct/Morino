@@ -53,6 +53,27 @@ impl ReconnectState {
         self.next_at = Some(now + delay);
     }
 
+    /// Schedule indefinite keepalive probing for verified secondary hosts that
+    /// were not explicitly disconnected. Backs off exponentially up to 30s and
+    /// then keeps probing at that interval without exhausting.
+    pub fn schedule_keepalive(&mut self, now: Instant) {
+        const BASE: Duration = Duration::from_millis(500);
+        const MAX: Duration = Duration::from_secs(30);
+        self.exhausted = false;
+        let _ = self.started.get_or_insert(now);
+        let factor = 1_u32 << self.attempts.min(6);
+        let delay = BASE.saturating_mul(factor).min(MAX);
+        self.attempts = self.attempts.saturating_add(1);
+        self.next_at = Some(now + delay);
+    }
+
+    /// Schedule an immediate retry attempt without clearing prior backoff history.
+    pub fn retry_now(&mut self, now: Instant) {
+        self.exhausted = false;
+        self.started = Some(now);
+        self.next_at = Some(now);
+    }
+
     pub fn take_due(&mut self, now: Instant) -> bool {
         let Some(at) = self.next_at else {
             return false;
@@ -62,5 +83,56 @@ impl ReconnectState {
         }
         self.next_at = None;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_schedule_exhausts_after_bounded_attempts() {
+        let start = Instant::now();
+        let mut state = ReconnectState::default();
+        for _ in 0..8 {
+            state.schedule(start);
+            assert!(!state.exhausted);
+            assert!(state.next_at.is_some());
+        }
+        state.schedule(start);
+        assert!(state.exhausted);
+        assert!(state.next_at.is_none());
+    }
+
+    #[test]
+    fn keepalive_schedule_caps_at_thirty_seconds_and_never_exhausts() {
+        let start = Instant::now();
+        let mut state = ReconnectState::default();
+        for _ in 0..25 {
+            state.schedule_keepalive(start);
+            assert!(!state.exhausted);
+            let next = state
+                .next_at
+                .expect("keepalive always schedules next probe");
+            let delay = next.saturating_duration_since(start);
+            assert!(delay <= Duration::from_secs(30));
+        }
+        assert_eq!(
+            state.next_at.unwrap().saturating_duration_since(start),
+            Duration::from_secs(30)
+        );
+    }
+
+    #[test]
+    fn retry_now_clears_exhausted_and_schedules_immediately() {
+        let start = Instant::now();
+        let mut state = ReconnectState::default();
+        state.exhausted = true;
+        state.retry_now(start);
+        assert!(!state.exhausted);
+        assert_eq!(state.next_at, Some(start));
+        assert_eq!(state.started, Some(start));
+        assert!(state.take_due(start));
+        assert!(state.next_at.is_none());
     }
 }

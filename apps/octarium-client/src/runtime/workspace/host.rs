@@ -12,7 +12,8 @@ use octarium_ui_workspace::{
     },
     runtime::{
         ArchiveAction, CreateWorkspaceAction, DraftSettingsResult, DraftWorktreeJob, HostAction,
-        LocalTlsAction, PairingAction, PairingRequest, RegistryCapture, WorkspaceRuntimeHost,
+        HostPathsAction, HostPathsRequest, LocalTlsAction, PairingAction, PairingRequest,
+        RegistryCapture, WorkspaceRuntimeHost,
     },
     snapshot::{HostChange, RemoveProject, Snapshot, Status},
 };
@@ -100,7 +101,11 @@ impl Worker {
             request,
             self.request.load(Ordering::Acquire),
             self.model.matches_registry(request, service),
-            self.model.connected,
+            self.model.connected
+                || self
+                    .daemons
+                    .control_for_service(&self.backend, service)
+                    .is_ok(),
             || self.daemons.has_connected_service(service),
         )
     }
@@ -485,6 +490,67 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
         }
     }
 
+    fn host_paths(&self, action: HostPathsAction) {
+        let control = match self
+            .daemons
+            .control_for_service(&self.backend, &action.service)
+        {
+            Ok(control) => control.clone(),
+            Err(error) => {
+                let msg = error.to_owned();
+                match action.request {
+                    HostPathsRequest::Browse { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    HostPathsRequest::CreateDirectory { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    HostPathsRequest::CloneRepository { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                }
+                return;
+            }
+        };
+        let service = action.service;
+        async_runtime::spawn_blocking(move || match action.request {
+            HostPathsRequest::Browse {
+                query,
+                limit,
+                reply,
+            } => {
+                let _ = reply.try_send(
+                    control
+                        .host_browse_directories(&service, query, limit)
+                        .map_err(detail),
+                );
+            }
+            HostPathsRequest::CreateDirectory {
+                parent,
+                name,
+                reply,
+            } => {
+                let _ = reply.try_send(
+                    control
+                        .host_create_directory(&service, parent, name)
+                        .map_err(detail),
+                );
+            }
+            HostPathsRequest::CloneRepository {
+                url,
+                parent,
+                folder_name,
+                reply,
+            } => {
+                let _ = reply.try_send(
+                    control
+                        .host_clone_repository(&service, url, parent, folder_name)
+                        .map_err(detail),
+                );
+            }
+        });
+    }
+
     fn workspace_archive(
         &mut self,
         action: ArchiveAction,
@@ -551,15 +617,52 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             }
             Err(_) => {}
         }
-        match self.read_workspace_archives(&service) {
-            Ok((version, rows)) => {
-                self.model.archive.version = Some(version);
-                self.model.archive.rows = rows;
+        let mut services = self.daemons.connected_services(&self.backend);
+        if !services.contains(&service) {
+            services.push(service.clone());
+        }
+        let mut hosts = Vec::new();
+        let mut primary_result = None;
+        let mut service_error = None;
+        let mut first_error = None;
+        for target_service in services {
+            match self.read_workspace_archives(&target_service) {
+                Ok((version, rows)) => {
+                    if target_service == service {
+                        primary_result = Some((version.clone(), rows.clone()));
+                    }
+                    hosts.push(octarium_ui_workspace::snapshot::HostArchive {
+                        service: target_service,
+                        version,
+                        rows,
+                    });
+                }
+                Err(error) => {
+                    if target_service == service {
+                        service_error = Some(error.clone());
+                    }
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
             }
-            Err(error) => {
-                self.model.archive.version = None;
-                self.model.archive.rows.clear();
-                self.model.archive.error = Some(error);
+        }
+        self.model.archive.hosts = hosts;
+        if let Some((version, rows)) = primary_result {
+            self.model.archive.version = Some(version);
+            self.model.archive.rows = rows;
+        } else {
+            self.model.archive.version = None;
+            self.model.archive.rows.clear();
+            if self.model.archive.error.is_none() {
+                self.model.archive.error = service_error.or_else(|| {
+                    self.model
+                        .archive
+                        .hosts
+                        .is_empty()
+                        .then_some(first_error)
+                        .flatten()
+                });
             }
         }
     }

@@ -36,6 +36,8 @@ pub(in crate::runtime) fn worker() -> Worker {
         has_observed_content: false,
         model: Snapshot::connecting(1),
         reconnect: ReconnectState::default(),
+        observation_retry: ReconnectState::default(),
+        retained_hints: Vec::new(),
         retained_service: None,
         retain_content: false,
         pane_intents: mpsc::sync_channel(1).1,

@@ -180,7 +180,10 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
         return true;
     };
     if !host.snapshot.connected.get_untracked() {
-        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        host.dispatch(HostCommand::RequestReconnect);
+        if !host.snapshot.link_phase.get_untracked().is_recovering() {
+            toast(UiText::message(MessageId::ShellFilesUnavailable));
+        }
         return true;
     }
     let scope = binding.scope.get_untracked();
@@ -190,6 +193,12 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
         return true;
     };
     if scope.service.is_none() || scope.workspace.as_ref() != Some(&files_scope.workspace) {
+        if scope.service.is_none() {
+            host.dispatch(HostCommand::RequestReconnect);
+            if host.snapshot.link_phase.get_untracked().is_recovering() {
+                return true;
+            }
+        }
         toast(UiText::message(MessageId::ShellFilesUnavailable));
         return true;
     }
@@ -202,7 +211,24 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
         return true;
     };
     if let Err(err) = editor.open(files_scope.clone(), file.clone()) {
-        toast(UiText::verbatim(err));
+        let phase = host.snapshot.link_phase.get_untracked();
+        match octarium_ui_surface::plugin::evaluate_error_text(
+            octarium_ui_surface::plugin::RequestKind::InteractiveRead,
+            &err,
+            phase,
+        ) {
+            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
+            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                host.dispatch(HostCommand::RequestReconnect);
+            }
+            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                host.dispatch(HostCommand::RequestReconnect);
+                toast(text);
+            }
+            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                toast(text);
+            }
+        }
         return true;
     }
     binding.line_jump.set(None);
@@ -373,6 +399,11 @@ impl PanelProvider for FileProvider {
         provide_context(FilesFeedback(Rc::new(move |message, level| {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
         })));
+        let reconnect_host = host.clone();
+        provide_context(crate::view::FilesLinkState(host.snapshot.link_phase));
+        provide_context(crate::view::FilesReconnect(Rc::new(move || {
+            reconnect_host.dispatch(HostCommand::RequestReconnect);
+        })));
         let mutations = state.mutations.active();
 
         let modal_guard = Rc::new(RefCell::new(None::<GuardLease>));
@@ -419,7 +450,10 @@ impl PanelProvider for FileProvider {
             let changed = prev.as_ref().is_some_and(|before| *before != active);
             *prev = Some(active.clone());
             drop(prev);
-            if changed && let Some(target_res) = target && active.as_ref() != Some(&target_res) {
+            if changed
+                && let Some(target_res) = target
+                && active.as_ref() != Some(&target_res)
+            {
                 nav_state.mutations.dismiss();
             }
         });
@@ -539,6 +573,11 @@ impl PanelInstance for FileInstance {
         if let Some(view_state) = self.host.service::<FileViewerStateService>() {
             provide_context((*view_state).clone());
         }
+        let reconnect_host = self.host.clone();
+        provide_context(crate::view::FilesLinkState(self.host.snapshot.link_phase));
+        provide_context(crate::view::FilesReconnect(Rc::new(move || {
+            reconnect_host.dispatch(HostCommand::RequestReconnect);
+        })));
         let body = single_file_body(
             (self.workspace.clone(), self.file.clone()),
             current,
@@ -760,15 +799,10 @@ impl PanelProvider for FilesDrawerProvider {
             MountMode::Inline,
         )
         .with_drawer(
-            DrawerSpec::new(
-                FILES_DRAWER_KIND,
-                MessageId::FilePanelHeading,
-                "files",
-                10,
-            )
-            .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
-                320.0, 288.0, 480.0,
-            ))),
+            DrawerSpec::new(FILES_DRAWER_KIND, MessageId::FilePanelHeading, "files", 10)
+                .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
+                    320.0, 288.0, 480.0,
+                ))),
         )
     }
 
@@ -801,6 +835,11 @@ impl PanelInstance for FilesDrawerInstance {
         let feedback_host = self.host.clone();
         provide_context(FilesFeedback(Rc::new(move |message, level| {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
+        })));
+        let reconnect_host = self.host.clone();
+        provide_context(crate::view::FilesLinkState(self.host.snapshot.link_phase));
+        provide_context(crate::view::FilesReconnect(Rc::new(move || {
+            reconnect_host.dispatch(HostCommand::RequestReconnect);
         })));
         provide_context(self.state.inline_create(self.copy));
         provide_context(self.state.inline_rename(self.copy));

@@ -36,31 +36,41 @@ pub(super) fn local_row(
         .rounded(px(shape::MEDIA))
         .border(px(0.0))
         .bg(style::neutral(style::surface::BADGE))
+        .gap(px(space::SM))
         .test_id("host-manager-local")
         .child(
-            text(move || {
-                model.with(|m| {
-                    HostTarget::Local
-                        .row(&m.daemons)
-                        .and_then(|r| r.hostname.clone())
-                        .unwrap_or_else(|| localize(copy, MessageId::NavigatorHostLocal))
-                })
-            })
-            .modern_type(typography::PROJECT)
-            .truncate(),
-        )
-        .child(
             view()
-                .flex_row()
-                .items_center()
-                .gap(px(dimension::DETAIL_GAP))
-                .child(connection_dot(move || online.get()))
+                .flex_col()
+                .gap(px(2.0))
                 .child(
                     text(move || {
-                        let id = model.with(|m| status(HostTarget::Local.row(&m.daemons)));
-                        localize(copy, id)
+                        model.with(|m| {
+                            HostTarget::Local
+                                .row(&m.daemons)
+                                .and_then(|r| r.hostname.clone())
+                                .unwrap_or_else(|| localize(copy, MessageId::NavigatorHostLocal))
+                        })
                     })
-                    .modern_secondary(),
+                    .modern_type(typography::PROJECT)
+                    .truncate(),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(dimension::DETAIL_GAP))
+                        .child(connection_dot(move || online.get()))
+                        .child(
+                            text(move || {
+                                let id = model.with(|m| status(HostTarget::Local.row(&m.daemons)));
+                                format!(
+                                    "{} · {}",
+                                    localize(copy, MessageId::NavigatorHostLocal),
+                                    localize(copy, id)
+                                )
+                            })
+                            .modern_secondary(),
+                        ),
                 ),
         )
         .child(
@@ -84,8 +94,11 @@ pub(super) fn local_row(
                                 })
                                 .disabled(blocked)
                                 .on_press(move || {
-                                    manager.host_pairing.begin(&pair_state);
-                                    manager.show(Page::PairHost);
+                                    manager.host_pairing.begin(&pair_state, HostTarget::Local);
+                                    manager.show(Page::PairHost {
+                                        target: HostTarget::Local,
+                                        return_to_details: false,
+                                    });
                                 })
                                 .child(text(move || {
                                     localize(copy, MessageId::NavigatorPairNewDevice)
@@ -173,8 +186,13 @@ pub(super) fn attached_row(
                                         })
                                         .disabled(blocked)
                                         .on_press(move || {
-                                            manager.host_pairing.begin(&pair_state);
-                                            manager.show(Page::PairHost);
+                                            manager
+                                                .host_pairing
+                                                .begin(&pair_state, HostTarget::Attached);
+                                            manager.show(Page::PairHost {
+                                                target: HostTarget::Attached,
+                                                return_to_details: false,
+                                            });
                                         })
                                         .child(text(move || {
                                             localize(copy, MessageId::NavigatorPairNewDevice)
@@ -217,6 +235,20 @@ pub(super) fn profile_list(
                         let remove = record.clone();
                         let target = HostTarget::Remote(record.id.clone());
                         let profile = record.id.clone();
+                        let pair_profile = record.id.clone();
+                        let pair_target = target.clone();
+                        let pair_state = state.clone();
+                        let profile_label = record.configuration.label.clone();
+                        let display_profile = record.id.clone();
+                        let subtitle_profile = record.id.clone();
+                        let endpoint_hint = match &record.configuration.endpoint {
+                            crate::daemon::ProfileEndpoint::PairedTls { host, port, .. }
+                            | crate::daemon::ProfileEndpoint::Remote { host, port, .. } => {
+                                Some(format!("{host}:{port}"))
+                            }
+                            crate::daemon::ProfileEndpoint::Url { url } => Some(url.clone()),
+                            crate::daemon::ProfileEndpoint::Unix { .. } => None,
+                        };
                         let online = computed(move || {
                             model.with(|m| {
                                 m.daemons
@@ -224,63 +256,198 @@ pub(super) fn profile_list(
                                     .any(|row| row.id.as_ref() == Some(&profile) && row.connected)
                             })
                         });
+                        let can_pair = computed(move || {
+                            model.with(|m| {
+                                m.daemons.iter().any(|row| {
+                                    row.id.as_ref() == Some(&pair_profile)
+                                        && row.connected
+                                        && row.endpoint.supports_host_pairing()
+                                })
+                            })
+                        });
                         item_card()
                             .rounded(px(shape::MEDIA))
                             .border(px(0.0))
                             .bg(style::neutral(style::surface::BADGE))
+                            .gap(px(space::SM))
                             .child(
                                 view()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w(px(0.0))
+                                    .flex_row()
+                                    .items_start()
+                                    .gap(px(space::SM))
                                     .child(
-                                        text(record.configuration.label.clone())
-                                            .modern_type(typography::PROJECT)
-                                            .truncate(),
+                                        view()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .gap(px(2.0))
+                                            .child(
+                                                text(move || {
+                                                    model.with(|m| {
+                                                        m.daemons
+                                                            .iter()
+                                                            .find(|row| {
+                                                                row.id.as_ref()
+                                                                    == Some(&display_profile)
+                                                            })
+                                                            .and_then(|row| row.hostname.clone())
+                                                            .filter(|s| !s.trim().is_empty())
+                                                            .unwrap_or_else(|| {
+                                                                profile_label.clone()
+                                                            })
+                                                    })
+                                                })
+                                                .modern_type(typography::PROJECT)
+                                                .truncate(),
+                                            )
+                                            .child(
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(dimension::DETAIL_GAP))
+                                                    .child(connection_dot(move || online.get()))
+                                                    .child(
+                                                        text(move || {
+                                                            let addr = model
+                                                                .with(|m| {
+                                                                    m.daemons
+                                                                        .iter()
+                                                                        .find(|row| {
+                                                                            row.id.as_ref()
+                                                                                == Some(
+                                                                                    &subtitle_profile,
+                                                                                )
+                                                                        })
+                                                                        .and_then(|row| {
+                                                                            row.endpoint
+                                                                                .remote_address()
+                                                                                .map(|(h, p)| {
+                                                                                    format!("{h}:{p}")
+                                                                                })
+                                                                        })
+                                                                })
+                                                                .or_else(|| endpoint_hint.clone());
+                                                            let remote_label = localize(
+                                                                copy,
+                                                                MessageId::NavigatorHostRemote,
+                                                            );
+                                                            let status_label = localize(
+                                                                copy,
+                                                                model.with(|m| {
+                                                                    status(m.daemons.iter().find(
+                                                                        |row| {
+                                                                            row.id.as_ref()
+                                                                                == Some(
+                                                                                    &subtitle_profile,
+                                                                                )
+                                                                        },
+                                                                    ))
+                                                                }),
+                                                            );
+                                                            match addr {
+                                                                Some(addr) => format!(
+                                                                    "{remote_label} · {addr} · {status_label}"
+                                                                ),
+                                                                None => format!(
+                                                                    "{remote_label} · {status_label}"
+                                                                ),
+                                                            }
+                                                        })
+                                                        .modern_secondary()
+                                                        .truncate(),
+                                                    ),
+                                            ),
                                     )
                                     .child(
                                         view()
                                             .flex_row()
+                                            .flex_none()
                                             .items_center()
-                                            .gap(px(dimension::DETAIL_GAP))
-                                            .child(connection_dot(move || online.get()))
-                                            .child(
-                                                text(move || {
-                                                    localize(
-                                                        copy,
-                                                        if online.get() {
-                                                            MessageId::NavigatorHostOnline
-                                                        } else {
-                                                            MessageId::NavigatorHostOffline
-                                                        },
-                                                    )
-                                                })
-                                                .modern_secondary(),
-                                            ),
+                                            .gap(px(space::XS))
+                                            .child(with_availability(
+                                                dialog::action("pencil", Action::Neutral)
+                                                    .accessibility_label(move || {
+                                                        Some(
+                                                            localize(
+                                                                copy,
+                                                                MessageId::NavigatorHostEdit,
+                                                            )
+                                                            .into(),
+                                                        )
+                                                    })
+                                                    .disabled(blocked)
+                                                    .on_press(move || {
+                                                        manager.show(Page::Edit(edit.clone()))
+                                                    }),
+                                                computed(move || manager.busy.get()),
+                                            ))
+                                            .child(with_availability(
+                                                dialog::action("trash", Action::Danger)
+                                                    .accessibility_label(move || {
+                                                        Some(
+                                                            localize(
+                                                                copy,
+                                                                MessageId::NavigatorHostDelete,
+                                                            )
+                                                            .into(),
+                                                        )
+                                                    })
+                                                    .disabled(blocked)
+                                                    .on_press(move || {
+                                                        manager.show(Page::Remove(remove.clone()))
+                                                    }),
+                                                computed(move || manager.busy.get()),
+                                            )),
                                     ),
                             )
                             .child(
                                 dialog::actions()
-                                    .child(action(
-                                        copy,
-                                        MessageId::NavigatorHostDetails,
-                                        blocked,
-                                        move || manager.busy.get(),
-                                        move || manager.inspect(target.clone()),
-                                    ))
-                                    .child(action(
-                                        copy,
-                                        MessageId::NavigatorHostEdit,
-                                        blocked,
-                                        move || manager.busy.get(),
-                                        move || manager.show(Page::Edit(edit.clone())),
-                                    ))
-                                    .child(action(
-                                        copy,
-                                        MessageId::NavigatorHostDelete,
-                                        blocked,
-                                        move || manager.busy.get(),
-                                        move || manager.show(Page::Remove(remove.clone())),
+                                    .child(
+                                        action(
+                                            copy,
+                                            MessageId::NavigatorHostDetails,
+                                            blocked,
+                                            move || manager.busy.get(),
+                                            move || manager.inspect(target.clone()),
+                                        )
+                                        .test_id("host-profile-details"),
+                                    )
+                                    .child(when(
+                                        move || can_pair.get(),
+                                        move || {
+                                            let pair_state = pair_state.clone();
+                                            let pair_target = pair_target.clone();
+                                            with_availability(
+                                                dialog::action("link", Action::Neutral)
+                                                    .test_id("host-pair-device-button")
+                                                    .accessibility_label(move || {
+                                                        Some(
+                                                            localize(
+                                                                copy,
+                                                                MessageId::NavigatorPairNewDevice,
+                                                            )
+                                                            .into(),
+                                                        )
+                                                    })
+                                                    .disabled(blocked)
+                                                    .on_press(move || {
+                                                        manager
+                                                            .host_pairing
+                                                            .begin(&pair_state, pair_target.clone());
+                                                        manager.show(Page::PairHost {
+                                                            target: pair_target.clone(),
+                                                            return_to_details: false,
+                                                        });
+                                                    })
+                                                    .child(text(move || {
+                                                        localize(
+                                                            copy,
+                                                            MessageId::NavigatorPairNewDevice,
+                                                        )
+                                                    })),
+                                                computed(move || manager.busy.get()),
+                                            )
+                                        },
                                     )),
                             )
                     })

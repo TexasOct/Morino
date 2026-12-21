@@ -149,6 +149,25 @@ pub enum GitPresence {
     Failed,
 }
 
+impl GitAction {
+    pub fn request_kind(&self) -> octarium_ui_surface::plugin::RequestKind {
+        use octarium_ui_surface::plugin::RequestKind;
+        match self {
+            Self::Observe | Self::Probe | Self::Log(_) | Self::Graph(_) | Self::Timeline(_) => {
+                RequestKind::BackgroundRead
+            }
+            Self::Changes(_) | Self::Diff(..) | Self::WorktreeDiff(_) => {
+                RequestKind::InteractiveRead
+            }
+            Self::Init(_)
+            | Self::Mutate(_)
+            | Self::ReportSetupRefusal(_)
+            | Self::DismissSetup(_)
+            | Self::FirstCommit { .. } => RequestKind::Mutation,
+        }
+    }
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct GitIntent {
     pub scope: GitScope,
@@ -769,6 +788,18 @@ impl GitReader {
         self.view = GitView::default();
     }
 
+    pub fn withdraw_retaining_view(&mut self) {
+        if let Some(cancel) = self.active.take() {
+            cancel.cancel();
+        }
+        self.pending.lock_or_recover().take();
+        self.view.generation = self.view.generation.saturating_add(1);
+        self.service = None;
+        self.service_id = None;
+        self.workspace_root = None;
+        self.warm_restored = false;
+    }
+
     /// Repaint one project from its last accepted reads. Only the exact
     /// repository and service lifetime are reused, and never over data this
     /// attachment already observed; the caller still refreshes on activation.
@@ -1141,9 +1172,15 @@ impl GitReader {
             }
             _ => None,
         };
+        let request_kind = done.action.request_kind();
         match (done.action, done.result) {
             (GitAction::Probe, Outcome::Probe(probe)) => {
-                self.apply_probe(probe.map_err(|e| e.to_string())?)?;
+                let probe = match probe {
+                    Ok(probe) => probe,
+                    Err(error) if should_silence_bg_error(request_kind, &error) => return Ok(()),
+                    Err(error) => return Err(error.to_string()),
+                };
+                self.apply_probe(probe)?;
             }
             (GitAction::Init(_), Outcome::Snapshot(completion)) => {
                 self.accept_snapshot(&scope, completion)?;
@@ -1160,9 +1197,17 @@ impl GitReader {
                 });
             }
             (GitAction::Observe, Outcome::Snapshot(completion)) => {
+                if matches!(&completion.observation, Err(error) if should_silence_bg_error(request_kind, error))
+                {
+                    return Ok(());
+                }
                 self.accept_snapshot(&scope, completion)?;
             }
             (GitAction::Log(page), Outcome::Snapshot(completion)) => {
+                if matches!(&completion.observation, Err(error) if should_silence_bg_error(request_kind, error))
+                {
+                    return Ok(());
+                }
                 self.accept_log(&scope, page, completion)?;
             }
             (
@@ -1177,7 +1222,11 @@ impl GitReader {
                 });
             }
             (GitAction::Graph(query), Outcome::Graph(observation)) if query.topology => {
-                let page = observation.map_err(|e| e.to_string())?;
+                let page = match observation {
+                    Ok(page) => page,
+                    Err(error) if should_silence_bg_error(request_kind, &error) => return Ok(()),
+                    Err(error) => return Err(error.to_string()),
+                };
                 self.validate_observation(&scope, &page)?;
                 let topology = page
                     .value
@@ -1195,10 +1244,19 @@ impl GitReader {
                 self.record_warm(&repository);
             }
             (GitAction::Graph(query), Outcome::Graph(observation)) => {
-                self.accept_graph(&scope, &query, observation.map_err(|e| e.to_string())?)?;
+                let page = match observation {
+                    Ok(page) => page,
+                    Err(error) if should_silence_bg_error(request_kind, &error) => return Ok(()),
+                    Err(error) => return Err(error.to_string()),
+                };
+                self.accept_graph(&scope, &query, page)?;
             }
             (GitAction::Timeline(query), Outcome::Graph(observation)) => {
-                let mut page = observation.map_err(|e| e.to_string())?;
+                let mut page = match observation {
+                    Ok(page) => page,
+                    Err(error) if should_silence_bg_error(request_kind, &error) => return Ok(()),
+                    Err(error) => return Err(error.to_string()),
+                };
                 self.validate_observation(&scope, &page)?;
                 if let Some(previous) = &self.view.timeline
                     && (previous.service != page.service || previous.repository != page.repository)
@@ -1657,6 +1715,16 @@ impl GitReader {
         Ok(())
     }
 }
+
+fn should_silence_bg_error(
+    kind: octarium_ui_surface::plugin::RequestKind,
+    error: &BackendError,
+) -> bool {
+    kind == octarium_ui_surface::plugin::RequestKind::BackgroundRead
+        && (octarium_ui_surface::plugin::is_link_failure_code(error.code)
+            || octarium_ui_surface::plugin::is_link_failure_text(&error.detail))
+}
+
 fn run_pending_git_job(pending: &Mutex<Option<Job>>, results: &Mutex<Option<Completed>>) {
     let Some(job) = pending.lock_or_recover().take() else {
         return;

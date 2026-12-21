@@ -721,7 +721,7 @@ install_daemon() {
         if [ -n "$REMOTE_LISTEN" ]; then
             awk -v addr="$REMOTE_LISTEN" '
                 /^ExecStart=/ {
-                    sub(/--unix-only --listen %t\/morino-daemon\/daemon\.sock/, "--listen %t/morino-daemon/daemon.sock --listen-remote " addr)
+                    sub(/(--unix-only )?--listen %t\/morino-daemon\/daemon\.sock/, "--listen %t/morino-daemon/daemon.sock --listen-remote " addr)
                     print
                     next
                 }
@@ -747,7 +747,13 @@ install_daemon() {
                 /<string>--unix-only<\/string>/ {
                     print "        <string>--listen-remote</string>"
                     print "        <string>" addr "</string>"
+                    inserted = 1
                     next
+                }
+                /<string>--listen<\/string>/ && !inserted {
+                    print "        <string>--listen-remote</string>"
+                    print "        <string>" addr "</string>"
+                    inserted = 1
                 }
                 { print }
             ' "$tmp/app.morino.daemon.plist" > "$tmp/app.morino.daemon.plist.new"

@@ -543,7 +543,74 @@ fn is_loopback_endpoint(ep: &str) -> bool {
         || ep.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-async fn race_endpoints<T, F, Fut>(endpoints: &[String], port: u16, dial: F) -> io::Result<T>
+fn error_priority(error: &io::Error) -> u8 {
+    match error.kind() {
+        io::ErrorKind::InvalidData | io::ErrorKind::PermissionDenied => 4,
+        io::ErrorKind::ConnectionRefused => 3,
+        io::ErrorKind::UnexpectedEof => 1,
+        io::ErrorKind::TimedOut => 0,
+        _ => 2,
+    }
+}
+
+/// Enable TCP_NODELAY and kernel TCP keepalive probes (15s idle, 5s interval, 3 probes).
+pub fn configure_tcp_keepalive(stream: &TcpStream) {
+    let _ = stream.set_nodelay(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let fd = stream.as_raw_fd();
+        let enable: libc::c_int = 1;
+        let idle: libc::c_int = 15;
+        let interval: libc::c_int = 5;
+        let count: libc::c_int = 3;
+        unsafe {
+            let _ = libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_KEEPALIVE,
+                (&enable as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let idle_opt = libc::TCP_KEEPALIVE;
+            #[cfg(target_os = "linux")]
+            let idle_opt = libc::TCP_KEEPIDLE;
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+            let _ = libc::setsockopt(
+                fd,
+                libc::IPPROTO_TCP,
+                idle_opt,
+                (&idle as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+            {
+                let _ = libc::setsockopt(
+                    fd,
+                    libc::IPPROTO_TCP,
+                    libc::TCP_KEEPINTVL,
+                    (&interval as *const libc::c_int).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                );
+                let _ = libc::setsockopt(
+                    fd,
+                    libc::IPPROTO_TCP,
+                    libc::TCP_KEEPCNT,
+                    (&count as *const libc::c_int).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                );
+            }
+        }
+    }
+}
+
+async fn race_endpoints<T, F, Fut>(
+    endpoints: &[String],
+    port: u16,
+    preferred: Option<&str>,
+    dial: F,
+) -> io::Result<(String, T)>
 where
     T: Send + 'static,
     F: Fn(String, u16, Duration) -> Fut + Clone + Send + 'static,
@@ -572,10 +639,16 @@ where
     }
 
     let has_non_loopback = candidates.iter().any(|ep| !is_loopback_endpoint(ep));
+    let preferred_present = preferred
+        .filter(|p| !p.trim().is_empty())
+        .is_some_and(|p| candidates.iter().any(|ep| ep == p.trim()));
+    let preferred_trimmed = preferred.map(str::trim);
     let mut set = tokio::task::JoinSet::new();
     for ep in candidates {
         let loopback = is_loopback_endpoint(&ep);
-        let stagger = if has_non_loopback && loopback {
+        let stagger = if preferred_present && preferred_trimmed != Some(ep.as_str()) {
+            Some(Duration::from_millis(120))
+        } else if has_non_loopback && loopback && preferred_trimmed != Some(ep.as_str()) {
             Some(Duration::from_millis(75))
         } else {
             None
@@ -590,22 +663,51 @@ where
             if let Some(delay) = stagger {
                 tokio::time::sleep(delay).await;
             }
-            dial(ep, port, timeout).await
+            dial(ep.clone(), port, timeout)
+                .await
+                .map(|value| (ep.clone(), value))
+                .map_err(|error| (ep, error))
         });
     }
 
-    let mut last_err = io::Error::new(io::ErrorKind::NotConnected, "no host endpoints");
+    let mut best_err: Option<(u8, String, io::Error)> = None;
     while let Some(joined) = set.join_next().await {
         match joined {
             Ok(Ok(value)) => {
                 set.abort_all();
                 return Ok(value);
             }
-            Ok(Err(error)) => last_err = error,
-            Err(error) => last_err = io::Error::other(error),
+            Ok(Err((ep, error))) => {
+                let rank = error_priority(&error);
+                if best_err
+                    .as_ref()
+                    .is_none_or(|(best_rank, _, _)| rank > *best_rank)
+                {
+                    best_err = Some((rank, ep, error));
+                }
+            }
+            Err(error) => {
+                let err = io::Error::other(error);
+                let rank = error_priority(&err);
+                if best_err
+                    .as_ref()
+                    .is_none_or(|(best_rank, _, _)| rank > *best_rank)
+                {
+                    best_err = Some((rank, String::new(), err));
+                }
+            }
         }
     }
-    Err(last_err)
+    match best_err {
+        Some((_, ep, err)) if !ep.is_empty() => {
+            Err(io::Error::new(err.kind(), format!("{ep}:{port}: {err}")))
+        }
+        Some((_, _, err)) => Err(err),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "no host endpoints",
+        )),
+    }
 }
 
 async fn dial_tcp(ep: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
@@ -616,7 +718,10 @@ async fn dial_tcp(ep: &str, port: u16, timeout: Duration) -> io::Result<TcpStrea
         tokio::time::timeout(timeout, TcpStream::connect((ep, port))).await
     };
     match result {
-        Ok(Ok(stream)) => Ok(stream),
+        Ok(Ok(stream)) => {
+            configure_tcp_keepalive(&stream);
+            Ok(stream)
+        }
         Ok(Err(error)) => Err(error),
         Err(_) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -631,10 +736,11 @@ async fn dial_tcp(ep: &str, port: u16, timeout: Duration) -> io::Result<TcpStrea
 async fn connect_tls_first(
     endpoints: &[String],
     port: u16,
+    preferred: Option<&str>,
     connector: TlsConnector,
     expected_alpn: &'static [u8],
-) -> io::Result<ClientTlsStream<TcpStream>> {
-    race_endpoints(endpoints, port, move |ep, port, timeout| {
+) -> io::Result<(String, ClientTlsStream<TcpStream>)> {
+    race_endpoints(endpoints, port, preferred, move |ep, port, timeout| {
         let connector = connector.clone();
         async move {
             let socket = dial_tcp(&ep, port, timeout).await?;
@@ -680,7 +786,9 @@ pub async fn connect_pairing(
     config.resumption = rustls::client::Resumption::disabled();
     let connector = TlsConnector::from(Arc::new(config));
 
-    connect_tls_first(endpoints, port, connector, PAIRING_ALPN).await
+    let (_winner, stream) =
+        connect_tls_first(endpoints, port, None, connector, PAIRING_ALPN).await?;
+    Ok(stream)
 }
 
 /// Reusable paired mTLS client connector for business and PTY output lanes.
@@ -689,6 +797,7 @@ pub struct PairedClient {
     endpoints: Vec<String>,
     port: u16,
     connector: TlsConnector,
+    preferred_endpoint: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl PairedClient {
@@ -726,13 +835,20 @@ impl PairedClient {
             endpoints,
             port,
             connector: TlsConnector::from(Arc::new(config)),
+            preferred_endpoint: Arc::new(std::sync::Mutex::new(None)),
         })
     }
 
     pub async fn connect(&self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
-        let stream = connect_tls_first(
+        let preferred = self
+            .preferred_endpoint
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        let (winner, stream) = connect_tls_first(
             &self.endpoints,
             self.port,
+            preferred.as_deref(),
             self.connector.clone(),
             BUSINESS_ALPN,
         )
@@ -744,6 +860,9 @@ impl PairedClient {
                 TransportError::Io(e)
             }
         })?;
+        if let Ok(mut slot) = self.preferred_endpoint.lock() {
+            *slot = Some(winner);
+        }
         let (socket, relay) = loopback_tls::bridge(stream)?;
         let mut lane = socket.into_lane(write_timeout)?;
         lane.cancel = Box::new(PairedClientCancel {
@@ -881,7 +1000,7 @@ mod tests {
 
     #[tokio::test]
     async fn connect_first_races_past_unreachable_endpoint() {
-        let empty = race_endpoints(&[], 47879, |_ep, _port, _timeout| async { Ok(()) })
+        let empty = race_endpoints(&[], 47879, None, |_ep, _port, _timeout| async { Ok(()) })
             .await
             .unwrap_err();
         assert_eq!(empty.kind(), io::ErrorKind::NotConnected);
@@ -892,25 +1011,96 @@ mod tests {
             "blackhole.invalid".to_owned(),
             "127.0.0.1".to_owned(),
         ];
-        let winner = race_endpoints(&endpoints, 47879, |ep, _port, _timeout| async move {
-            match ep.as_str() {
-                "proxy-reject.invalid" => {
-                    Err(io::Error::new(io::ErrorKind::InvalidData, "pin mismatch"))
+        let (winner, ()) =
+            race_endpoints(&endpoints, 47879, None, |ep, _port, _timeout| async move {
+                match ep.as_str() {
+                    "proxy-reject.invalid" => {
+                        Err(io::Error::new(io::ErrorKind::InvalidData, "pin mismatch"))
+                    }
+                    "blackhole.invalid" => {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        Err(io::Error::new(io::ErrorKind::TimedOut, "blackhole"))
+                    }
+                    _ => Ok(()),
                 }
-                "blackhole.invalid" => {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    Err(io::Error::new(io::ErrorKind::TimedOut, "blackhole"))
-                }
-                _ => Ok(ep),
-            }
-        })
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         let elapsed = start.elapsed();
         assert_eq!(winner, "127.0.0.1");
         assert!(
             elapsed < Duration::from_secs(2),
             "expected racing to bypass unreachable and rejected endpoints, took {elapsed:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn race_endpoints_prefers_connection_refused_over_eof_and_timeout() {
+        let endpoints = vec![
+            "192.168.31.160".to_owned(),
+            "192.168.100.1".to_owned(),
+            "10.20.46.229".to_owned(),
+        ];
+        let err =
+            race_endpoints::<(), _, _>(&endpoints, 47879, None, |ep, _port, _timeout| async move {
+                match ep.as_str() {
+                    "192.168.31.160" => Err(io::Error::new(
+                        io::ErrorKind::ConnectionRefused,
+                        "connection refused",
+                    )),
+                    "192.168.100.1" => {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "tls handshake eof",
+                        ))
+                    }
+                    _ => {
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        Err(io::Error::new(io::ErrorKind::TimedOut, "timed out"))
+                    }
+                }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ConnectionRefused);
+        assert!(err.to_string().contains("192.168.31.160:47879"));
+    }
+
+    #[tokio::test]
+    async fn sticky_preferred_endpoint_gets_head_start_and_falls_back_on_failure() {
+        let endpoints = vec!["192.168.31.10".to_owned(), "192.168.31.20".to_owned()];
+        let (winner, ()) = race_endpoints(
+            &endpoints,
+            47879,
+            Some("192.168.31.20"),
+            |ep, _port, _timeout| async move {
+                if ep == "192.168.31.10" {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(winner, "192.168.31.20");
+
+        let (fallback, ()) = race_endpoints(
+            &endpoints,
+            47879,
+            Some("192.168.31.20"),
+            |ep, _port, _timeout| async move {
+                if ep == "192.168.31.20" {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionRefused,
+                        "preferred down",
+                    ));
+                }
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback, "192.168.31.10");
     }
 }

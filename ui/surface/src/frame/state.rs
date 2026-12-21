@@ -915,6 +915,7 @@ pub struct FrameState {
     close_errors: Vec<(InstanceKey, String)>,
     toasts: Vec<(UiText, FeedbackLevel)>,
     modals: Vec<ModalRequest>,
+    reconnect_requested: bool,
     pending_workspace: Option<String>,
     drag: crate::frame::drag::DragCoordinator,
     focus_hook: Option<Rc<dyn WindowFocusHook>>,
@@ -951,6 +952,7 @@ impl FrameState {
             close_errors: Vec::new(),
             toasts: Vec::new(),
             modals: Vec::new(),
+            reconnect_requested: false,
             pending_workspace: None,
             drag: crate::frame::drag::DragCoordinator::default(),
             focus_hook: None,
@@ -3134,6 +3136,10 @@ impl FrameState {
         std::mem::take(&mut self.modals)
     }
 
+    pub fn take_reconnect_request(&mut self) -> bool {
+        std::mem::take(&mut self.reconnect_requested)
+    }
+
     pub fn take_workspace_switch(&mut self) -> Option<String> {
         self.pending_workspace.take()
     }
@@ -3330,6 +3336,10 @@ impl FrameState {
             }
             HostCommand::RequestModal(request) => {
                 self.modals.push(request);
+                Ok(())
+            }
+            HostCommand::RequestReconnect => {
+                self.reconnect_requested = true;
                 Ok(())
             }
         }

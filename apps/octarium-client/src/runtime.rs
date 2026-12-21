@@ -100,6 +100,9 @@ struct Worker {
     has_observed_content: bool,
     model: Snapshot,
     reconnect: ReconnectState,
+    observation_retry: ReconnectState,
+    /// Open session keys preserved across link/observation loss for rehydration hints.
+    retained_hints: Vec<SessionKey>,
     /// The workspace service retained across a link failure.
     retained_service: Option<ServiceId>,
     retain_content: bool,

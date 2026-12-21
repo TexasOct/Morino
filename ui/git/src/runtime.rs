@@ -196,6 +196,13 @@ impl Registration<'_> {
         self.reader.withdraw();
         *self.published = GitView::default();
     }
+
+    pub fn withdraw_retaining_view(self) {
+        if let Some(foreground) = self.foreground {
+            *foreground.observation = Observation::default();
+        }
+        self.reader.withdraw_retaining_view();
+    }
 }
 
 #[cfg(test)]

@@ -24,9 +24,52 @@ pub struct FilesFeedback(
     pub std::rc::Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_kit::design::FeedbackLevel)>,
 );
 
+/// Host-owned link lifecycle state for silent reconnect handling in Files views.
+#[derive(Clone, Copy)]
+pub struct FilesLinkState(pub nsh_core::prelude::Memo<octarium_ui_surface::plugin::LinkPhase>);
+
+/// Host-owned reconnect wake callback triggered on silent or blocking link failures.
+#[derive(Clone)]
+pub struct FilesReconnect(pub std::rc::Rc<dyn Fn()>);
+
 /// Route retained failures through the host without mounting a notice row.
 fn observe_error(read: impl Fn() -> Option<String> + 'static) {
-    observe_error_text(move || read().map(octarium_i18n::message::UiText::verbatim));
+    use nsh_core::prelude::*;
+    use octarium_ui_surface::plugin::{
+        FailureDisposition, LinkPhase, RequestKind, evaluate_error_text,
+    };
+    let notify = use_context::<FilesFeedback>();
+    let link_state = use_context::<FilesLinkState>();
+    let reconnect = use_context::<FilesReconnect>();
+    let last = std::cell::RefCell::new(None);
+    effect(move || {
+        let next = read().filter(|error| !error.is_empty());
+        if *last.borrow() != next {
+            if let (Some(notify), Some(error)) = (&notify, &next) {
+                let phase = link_state
+                    .map(|state| state.0.get_untracked())
+                    .unwrap_or(LinkPhase::Connected);
+                match evaluate_error_text(RequestKind::BackgroundRead, error, phase) {
+                    FailureDisposition::Silent => {}
+                    FailureDisposition::WakeSilently => {
+                        if let Some(reconnect) = &reconnect {
+                            (reconnect.0)();
+                        }
+                    }
+                    FailureDisposition::WakeAndNotify(text) => {
+                        if let Some(reconnect) = &reconnect {
+                            (reconnect.0)();
+                        }
+                        (notify.0)(text, octarium_ui_kit::design::FeedbackLevel::Error);
+                    }
+                    FailureDisposition::Notify(text) => {
+                        (notify.0)(text, octarium_ui_kit::design::FeedbackLevel::Error);
+                    }
+                }
+            }
+            *last.borrow_mut() = next;
+        }
+    });
 }
 
 fn observe_error_text(read: impl Fn() -> Option<octarium_i18n::message::UiText> + 'static) {

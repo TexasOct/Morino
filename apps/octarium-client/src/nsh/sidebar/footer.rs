@@ -36,16 +36,7 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
     let theme = use_context::<crate::nsh::preferences::ShellTheme>().expect("shell preferences");
     let theme_blocked = state.clone();
     let theme_press = state.clone();
-    let scope = computed(move || {
-        model.with(|m| {
-            m.registry_service
-                .clone()
-                .filter(|s| m.matches_registry(m.request, s))
-                .map(|s| (m.request, s))
-        })
-    });
-    let archive_unavailable =
-        computed(move || !model.with(|m| m.connected) || scope.get().is_none());
+    let archive_unavailable = computed(move || model.with(|m| m.archive_scope().is_none()));
     let archive_disabled = computed(move || archive_state.blocked() || archive_unavailable.get());
     let open_archive = state.clone();
     let archive_button = view()
@@ -131,53 +122,49 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                     }
                 }),
         );
-    view()
-        .flex_col()
-        .flex_none()
-        .child(style::divider())
-        .child(
-            view()
-                .flex_col()
-                .flex_none()
-                .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-                .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .style_when(
-                    move || compact.get(),
-                    |s| s.px(px(space::LG)).py(px(space::SM)),
-                )
-                .child(when(
-                    move || model.with(|m| !m.connected && m.error.is_some()),
-                    move || {
-                        let reconnect = reconnect.clone();
-                        ui_button(ButtonTone::Ghost, ButtonSize::Medium)
-                            .w_full()
-                            .accessibility_label(move || {
-                                Some(tr(copy, MessageId::ShellReconnect).into())
-                            })
-                            .on_press(move || {
-                                if let Some(connection) = &reconnect {
-                                    let _ = connection.reconnect();
-                                }
-                            })
-                            .child(
-                                text(move || tr(copy, MessageId::ShellReconnect))
-                                    .modern_type(typography::SIDEBAR_FOOTER),
-                            )
-                    },
-                ))
-                .child(
-                    view()
-                        .test_id("sidebar-footer-actions")
-                        .flex_row()
-                        .items_center()
-                        .justify_start()
-                        .gap(px(space::XS))
-                        .child(settings_button)
-                        .child(archive_button)
-                        .child(theme_button),
-                ),
-        )
+    view().flex_col().flex_none().child(style::divider()).child(
+        view()
+            .flex_col()
+            .flex_none()
+            .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+            .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+            .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+            .style_when(
+                move || compact.get(),
+                |s| s.px(px(space::LG)).py(px(space::SM)),
+            )
+            .child(when(
+                move || model.with(|m| !m.connected && m.error.is_some() && !m.reconnect.active),
+                move || {
+                    let reconnect = reconnect.clone();
+                    ui_button(ButtonTone::Ghost, ButtonSize::Medium)
+                        .w_full()
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::ShellReconnect).into())
+                        })
+                        .on_press(move || {
+                            if let Some(connection) = &reconnect {
+                                let _ = connection.reconnect();
+                            }
+                        })
+                        .child(
+                            text(move || tr(copy, MessageId::ShellReconnect))
+                                .modern_type(typography::SIDEBAR_FOOTER),
+                        )
+                },
+            ))
+            .child(
+                view()
+                    .test_id("sidebar-footer-actions")
+                    .flex_row()
+                    .items_center()
+                    .justify_start()
+                    .gap(px(space::XS))
+                    .child(settings_button)
+                    .child(archive_button)
+                    .child(theme_button),
+            ),
+    )
 }
 
 pub(super) fn view_switcher(
@@ -196,10 +183,8 @@ pub(super) fn view_switcher(
                     move || compact.get(),
                     |s| {
                         s.w(px(dimension::MOBILE_DIALOG_ACTION))
-                            .h(px(
-                                dimension::MOBILE_DIALOG_ACTION
-                                    - 2.0 * dimension::SEGMENTED_TRACK_INSET,
-                            ))
+                            .h(px(dimension::MOBILE_DIALOG_ACTION
+                                - 2.0 * dimension::SEGMENTED_TRACK_INSET))
                     },
                 )
                 .rounded(px(shape::CONTROL))

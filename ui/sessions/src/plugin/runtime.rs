@@ -295,7 +295,8 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                     }
                 }
                 Ok(SessionCommand::SearchWorkspaceFiles(mut queued)) => {
-                    if let Some((captured_request, workspace, query, limit, ticket)) = queued.0.take()
+                    if let Some((captured_request, workspace, query, limit, ticket)) =
+                        queued.0.take()
                     {
                         self.dispatch_workspace_file_search(
                             request,
@@ -369,7 +370,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                     }
                     Ok(octarium_api::RequestPoll::Ready(Ok(_))) => {
                         ticket.resolve(Err(
-                            "Unexpected query result for workspace file search".into(),
+                            "Unexpected query result for workspace file search".into()
                         ));
                         break;
                     }
@@ -1228,26 +1229,38 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             }
             WorkerEvent::ScopeDetached { scope, reason } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
-                match reason {
+                let mapped = match reason {
                     octarium_ui_core::runtime::worker::DetachReason::Archived => {
                         self.on_workspace_archived(scope.workspace, &mut cx);
+                        None
                     }
                     octarium_ui_core::runtime::worker::DetachReason::Unselected => {
-                        let reason = if scope.reconnecting {
+                        Some(if scope.reconnecting {
                             DetachReason::Reconnect
                         } else {
                             DetachReason::Navigate
-                        };
-                        if let Err(error) = self.on_scope_detached(reason, &mut cx) {
-                            self.state.error = Some(error);
-                        }
+                        })
+                    }
+                    octarium_ui_core::runtime::worker::DetachReason::LinkLost => {
+                        Some(DetachReason::LinkLost)
+                    }
+                    octarium_ui_core::runtime::worker::DetachReason::Reconnect => {
+                        Some(DetachReason::Reconnect)
+                    }
+                    octarium_ui_core::runtime::worker::DetachReason::Released => {
+                        Some(DetachReason::Released)
+                    }
+                    octarium_ui_core::runtime::worker::DetachReason::Reset => {
+                        Some(DetachReason::Reset)
                     }
                     octarium_ui_core::runtime::worker::DetachReason::Stopped => {
-                        if let Err(error) = self.on_scope_detached(DetachReason::Shutdown, &mut cx)
-                        {
-                            self.state.error = Some(error);
-                        }
+                        Some(DetachReason::Shutdown)
                     }
+                };
+                if let Some(reason) = mapped
+                    && let Err(error) = self.on_scope_detached(reason, &mut cx)
+                {
+                    self.state.error = Some(error);
                 }
             }
             WorkerEvent::PrewarmStart { target } => {

@@ -4,6 +4,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
     task::Waker,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{ServiceId, WorkspaceKey, observe::resources::GitOverview};
@@ -133,12 +134,35 @@ impl OverviewCache {
             .map(|(_, value, _)| value.clone());
         reader.view.overview_pending = reader.view.cached_overview.is_some();
     }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+pub(crate) fn is_recoverable_overview_error(error: &RequestError) -> bool {
+    use octarium_api::ErrorCode;
+    match error {
+        RequestError::Closed(_) | RequestError::Timeout | RequestError::PendingFull { .. } => true,
+        RequestError::Operation(backend) => matches!(
+            backend.code,
+            ErrorCode::Busy
+                | ErrorCode::Backpressure
+                | ErrorCode::QueueFull
+                | ErrorCode::DeadlineExceeded
+                | ErrorCode::Closed
+        ),
+        RequestError::Write(_) | RequestError::Decode(_) | RequestError::Unsupported(_) => false,
+    }
 }
 
 #[derive(Default)]
 pub struct Observation {
     generation: Option<u64>,
     stream: Option<Overview>,
+    retry_at: Option<Instant>,
+    failures: u32,
+    reopen_requested: bool,
 }
 
 /// Facts from the host's captured workspace lane and foreground selection.
@@ -163,6 +187,21 @@ impl Observation {
         wanted.is_some() && wanted == self.generation
     }
 
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.stream.is_none().then_some(self.retry_at).flatten()
+    }
+
+    pub fn request_reopen(&mut self) {
+        self.reopen_requested = true;
+        self.retry_at = None;
+    }
+
+    fn schedule_retry(&mut self, now: Instant) {
+        let delay = Duration::from_millis((250u64 << self.failures.min(4)).min(4_000));
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(now + delay);
+    }
+
     pub(crate) fn poll(
         &mut self,
         turn: ObservationTurn<'_>,
@@ -173,11 +212,16 @@ impl Observation {
         summaries: &mut HashMap<WorkspaceKey, WorkspaceGitSummary>,
     ) {
         let wanted = turn.wanted(demand);
+        let now = Instant::now();
         let mut opened = false;
+        let mut reopened = false;
         let mut failure = None;
         if self.generation != wanted {
             self.stream = None;
             self.generation = wanted;
+            self.retry_at = None;
+            self.failures = 0;
+            self.reopen_requested = false;
             reader.hide();
             if wanted.is_some() {
                 match open() {
@@ -187,6 +231,24 @@ impl Observation {
                     }
                     Err(error) => failure = Some(error),
                 }
+            }
+        } else if wanted.is_some()
+            && (self.reopen_requested
+                || (self.stream.is_none() && self.retry_at.is_some_and(|at| now >= at)))
+        {
+            self.reopen_requested = false;
+            self.retry_at = None;
+            self.stream = None;
+            reopened = true;
+            if let Some(overview) = reader.view.overview.clone() {
+                reader.view.cached_overview = Some(overview);
+            }
+            reader.view.overview_pending = true;
+            match open() {
+                Ok(stream) => {
+                    self.stream = Some(stream);
+                }
+                Err(error) => failure = Some(error),
             }
         }
         // Register on open and on each wake. Check demand again before publishing
@@ -201,14 +263,30 @@ impl Observation {
         if opened {
             cache.reveal(&turn.key, reader);
             reader.view.overview_pending = true;
+        } else if reopened {
+            reader.view.overview_pending = true;
         }
         match (failure, polled) {
             (Some(error), _) | (_, Some(Err(error))) => {
-                summaries.remove(&turn.key.workspace);
-                cache.replace(turn.key, None);
-                reader.fail_overview(&error.to_string());
+                if is_recoverable_overview_error(&error) {
+                    if let Some(overview) = reader.view.overview.clone() {
+                        reader.view.cached_overview = Some(overview);
+                    }
+                    reader.view.overview_pending = true;
+                    self.stream = None;
+                    self.schedule_retry(now);
+                } else {
+                    self.stream = None;
+                    self.retry_at = None;
+                    self.failures = 0;
+                    summaries.remove(&turn.key.workspace);
+                    cache.replace(turn.key, None);
+                    reader.fail_overview(&error.to_string());
+                }
             }
             (_, Some(Ok(Some(overview)))) => {
+                self.failures = 0;
+                self.retry_at = None;
                 if let Some(summary) = reader.accept_overview(overview, &turn.key.root) {
                     summaries.insert(turn.key.workspace.clone(), summary);
                 } else {
@@ -334,5 +412,81 @@ mod tests {
         cache.replace_within(key_for("w4"), Some(make_overview("w4", 25)), 16, 10);
         assert_eq!(cache.0.len(), 1);
         assert!(cache.0.iter().any(|(k, _, _)| k == &w4));
+    }
+
+    #[test]
+    fn recoverable_overview_error_retains_cached_view_and_schedules_retry() {
+        use octarium_api::git::{GitHead, GitRepository, GitStatus};
+
+        let service = ServiceId {
+            backend: BackendId::parse("git-retry").unwrap(),
+            epoch: 1,
+        };
+        let workspace = WorkspaceKey {
+            backend: service.backend.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let root = PathBuf::from("/repo");
+        let demand = OverviewDemand::default();
+        demand.set(9, Some(service.clone()));
+        let mut observation = Observation::default();
+        let mut reader = GitReader::start().unwrap();
+        let mut cache = OverviewCache::default();
+        let mut summaries = HashMap::default();
+        let overview = GitOverview::Repository {
+            repository: GitRepository {
+                common_directory: PathBuf::from("/repo/.git"),
+                git_directory: PathBuf::from("/repo/.git"),
+                worktree_root: root.clone(),
+                workspace_root: root.clone(),
+            },
+            status: GitStatus {
+                head: GitHead::default(),
+                paths: Vec::new(),
+            },
+        };
+        reader.accept_overview(&overview, &root);
+        observation.generation = Some(demand.wanted(9, &service).unwrap());
+
+        observation.request_reopen();
+        observation.poll(
+            ObservationTurn {
+                key: OverviewKey {
+                    service: service.clone(),
+                    workspace: workspace.clone(),
+                    root: root.clone(),
+                },
+                request: 9,
+                current_request: &|| 9,
+                waker: Waker::noop(),
+            },
+            &demand,
+            || Err(RequestError::Closed("temporary stream reset".into())),
+            &mut reader,
+            &mut cache,
+            &mut summaries,
+        );
+        assert!(observation.next_deadline().is_some());
+        assert_eq!(observation.failures, 1);
+        assert!(reader.view.cached_overview.is_some());
+        assert!(reader.view.overview_pending);
+        assert_ne!(reader.view.presence, GitPresence::Failed);
+    }
+
+    #[test]
+    fn recoverable_overview_error_classification_matches_policy() {
+        assert!(is_recoverable_overview_error(&RequestError::Closed(
+            "reset".into()
+        )));
+        assert!(is_recoverable_overview_error(&RequestError::Timeout));
+        assert!(is_recoverable_overview_error(&RequestError::Operation(
+            octarium_api::BackendError::new(octarium_api::ErrorCode::Busy, "busy")
+        )));
+        assert!(!is_recoverable_overview_error(&RequestError::Operation(
+            octarium_api::BackendError::new(octarium_api::ErrorCode::Denied, "denied")
+        )));
+        assert!(!is_recoverable_overview_error(&RequestError::Unsupported(
+            "unsupported".into()
+        )));
     }
 }

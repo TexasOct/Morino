@@ -24,6 +24,7 @@ pub enum DetachReason {
     Navigate,
     Reconnect,
     LinkLost,
+    Parked,
     Released,
     Reset,
     Shutdown,

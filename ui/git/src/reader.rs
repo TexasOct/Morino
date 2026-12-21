@@ -702,9 +702,22 @@ impl GitReader {
                 self.fail_overview("Foreign Git workspace authority refused");
                 return None;
             }
+            let prev_head_oid = self.view.status().and_then(|s| s.head.oid.clone());
             self.view.presence = GitPresence::Repository;
             self.view.overview = Some(Arc::new(overview.clone()));
             self.view.diagnostic = None;
+            if prev_head_oid.is_some()
+                && prev_head_oid != status.head.oid
+                && !self.view.loading
+                && self.view.snapshot.is_some()
+                && let Some(scope) = self.view.scope.clone()
+            {
+                self.submit(GitIntent {
+                    scope,
+                    generation: self.view.generation,
+                    action: GitAction::Log(GitLogPage::Latest(LOG_PAGE)),
+                });
+            }
             return Some(WorkspaceGitSummary {
                 branch: status.head.branch.clone(),
                 worktree: repository.worktree_root.clone(),

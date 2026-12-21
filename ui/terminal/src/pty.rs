@@ -76,6 +76,11 @@ pub trait Pty: Send + 'static {
     fn event_driven(&self) -> bool {
         false
     }
+    /// Reopen the binary output stream at `cursor` without replaying input.
+    /// Returns `Ok(false)` when the lease/scope is gone or reattach is unsupported.
+    fn reattach_output(&self, _cursor: u64) -> Result<bool, String> {
+        Ok(false)
+    }
     /// Publish progress only after VT consumption, excluding synchronized bytes.
     fn parsed(&self, _next: u64) -> Result<(), String> {
         Ok(())

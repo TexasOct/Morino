@@ -40,6 +40,14 @@ impl<O: BindingOwner> Retained<O> {
         }
     }
 
+    pub fn wake_current(&self) {
+        if let Ok(slot) = self.0.slot.lock()
+            && let Some(binding) = slot.as_ref()
+        {
+            binding.controller.wake_observation();
+        }
+    }
+
     pub fn clear_current(&self) -> Result<(), &'static str> {
         self.0
             .registry

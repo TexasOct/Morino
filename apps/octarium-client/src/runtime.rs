@@ -101,6 +101,15 @@ struct Worker {
     model: Snapshot,
     reconnect: ReconnectState,
     observation_retry: ReconnectState,
+    policy: octarium_ui_core::runtime::activity::PlatformSyncPolicy,
+    activity: octarium_ui_core::runtime::activity::ClientActivityMode,
+    last_ui_activity: octarium_ui_core::runtime::activity::ClientActivityMode,
+    sleep_detector: octarium_ui_core::runtime::clock::SleepGapDetector,
+    away_since: Option<octarium_ui_core::runtime::clock::ClockSample>,
+    last_revalidate: Option<octarium_ui_core::runtime::clock::ClockSample>,
+    park_deadline: Option<Instant>,
+    parked: bool,
+    primary_wake_verified_seq: u64,
     /// Open session keys preserved across link/observation loss for rehydration hints.
     retained_hints: Vec<SessionKey>,
     /// The workspace service retained across a link failure.

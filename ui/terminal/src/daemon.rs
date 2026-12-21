@@ -1,8 +1,12 @@
 //! Blocking daemon PTY adapter. A UI keeps its VT parser and drives these calls
 //! off its foreground thread. Dropping an observer never closes the process.
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::{
     outbound::WriteError,
     output::OutputStreamConnector,
@@ -203,8 +207,10 @@ pub struct RemotePty {
     service: ServiceId,
     target: WirePtyTarget,
     mapped_cursor: u64,
-    output: Option<output::OutputStream>,
-    input: output::InputWriter,
+    output: Mutex<Option<output::OutputStream>>,
+    input: Arc<Mutex<output::InputWriter>>,
+    wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    attach_seq: AtomicU64,
     scope: Arc<output::OutputScope>,
 }
 impl RemotePty {
@@ -277,8 +283,10 @@ impl RemotePty {
             service,
             target,
             mapped_cursor,
-            input: output.input_writer(),
-            output: Some(output),
+            input: Arc::new(Mutex::new(output.input_writer())),
+            output: Mutex::new(Some(output)),
+            wake: Mutex::new(None),
+            attach_seq: AtomicU64::new(0),
             scope,
         })
     }
@@ -288,17 +296,48 @@ impl RemotePty {
             service: self.service.clone(),
             target: self.target.clone(),
             mapped_cursor: self.mapped_cursor,
-            output: None,
+            output: Mutex::new(None),
             input: self.input.clone(),
+            wake: Mutex::new(None),
+            attach_seq: AtomicU64::new(self.attach_seq.load(Ordering::Acquire)),
             scope: self.scope.clone(),
         }
     }
+    pub fn reattach_output(&self, cursor: u64) -> Result<bool, String> {
+        if self.scope.check().is_err() {
+            return Ok(false);
+        }
+        let seq = self
+            .attach_seq
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
+        let output = output::OutputStream::open(
+            &self.lane,
+            &self.scope,
+            WirePtyOutputAttach {
+                target: self.target.clone(),
+                service: WireServiceId::from(&self.service),
+                cursor,
+                attach_seq: seq,
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        if let Some(wake) = self.wake.lock_or_recover().clone() {
+            output.set_wake(wake);
+        }
+        let writer = output.input_writer();
+        *self.input.lock_or_recover() = writer;
+        *self.output.lock_or_recover() = Some(output);
+        Ok(true)
+    }
     pub fn try_pull(&self) -> Result<Option<PtyOutput>, BackendError> {
-        let output = self
-            .output
-            .as_ref()
-            .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "control-only PTY handle"))?;
-        let value = output.try_pull()?;
+        let value = {
+            let guard = self.output.lock_or_recover();
+            let output = guard.as_ref().ok_or_else(|| {
+                BackendError::new(ErrorCode::Unsupported, "control-only PTY handle")
+            })?;
+            output.try_pull()?
+        };
         if let Some(agent) = value.as_ref().and_then(|o| o.agent.as_ref()) {
             validate_agent(
                 agent,
@@ -346,7 +385,8 @@ impl RemotePty {
                 "PTY writes require 1..=16384 bytes",
             ));
         }
-        self.input.write(bytes)
+        let writer = self.input.lock_or_recover().clone();
+        writer.write(bytes)
     }
     pub fn resize(&self, size: PtySize) -> Result<(), BackendError> {
         self.scope

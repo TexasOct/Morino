@@ -38,6 +38,8 @@ fn dead_link_requires_suspect_and_three_misses() {
             health,
             consecutive_misses: misses,
             last_round_trip: None,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
         })
     };
     assert!(!is_dead_link(None));
@@ -63,6 +65,8 @@ fn settle_pool_until(
             None,
             &ReconnectState::default(),
             None,
+            octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
+            &octarium_ui_core::runtime::activity::PlatformSyncPolicy::desktop(),
             &mut model,
             Waker::noop(),
         );
@@ -357,6 +361,8 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
             health: LinkHealth::Suspect,
             consecutive_misses: DEAD_LINK_MISSES,
             last_round_trip: None,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
         }))
     );
     assert!(control.closed_reason().is_some());
@@ -458,6 +464,8 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
             None,
             &ReconnectState::default(),
             Some(&service.backend),
+            octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
+            &octarium_ui_core::runtime::activity::PlatformSyncPolicy::desktop(),
             &mut model,
             Waker::noop(),
         );
@@ -556,6 +564,8 @@ fn secondary_keepalive_never_exhausts_and_explicit_disconnect_stops_it() {
             None,
             &ReconnectState::default(),
             None,
+            octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
+            &octarium_ui_core::runtime::activity::PlatformSyncPolicy::desktop(),
             &mut model,
             Waker::noop(),
         );
@@ -702,4 +712,89 @@ fn observation_lost_schedules_keepalive_retry_and_preserves_hints() {
     assert!(worker.observation_retry.next_at.is_some());
     assert!(!worker.observation_retry.exhausted);
     assert_eq!(worker.retained_hints, vec![hint]);
+}
+
+#[test]
+fn visible_unfocused_tracks_away_and_mobile_park_resumes_secondary_without_observation_retry() {
+    use octarium_ui_core::runtime::activity::{
+        ClientActivityMode, PlatformSignal, PlatformSyncPolicy,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let store = ProfileStore::new(client_directory.clone()).unwrap();
+    let id = ProfileId::parse("mobile-remote").unwrap();
+    let backend = BackendId::parse("mobile-backend").unwrap();
+    let added = store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: id.clone(),
+                configuration: ProfileDraft {
+                    label: "Mobile Remote".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: root.path().join("missing-mobile.sock"),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    store
+        .validate_dial(added.get(&id).unwrap(), &backend)
+        .unwrap();
+
+    let mut worker = crate::runtime::tests::worker();
+    worker.backend = BackendOwner::new(
+        crate::management::LocalProfile::attach(root.path().join("primary.sock")),
+        client_directory,
+    );
+    worker.daemons.sync_catalog(&worker.backend);
+    settle_pool_until(&mut worker.daemons, &mut worker.backend, |pool| {
+        pool.dials.is_empty()
+    });
+    worker.model.selected = Some(octarium_api::WorkspaceKey {
+        backend,
+        workspace: octarium_domain::workspace::WorkspaceId::new(),
+    });
+
+    // Desktop unfocused must record away_since so prolonged refocus can revalidate.
+    worker.handle_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::VisibleUnfocused,
+    ));
+    assert!(worker.away_since.is_some());
+    assert_eq!(
+        worker.last_ui_activity,
+        ClientActivityMode::VisibleUnfocused
+    );
+
+    // Dark-wake preserves last non-suspended UI activity mode.
+    worker.handle_platform_signal(PlatformSignal::PowerSleeping);
+    assert_eq!(worker.activity, ClientActivityMode::SystemSuspended);
+    worker.handle_platform_signal(PlatformSignal::PowerWoke {
+        sleep_duration: Some(Duration::from_secs(5)),
+    });
+    assert_eq!(worker.activity, ClientActivityMode::VisibleUnfocused);
+
+    // Mobile graceful park suspends reconnect, marks ObservationUnavailable,
+    // and resumes secondary via unpark_all_secondary without arming observation_retry.
+    worker.policy = PlatformSyncPolicy::mobile();
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    assert!(worker.park_deadline.is_some());
+    worker.enter_graceful_park();
+    assert!(worker.parked);
+    assert_eq!(worker.model.status, Status::ObservationUnavailable);
+    assert!(!worker.model.connected);
+    assert!(worker.reconnect.suspended);
+    assert!(worker.observation_retry.suspended);
+
+    worker.handle_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::ForegroundActive,
+    ));
+    assert!(!worker.parked);
+    assert!(worker.park_deadline.is_none());
+    assert!(worker.observation_retry.next_at.is_none());
+    assert_eq!(
+        worker.last_ui_activity,
+        ClientActivityMode::ForegroundActive
+    );
 }

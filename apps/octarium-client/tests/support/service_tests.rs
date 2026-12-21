@@ -227,6 +227,14 @@ impl Connection {
         self.0.reload_daemons()
     }
 
+    /// Forward a normalized platform lifecycle, power, network, or memory signal.
+    pub fn send_platform_signal(
+        &self,
+        signal: octarium_ui_core::runtime::activity::PlatformSignal,
+    ) {
+        self.0.send_platform_signal(signal);
+    }
+
     /// Load the registered daemon profile catalog.
     pub fn load_daemon_profiles(
         &self,

@@ -75,8 +75,15 @@ pub struct OutputProbe {
 
 impl OutputProbe {
     pub fn from_pty(pty: &super::super::RemotePty) -> Self {
+        use octarium_sync::PoisonExt;
         Self {
-            shared: pty.output.as_ref().expect("PTY output").shared.clone(),
+            shared: pty
+                .output
+                .lock_or_recover()
+                .as_ref()
+                .expect("PTY output")
+                .shared
+                .clone(),
             owned: None,
         }
     }
@@ -115,6 +122,10 @@ impl OutputProbe {
 
     pub fn stopping(&self) -> bool {
         self.shared.inbox.lock_or_recover().stopping
+    }
+
+    pub fn drop_stream_for_test(&self, detail: &str) {
+        self.shared.revoke(detail.to_owned());
     }
 }
 

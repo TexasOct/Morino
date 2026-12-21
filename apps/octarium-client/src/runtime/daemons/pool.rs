@@ -12,7 +12,14 @@ use octarium_api::{
     BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
     snapshots::RegistrySnapshot,
 };
-use octarium_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::reconnect::ReconnectState};
+use octarium_ui_core::{
+    ipc::outbound::LinkHealthSnapshot,
+    runtime::{
+        activity::{ClientActivityMode, PlatformSyncPolicy},
+        clock,
+        reconnect::ReconnectState,
+    },
+};
 use octarium_ui_workspace::snapshot::{self, Snapshot};
 
 use super::{
@@ -455,6 +462,7 @@ impl DaemonPool {
                     }
                 }
             }
+            Command::PlatformSignal(_) => {}
         }
         false
     }
@@ -624,6 +632,7 @@ impl DaemonPool {
         self.dirty = true;
         self.dials.push(SecondaryDial {
             attempted,
+            started_clock: clock::sample(),
             admission: Some(DialAdmission {
                 reconnect,
                 replies: reply.cloned().into_iter().collect(),
@@ -668,6 +677,7 @@ impl DaemonPool {
         sec.hostname = hostname;
         sec.connected = true;
         sec.link_health = link_health;
+        sec.wake_verified_seq = link_health.map_or(0, |h| h.wake_verified_seq);
         sec.reconnect.clear();
         sec.error = None;
         self.dirty = true;
@@ -736,12 +746,98 @@ impl DaemonPool {
         self.dirty = true;
     }
 
+    pub(in crate::runtime) fn set_suspended(&mut self, suspended: bool) {
+        if suspended {
+            for dial in &mut self.dials {
+                dial.cancel("System suspended before connection completed");
+            }
+        }
+        for sec in &mut self.secondary {
+            sec.reconnect.set_suspended(suspended);
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn park_all_secondary(&mut self) {
+        for dial in &mut self.dials {
+            dial.cancel("Connection parked while backgrounded");
+        }
+        for sec in &mut self.secondary {
+            if !sec.explicitly_disconnected {
+                sec.park();
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn unpark_all_secondary(&mut self, primary: &BackendOwner) {
+        let now = Instant::now();
+        let mut ids = Vec::new();
+        for sec in &mut self.secondary {
+            sec.reconnect.set_suspended(false);
+            if !sec.connected
+                && !sec.explicitly_disconnected
+                && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                && !sec.record.configuration.endpoint.is_unsupported()
+            {
+                sec.reconnect.reset_and_retry_now(now);
+                ids.push(sec.record.id.clone());
+            }
+        }
+        for id in ids {
+            let _ = self.start_secondary(&id, primary, None, true);
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn on_wake_or_network_change(
+        &mut self,
+        _primary: &BackendOwner,
+        cancel_stale_dials: bool,
+    ) {
+        let now = Instant::now();
+        let wake_clock = clock::sample();
+        if cancel_stale_dials {
+            for dial in &mut self.dials {
+                if dial.started_clock.continuous <= wake_clock.continuous {
+                    dial.cancel("Connection attempt superseded by wake or network change");
+                }
+            }
+        }
+        for sec in &mut self.secondary {
+            sec.reconnect.set_suspended(false);
+            if sec.connected {
+                if let Some(owner) = &sec.owner {
+                    owner.probe_wake_now();
+                }
+            } else if !sec.explicitly_disconnected
+                && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
+                && !sec.record.configuration.endpoint.is_unsupported()
+            {
+                sec.reconnect.reset_and_retry_now(now);
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn schedule_all_registry_refresh_now(&mut self) {
+        self.primary_cached.schedule_registry_refresh_now();
+        for sec in &mut self.secondary {
+            if sec.connected {
+                sec.cached.schedule_registry_refresh_now();
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::runtime) fn poll(
         &mut self,
         primary: &mut BackendOwner,
         primary_health: Option<LinkHealthSnapshot>,
         primary_reconnect: &ReconnectState,
         active_backend: Option<&BackendId>,
+        activity: ClientActivityMode,
+        policy: &PlatformSyncPolicy,
         model: &mut Snapshot,
         waker: &Waker,
     ) -> PollReport {
@@ -818,6 +914,14 @@ impl DaemonPool {
                     sec.link_health = health;
                     self.dirty = true;
                 }
+                if let Some(snap) = health
+                    && snap.wake_verified_seq > sec.wake_verified_seq
+                {
+                    sec.wake_verified_seq = snap.wake_verified_seq;
+                    if let Some(backend) = sec.backend_id().cloned() {
+                        report.wake_verified_backends.push(backend);
+                    }
+                }
                 if let Some(owner) = &sec.owner
                     && let Some(hostname) = owner.server_hostname()
                     && sec.hostname != hostname
@@ -848,7 +952,7 @@ impl DaemonPool {
             }
             if self
                 .primary_cached
-                .poll_registry(primary, primary_connected, waker)
+                .poll_registry(primary, primary_connected, activity, policy, waker)
             {
                 self.dirty = true;
                 if let Some(service) = &self.primary_cached.service
@@ -865,7 +969,9 @@ impl DaemonPool {
             }
             for sec in &mut self.secondary {
                 if let Some(owner) = &sec.owner
-                    && sec.cached.poll_registry(owner, sec.connected, waker)
+                    && sec
+                        .cached
+                        .poll_registry(owner, sec.connected, activity, policy, waker)
                 {
                     self.dirty = true;
                     if let Some(service) = &sec.cached.service
@@ -957,7 +1063,7 @@ impl DaemonPool {
         primary: &BackendOwner,
         primary_connected: bool,
     ) -> Vec<snapshot::DaemonRow> {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let _ = (primary, primary_connected);
             let mut rows = Vec::with_capacity(self.secondary.len());
@@ -972,7 +1078,7 @@ impl DaemonPool {
             }
             return rows;
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             use snapshot::{ATTACHED_DAEMON_ROW, LOCAL_DAEMON_ROW};
             let local = self.primary_is_local(primary);

@@ -36,6 +36,7 @@ pub struct Outbound {
     limits: Limits,
     lane: Arc<ControlLane>,
     heartbeat: HeartbeatEvents,
+    probe_wake: Arc<tokio::sync::Notify>,
 }
 
 impl Outbound {
@@ -45,7 +46,13 @@ impl Outbound {
             limits,
             lane,
             heartbeat: HeartbeatEvents::new(),
+            probe_wake: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+
+    pub fn probe_wake_now(&self) {
+        self.heartbeat.request_wake_probe();
+        self.probe_wake.notify_one();
     }
 
     pub(crate) fn lane(&self) -> &Arc<ControlLane> {
@@ -107,7 +114,16 @@ impl Outbound {
         crate::ipc::async_runtime::spawn(async move {
             let mut reported = LinkHealth::Unverified;
             loop {
-                tokio::time::sleep(heartbeat::TICK).await;
+                let notified = {
+                    let Some(outbound) = weak.upgrade() else {
+                        return;
+                    };
+                    outbound.probe_wake.clone()
+                };
+                tokio::select! {
+                    _ = tokio::time::sleep(heartbeat::TICK) => {}
+                    _ = notified.notified() => {}
+                }
                 let Some(outbound) = weak.upgrade() else {
                     return;
                 };

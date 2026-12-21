@@ -251,6 +251,16 @@ impl Runtime {
         view.cached_tree = self.cache.restore(key);
     }
 
+    pub fn revalidate(&self) {
+        if let Some(browser) = &self.browser {
+            browser.revalidate();
+        }
+    }
+
+    pub fn clear_cache(&mut self) {
+        self.cache.0.clear();
+    }
+
     pub fn poll_prewarm(&mut self, prewarm: &mut Prewarm) {
         prewarm.poll(&mut self.cache);
     }

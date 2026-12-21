@@ -97,6 +97,14 @@ impl Runtime {
         self.cache.reveal(key, &mut self.reader);
     }
 
+    pub fn clear_cache(&mut self) {
+        self.cache.clear();
+    }
+
+    pub fn invalidate_summaries(&mut self) {
+        self.sweep.invalidate();
+    }
+
     pub fn publish(&self, published: &mut GitView) -> bool {
         if *published == self.reader.view {
             return false;

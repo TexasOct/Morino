@@ -590,6 +590,12 @@ impl Details {
         self.0.clear();
     }
 
+    pub fn clear_retry_backoffs(&mut self) {
+        for lane in self.0.values_mut() {
+            lane.retry_at = None;
+        }
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         self.0
             .values()

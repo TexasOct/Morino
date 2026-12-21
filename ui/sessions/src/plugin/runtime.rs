@@ -20,6 +20,7 @@ use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
 use octarium_ui_core::runtime::{
+    activity::ClientActivityMode,
     scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
     tasks::FeatureTasks,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
@@ -120,6 +121,7 @@ pub struct SessionsFeature<O> {
     retain_content: bool,
     connected: bool,
     locale_dirty: bool,
+    activity_mode: ClientActivityMode,
     #[cfg(feature = "test-support")]
     pub(super) test_close_authorities: Arc<Mutex<Vec<(u64, CloseAuthority)>>>,
     #[cfg(feature = "test-support")]
@@ -178,6 +180,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             retain_content: false,
             connected: false,
             locale_dirty: false,
+            activity_mode: ClientActivityMode::ForegroundActive,
             #[cfg(feature = "test-support")]
             test_close_authorities,
             #[cfg(feature = "test-support")]
@@ -926,12 +929,14 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 self.refuse_commands();
                 return Ok(());
             }
-            DetachReason::LinkLost => {
+            DetachReason::LinkLost | DetachReason::Parked => {
                 if self.retained_service.is_none() {
                     self.retained_service = self.published_service.clone();
                 }
-                self.prewarms.clear_warm_readings();
-                self.retain_content = false;
+                if matches!(reason, DetachReason::LinkLost) {
+                    self.prewarms.clear_warm_readings();
+                }
+                self.retain_content = matches!(reason, DetachReason::Parked);
                 self.session_closes.revoke_authorities();
                 self.retire_active();
                 self.connected = false;
@@ -1244,6 +1249,9 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
                     octarium_ui_core::runtime::worker::DetachReason::LinkLost => {
                         Some(DetachReason::LinkLost)
                     }
+                    octarium_ui_core::runtime::worker::DetachReason::Parked => {
+                        Some(DetachReason::Parked)
+                    }
                     octarium_ui_core::runtime::worker::DetachReason::Reconnect => {
                         Some(DetachReason::Reconnect)
                     }
@@ -1264,8 +1272,23 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
                 }
             }
             WorkerEvent::PrewarmStart { target } => {
+                if self.activity_mode.is_background_or_suspended() {
+                    return;
+                }
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
                 self.on_prewarm(PrewarmEvent::Start(target), &mut cx);
+            }
+            WorkerEvent::ActivityChanged(mode) => {
+                self.activity_mode = mode;
+            }
+            WorkerEvent::Revalidate { .. } => {
+                if let Some(active) = &mut self.active {
+                    active.details.clear_retry_backoffs();
+                }
+                host.wake_ui();
+            }
+            WorkerEvent::MemoryWarning => {
+                self.prewarms.clear_warm_readings();
             }
             WorkerEvent::PrewarmPoll { workspace, service } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);

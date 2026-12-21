@@ -9,11 +9,8 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use std::time::Duration;
 
 use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
 use octarium_sync::PoisonExt;
@@ -203,43 +200,79 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 continue;
             }
         }
-        let Some(mut output) = remote.try_pull(cursor)? else {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            let snapshot_waiting = if let Some(since) = snapshot_since {
-                let now = Instant::now();
-                let debounce = last_output.is_none_or(|at| {
-                    now.saturating_duration_since(at) >= Duration::from_millis(40)
-                });
-                let ready = if fresh_parser {
-                    now.saturating_duration_since(since) >= Duration::from_millis(400)
+        let mut output = match remote.try_pull(cursor) {
+            Ok(Some(output)) => output,
+            Ok(None) => {
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                let snapshot_waiting = if let Some(since) = snapshot_since {
+                    let now = Instant::now();
+                    let debounce = last_output.is_none_or(|at| {
+                        now.saturating_duration_since(at) >= Duration::from_millis(40)
+                    });
+                    let ready = if fresh_parser {
+                        now.saturating_duration_since(since) >= Duration::from_millis(400)
+                    } else {
+                        debounce && now.saturating_duration_since(since) >= Duration::from_millis(40)
+                            || now.saturating_duration_since(since) >= Duration::from_millis(400)
+                    };
+                    if ready {
+                        publish_snapshot(state, term);
+                        snapshot_since = None;
+                        last_output = None;
+                        false
+                    } else {
+                        true
+                    }
                 } else {
-                    debounce && now.saturating_duration_since(since) >= Duration::from_millis(40)
-                        || now.saturating_duration_since(since) >= Duration::from_millis(400)
-                };
-                if ready {
-                    publish_snapshot(state, term);
-                    snapshot_since = None;
-                    last_output = None;
                     false
+                };
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+                let snapshot_waiting = false;
+                let deadline = if remote.event_driven() {
+                    if snapshot_waiting {
+                        Some(Instant::now() + TURN)
+                    } else {
+                        sync_deadline(&parser)
+                    }
                 } else {
-                    true
-                }
-            } else {
-                false
-            };
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-            let snapshot_waiting = false;
-            let deadline = if remote.event_driven() {
-                if snapshot_waiting {
                     Some(Instant::now() + TURN)
-                } else {
-                    sync_deadline(&parser)
+                };
+                readiness.wait_until(deadline);
+                continue;
+            }
+            Err(error) => {
+                if detached.load(Ordering::Acquire)
+                    || state.closing.load(Ordering::Acquire)
+                    || state.exited.load(Ordering::Acquire)
+                {
+                    return Ok(());
                 }
-            } else {
-                Some(Instant::now() + TURN)
-            };
-            readiness.wait_until(deadline);
-            continue;
+                const BACKOFF_MS: [u64; 4] = [200, 500, 1000, 2000];
+                let mut reattached = false;
+                let mut last_error = error;
+                for delay_ms in BACKOFF_MS {
+                    readiness.wait(Instant::now() + Duration::from_millis(delay_ms));
+                    if detached.load(Ordering::Acquire)
+                        || state.closing.load(Ordering::Acquire)
+                        || state.exited.load(Ordering::Acquire)
+                    {
+                        return Ok(());
+                    }
+                    match remote.reattach_output(cursor) {
+                        Ok(true) => {
+                            let _ = remote.resize(*state.size.lock_or_recover());
+                            reattached = true;
+                            break;
+                        }
+                        Ok(false) => break,
+                        Err(err) => last_error = err,
+                    }
+                }
+                if !reattached {
+                    return Err(last_error);
+                }
+                continue;
+            }
         };
         *state.program_status.lock_or_recover() = output.program_status.take();
         if state.exited.load(Ordering::Acquire) {

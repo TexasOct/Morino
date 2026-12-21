@@ -12,6 +12,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | --- | --- | --- | --- |
 | 理解进程、分层、依赖方向 | [架构总览](architecture/README.md) | 根 `Cargo.toml`、各 crate `lib.rs` | `cargo metadata` |
 | 改启动、连接、握手、关闭、崩溃恢复 | [运行时与生命周期](architecture/runtime.md) | `crates/daemon-manager`、`crates/host`、`apps/octarium-daemon`、`apps/octarium-client/src/ipc` | `cargo nextest run -p octarium-daemon` |
+| 改息屏、休眠、长失焦、移动端后台/切网同步与断流自愈 | [息屏与休眠同步韧性方案](sync-resilience-plan.md) | `ui/core`、`crates/transport`、`apps/octarium-client`、`ui/git`、`ui/files`、`ui/terminal`、`ui/sessions`、`ui/browser` | 方案内 P0/P1 验证矩阵 |
 | 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `cargo nextest run -p octarium-store` |
 | 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`ui/sessions`、`ui/message` | `cargo nextest run -p octarium-sessions` |
 | 执行会话加载、历史分页与实时流重构 | [会话读取与实时流计划](session-reading-plan.md) · [会话](business/sessions.md#历史读取) | `crates/domain`、`crates/api`、`crates/wire`、`crates/service`、`ui/sessions`、`ui/message` | 计划内验证矩阵 |

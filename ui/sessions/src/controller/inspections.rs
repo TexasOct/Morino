@@ -8,8 +8,9 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
+use octarium_ui_core::runtime::clock::AwakeDeadline;
 
 use crate::subagents::{
     evidence::{self, ChildEvidence},
@@ -52,7 +53,7 @@ struct Original {
     reading_retired: bool,
     /// Snapshot revision already searched for a correlated reply.
     observed_revision: Option<u64>,
-    observe_until: Instant,
+    observe_until: AwakeDeadline,
 }
 
 pub(super) struct Inspections {
@@ -259,7 +260,7 @@ impl Inspections {
             received_current: false,
             reading_retired: false,
             observed_revision: None,
-            observe_until: Instant::now() + Duration::from_secs(30),
+            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
         });
         Ok(())
     }
@@ -442,7 +443,7 @@ impl SessionHandle {
         &self,
         request: u64,
         service: &ServiceId,
-        now: Instant,
+        _now: Instant,
     ) -> HashSet<SessionKey> {
         self.with_inspections(|owner| {
             owner
@@ -454,7 +455,7 @@ impl SessionHandle {
                         && !original.received_current
                         && original.handle.is_some()
                         && !original.blocked
-                        && now < original.observe_until
+                        && !original.observe_until.is_expired()
                         && original.scope.connection == request
                         && original.scope.lease.service == *service
                 })
@@ -588,7 +589,7 @@ mod tests {
             received_current: false,
             reading_retired: false,
             observed_revision: None,
-            observe_until: Instant::now() + Duration::from_secs(30),
+            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
         });
         let mut snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
         owner.reconcile(3, Some(&service), &snapshots, &snapshots);
@@ -742,7 +743,7 @@ mod tests {
             received_current: false,
             reading_retired: false,
             observed_revision: None,
-            observe_until: Instant::now() + Duration::from_secs(30),
+            observe_until: AwakeDeadline::after(std::time::Duration::from_secs(30)),
         });
         owner.errors.insert(
             snapshot.key.clone(),

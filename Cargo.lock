@@ -5575,6 +5575,7 @@ name = "octarium-ui-core"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
+ "libc",
  "octarium-api",
  "octarium-client-store",
  "octarium-domain",

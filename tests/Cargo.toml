@@ -60,6 +60,10 @@ name = "secure_listener"
 path = "cases/secure_listener.rs"
 
 [[test]]
+name = "sync_resilience"
+path = "cases/sync_resilience.rs"
+
+[[test]]
 harness = false
 name    = "window_reentry"
 path    = "cases/window_reentry.rs"

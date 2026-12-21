@@ -24,6 +24,7 @@ pub(super) struct SecondaryDaemon {
     pub(super) hostname: Option<String>,
     pub(super) connected: bool,
     pub(super) link_health: Option<LinkHealthSnapshot>,
+    pub(super) wake_verified_seq: u64,
     pub(super) reconnect: ReconnectState,
     pub(super) error: Option<String>,
     pub(super) explicitly_disconnected: bool,
@@ -51,6 +52,7 @@ impl SecondaryDaemon {
             hostname: None,
             connected: false,
             link_health: None,
+            wake_verified_seq: 0,
             reconnect: ReconnectState::default(),
             error,
             explicitly_disconnected: false,
@@ -128,6 +130,21 @@ impl SecondaryDaemon {
         self.explicitly_disconnected = explicit;
     }
 
+    /// Gracefully park a secondary link while backgrounded on mobile, keeping
+    /// its cached registry rows and clearing explicit disconnect state so resume
+    /// immediately reconnects.
+    pub(super) fn park(&mut self) {
+        if let Some(owner) = &mut self.owner {
+            owner.disconnect();
+        }
+        self.connected = false;
+        self.cached.mark_members_stale();
+        self.link_health = None;
+        self.wake_verified_seq = 0;
+        self.reconnect.clear();
+        self.reconnect.set_suspended(true);
+    }
+
     pub(super) fn mark_link_lost(&mut self, reason: String) {
         if let Some(owner) = &mut self.owner {
             owner.disconnect();
@@ -138,6 +155,8 @@ impl SecondaryDaemon {
             health: LinkHealth::Closed,
             consecutive_misses: self.link_health.map_or(0, |h| h.consecutive_misses),
             last_round_trip: self.link_health.and_then(|h| h.last_round_trip),
+            wake_probe_active: false,
+            wake_verified_seq: self.link_health.map_or(0, |h| h.wake_verified_seq),
         });
         self.error = Some(reason);
         if (self.cached.service.is_some() || self.record.expected_backend.is_some())
@@ -154,6 +173,7 @@ pub(in crate::runtime) struct PollReport {
     pub(in crate::runtime) primary_dead_link: Option<String>,
     pub(in crate::runtime) lost_secondary: Vec<(BackendId, String)>,
     pub(in crate::runtime) reconnected_secondary: Vec<BackendId>,
+    pub(in crate::runtime) wake_verified_backends: Vec<BackendId>,
 }
 
 pub(super) struct DialAdmission {
@@ -163,6 +183,7 @@ pub(super) struct DialAdmission {
 
 pub(super) struct SecondaryDial {
     pub(super) attempted: ProfileRecord,
+    pub(super) started_clock: octarium_ui_core::runtime::clock::ClockSample,
     // A canceled blocking dial may still be running. Keep its slot until it
     // finishes, but revoke its ability to bind or publish anything.
     pub(super) admission: Option<DialAdmission>,

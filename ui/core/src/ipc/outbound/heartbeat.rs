@@ -12,11 +12,16 @@ use octarium_protocol::{ChannelId, FrameKind, Limits, encode_payload};
 use octarium_sync::PoisonExt;
 use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
 
+use crate::runtime::clock::{self, ClockSample};
+
 const IDLE: Duration = Duration::from_secs(15);
 const SUSPECT_RETRY: Duration = Duration::from_secs(2);
+const WAKE_RETRY: Duration = Duration::from_millis(500);
 pub(super) const ADMISSION: Duration = Duration::from_secs(2);
 const RESPONSE: Duration = Duration::from_secs(10);
+const WAKE_RESPONSE: Duration = Duration::from_millis(2500);
 const SCHEDULER_GAP: Duration = Duration::from_secs(5);
+const SLEEP_GAP: Duration = Duration::from_secs(2);
 pub(super) const TICK: Duration = Duration::from_millis(100);
 
 /// Receive-side evidence only; no variant grants workspace or mutation rights.
@@ -35,6 +40,8 @@ pub struct LinkHealthSnapshot {
     pub health: LinkHealth,
     pub consecutive_misses: u32,
     pub last_round_trip: Option<Duration>,
+    pub wake_probe_active: bool,
+    pub wake_verified_seq: u64,
 }
 
 struct Probe {
@@ -46,39 +53,79 @@ struct Probe {
 
 pub(super) struct Heartbeat {
     last_tick: Instant,
+    last_clock: ClockSample,
     last_received: Instant,
     retry_at: Instant,
     pending: Option<Probe>,
+    wake_probe_requested: bool,
+    wake_probe_active: bool,
     snapshot: LinkHealthSnapshot,
 }
 
 impl Heartbeat {
     pub(super) fn new(now: Instant) -> Self {
+        Self::new_at(now, clock::sample())
+    }
+
+    pub(super) fn new_at(now: Instant, clock_sample: ClockSample) -> Self {
         Self {
             last_tick: now,
+            last_clock: clock_sample,
             last_received: now,
             retry_at: now + IDLE,
             pending: None,
+            wake_probe_requested: false,
+            wake_probe_active: false,
             snapshot: LinkHealthSnapshot {
                 health: LinkHealth::Unverified,
                 consecutive_misses: 0,
                 last_round_trip: None,
+                wake_probe_active: false,
+                wake_verified_seq: 0,
             },
         }
     }
 
+    fn request_wake_probe(&mut self) {
+        self.wake_probe_requested = true;
+    }
+
+    #[cfg(test)]
     fn tick(&mut self, now: Instant, nonce: [u8; 16]) -> Option<[u8; 16]> {
-        if now.saturating_duration_since(self.last_tick) > SCHEDULER_GAP {
-            // Sleep / scheduler suspension is not three missed live probes.
+        self.tick_at(now, self.last_clock, nonce)
+    }
+
+    fn tick_at(&mut self, now: Instant, clock_now: ClockSample, nonce: [u8; 16]) -> Option<[u8; 16]> {
+        let awake_delta = clock_now.awake.saturating_sub(self.last_clock.awake);
+        let continuous_delta = clock_now
+            .continuous
+            .saturating_sub(self.last_clock.continuous);
+        let sleep_delta = continuous_delta.saturating_sub(awake_delta);
+        self.last_clock = clock_now;
+
+        let suspended = sleep_delta >= SLEEP_GAP
+            || continuous_delta > SCHEDULER_GAP
+            || now.saturating_duration_since(self.last_tick) > SCHEDULER_GAP;
+        if suspended || self.wake_probe_requested {
+            // Sleep / wake / scheduler suspension is not missed live probes.
+            // Immediately run a fast wake probe to verify peer liveness.
             self.pending = None;
+            self.wake_probe_requested = false;
+            self.wake_probe_active = true;
+            self.snapshot.wake_probe_active = true;
             self.snapshot.health = LinkHealth::Unverified;
             self.snapshot.consecutive_misses = 0;
             self.retry_at = now;
         }
         self.last_tick = now;
         if let Some(probe) = &self.pending {
+            let response_budget = if self.wake_probe_active {
+                WAKE_RESPONSE
+            } else {
+                RESPONSE
+            };
             let expired = match probe.sent {
-                Some(sent) => now.saturating_duration_since(sent) >= RESPONSE,
+                Some(sent) => now.saturating_duration_since(sent) >= response_budget,
                 None => {
                     !probe.writing && now.saturating_duration_since(probe.admitted) >= ADMISSION
                 }
@@ -87,6 +134,7 @@ impl Heartbeat {
                 self.snapshot.health = if probe.sent.is_none() {
                     LinkHealth::ControlCongested
                 } else if self.last_received > probe.admitted {
+                    self.complete_wake_verification();
                     LinkHealth::Responsive
                 } else {
                     self.snapshot.consecutive_misses =
@@ -97,7 +145,11 @@ impl Heartbeat {
                 // Confirm suspected dead links quickly without increasing healthy idle traffic.
                 self.retry_at = now
                     + if self.snapshot.health == LinkHealth::Suspect {
-                        SUSPECT_RETRY
+                        if self.wake_probe_active {
+                            WAKE_RETRY
+                        } else {
+                            SUSPECT_RETRY
+                        }
                     } else {
                         IDLE
                     };
@@ -113,6 +165,14 @@ impl Heartbeat {
             return Some(nonce);
         }
         None
+    }
+
+    fn complete_wake_verification(&mut self) {
+        if self.wake_probe_active {
+            self.wake_probe_active = false;
+            self.snapshot.wake_probe_active = false;
+            self.snapshot.wake_verified_seq = self.snapshot.wake_verified_seq.saturating_add(1);
+        }
     }
 
     #[cfg(test)]
@@ -157,6 +217,7 @@ impl Heartbeat {
     pub(super) fn received(&mut self, now: Instant) {
         self.last_received = now;
         self.retry_at = now + IDLE;
+        self.complete_wake_verification();
         self.snapshot.health = LinkHealth::Responsive;
         self.snapshot.consecutive_misses = 0;
     }
@@ -202,7 +263,13 @@ impl HeartbeatEvents {
     }
 
     pub(super) fn tick(&self, now: Instant) -> Option<[u8; 16]> {
-        self.0.lock_or_recover().tick_with_random_nonce(now)
+        self.0
+            .lock_or_recover()
+            .tick_with_random_nonce(now, clock::sample())
+    }
+
+    pub(super) fn request_wake_probe(&self) {
+        self.0.lock_or_recover().request_wake_probe();
     }
 
     pub(super) fn waiting_to_send(&self, nonce: &[u8; 16]) -> bool {
@@ -238,16 +305,25 @@ impl HeartbeatEvents {
 }
 
 impl Heartbeat {
-    fn tick_with_random_nonce(&mut self, now: Instant) -> Option<[u8; 16]> {
-        let due = (self.pending.is_none() && now >= self.retry_at)
+    fn tick_with_random_nonce(&mut self, now: Instant, clock_now: ClockSample) -> Option<[u8; 16]> {
+        let awake_delta = clock_now.awake.saturating_sub(self.last_clock.awake);
+        let continuous_delta = clock_now
+            .continuous
+            .saturating_sub(self.last_clock.continuous);
+        let suspended = continuous_delta.saturating_sub(awake_delta) >= SLEEP_GAP
+            || continuous_delta > SCHEDULER_GAP
             || now.saturating_duration_since(self.last_tick) > SCHEDULER_GAP;
+        let due = (self.pending.is_none() && now >= self.retry_at)
+            || suspended
+            || self.wake_probe_requested;
         let mut nonce = [0; 16];
         if due && getrandom::fill(&mut nonce).is_err() {
             self.last_tick = now;
+            self.last_clock = clock_now;
             self.blocked(now);
             None
         } else {
-            self.tick(now, nonce)
+            self.tick_at(now, clock_now, nonce)
         }
     }
 }
@@ -405,5 +481,91 @@ mod tests {
         }
         assert!(state.snapshot.consecutive_misses >= 3);
         assert_eq!(state.snapshot.health, LinkHealth::Suspect);
+    }
+
+    #[test]
+    fn darwin_sleep_with_frozen_instant_triggers_immediate_wake_fast_probe() {
+        let now = Instant::now();
+        let start = ClockSample {
+            awake: Duration::from_secs(100),
+            continuous: Duration::from_secs(100),
+        };
+        let mut state = Heartbeat::new_at(now, start);
+        let after_sleep_clock = ClockSample {
+            awake: Duration::from_millis(100_100),
+            continuous: Duration::from_secs(700),
+        };
+        let next_tick = now + Duration::from_millis(100);
+        assert_eq!(
+            state.tick_at(next_tick, after_sleep_clock, [9; 16]),
+            Some([9; 16])
+        );
+        assert!(state.snapshot.wake_probe_active);
+        assert_eq!(state.snapshot.consecutive_misses, 0);
+        assert_eq!(state.snapshot.health, LinkHealth::Unverified);
+    }
+
+    #[test]
+    fn wake_fast_probe_times_out_in_2500ms_and_marks_wake_probe_active() {
+        let now = Instant::now();
+        let start = ClockSample {
+            awake: Duration::from_secs(10),
+            continuous: Duration::from_secs(10),
+        };
+        let mut state = Heartbeat::new_at(now, start);
+        state.request_wake_probe();
+        assert_eq!(state.tick_at(now, start, [4; 16]), Some([4; 16]));
+        state.sent(&[4; 16], now);
+        assert!(state.snapshot.wake_probe_active);
+
+        let before = ClockSample {
+            awake: Duration::from_millis(12_400),
+            continuous: Duration::from_millis(12_400),
+        };
+        assert!(
+            state
+                .tick_at(now + Duration::from_millis(2400), before, [5; 16])
+                .is_none()
+        );
+        assert_eq!(state.snapshot.consecutive_misses, 0);
+
+        let timed_out = ClockSample {
+            awake: Duration::from_millis(12_500),
+            continuous: Duration::from_millis(12_500),
+        };
+        assert!(
+            state
+                .tick_at(now + WAKE_RESPONSE, timed_out, [5; 16])
+                .is_none()
+        );
+        assert_eq!(state.snapshot.health, LinkHealth::Suspect);
+        assert_eq!(state.snapshot.consecutive_misses, 1);
+
+        let retry = ClockSample {
+            awake: Duration::from_millis(13_000),
+            continuous: Duration::from_millis(13_000),
+        };
+        assert_eq!(
+            state.tick_at(now + WAKE_RESPONSE + WAKE_RETRY, retry, [6; 16]),
+            Some([6; 16])
+        );
+    }
+
+    #[test]
+    fn wake_fast_pong_clears_active_flag_and_increments_verified_seq() {
+        let now = Instant::now();
+        let start = ClockSample {
+            awake: Duration::from_secs(10),
+            continuous: Duration::from_secs(10),
+        };
+        let mut state = Heartbeat::new_at(now, start);
+        state.request_wake_probe();
+        assert_eq!(state.tick_at(now, start, [7; 16]), Some([7; 16]));
+        state.sent(&[7; 16], now);
+        assert_eq!(state.snapshot.wake_verified_seq, 0);
+        state.pong(&[7; 16], now + Duration::from_millis(15));
+        assert!(!state.snapshot.wake_probe_active);
+        assert_eq!(state.snapshot.wake_verified_seq, 1);
+        assert_eq!(state.snapshot.health, LinkHealth::Responsive);
     }
 }

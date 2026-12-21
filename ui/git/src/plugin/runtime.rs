@@ -14,6 +14,7 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 use octarium_ui_core::ipc::request::Requests;
 use octarium_ui_core::runtime::{
+    activity::ClientActivityMode,
     prewarm::{PrewarmEntry, Prewarms},
     scope::{PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
     tasks::TaskKey,
@@ -50,6 +51,7 @@ pub(super) struct GitFeature {
     summaries: HashMap<WorkspaceKey, WorkspaceGitSummary>,
     publisher: Publisher,
     request: Arc<AtomicU64>,
+    activity: ClientActivityMode,
 }
 
 impl PrewarmEntry for Prewarm {
@@ -80,6 +82,7 @@ impl GitFeature {
             summaries: HashMap::new(),
             publisher,
             request,
+            activity: ClientActivityMode::ForegroundActive,
         }
     }
 
@@ -127,6 +130,9 @@ impl GitFeature {
     }
 
     fn maybe_refresh_summaries(&mut self, host: &mut dyn WorkerHost, now: Instant) {
+        if self.activity.is_background_or_suspended() {
+            return;
+        }
         let workspaces = self.catalog.workspaces.iter().map(|row| WorkspaceLocation {
             key: &row.key,
             root: &row.root,
@@ -197,6 +203,7 @@ impl GitFeature {
             reason,
             octarium_ui_core::runtime::worker::DetachReason::LinkLost
                 | octarium_ui_core::runtime::worker::DetachReason::Reconnect
+                | octarium_ui_core::runtime::worker::DetachReason::Parked
         );
         self.withdraw_foreground(active_request, retain_view);
         self.publish(active_request);
@@ -278,6 +285,19 @@ impl WorkerPlugin for GitFeature {
             WorkerEvent::CatalogUpdated { catalog } => {
                 self.catalog = catalog.clone();
                 self.maybe_refresh_summaries(host, Instant::now());
+            }
+            WorkerEvent::ActivityChanged(mode) => {
+                self.activity = mode;
+            }
+            WorkerEvent::Revalidate { .. } => {
+                if let Some(fg) = &mut self.foreground {
+                    fg.observation.request_reopen();
+                }
+                self.runtime.invalidate_summaries();
+                self.maybe_refresh_summaries(host, Instant::now());
+            }
+            WorkerEvent::MemoryWarning => {
+                self.runtime.clear_cache();
             }
             WorkerEvent::Archived { key } => self.on_workspace_archived(key, host.request()),
             WorkerEvent::Shutdown => self.on_shutdown(host.request(), host),
@@ -362,6 +382,12 @@ impl WorkerPlugin for GitFeature {
             )
             .tick(active_request);
         self.publish(active_request)
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.foreground
+            .as_ref()
+            .and_then(|fg| fg.observation.next_deadline())
     }
 
     fn settled(&self) -> bool {

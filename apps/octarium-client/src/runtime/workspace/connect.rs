@@ -92,10 +92,25 @@ impl Worker {
             primary_health,
             &self.reconnect,
             active_backend.as_ref(),
+            self.activity,
+            &self.policy,
             &mut self.model,
             self.tasks.waker(),
         );
         let mut changed = report.changed;
+        if let Some(health) = primary_health
+            && health.wake_verified_seq > self.primary_wake_verified_seq
+        {
+            self.primary_wake_verified_seq = health.wake_verified_seq;
+            self.maybe_emit_revalidate(
+                octarium_ui_core::runtime::activity::RevalidateReason::LinkVerified,
+            );
+        }
+        if !report.wake_verified_backends.is_empty() {
+            self.maybe_emit_revalidate(
+                octarium_ui_core::runtime::activity::RevalidateReason::LinkVerified,
+            );
+        }
         if let Some(observation) = &self.observation {
             let obs_health = observation.workspace.client().link_health();
             if daemons::is_dead_link(Some(obs_health)) {

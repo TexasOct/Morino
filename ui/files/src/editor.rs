@@ -12,7 +12,7 @@ use std::{
         mpsc::{self, SyncSender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{DraftScope, SessionKey, WorkspaceKey, files::FilesClientPersistence};
@@ -192,6 +192,7 @@ struct Shared {
     view_version: AtomicU64,
     sequence: AtomicU64,
     open_sequence: AtomicU64,
+    last_disk_check: Mutex<Option<Instant>>,
 }
 
 #[derive(Clone)]
@@ -239,6 +240,7 @@ impl Editor {
             view_version: AtomicU64::new(0),
             sequence: AtomicU64::new(0),
             open_sequence: AtomicU64::new(0),
+            last_disk_check: Mutex::new(None),
         });
         let load_drafts = drafts.clone();
         let load_workspace = scope.workspace.clone();
@@ -406,6 +408,55 @@ impl Editor {
     }
     pub fn submit(&self, intent: EditorIntent) -> Result<(), String> {
         self.send(Command::Action(intent))
+    }
+
+    /// Re-stat loaded open documents after wake or refocus (active first),
+    /// coalesced with a 2-second cooldown.
+    pub fn check_open_documents_on_disk(&self, scope: &FilesScope) -> usize {
+        const COOLDOWN: Duration = Duration::from_secs(2);
+        if self.0.workspace != scope.workspace
+            || self.0.authority.load(Ordering::Acquire) != scope.request
+        {
+            return 0;
+        }
+        let now = Instant::now();
+        {
+            let mut last = self.0.last_disk_check.lock_or_recover();
+            if last.is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN) {
+                return 0;
+            }
+            *last = Some(now);
+        }
+        let (active, targets): (Option<WorkspaceFileId>, Vec<(WorkspaceFileId, u64)>) = {
+            let view = self.0.view.lock_or_recover();
+            if view.scope.as_ref() != Some(scope) {
+                return 0;
+            }
+            let targets = view
+                .documents
+                .iter()
+                .filter(|doc| doc.loaded && !doc.loading && !doc.saving && !doc.close_requested)
+                .map(|doc| (doc.file.clone(), doc.incarnation))
+                .collect();
+            (view.active.clone(), targets)
+        };
+        let mut ordered = targets;
+        ordered.sort_by_key(|(file, _)| Some(file) != active.as_ref());
+        let mut sent = 0;
+        for (file, incarnation) in ordered {
+            if self
+                .submit(EditorIntent {
+                    scope: scope.clone(),
+                    file,
+                    incarnation,
+                    action: EditorAction::CheckDisk,
+                })
+                .is_ok()
+            {
+                sent += 1;
+            }
+        }
+        sent
     }
     /// Admission is not completion. The returned receipt is updated only by the
     /// document owner, including after workspace observation detaches.

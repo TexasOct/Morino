@@ -262,3 +262,86 @@ fn an_osc_prefix_held_across_pulls_never_credits_more_than_the_parser_took() {
         runtime.state.error.lock().unwrap()
     );
 }
+
+#[test]
+fn try_pull_error_reattaches_at_cursor_resizes_and_never_replays_input() {
+    struct ReattachPty {
+        shared: Arc<Shared>,
+        fail_once: AtomicBool,
+        reattached: Arc<Mutex<Vec<u64>>>,
+        resizes: Arc<Mutex<Vec<TerminalSize>>>,
+    }
+
+    impl Pty for ReattachPty {
+        fn id(&self) -> u64 {
+            9
+        }
+        fn mapped_cursor(&self) -> u64 {
+            100
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            panic!("event-driven read must not poll")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            if self.fail_once.swap(false, Ordering::AcqRel) {
+                return Err("binary output stream dropped".into());
+            }
+            Ok(self.shared.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.shared.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn reattach_output(&self, cursor: u64) -> Result<bool, String> {
+            self.reattached.lock().unwrap().push(cursor);
+            Ok(true)
+        }
+        fn parsed(&self, next: u64) -> Result<(), String> {
+            self.shared.parsed.lock().unwrap().push(next);
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self {
+                shared: self.shared.clone(),
+                fail_once: AtomicBool::new(false),
+                reattached: self.reattached.clone(),
+                resizes: self.resizes.clone(),
+            }))
+        }
+        fn write(&self, bytes: &[u8]) -> Result<(), String> {
+            self.shared.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+        fn resize(&self, size: TerminalSize) -> Result<(), String> {
+            self.resizes.lock().unwrap().push(size);
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let shared = Arc::new(Shared::default());
+    let reattached = Arc::new(Mutex::new(Vec::new()));
+    let resizes = Arc::new(Mutex::new(Vec::new()));
+    let pty = ReattachPty {
+        shared: shared.clone(),
+        fail_once: AtomicBool::new(true),
+        reattached: reattached.clone(),
+        resizes: resizes.clone(),
+    };
+    let runtime = Runtime::observe(
+        Box::new(pty),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    shared.push(b"ok", 102, PtyStatus::Running, false);
+    shared.push(b"", 102, PtyStatus::Exited { code: 0 }, false);
+    until(|| runtime.exited());
+    assert_eq!(*reattached.lock().unwrap(), vec![100]);
+    assert_eq!(resizes.lock().unwrap().len(), 1);
+    assert!(shared.written.lock().unwrap().is_empty());
+    assert!(runtime.state.error.lock().unwrap().is_none());
+}

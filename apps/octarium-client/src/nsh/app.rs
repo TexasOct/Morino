@@ -134,9 +134,17 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     // their own ad-hoc context mechanisms.
     octarium_ui_kit::scope::provide_scope(octarium_ui_kit::scope::UiScope::default());
     state.bind_overlays();
+    if let Some(connection) = state.link.connection.clone() {
+        let power_guard = super::framework::power::install(move |signal| {
+            connection.send_platform_signal(signal);
+        });
+        cleanup(move || drop(power_guard));
+    }
     let foreground = state.window_foreground;
     let flush_state = state.clone();
     let prev_lifecycle = std::cell::Cell::new(nsh_core::element::lifecycle());
+    let prev_activity =
+        std::cell::Cell::new(None::<octarium_ui_core::runtime::activity::ClientActivityMode>);
     effect(move || {
         let phase = nsh_core::element::lifecycle();
         let was_active = prev_lifecycle.replace(phase) == nsh_core::platform::Lifecycle::Active;
@@ -147,15 +155,44 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             )
         {
             flush_state.flush_persistence();
-        } else if !was_active
+        }
+        let active = phase == nsh_core::platform::Lifecycle::Active
+            && nsh_core::element::desktop::window_state()
+                .is_none_or(|window| window.focused && window.visible && !window.minimized);
+        let mode = match phase {
+            nsh_core::platform::Lifecycle::Background => {
+                octarium_ui_core::runtime::activity::ClientActivityMode::Background
+            }
+            nsh_core::platform::Lifecycle::Inactive => {
+                if nsh_core::element::desktop::window_state()
+                    .is_none_or(|window| window.visible && !window.minimized)
+                {
+                    octarium_ui_core::runtime::activity::ClientActivityMode::VisibleUnfocused
+                } else {
+                    octarium_ui_core::runtime::activity::ClientActivityMode::Background
+                }
+            }
+            nsh_core::platform::Lifecycle::Active => {
+                if active {
+                    octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive
+                } else {
+                    octarium_ui_core::runtime::activity::ClientActivityMode::VisibleUnfocused
+                }
+            }
+        };
+        if prev_activity.replace(Some(mode)) != Some(mode)
+            && let Some(connection) = &flush_state.link.connection
+        {
+            connection.send_platform_signal(
+                octarium_ui_core::runtime::activity::PlatformSignal::Activity(mode),
+            );
+        }
+        if !was_active
             && phase == nsh_core::platform::Lifecycle::Active
             && let Some(connection) = &flush_state.link.connection
         {
             connection.probe_offline_daemons();
         }
-        let active = phase == nsh_core::platform::Lifecycle::Active
-            && nsh_core::element::desktop::window_state()
-                .is_none_or(|window| window.focused && window.visible && !window.minimized);
         if foreground.get_untracked() != active {
             foreground.set(active);
         }

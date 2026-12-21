@@ -393,6 +393,11 @@ impl TerminalController {
         })
     }
 
+    /// Wake the observer thread to re-check its stream without altering input.
+    pub fn wake_observation(&self) {
+        let _ = self.send(Command::Snapshot);
+    }
+
     /// Gate display capture only. Parsing, metadata and original operation
     /// receipts continue while hidden. The next visible turn captures fresh state.
     pub fn set_display_active(&self, active: bool) {

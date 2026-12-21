@@ -109,12 +109,19 @@ impl Pty for RemotePty {
         true
     }
     fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
-        if let Some(output) = &self.output {
+        use octarium_sync::PoisonExt;
+        *self.wake.lock_or_recover() = Some(wake.clone());
+        if let Some(output) = self.output.lock_or_recover().as_ref() {
             output.set_wake(wake);
         }
     }
+    fn reattach_output(&self, cursor: u64) -> Result<bool, String> {
+        RemotePty::reattach_output(self, cursor)
+    }
     fn parsed(&self, next: u64) -> Result<(), String> {
+        use octarium_sync::PoisonExt;
         self.output
+            .lock_or_recover()
             .as_ref()
             .ok_or_else(|| "control-only PTY handle".to_owned())?
             .parsed(next)
@@ -136,11 +143,10 @@ impl Pty for RemotePty {
     }
     fn write_async<'a>(&'a mut self, bytes: &'a [u8]) -> crate::pty::ControlResult<'a> {
         Box::pin(async move {
+            use octarium_sync::PoisonExt;
             self.scope.check()?;
-            self.input
-                .write_async(bytes)
-                .await
-                .map_err(|e| e.to_string())
+            let writer = self.input.lock_or_recover().clone();
+            writer.write_async(bytes).await.map_err(|e| e.to_string())
         })
     }
     fn resize_async(&mut self, size: TerminalSize) -> crate::pty::ControlResult<'_> {

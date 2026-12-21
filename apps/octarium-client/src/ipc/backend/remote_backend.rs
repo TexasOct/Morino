@@ -659,11 +659,44 @@ pub(super) async fn event_loop_async(
                 continue;
             }
             Dequeue::NeedRefresh(min_rev) | Dequeue::Resync(min_rev) => {
-                let mut sub = subscription.lock().await;
-                let refreshed = refresh_snapshot_locked_async(
-                    &client, &workspace, &events, &snapshot, &mut sub, min_rev,
-                )
-                .await;
+                const BACKOFF_MS: [u64; 3] = [200, 500, 1000];
+                let mut refreshed = None;
+                for attempt in 0..=BACKOFF_MS.len() {
+                    if stop.load(Ordering::Acquire) || client.closed_reason().is_some() {
+                        break;
+                    }
+                    let mut sub = subscription.lock().await;
+                    let result = refresh_snapshot_locked_async(
+                        &client, &workspace, &events, &snapshot, &mut sub, min_rev,
+                    )
+                    .await;
+                    drop(sub);
+                    let retryable = matches!(
+                        &result,
+                        Err(error)
+                            if matches!(
+                                error.code,
+                                ErrorCode::Busy
+                                    | ErrorCode::Backpressure
+                                    | ErrorCode::QueueFull
+                                    | ErrorCode::DeadlineExceeded
+                            )
+                    );
+                    refreshed = Some(result);
+                    if !retryable {
+                        break;
+                    }
+                    let Some(delay_ms) = BACKOFF_MS.get(attempt).copied() else {
+                        break;
+                    };
+                    if stop.load(Ordering::Acquire) || client.closed_reason().is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+                let Some(refreshed) = refreshed else {
+                    continue;
+                };
                 (refreshed, false)
             }
             Dequeue::Closed(reason) => {

@@ -32,7 +32,7 @@ impl<O: BindingOwner + Send + Sync + 'static> WorkerPlugin for TerminalFeature<O
             }
             WorkerEvent::ScopeDetached { scope, reason } => {
                 match reason {
-                    DetachReason::Archived | DetachReason::LinkLost => {
+                    DetachReason::Archived | DetachReason::LinkLost | DetachReason::Parked => {
                         self.retained.withdraw_current(scope.workspace);
                     }
                     DetachReason::Stopped | DetachReason::Reset | DetachReason::Released => {
@@ -46,8 +46,10 @@ impl<O: BindingOwner + Send + Sync + 'static> WorkerPlugin for TerminalFeature<O
                 }
                 self.retained.park_current();
             }
+            WorkerEvent::Revalidate { .. } => self.retained.wake_current(),
             WorkerEvent::Archived { key } => self.retained.withdraw_current(key),
             WorkerEvent::Shutdown => self.retained.park_current(),
+            WorkerEvent::ActivityChanged(_) | WorkerEvent::MemoryWarning => {}
             _ => {}
         }
     }

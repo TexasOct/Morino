@@ -31,6 +31,7 @@ pub(in crate::runtime) enum Command {
         id: ProfileId,
     },
     ProbeOffline,
+    PlatformSignal(octarium_ui_core::runtime::activity::PlatformSignal),
     #[cfg(any(test, feature = "service-tests"))]
     Reload,
     LoadProfiles {
@@ -73,6 +74,10 @@ fn mailbox_command(command: Command) -> PaneIntent {
 
 impl Worker {
     fn dispatch_daemon_command(&mut self, command: Command) {
+        if let Command::PlatformSignal(signal) = command {
+            self.handle_platform_signal(signal);
+            return;
+        }
         if matches!(&command, Command::ProbeOffline) {
             let now = std::time::Instant::now();
             if !self.model.connected
@@ -212,6 +217,19 @@ impl Connection {
         if self
             .panes
             .try_send(mailbox_command(Command::ProbeOffline))
+            .is_ok()
+        {
+            self.wake_worker();
+        }
+    }
+
+    pub(crate) fn send_platform_signal(
+        &self,
+        signal: octarium_ui_core::runtime::activity::PlatformSignal,
+    ) {
+        if self
+            .panes
+            .try_send(mailbox_command(Command::PlatformSignal(signal)))
             .is_ok()
         {
             self.wake_worker();

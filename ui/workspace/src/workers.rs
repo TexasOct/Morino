@@ -116,6 +116,9 @@ fn reborrow<'a>(event: &WorkerEvent<'a>) -> WorkerEvent<'a> {
         WorkerEvent::CatalogUpdated { catalog } => WorkerEvent::CatalogUpdated { catalog },
         WorkerEvent::Archived { key } => WorkerEvent::Archived { key },
         WorkerEvent::LocaleChanged(locale) => WorkerEvent::LocaleChanged(*locale),
+        WorkerEvent::ActivityChanged(mode) => WorkerEvent::ActivityChanged(*mode),
+        WorkerEvent::Revalidate { reason } => WorkerEvent::Revalidate { reason: *reason },
+        WorkerEvent::MemoryWarning => WorkerEvent::MemoryWarning,
         WorkerEvent::Shutdown => WorkerEvent::Shutdown,
     }
 }

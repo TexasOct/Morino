@@ -436,7 +436,9 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> WorkerPlugin for FilesF
             WorkerEvent::PrewarmCancel { workspace, service } => {
                 self.prewarms.cancel(workspace, service);
             }
-            WorkerEvent::CatalogUpdated { .. } => {}
+            WorkerEvent::CatalogUpdated { .. } | WorkerEvent::ActivityChanged(_) => {}
+            WorkerEvent::Revalidate { .. } => self.on_revalidate(host),
+            WorkerEvent::MemoryWarning => self.files.clear_cache(),
             WorkerEvent::Archived { key } => self.on_workspace_archived(key, host),
             WorkerEvent::LocaleChanged(_) => {}
             WorkerEvent::Shutdown => self.on_shutdown(host),
@@ -634,6 +636,20 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         self.publish_state(scope.request);
     }
 
+    fn on_revalidate(&mut self, host: &dyn WorkerHost) {
+        self.files.revalidate();
+        if let Some(scope) = self.view.scope.as_ref()
+            && scope.request == host.request()
+            && let Some(editor) = self
+                .editors
+                .lock()
+                .ok()
+                .and_then(|editors| editors.get(&scope.workspace).cloned())
+        {
+            editor.check_open_documents_on_disk(scope);
+        }
+    }
+
     fn on_scope_detached(
         &mut self,
         reason: octarium_ui_core::runtime::worker::DetachReason,
@@ -643,6 +659,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             reason,
             octarium_ui_core::runtime::worker::DetachReason::LinkLost
                 | octarium_ui_core::runtime::worker::DetachReason::Reconnect
+                | octarium_ui_core::runtime::worker::DetachReason::Parked
         );
         self.withdraw_foreground(host.request(), host, retain_view);
     }

@@ -42,7 +42,6 @@ use crate::{
 };
 
 const STATUS_POLL_TICKS: u8 = 5;
-const COUNTDOWN_TICKS: u8 = 10;
 
 pub(super) fn host_pairing_service(state: &ShellState, target: &HostTarget) -> Option<ServiceId> {
     state.link.connection.as_ref()?;
@@ -98,7 +97,8 @@ pub(super) struct HostPairing {
     pub(super) error: Signal<Option<String>>,
     confirm_self_revoke: Signal<bool>,
     status_ticks: Stored<Cell<u8>>,
-    countdown_ticks: Stored<Cell<u8>>,
+    expires_at: Stored<Cell<Option<octarium_ui_core::runtime::clock::ContinuousDeadline>>>,
+    prev_foreground: Stored<Cell<bool>>,
     begin_reply: Stored<RefCell<Option<(PairingBeginReply, ServiceId)>>>,
     status_reply: Stored<RefCell<Option<(PairingStatusReply, ServiceId)>>>,
     decide_reply: Stored<RefCell<Option<(PairingAckReply, ServiceId)>>>,
@@ -119,7 +119,8 @@ impl HostPairing {
             error: signal(None),
             confirm_self_revoke: signal(false),
             status_ticks: stored(Cell::new(0)),
-            countdown_ticks: stored(Cell::new(0)),
+            expires_at: stored(Cell::new(None)),
+            prev_foreground: stored(Cell::new(true)),
             begin_reply: stored(RefCell::new(None)),
             status_reply: stored(RefCell::new(None)),
             decide_reply: stored(RefCell::new(None)),
@@ -141,7 +142,7 @@ impl HostPairing {
         self.decide_reply.with(|slot| slot.borrow_mut().take());
         self.revoke_reply.with(|slot| slot.borrow_mut().take());
         self.status_ticks.with(|c| c.set(0));
-        self.countdown_ticks.with(|c| c.set(0));
+        self.expires_at.with(|c| c.set(None));
     }
 
     pub(super) fn begin(self, state: &ShellState, target: HostTarget) {
@@ -218,6 +219,7 @@ impl HostPairing {
         self.active.set(None);
         self.pending.set(None);
         self.remaining_secs.set(0);
+        self.expires_at.with(|c| c.set(None));
         self.busy.set(false);
         self.confirm_self_revoke.set(false);
         self.begin_reply.with(|slot| slot.borrow_mut().take());
@@ -328,10 +330,16 @@ impl HostPairing {
             match result {
                 Ok(Ok(session)) => {
                     self.remaining_secs.set(session.expires_in_secs);
+                    self.expires_at.with(|c| {
+                        c.set(Some(
+                            octarium_ui_core::runtime::clock::ContinuousDeadline::after(
+                                Duration::from_secs(session.expires_in_secs),
+                            ),
+                        ));
+                    });
                     self.active.set(Some(session));
                     self.pending.set(None);
                     self.error.set(None);
-                    self.countdown_ticks.with(|c| c.set(0));
                     if let Some(target) = visible_target {
                         self.refresh_status(state, target);
                     }
@@ -348,7 +356,15 @@ impl HostPairing {
         {
             if let Some(session) = &status.active {
                 self.remaining_secs.set(session.expires_in_secs);
-                self.countdown_ticks.with(|c| c.set(0));
+                self.expires_at.with(|c| {
+                    c.set(Some(
+                        octarium_ui_core::runtime::clock::ContinuousDeadline::after(
+                            Duration::from_secs(session.expires_in_secs),
+                        ),
+                    ));
+                });
+            } else {
+                self.expires_at.with(|c| c.set(None));
             }
             self.active.set(status.active);
             self.pending.set(status.pending);
@@ -390,8 +406,15 @@ impl HostPairing {
             }
         }
         let Some(target) = visible_target else {
+            self.prev_foreground
+                .with(|c| c.set(state.window_foreground.get_untracked()));
             return;
         };
+        let fg = state.window_foreground.get_untracked();
+        let was_fg = self.prev_foreground.with(|c| c.replace(fg));
+        if fg && !was_fg {
+            self.refresh_status(state, target);
+        }
         let next_tick = self.status_ticks.with(|c| {
             let v = c.get().wrapping_add(1);
             c.set(v);
@@ -401,16 +424,10 @@ impl HostPairing {
             self.status_ticks.with(|c| c.set(0));
             self.refresh_status(state, target);
         }
-        let cd_tick = self.countdown_ticks.with(|c| {
-            let v = c.get().wrapping_add(1);
-            c.set(v);
-            v
-        });
-        if cd_tick >= COUNTDOWN_TICKS {
-            self.countdown_ticks.with(|c| c.set(0));
-            let cur = self.remaining_secs.get_untracked();
-            if cur > 0 {
-                self.remaining_secs.set(cur - 1);
+        if let Some(deadline) = self.expires_at.with(|c| c.get()) {
+            let rem = deadline.remaining().as_secs();
+            if self.remaining_secs.get_untracked() != rem {
+                self.remaining_secs.set(rem);
             }
         }
     }

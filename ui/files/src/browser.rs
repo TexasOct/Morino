@@ -299,6 +299,14 @@ impl FileBrowser {
         Ok(())
     }
 
+    pub fn revalidate(&self) {
+        let _ = self.submit(FilesIntent {
+            scope: self.scope.clone(),
+            key: TreeProjectionKey::Node(FilesTreePath::Root),
+            action: FilesAction::Refresh,
+        });
+    }
+
     /// A non-consuming snapshot for the UI publisher: the browser keeps its own
     /// `take` semantics (a projection survives until someone consumes it).
     pub fn latest(&self) -> Option<FilesView> {

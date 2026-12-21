@@ -569,6 +569,11 @@ impl RemoteClient {
         self.outbound.link_health()
     }
 
+    /// Immediately schedule a fast wake Ping on this lane.
+    pub fn probe_wake_now(&self) {
+        self.outbound.probe_wake_now();
+    }
+
     /// Fail closed after an uncertain resource registration or withdrawal.
     /// The daemon reclaims connection-owned interests on EOF; accepted business
     /// work is not cancelled or replayed.

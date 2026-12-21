@@ -158,6 +158,10 @@ impl BackendOwner {
         self.link.link_health()
     }
 
+    pub(in crate::runtime) fn probe_wake_now(&self) {
+        self.link.probe_wake_now();
+    }
+
     pub(in crate::runtime) fn server_hostname(&self) -> Option<Option<String>> {
         self.link.server_hostname()
     }

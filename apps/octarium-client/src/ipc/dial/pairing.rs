@@ -530,7 +530,11 @@ pub fn default_device_name() -> String {
     {
         "iPhone".to_owned()
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        "Android".to_owned()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let mut buf = [0u8; 256];
         // SAFETY: gethostname writes a NUL-terminated string within buf.len() bytes.

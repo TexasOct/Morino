@@ -53,6 +53,8 @@ pub enum DetachReason {
     Unselected,
     /// The physical daemon link was lost.
     LinkLost,
+    /// The client intentionally parked sockets while backgrounded on mobile.
+    Parked,
     /// The same workspace is being reacquired on reconnect.
     Reconnect,
     /// The daemon released the workspace observation lease.
@@ -100,6 +102,14 @@ pub enum WorkerEvent<'a> {
     Archived { key: &'a WorkspaceKey },
     /// The interface locale changed.
     LocaleChanged(SupportedLocale),
+    /// The client's foreground/background/suspended mode changed.
+    ActivityChanged(crate::runtime::activity::ClientActivityMode),
+    /// Read-only domain revalidation after wake, long unfocus, link probe, or network change.
+    Revalidate {
+        reason: crate::runtime::activity::RevalidateReason,
+    },
+    /// OS signaled low-memory pressure; drop rebuildable caches.
+    MemoryWarning,
     /// The runtime is shutting down.
     Shutdown,
 }

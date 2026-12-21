@@ -7,6 +7,7 @@ use std::{
         mpsc,
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use octarium_domain::settings::file_tree::FileTreePreferences;
@@ -97,6 +98,8 @@ impl FileBrowser {
                   interest: &mut Vec<(std::path::PathBuf, u64)>,
                   intent_error: &mut Option<String>,
                   ignored_reads: &mut VecDeque<_>,
+                  retry_failures: &mut u32,
+                  retry_at: &mut Option<Instant>,
                   open: &dyn Fn() -> Result<Box<dyn DirectoryReplica>, String>,
                   make_wake: &dyn Fn() -> Arc<dyn Fn() + Send + Sync>| {
                 let current = !actor_stop.load(Ordering::Acquire)
@@ -105,25 +108,12 @@ impl FileBrowser {
                     return false;
                 }
                 model.set_preferences(*actor_preferences.lock_or_recover());
+                let mut reopen_due = retry_at.is_some_and(|at| Instant::now() >= at);
                 while let Ok(intent) = receiver.try_recv() {
                     let refresh_root = matches!(intent.action, FilesAction::Refresh)
                         && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
                     if replica.is_none() && refresh_root {
-                        match open().map(|mut source| {
-                            source.set_wake(make_wake());
-                            source
-                        }) {
-                            Ok(source) => {
-                                *replica = Some(source);
-                                *stream_error = None;
-                                interest.clear();
-                            }
-                            Err(error) => {
-                                if !octarium_ui_surface::plugin::is_link_failure_text(&error) {
-                                    *stream_error = Some(error);
-                                }
-                            }
-                        }
+                        reopen_due = true;
                     }
                     if intent.scope != actor_scope {
                         continue;
@@ -144,6 +134,32 @@ impl FileBrowser {
                     }
                     ignored_reads.clear(); // The pending generations define stream interest.
                 }
+                if replica.is_none() && reopen_due {
+                    match open().map(|mut source| {
+                        source.set_wake(make_wake());
+                        source
+                    }) {
+                        Ok(source) => {
+                            *replica = Some(source);
+                            *stream_error = None;
+                            interest.clear();
+                            *retry_failures = 0;
+                            *retry_at = None;
+                        }
+                        Err(error) => {
+                            let delay = Duration::from_millis(
+                                (250u64 << (*retry_failures).min(4)).min(4_000),
+                            );
+                            *retry_failures = retry_failures.saturating_add(1);
+                            *retry_at = Some(Instant::now() + delay);
+                            if !octarium_ui_surface::plugin::is_link_failure_text(&error)
+                                && *retry_failures >= 3
+                            {
+                                *stream_error = Some(error);
+                            }
+                        }
+                    }
+                }
                 if let Some(source) = replica.as_mut() {
                     match source.take_updates() {
                         Ok(updates) => {
@@ -157,10 +173,20 @@ impl FileBrowser {
                             }
                         }
                         Err(error) => {
-                            if !octarium_ui_surface::plugin::is_link_failure_text(&error) {
+                            let delay = Duration::from_millis(
+                                (250u64 << (*retry_failures).min(4)).min(4_000),
+                            );
+                            *retry_failures = retry_failures.saturating_add(1);
+                            *retry_at = Some(Instant::now() + delay);
+                            if !octarium_ui_surface::plugin::is_link_failure_text(&error)
+                                && *retry_failures >= 3
+                            {
                                 *stream_error = Some(error);
+                            } else {
+                                *stream_error = None;
                             }
                             *replica = None;
+                            interest.clear();
                         }
                     }
                 }
@@ -207,6 +233,8 @@ impl FileBrowser {
                 let mut interest = Vec::new();
                 let mut intent_error = None;
                 let mut ignored_reads = VecDeque::new();
+                let mut retry_failures = 0u32;
+                let mut retry_at = None;
                 let _ = model.begin_root_load();
                 while run_step(
                     &mut model,
@@ -215,10 +243,21 @@ impl FileBrowser {
                     &mut interest,
                     &mut intent_error,
                     &mut ignored_reads,
+                    &mut retry_failures,
+                    &mut retry_at,
                     &open,
                     &make_wake,
                 ) {
-                    task_notify.notified().await;
+                    match retry_at {
+                        Some(at) if replica.is_none() => {
+                            let deadline = tokio::time::Instant::from_std(at);
+                            tokio::select! {
+                                _ = task_notify.notified() => {}
+                                _ = tokio::time::sleep_until(deadline) => {}
+                            }
+                        }
+                        _ => task_notify.notified().await,
+                    }
                 }
                 model.teardown();
             });
@@ -253,6 +292,8 @@ impl FileBrowser {
                 let mut interest = Vec::new();
                 let mut intent_error = None;
                 let mut ignored_reads = VecDeque::new();
+                let mut retry_failures = 0u32;
+                let mut retry_at = None;
                 let _ = model.begin_root_load();
                 while run_step(
                     &mut model,
@@ -261,10 +302,20 @@ impl FileBrowser {
                     &mut interest,
                     &mut intent_error,
                     &mut ignored_reads,
+                    &mut retry_failures,
+                    &mut retry_at,
                     &open,
                     &make_wake,
                 ) {
-                    thread::park();
+                    match retry_at {
+                        Some(at) if replica.is_none() => {
+                            let wait = at.saturating_duration_since(Instant::now());
+                            if !wait.is_zero() {
+                                thread::park_timeout(wait);
+                            }
+                        }
+                        _ => thread::park(),
+                    }
                 }
                 model.teardown();
             })

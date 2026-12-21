@@ -128,6 +128,7 @@ fn writer_with_probe(
         limits: Limits::default(),
         lane: fence.clone(),
         heartbeat,
+        probe_wake: Arc::default(),
     };
     (writer, fence, frames)
 }

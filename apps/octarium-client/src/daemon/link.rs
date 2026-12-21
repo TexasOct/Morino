@@ -12,10 +12,15 @@ use crate::ipc::{ClientControl, LinkHealth, LinkHealthSnapshot, RemoteError};
 /// Three consecutive unanswered `Ping` probes with zero inbound frames and no
 /// writer congestion means the physical link is dead and must be recovered.
 pub(crate) const DEAD_LINK_MISSES: u32 = 3;
+/// Fast wake probes use a shorter timeout and retire zombie links after two misses.
+pub(crate) const WAKE_DEAD_LINK_MISSES: u32 = 2;
 
 pub(crate) fn is_dead_link(health: Option<LinkHealthSnapshot>) -> bool {
     health.is_some_and(|snapshot| {
-        snapshot.health == LinkHealth::Suspect && snapshot.consecutive_misses >= DEAD_LINK_MISSES
+        snapshot.health == LinkHealth::Suspect
+            && (snapshot.consecutive_misses >= DEAD_LINK_MISSES
+                || (snapshot.wake_probe_active
+                    && snapshot.consecutive_misses >= WAKE_DEAD_LINK_MISSES))
     })
 }
 
@@ -74,6 +79,12 @@ impl DaemonLink {
             .map(|control| control.client().link_health())
     }
 
+    pub(crate) fn probe_wake_now(&self) {
+        if let Some(control) = &self.control {
+            control.client().probe_wake_now();
+        }
+    }
+
     pub(crate) fn server_hostname(&self) -> Option<Option<String>> {
         self.control
             .as_ref()
@@ -83,12 +94,39 @@ impl DaemonLink {
 
 #[cfg(test)]
 mod tests {
-    //! Test-only control injection for daemon link scenarios.
-    use super::{ClientControl, DaemonLink};
+    //! Test-only control injection and dead-link threshold checks for daemon links.
+    use super::{
+        ClientControl, DEAD_LINK_MISSES, DaemonLink, LinkHealth, LinkHealthSnapshot,
+        WAKE_DEAD_LINK_MISSES, is_dead_link,
+    };
 
     impl DaemonLink {
         pub(crate) fn install_test_control(&mut self, control: ClientControl) {
             self.control = Some(control);
         }
+    }
+
+    #[test]
+    fn wake_fast_probe_retires_dead_link_after_two_misses() {
+        let normal_two = LinkHealthSnapshot {
+            health: LinkHealth::Suspect,
+            consecutive_misses: WAKE_DEAD_LINK_MISSES,
+            last_round_trip: None,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
+        };
+        assert!(!is_dead_link(Some(normal_two)));
+
+        let normal_three = LinkHealthSnapshot {
+            consecutive_misses: DEAD_LINK_MISSES,
+            ..normal_two
+        };
+        assert!(is_dead_link(Some(normal_three)));
+
+        let wake_two = LinkHealthSnapshot {
+            wake_probe_active: true,
+            ..normal_two
+        };
+        assert!(is_dead_link(Some(wake_two)));
     }
 }

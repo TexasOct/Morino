@@ -233,6 +233,21 @@ impl Links {
                 }
             }
         });
+        let phase_host = host.clone();
+        let prev_phase = std::cell::Cell::new(phase_host.link_phase.get_untracked());
+        effect(move || {
+            let phase = phase_host.link_phase.get();
+            let prev = prev_phase.replace(phase);
+            if phase == LinkPhase::Connected
+                && prev != LinkPhase::Connected
+                && let Some(scope) = self.scope.get_untracked()
+                && Self::valid(&scope, &phase_host)
+                && (self.error.get_untracked() || !self.loaded.get_untracked())
+                && !self.pending.get_untracked()
+            {
+                self.request(&phase_host, Action::List, None);
+            }
+        });
         let tr = move |id| tr(copy, id);
         let confirm_host = host.clone();
         view()

@@ -167,6 +167,16 @@ impl Connection {
                 model: Snapshot::connecting(1),
                 reconnect: ReconnectState::default(),
                 observation_retry: ReconnectState::default(),
+                policy: octarium_ui_core::runtime::activity::PlatformSyncPolicy::current(),
+                activity: octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
+                last_ui_activity:
+                    octarium_ui_core::runtime::activity::ClientActivityMode::ForegroundActive,
+                sleep_detector: octarium_ui_core::runtime::clock::SleepGapDetector::new(),
+                away_since: None,
+                last_revalidate: None,
+                park_deadline: None,
+                parked: false,
+                primary_wake_verified_seq: 0,
                 retained_hints: Vec::new(),
                 retained_service: None,
                 retain_content: false,
@@ -346,6 +356,9 @@ impl Worker {
                     }
                     octarium_ui_core::runtime::scope::DetachReason::Reset => {
                         octarium_ui_core::runtime::worker::DetachReason::Reset
+                    }
+                    octarium_ui_core::runtime::scope::DetachReason::Parked => {
+                        octarium_ui_core::runtime::worker::DetachReason::Parked
                     }
                 },
             },
@@ -652,16 +665,238 @@ impl Worker {
         }
     }
 
+    fn dispatch_worker_event(&mut self, event: octarium_ui_core::runtime::worker::WorkerEvent<'_>) {
+        let scope_healthy = self.scope_healthy();
+        self.with_workspace_runtime(|worker, ws| {
+            let mut turn = WorkerTurn {
+                stop: &worker.stop,
+                request: &worker.request,
+                active_request: worker.model.request,
+                scope_healthy,
+                tasks: &mut worker.tasks,
+                ui_wake: &worker.ui_wake,
+            };
+            ws.workers_mut().event(event, &mut turn);
+        });
+    }
+
+    pub(in crate::runtime) fn maybe_emit_revalidate(
+        &mut self,
+        reason: octarium_ui_core::runtime::activity::RevalidateReason,
+    ) {
+        let now = octarium_ui_core::runtime::clock::sample();
+        if let Some(last) = self.last_revalidate
+            && now.continuous.saturating_sub(last.continuous) < self.policy.revalidate_cooldown
+        {
+            return;
+        }
+        self.last_revalidate = Some(now);
+        self.daemons.schedule_all_registry_refresh_now();
+        self.dispatch_worker_event(octarium_ui_core::runtime::worker::WorkerEvent::Revalidate {
+            reason,
+        });
+    }
+
+    fn handle_power_woke(&mut self, reason: octarium_ui_core::runtime::activity::RevalidateReason) {
+        let now = Instant::now();
+        self.park_deadline = None;
+        self.reconnect.set_suspended(false);
+        self.observation_retry.set_suspended(false);
+        self.daemons.set_suspended(false);
+        if self.parked {
+            self.parked = false;
+            self.daemons.unpark_all_secondary(&self.backend);
+            if !self.selected_is_secondary() {
+                if !self.model.connected
+                    && (self.model.registry_service.is_some()
+                        || self.daemons.primary_backend().is_some())
+                {
+                    self.reconnect.reset_and_retry_now(now);
+                    self.model.reconnect = self.reconnect.snapshot();
+                } else if self.observation.is_none() && self.model.selected.is_some() {
+                    self.observation_retry.reset_and_retry_now(now);
+                }
+            }
+        } else {
+            let cancel_stale_dials = matches!(
+                reason,
+                octarium_ui_core::runtime::activity::RevalidateReason::SystemWake { .. }
+                    | octarium_ui_core::runtime::activity::RevalidateReason::NetworkChanged
+            );
+            self.daemons
+                .on_wake_or_network_change(&self.backend, cancel_stale_dials);
+            self.backend.probe_wake_now();
+            if let Some(obs) = &self.observation {
+                obs.workspace.client().probe_wake_now();
+            }
+            if !self.model.connected
+                && (self.reconnect.next_at.is_some() || self.reconnect.exhausted)
+            {
+                self.reconnect.reset_and_retry_now(now);
+                self.model.reconnect = self.reconnect.snapshot();
+            }
+            if self.observation_retry.next_at.is_some() {
+                self.observation_retry.reset_and_retry_now(now);
+            }
+        }
+        self.maybe_emit_revalidate(reason);
+    }
+
+    pub(in crate::runtime) fn handle_platform_signal(
+        &mut self,
+        signal: octarium_ui_core::runtime::activity::PlatformSignal,
+    ) {
+        use octarium_ui_core::runtime::{
+            activity::{ClientActivityMode, NetworkKind, PlatformSignal, RevalidateReason},
+            clock,
+            worker::WorkerEvent,
+        };
+        match signal {
+            PlatformSignal::Activity(mode) => {
+                if mode != ClientActivityMode::SystemSuspended {
+                    self.last_ui_activity = mode;
+                }
+                self.activity = mode;
+                self.dispatch_worker_event(WorkerEvent::ActivityChanged(mode));
+                match mode {
+                    ClientActivityMode::Background => {
+                        self.away_since.get_or_insert_with(clock::sample);
+                        if let Some(grace) = self.policy.background_park_grace
+                            && !self.parked
+                        {
+                            self.park_deadline = Some(Instant::now() + grace);
+                        }
+                    }
+                    ClientActivityMode::VisibleUnfocused => {
+                        self.park_deadline = None;
+                        if self.parked {
+                            let away = self
+                                .away_since
+                                .take()
+                                .map(|s| clock::sample().continuous.saturating_sub(s.continuous))
+                                .unwrap_or_default();
+                            self.handle_power_woke(RevalidateReason::LongUnfocused { away });
+                        } else {
+                            self.away_since.get_or_insert_with(clock::sample);
+                        }
+                    }
+                    ClientActivityMode::ForegroundActive => {
+                        self.park_deadline = None;
+                        if self.parked {
+                            let away = self
+                                .away_since
+                                .take()
+                                .map(|s| clock::sample().continuous.saturating_sub(s.continuous))
+                                .unwrap_or_default();
+                            self.handle_power_woke(RevalidateReason::LongUnfocused { away });
+                        } else if let Some(away) = self.away_since.take() {
+                            let elapsed =
+                                clock::sample().continuous.saturating_sub(away.continuous);
+                            if elapsed >= self.policy.long_unfocused_threshold {
+                                self.handle_power_woke(RevalidateReason::LongUnfocused {
+                                    away: elapsed,
+                                });
+                            } else {
+                                let now = Instant::now();
+                                if !self.model.connected
+                                    && (self.reconnect.next_at.is_some()
+                                        || self.reconnect.exhausted)
+                                {
+                                    self.reconnect.retry_now(now);
+                                    self.model.reconnect = self.reconnect.snapshot();
+                                }
+                                if self.observation_retry.next_at.is_some() {
+                                    self.observation_retry.retry_now(now);
+                                }
+                            }
+                        }
+                    }
+                    ClientActivityMode::SystemSuspended => {
+                        self.away_since.get_or_insert_with(clock::sample);
+                        self.reconnect.set_suspended(true);
+                        self.observation_retry.set_suspended(true);
+                        self.daemons.set_suspended(true);
+                    }
+                }
+            }
+            PlatformSignal::PowerSleeping => {
+                self.away_since.get_or_insert_with(clock::sample);
+                self.reconnect.set_suspended(true);
+                self.observation_retry.set_suspended(true);
+                self.daemons.set_suspended(true);
+                self.activity = ClientActivityMode::SystemSuspended;
+                self.dispatch_worker_event(WorkerEvent::ActivityChanged(
+                    ClientActivityMode::SystemSuspended,
+                ));
+            }
+            PlatformSignal::PowerWoke { sleep_duration } => {
+                let restored = self.last_ui_activity;
+                self.activity = restored;
+                self.dispatch_worker_event(WorkerEvent::ActivityChanged(restored));
+                let sleep_duration = sleep_duration.unwrap_or_else(|| {
+                    self.away_since
+                        .take()
+                        .map(|s| clock::sample().continuous.saturating_sub(s.continuous))
+                        .unwrap_or_default()
+                });
+                self.handle_power_woke(RevalidateReason::SystemWake { sleep_duration });
+            }
+            PlatformSignal::Network(change) => {
+                if change.interface_changed {
+                    octarium_transport::remote_tls::notify_network_changed();
+                }
+                if matches!(change.kind, NetworkKind::Offline) {
+                    self.reconnect.set_suspended(true);
+                    self.observation_retry.set_suspended(true);
+                    self.daemons.set_suspended(true);
+                } else {
+                    self.handle_power_woke(RevalidateReason::NetworkChanged);
+                }
+            }
+            PlatformSignal::ProtectedDataAvailable => {
+                let now = Instant::now();
+                self.reconnect.reset_and_retry_now(now);
+                self.observation_retry.reset_and_retry_now(now);
+                self.daemons.set_suspended(false);
+                self.handle_power_woke(RevalidateReason::NetworkChanged);
+            }
+            PlatformSignal::MemoryWarning => {
+                self.dispatch_worker_event(WorkerEvent::MemoryWarning);
+            }
+        }
+    }
+
+    pub(in crate::runtime) fn enter_graceful_park(&mut self) {
+        self.park_deadline = None;
+        self.parked = true;
+        self.capture_retained_hints();
+        // Withdraw bindings before disconnecting sockets so clean release ACKs succeed.
+        let _ = self
+            .withdraw_workspace_bindings(octarium_ui_core::runtime::scope::DetachReason::Parked);
+        if let Some(mut observation) = self.observation.take() {
+            observation.observer.withdraw();
+        }
+        self.daemons.park_all_secondary();
+        self.backend.disconnect();
+        self.model.connected = false;
+        self.model.service = None;
+        self.model.status = Status::ObservationUnavailable;
+        self.reconnect.set_suspended(true);
+        self.observation_retry.set_suspended(true);
+        self.daemons.set_suspended(true);
+        self.publish();
+    }
+
     async fn run(mut self) {
         // The startup gate has already published the effective local locale.
         // Apply it before the first connect, projection or queued action.
         self.apply_locale();
         let started = Instant::now();
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         if let Err(error) = tokio::task::block_in_place(|| self.connect(1)) {
             self.report_failure("connect", error, started.elapsed());
         }
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let _ = started;
             self.model.connected = false;
@@ -701,6 +936,17 @@ impl Worker {
                         observation.observer.withdraw();
                     }
                 } else {
+                    if let Some(gap) = self
+                        .sleep_detector
+                        .poll(Duration::from_secs(2), Duration::from_secs(5))
+                    {
+                        self.handle_power_woke(
+                            octarium_ui_core::runtime::activity::RevalidateReason::SystemWake {
+                                sleep_duration: gap.sleep_duration.max(gap.continuous_elapsed),
+                            },
+                        );
+                        changed = true;
+                    }
                     let action = self.actions.lock_or_recover().take();
                     if let Some(action) = action {
                         let started = Instant::now();
@@ -735,6 +981,14 @@ impl Worker {
                     changed |= self.add_projects();
                     changed |= self.pane_commands();
                     changed |= self.with_workspace_runtime(|worker, ws| ws.drain(worker));
+                    if !self.parked
+                        && self
+                            .park_deadline
+                            .is_some_and(|deadline| Instant::now() >= deadline)
+                    {
+                        self.enter_graceful_park();
+                        changed = true;
+                    }
                 }
                 changed |= self.maybe_reconnect();
                 changed |= self.maybe_reacquire_observation();
@@ -792,6 +1046,7 @@ impl Worker {
                 let next_deadline = [
                     self.reconnect.next_at,
                     self.observation_retry.next_at,
+                    self.park_deadline,
                     self.daemons.next_deadline(),
                     self.workspace_runtime_ref().next_deadline(),
                 ]

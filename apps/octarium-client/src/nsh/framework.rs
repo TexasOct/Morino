@@ -8,6 +8,7 @@
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod host;
+pub(crate) mod power;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod platform;

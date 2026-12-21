@@ -39,11 +39,6 @@ impl Group {
         self.summary.is_active()
     }
 
-    /// Failed or errored children currently folded into this chain.
-    pub fn error_count(&self) -> u32 {
-        u32::try_from(self.errors.len()).unwrap_or(u32::MAX)
-    }
-
     pub fn operations_label(&self, locale: &super::locale::SessionLocale) -> String {
         use crate::i18n::message::{MessageId, UiValue};
         locale.tr(

@@ -202,8 +202,6 @@ pub struct RowRecord {
     pub sources: Vec<(u64, u64)>,
     pub accessibility_label: String,
     pub error: bool,
-    /// Failed or errored children in a shared activity group header.
-    pub error_count: u32,
     /// Consecutive identical alert rows folded into this one.
     pub repeat_count: u32,
     pub sections: Vec<Section>,
@@ -266,7 +264,6 @@ pub fn project(
                 native.error = native.children.iter().any(|child| {
                     child.error || child.activity_state == Some(ActivityState::Failed)
                 });
-                native.error_count = group.error_count();
                 native.execution_duration = None;
                 // Keep typed outcomes/error facts, but the group summary is
                 // neutral on settlement. Individual children own diagnostics.
@@ -398,7 +395,6 @@ fn native_row(
             .collect(),
         accessibility_label: String::new(),
         error: false,
-        error_count: 0,
         repeat_count: 1,
         sections: Vec::new(),
         sent_at: row.sent_at,

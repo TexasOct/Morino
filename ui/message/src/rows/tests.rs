@@ -582,7 +582,7 @@ fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
 }
 
 #[test]
-fn consecutive_identical_alerts_fold_and_groups_count_failed_children() {
+fn consecutive_identical_alerts_fold_and_failed_tools_stay_inside_group() {
     use octarium_domain::session::message::ExtensionNotificationLevel as Level;
     let locale = SessionLocale::new(SupportedLocale::EnUs);
     let alert_row = |key: u64, message: &str| DisplayRow {
@@ -637,5 +637,10 @@ fn consecutive_identical_alerts_fold_and_groups_count_failed_children() {
     let rows = project(7, &groups, &locale, None);
     assert_eq!(rows.len(), 1);
     assert!(rows[0].group);
-    assert_eq!(rows[0].error_count, 1);
+    assert_eq!(rows[0].children.len(), 1);
+    assert!(rows[0].children[0].error);
+    assert_eq!(
+        rows[0].children[0].activity_state,
+        Some(ActivityState::Failed)
+    );
 }

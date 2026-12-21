@@ -935,3 +935,121 @@ fn group_disclosure_animates_via_clipped_height_reveal_without_corner_shrink() {
         assert_eq!(scroll_frame.size, open_scroll_frame.size);
     }
 }
+
+#[component]
+fn FailedCommandGroup() -> impl IntoElement {
+    use crate::{
+        groups::ActivityGroups,
+        presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, InformationModel},
+        rows,
+    };
+
+    let failed_command = DisplayRow {
+        sent_at: None,
+        key: DisplayKey(1),
+        sources: Vec::new(),
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Terminal,
+            label: Some("bash".into()),
+            summary: Default::default(),
+            sections: Vec::new(),
+            expandable: false,
+            error: true,
+            state: Some(ActivityState::Failed),
+            timing: None,
+            execution_duration: Some(Duration::from_millis(42)),
+        }),
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&[failed_command], |_| false);
+    let projected = rows::project(2105, &groups, &SessionLocale::new(Default::default()), None);
+    let source = signal(projected.into_iter().next().unwrap());
+    let current = computed(move || vec![source.get()]);
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    message_row(
+        source.read_only(),
+        signal(HashMap::new()),
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    )
+}
+
+#[test]
+fn failed_command_stays_inside_group_without_header_error_badge() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<FailedCommandGroup>(|| ()));
+    let mut mounted = Mounted::default();
+    mounted.collect(&mut core);
+
+    let header_id = *mounted
+        .labels
+        .iter()
+        .find(|(label, _)| label.contains("Ran 1 command"))
+        .expect("group header")
+        .1;
+    let danger = role_color(ColorRole::Danger, false);
+
+    // Collapsed header stays neutral: no danger icon/color and no "1" error badge.
+    assert!(
+        !mounted
+            .stroke_colors
+            .iter()
+            .any(|(&id, color)| mounted.within(id, header_id)
+                && *color == danger
+                && mounted.frames[&id].size.height.0 > 0.0),
+        "collapsed group header must not render a danger indicator"
+    );
+    assert!(
+        !mounted
+            .texts
+            .iter()
+            .any(|(id, text)| mounted.within(*id, header_id)
+                && text == "1"
+                && mounted.frames[id].size.width.0 > 0.0),
+        "collapsed group header must not render an error count badge"
+    );
+
+    // Expand: header remains neutral while the failed command child keeps its danger indicator.
+    assert!(core.component_event(
+        header_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    mounted.collect(&mut core);
+    assert!(
+        !mounted
+            .stroke_colors
+            .iter()
+            .any(|(&id, color)| mounted.within(id, header_id)
+                && *color == danger
+                && mounted.frames[&id].size.height.0 > 0.0),
+        "expanded group header must not render a danger indicator"
+    );
+    assert!(
+        !mounted
+            .texts
+            .iter()
+            .any(|(id, text)| mounted.within(*id, header_id)
+                && text == "1"
+                && mounted.frames[id].size.width.0 > 0.0),
+        "expanded group header must not render an error count badge"
+    );
+    assert!(
+        mounted
+            .stroke_colors
+            .iter()
+            .any(|(&id, color)| !mounted.within(id, header_id)
+                && *color == danger
+                && mounted.frames[&id].size.height.0 > 0.0),
+        "failed command child keeps its danger indicator when expanded"
+    );
+}

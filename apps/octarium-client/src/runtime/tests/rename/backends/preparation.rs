@@ -65,6 +65,8 @@ fn stopping_during_control_preparation_refuses_before_sending_the_rename() {
                     epoch: 7,
                 },
                 capabilities: WireCapabilities::catalog(),
+                can_manage_host: true,
+                can_manage_pairing: true,
             }),
         };
         lane.send(

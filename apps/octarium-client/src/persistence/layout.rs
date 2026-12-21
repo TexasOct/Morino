@@ -166,11 +166,15 @@ impl SurfaceLayoutStore {
         {
             ordered.insert(active.to_owned(), doc.clone());
         }
-        for (key, doc) in layouts {
+        let mut keys: Vec<&String> = layouts.keys().collect();
+        keys.sort();
+        for key in keys {
             if ordered.len() >= MAX_WORKSPACES {
                 break;
             }
-            ordered.entry(key.clone()).or_insert_with(|| doc.clone());
+            ordered
+                .entry(key.clone())
+                .or_insert_with(|| layouts[key].clone());
         }
         let envelope = SurfaceLayoutsDocument {
             schema_version: SCHEMA_VERSION,
@@ -260,5 +264,26 @@ mod tests {
             .write(STEM, &vec![b' '; MAX_BYTES + 1])
             .unwrap();
         assert!(store.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn save_all_truncates_non_active_keys_deterministically() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = SurfaceLayoutStore::open(temp.path()).unwrap();
+        let mut map = HashMap::new();
+        for i in 0..(MAX_WORKSPACES + 10) {
+            let key = format!("w-{i:03}");
+            map.insert(key.clone(), doc(&key));
+        }
+        store.save_all(Some("w-073"), &map).unwrap();
+        let (active, restored) = store.load_all().unwrap();
+        assert_eq!(active.as_deref(), Some("w-073"));
+        assert_eq!(restored.len(), MAX_WORKSPACES);
+        assert!(restored.contains_key("w-073"));
+        for i in 0..(MAX_WORKSPACES - 1) {
+            let key = format!("w-{i:03}");
+            assert!(restored.contains_key(&key), "missing sorted key {key}");
+        }
+        assert!(!restored.contains_key("w-072"));
     }
 }

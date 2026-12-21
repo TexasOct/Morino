@@ -834,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn history_around_keeps_only_status_or_the_actual_delivery_error() {
+    fn history_around_streams_across_chunks_and_never_replays() {
         let (_dir, state, workspace, received) = fixture();
         let runtime = runtime();
         let tasks = IpcTasks::new(runtime.handle().clone());
@@ -842,86 +842,134 @@ mod tests {
             workspace: workspace.clone(),
             session: octarium_domain::SessionId("history-fixture".into()),
         };
-        for (seq, oversized) in [(1, false), (2, true)] {
-            let (send, replies) = mpsc::sync_channel(8);
-            let limits = if oversized {
-                Limits {
-                    max_control_frame: 1024,
-                    max_chunked_bytes: 1024,
-                    ..Limits::default()
-                }
-            } else {
-                Limits::default()
-            };
-            let writer = Writer::for_test(send, limits);
-            let operation = request(
-                &state,
-                seq,
-                OPERATION_QUERY,
-                serde_json::to_value(WireQueryRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    workspace: WireWorkspaceKey::from(&workspace),
-                    query: WireQuery::SessionHistoryAround {
-                        target: WireMessageKey {
-                            session: WireSessionKey::from(&session),
-                            source_epoch: 1,
-                            native_session: "fixture".into(),
-                            entry_id: "entry".into(),
-                        },
+        let (send, replies) = mpsc::sync_channel(16);
+        let limits = Limits {
+            max_control_frame: 1024,
+            max_chunked_bytes: 1024,
+            ..Limits::default()
+        };
+        let writer = Writer::for_test(send, limits);
+        let operation = request(
+            &state,
+            1,
+            OPERATION_QUERY,
+            serde_json::to_value(WireQueryRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: WireWorkspaceKey::from(&workspace),
+                query: WireQuery::SessionHistoryAround {
+                    target: WireMessageKey {
+                        session: WireSessionKey::from(&session),
+                        source_epoch: 1,
+                        native_session: "fixture".into(),
+                        entry_id: "entry".into(),
                     },
-                })
-                .unwrap(),
-            );
-            admit(&state, &tasks, ORIGIN, operation.clone(), writer.clone());
-            let completion = received.recv_timeout(WAIT).unwrap().completion;
-            let raw = serde_json::json!({"type": "custom", "data": "x".repeat(2048)});
-            let page = Arc::new(SessionHistoryPage {
-                session: session.clone(),
-                service: completion.id().service.clone(),
-                incarnation: 1,
-                view: "test-view".into(),
-                entries: vec![octarium_domain::session::history::SessionEntry {
-                    meta: octarium_domain::session::history::EntryMeta::new(None, None, None, raw),
-                    kind: octarium_domain::session::history::SessionEntryKind::CustomState {
-                        custom_type: None,
-                    },
-                }],
-                next_older: None,
-                continuity: None,
-                source_bytes: 2048,
-                scanned_bytes: 2048,
-            });
-            assert!(completion.begin_execution().unwrap());
-            assert!(
-                completion
-                    .complete(Ok(QueryResult::SessionHistoryPage(page)))
-                    .unwrap()
-            );
-            let first = receive(&replies).outcome;
-            state.quiesce(WAIT);
-            let replay_code = if oversized {
-                let Outcome::Failed { error } = first else {
-                    panic!("history above the negotiated ceiling must be refused");
-                };
-                assert_eq!(error.code, "oversized");
-                "oversized"
-            } else {
-                let Outcome::Completed { body } = first else {
-                    panic!("the original request must get its history");
-                };
-                assert!(matches!(
-                    serde_json::from_value(body).unwrap(),
-                    WireQueryResult::SessionHistoryPage(_)
-                ));
-                "result_not_retained"
-            };
-            admit(&state, &tasks, ORIGIN, operation, writer);
-            let Outcome::Failed { error } = receive(&replies).outcome else {
-                panic!("history must not replay")
-            };
-            assert_eq!(error.code, replay_code);
-            assert!(received.try_recv().is_err(), "history must not re-execute");
+                },
+            })
+            .unwrap(),
+        );
+        admit(&state, &tasks, ORIGIN, operation.clone(), writer.clone());
+        let completion = received.recv_timeout(WAIT).unwrap().completion;
+        let raw = serde_json::json!({"type": "custom", "data": "x".repeat(2048)});
+        let page = Arc::new(SessionHistoryPage {
+            session: session.clone(),
+            service: completion.id().service.clone(),
+            incarnation: 1,
+            view: "test-view".into(),
+            entries: vec![octarium_domain::session::history::SessionEntry {
+                meta: octarium_domain::session::history::EntryMeta::new(None, None, None, raw),
+                kind: octarium_domain::session::history::SessionEntryKind::CustomState {
+                    custom_type: None,
+                },
+            }],
+            next_older: None,
+            continuity: None,
+            source_bytes: 2048,
+            scanned_bytes: 2048,
+        });
+        assert!(completion.begin_execution().unwrap());
+        assert!(
+            completion
+                .complete(Ok(QueryResult::SessionHistoryPage(page)))
+                .unwrap()
+        );
+        let mut body = Vec::new();
+        loop {
+            let frame = replies.recv_timeout(WAIT).unwrap();
+            let (header, payload) = decode_payload(&frame, &limits).unwrap();
+            assert_eq!(header.kind, FrameKind::HistoryData);
+            let fragment = HistoryData::decode(payload).unwrap();
+            assert_eq!(fragment.sequence, 1);
+            assert_eq!(fragment.offset, body.len() as u64);
+            if fragment.bytes.is_empty() {
+                break;
+            }
+            body.extend_from_slice(fragment.bytes);
         }
+        assert!(matches!(
+            deserialize::<WireQueryResult>(&body).unwrap(),
+            WireQueryResult::SessionHistoryPage(_)
+        ));
+        state.quiesce(WAIT);
+        admit(&state, &tasks, ORIGIN, operation, writer);
+        let Outcome::Failed { error } = receive(&replies).outcome else {
+            panic!("history must not replay")
+        };
+        assert_eq!(error.code, "result_not_retained");
+        assert!(received.try_recv().is_err(), "history must not re-execute");
+
+        // Non-paged history above the negotiated ceiling still fails oversized and does not replay.
+        let (send, replies) = mpsc::sync_channel(8);
+        let writer = Writer::for_test(send, limits);
+        let operation = request(
+            &state,
+            2,
+            OPERATION_QUERY,
+            serde_json::to_value(WireQueryRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: WireWorkspaceKey::from(&workspace),
+                query: WireQuery::History {
+                    session: WireSessionKey::from(&session),
+                    since: None,
+                },
+            })
+            .unwrap(),
+        );
+        admit(&state, &tasks, ORIGIN, operation.clone(), writer.clone());
+        let completion = received.recv_timeout(WAIT).unwrap().completion;
+        let raw = serde_json::json!({"type": "custom", "data": "x".repeat(2048)});
+        assert!(completion.begin_execution().unwrap());
+        assert!(
+            completion
+                .complete(Ok(QueryResult::History(
+                    octarium_domain::session::history::HistoryBatch {
+                        entries: vec![octarium_domain::session::history::SessionEntry {
+                            meta: octarium_domain::session::history::EntryMeta::new(
+                                None, None, None, raw,
+                            ),
+                            kind:
+                                octarium_domain::session::history::SessionEntryKind::CustomState {
+                                    custom_type: None,
+                                },
+                        }],
+                        leaf_id: None,
+                        usage: None,
+                        hooks: Vec::new(),
+                        hook_retention: None,
+                    }
+                )))
+                .unwrap()
+        );
+        let Outcome::Failed { error } = receive(&replies).outcome else {
+            panic!("non-paged oversized history must fail")
+        };
+        assert_eq!(error.code, "oversized");
+        state.quiesce(WAIT);
+        admit(&state, &tasks, ORIGIN, operation, writer);
+        let Outcome::Failed { error } = receive(&replies).outcome else {
+            panic!("oversized history must not replay")
+        };
+        assert_eq!(error.code, "oversized");
+        assert!(received.try_recv().is_err(), "history must not re-execute");
         state.shutdown().unwrap();
     }
 

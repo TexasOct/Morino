@@ -93,7 +93,6 @@ pub struct DaemonState {
     pub(crate) git: GitService,
     pub(crate) pty: PtyService,
     pub(crate) files: super::files::FileService,
-    #[cfg(unix)]
     file_operations: octarium_store::persistence::FileOperationJournal,
     stopping: AtomicBool,
     in_flight: AtomicUsize,
@@ -104,13 +103,13 @@ pub struct DaemonState {
     inflight: Mutex<HashMap<(u64, u64), InflightRequest>>,
     history_page_owners: Mutex<HashMap<u64, octarium_api::backend::HistoryPageOwner>>,
     close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
+    origin_capabilities: Mutex<HashMap<u64, (bool, bool)>>,
     // An IPC job may still be in a blocking phase at the shutdown deadline.
     // Keep the store locked for as long as that job owns daemon state.
     store_lock: Option<super::host::lock::StoreLock>,
     process_host: Option<Arc<dyn octarium_agent_protocol::process_host::ProcessHost>>,
 }
 
-#[cfg(unix)]
 mod file_create;
 pub(crate) mod pty_output;
 mod recovery;
@@ -185,7 +184,6 @@ impl DaemonState {
         service: ServiceId,
         container: Option<process_supervisor::container::client::ContainerClient>,
     ) -> Self {
-        #[cfg(unix)]
         let file_operations = octarium_store::persistence::FileOperationJournal::new(
             owner.paths().root().join("daemon-file-operations-v1"),
             owner.backend_id().clone(),
@@ -215,7 +213,6 @@ impl DaemonState {
             git: GitService::default(),
             pty,
             files: super::files::FileService::default(),
-            #[cfg(unix)]
             file_operations,
             stopping: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -226,6 +223,7 @@ impl DaemonState {
             inflight: Mutex::new(HashMap::new()),
             history_page_owners: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
+            origin_capabilities: Mutex::new(HashMap::new()),
             store_lock: None,
             process_host: None,
         }
@@ -272,6 +270,35 @@ impl DaemonState {
             schema: WIRE_SCHEMA_VERSION,
             service: WireServiceId::from(&self.service),
             capabilities: self.capabilities.clone(),
+            can_manage_host: false,
+            can_manage_pairing: false,
+        }
+    }
+
+    pub(crate) fn register_origin_capabilities(
+        &self,
+        origin: u64,
+        can_manage_host: bool,
+        can_manage_pairing: bool,
+    ) {
+        self.origin_capabilities
+            .lock_or_recover()
+            .insert(origin, (can_manage_host, can_manage_pairing));
+    }
+
+    pub(crate) fn bootstrap_for_origin(&self, origin: u64) -> WireBootstrap {
+        let (can_manage_host, can_manage_pairing) = self
+            .origin_capabilities
+            .lock_or_recover()
+            .get(&origin)
+            .copied()
+            .unwrap_or((false, false));
+        WireBootstrap {
+            schema: WIRE_SCHEMA_VERSION,
+            service: WireServiceId::from(&self.service),
+            capabilities: self.capabilities.clone(),
+            can_manage_host,
+            can_manage_pairing,
         }
     }
 
@@ -1329,6 +1356,11 @@ impl DaemonState {
         }
         if let Some(owner) = self.close_owners.lock_or_recover().remove(&origin) {
             owner.revoke();
+        }
+        self.origin_capabilities.lock_or_recover().remove(&origin);
+        self.pty.release_origin(origin);
+        if let Some(remote_tls) = &self.remote_tls {
+            remote_tls.release_origin(origin);
         }
         self.release_recovery_origin(origin);
         self.git.release_origin(origin);

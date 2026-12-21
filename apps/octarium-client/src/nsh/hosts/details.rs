@@ -10,9 +10,7 @@ use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_workspace::{
     hosts::{HostConnectionPhase, host_connection_phase},
     runtime::HostReply,
-    snapshot::{
-        ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, HostChange, LOCAL_DAEMON_ROW,
-    },
+    snapshot::{ATTACHED_DAEMON_ROW, DaemonRow, HostChange, LOCAL_DAEMON_ROW},
 };
 
 use super::{
@@ -54,7 +52,7 @@ pub(super) struct HostScope {
 impl HostScope {
     pub(super) fn capture(row: Option<&DaemonRow>) -> Option<Self> {
         let row = row?;
-        if !row.connected || !matches!(row.endpoint, DaemonEndpointSummary::Unix { .. }) {
+        if !row.connected || !row.can_manage_host {
             return None;
         }
         Some(Self {
@@ -224,8 +222,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     let host_name = row
                         .and_then(|r| r.hostname.clone())
                         .unwrap_or_else(|| name.clone());
-                    let can_pair =
-                        connected && row.is_some_and(|r| r.endpoint.supports_host_pairing());
+                    let can_pair = connected && row.is_some_and(|r| r.can_manage_pairing);
                     body = body.child(
                         dialog::actions()
                             .child(action(
@@ -326,7 +323,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             );
         }
         let can_manage_pairing = connected
-            && row.is_some_and(|r| r.endpoint.supports_host_pairing())
+            && row.is_some_and(|r| r.can_manage_pairing)
             && (matches!(target, HostTarget::Remote(_)) || startup);
         if can_manage_pairing {
             let current_device_id = row

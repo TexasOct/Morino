@@ -1634,3 +1634,32 @@ fn file_instance_mounts_header_badge_and_syncs_markdown_document() {
         "expected Preview toggle in header badge, got labels: {labels:?}"
     );
 }
+
+#[test]
+fn resolve_link_file_id_handles_windows_remote_paths() {
+    let target = octarium_ui_kit::file_links::FileTarget {
+        original: r"C:\repo\src\lib.rs".into(),
+        path: std::path::PathBuf::from(r"C:\repo\src\lib.rs"),
+        line: Some(12),
+        column: None,
+        anchor: None,
+    };
+    let resolved = super::resolve_link_file_id(&target, Some(std::path::Path::new(r"C:\repo")));
+    assert_eq!(
+        resolved.as_ref().map(|file| file.as_path()),
+        Some(std::path::Path::new("src/lib.rs"))
+    );
+
+    let rel = octarium_ui_kit::file_links::FileTarget {
+        original: r"src\nested\..\main.rs".into(),
+        path: std::path::PathBuf::from(r"src\nested\..\main.rs"),
+        line: None,
+        column: None,
+        anchor: None,
+    };
+    let resolved_rel = super::resolve_link_file_id(&rel, Some(std::path::Path::new(r"C:\repo")));
+    assert_eq!(
+        resolved_rel.as_ref().map(|file| file.as_path()),
+        Some(std::path::Path::new("src/main.rs"))
+    );
+}

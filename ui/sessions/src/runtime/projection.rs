@@ -25,6 +25,14 @@ pub(super) fn session_source_changed(previous: &SessionSnapshot, next: &SessionS
         || previous.permission_timeout != next.permission_timeout
         || previous.queue != next.queue
         || previous.queue_state != next.queue_state
+        || previous.permissions != next.permissions
+        || previous.conversation.pending_extension_request
+            != next.conversation.pending_extension_request
+        || previous.extension_request_version != next.extension_request_version
+        || previous.commands != next.commands
+        || previous.transition_prepared != next.transition_prepared
+        || previous.input_capabilities != next.input_capabilities
+        || previous.editor_text != next.editor_text
 }
 
 /// Rows/native tab facts rebuilt from one immutable session snapshot.
@@ -477,6 +485,34 @@ mod tests {
         assert_eq!(previous.revision, next.revision);
         assert!(session_source_changed(&previous, &next));
         assert!(!session_source_changed(&next, &next));
+    }
+
+    #[test]
+    fn control_and_interaction_fields_dirty_the_session_without_a_revision_change() {
+        let base = snapshot("control-fields");
+        let mut changed = (*base).clone();
+        changed.transition_prepared = true;
+        assert!(session_source_changed(&base, &changed));
+
+        let mut changed = (*base).clone();
+        changed.input_capabilities = Some(octarium_api::snapshots::InputCapabilities::new(
+            true, false, false,
+        ));
+        assert!(session_source_changed(&base, &changed));
+
+        let mut changed = (*base).clone();
+        changed.commands = Some(octarium_api::snapshots::SessionCommandInventory::new(
+            1,
+            Vec::new(),
+        ));
+        assert!(session_source_changed(&base, &changed));
+
+        let mut changed = (*base).clone();
+        changed.extension_request_version =
+            Some(octarium_api::identity::ExtensionRequestVersion::new(
+                std::num::NonZeroU64::new(1).unwrap(),
+            ));
+        assert!(session_source_changed(&base, &changed));
     }
 
     #[test]

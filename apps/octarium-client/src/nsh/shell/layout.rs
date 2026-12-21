@@ -76,6 +76,9 @@ fn startup_workspace_decision(
     }
     match model.preferred_available_workspace() {
         Some(key) => StartupNavigationDecision::Select(key),
+        None if !wait_expired && model.daemons.iter().any(|d| d.connecting) => {
+            StartupNavigationDecision::Wait
+        }
         None => StartupNavigationDecision::NoWorkspaces,
     }
 }
@@ -219,6 +222,73 @@ pub(super) fn install_effects(
                 });
             }
         });
+    });
+
+    let current = shell.clone();
+    let active_scope = shell.active_layout_scope.clone();
+    let prune_layouts = layouts.clone();
+    let prune_writer = writer.clone();
+    let prune_model = shell.link.model;
+    effect(move || {
+        let to_prune = prune_model.with(|m| {
+            let mut stale = std::collections::HashSet::new();
+            if let Some(deselected) = &m.archive.deselected
+                && let Ok(key) = serde_json::to_string(deselected)
+            {
+                stale.insert(key);
+            }
+            let mut authoritative_backends = std::collections::HashSet::new();
+            if m.connected
+                && m.registry_request == Some(m.request)
+                && let Some(service) = &m.registry_service
+            {
+                authoritative_backends.insert(service.backend.clone());
+            }
+            for daemon in &m.daemons {
+                if daemon.connected
+                    && !daemon.connecting
+                    && daemon.registry_version.is_some()
+                    && let Some(service) = &daemon.service
+                {
+                    authoritative_backends.insert(service.backend.clone());
+                }
+            }
+            (stale, authoritative_backends, m.clone())
+        });
+        let (deselected_keys, authoritative_backends, model_snapshot) = to_prune;
+        let active = active_scope.borrow().clone();
+        let removed = {
+            let mut map = prune_layouts.borrow_mut();
+            let before = map.len();
+            map.retain(|raw, _| {
+                if active.as_deref() == Some(raw.as_str()) {
+                    return true;
+                }
+                if deselected_keys.contains(raw) {
+                    return false;
+                }
+                let Ok(parsed) = serde_json::from_str::<WorkspaceKey>(raw) else {
+                    return true;
+                };
+                if !authoritative_backends.contains(&parsed.backend) {
+                    return true;
+                }
+                model_snapshot.workspace_available(&parsed)
+            });
+            map.len() != before
+        };
+        if removed && let Some(writer) = &prune_writer {
+            writer.send_replace(Some(LayoutCheckpoint {
+                active_workspace: active.or_else(|| {
+                    current.link.model.with_untracked(|m| {
+                        m.selected
+                            .as_ref()
+                            .and_then(|key| serde_json::to_string(key).ok())
+                    })
+                }),
+                layouts: prune_layouts.borrow().clone(),
+            }));
+        }
     });
 
     let current = shell.clone();
@@ -1026,6 +1096,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),
@@ -1049,6 +1121,8 @@ mod tests {
                 connecting: true,
                 connected: false,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Unknown,
                 link_health: None,
                 reconnect: Default::default(),
@@ -1485,6 +1559,48 @@ mod tests {
                 .values()
                 .filter(|t| t.starts_with("bad:"))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn startup_waits_for_connecting_secondary_when_primary_has_no_workspaces() {
+        use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
+
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_request = Some(1);
+        model.daemons = vec![DaemonRow {
+            id: None,
+            key: "sec".into(),
+            label: "Secondary".into(),
+            primary: false,
+            endpoint: DaemonEndpointSummary::Remote {
+                host: "127.0.0.1".into(),
+                port: 9000,
+            },
+            service: None,
+            hostname: None,
+            verified_backend: None,
+            connecting: true,
+            connected: false,
+            connect_supported: true,
+            can_manage_host: false,
+            can_manage_pairing: false,
+            member_feed: MemberFeedState::Unknown,
+            link_health: None,
+            reconnect: Default::default(),
+            error: None,
+            registry_version: None,
+            projects: Vec::new(),
+            workspaces: Vec::new(),
+        }];
+        assert_eq!(
+            super::startup_workspace_decision(&model, None, false),
+            super::StartupNavigationDecision::Wait
+        );
+        assert_eq!(
+            super::startup_workspace_decision(&model, None, true),
+            super::StartupNavigationDecision::NoWorkspaces
         );
     }
 }

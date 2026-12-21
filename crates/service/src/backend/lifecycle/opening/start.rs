@@ -305,7 +305,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             "search query exceeds byte limit",
                         ));
                     }
-                    if *limit == 0 || *limit > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT {
+                    if *limit == 0 || *limit > octarium_api::files::MAX_WORKSPACE_FILE_SEARCH_LIMIT
+                    {
                         return Err(BackendError::new(
                             ErrorCode::InvalidInput,
                             "search limit out of bounds",
@@ -545,6 +546,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(&key.session)
                 .expect("resource")
                 .adopt_native_session_id(native_session_id);
+            self.invalidate_read_registry_cache();
         }
         self.state.sessions.opening.sessions.insert(
             key.session.clone(),
@@ -660,12 +662,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ) {
                         Ok(Some(tail)) if !tail.entries.is_empty() => {
                             let omitted = tail.omitted_entries;
-                            let reading_window = (omitted > 0).then_some(
-                                octarium_api::snapshots::ReadingWindow {
+                            let reading_window =
+                                (omitted > 0).then_some(octarium_api::snapshots::ReadingWindow {
                                     timeline_start: omitted as u64,
                                     omitted_entries: omitted as u64,
-                                },
-                            );
+                                });
                             let meta_epoch = tail.meta.epoch;
                             match catalog.retained_history(&tail.entries, tail.meta.leaf_id) {
                                 Ok(batch) if !batch.entries.is_empty() => {

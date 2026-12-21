@@ -18,6 +18,7 @@ octarium-api.workspace            = true
 octarium-domain.workspace         = true
 octarium-i18n.workspace           = true
 octarium-logging.workspace        = true
+octarium-paths.workspace          = true
 octarium-protocol.workspace = true
 octarium-sync.workspace     = true
 octarium-ui-core.workspace  = true

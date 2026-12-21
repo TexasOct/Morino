@@ -480,10 +480,6 @@ pub(super) fn apply_event(
             ErrorCode::InvalidInput,
             "typed observation on a workspace subscription",
         )),
-        WireSubscriptionEventBody::SessionMetadataChanged { .. } => Err(BackendError::new(
-            ErrorCode::InvalidInput,
-            "metadata cannot replace canonical session state",
-        )),
         WireSubscriptionEventBody::RegistryChanged { registry } => {
             let registry = registry.to_api().map_err(|error| error.to_api())?;
             snapshot.registry = registry.clone();
@@ -819,12 +815,6 @@ async fn refresh_snapshot_locked_async(
         result => result.map_err(remote_failed)?,
     };
     let fresh = match reply.result {
-        WireSubscribeResult::MetadataSnapshot { .. } => {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "metadata cannot replace a full workspace snapshot",
-            ));
-        }
         WireSubscribeResult::Snapshot { snapshot } => {
             snapshot.to_api().map_err(|error| error.to_api())?
         }
@@ -863,7 +853,6 @@ pub(super) fn all_subscription_resources(
 ) -> Vec<WireSubscriptionResource> {
     vec![
         WireSubscriptionResource::Registry,
-        WireSubscriptionResource::TerminalAgents,
         WireSubscriptionResource::QueueRecoveries,
         WireSubscriptionResource::Workspace(workspace.clone()),
     ]

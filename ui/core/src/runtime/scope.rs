@@ -38,10 +38,33 @@ pub struct WorkspaceLocation {
     pub local: bool,
 }
 
+#[derive(Clone)]
+pub struct BackendRequests {
+    pub backend: octarium_api::BackendId,
+    pub requests: Arc<Requests>,
+}
+
+impl std::fmt::Debug for BackendRequests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackendRequests")
+            .field("backend", &self.backend)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for BackendRequests {
+    fn eq(&self, other: &Self) -> bool {
+        self.backend == other.backend && Arc::ptr_eq(&self.requests, &other.requests)
+    }
+}
+
+impl Eq for BackendRequests {}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceCatalog {
     pub connected: bool,
     pub workspaces: Vec<WorkspaceLocation>,
+    pub backend_requests: Vec<BackendRequests>,
 }
 
 pub struct ScopeAttachment<'a> {

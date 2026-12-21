@@ -998,7 +998,6 @@ impl LocalBackendHost {
                 self.workspace = candidate.workspace.take();
                 self.session_root_override = candidate.session_root_override.take();
                 self.shared_registry = candidate.shared_registry.take();
-                self.file_drafts = candidate.file_drafts.take();
                 self.revision = revision;
                 self.retirement_deadline = None;
                 self.retirement_error = None;
@@ -1141,13 +1140,10 @@ mod tests {
         backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
         domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
         files::FileServiceAdapter,
-        persistence::{
-            DraftStore, GenerationDraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store,
-        },
+        persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
         sessions::service::RuntimeService,
         workspaces::WorkspaceRegistryAdapter,
     };
-    use octarium_api::DraftScope;
 
     mod candidate_admission {
         use super::*;
@@ -2543,7 +2539,6 @@ mod tests {
             ));
             switch(&mut f.host, None);
             assert!(f.host.handle().is_none());
-            assert!(f.host.file_drafts().is_none());
             switch(&mut f.host, Some(f.a));
             assert_eq!(f.host.generation(), generation);
             assert_eq!(f.host.paths.root(), paths);
@@ -2902,7 +2897,6 @@ mod tests {
                     && f.host.workspace().is_none()
             );
             assert!(f.host.binding().revision() > source.revision());
-            assert!(f.host.file_drafts().is_none());
             assert_eq!(
                 constructions.load(std::sync::atomic::Ordering::SeqCst),
                 before
@@ -5758,11 +5752,6 @@ mod tests {
             paths: f.host.paths.clone(),
             generation: f.host.generation.clone(),
             backend_id: f.host.backend_id.clone(),
-            file_drafts: Some(GenerationDraftStore::new(
-                f.host.paths.clone(),
-                f.host.generation.clone(),
-                DraftScope::new(f.host.backend_id.clone(), f.a.workspace.clone()),
-            )),
             workspace: Some(f.a.clone()),
             session_root_override: f.host.session_root_override.clone(),
             runtime_dependencies: crate::RuntimeDependencies::default(),

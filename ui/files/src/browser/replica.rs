@@ -110,13 +110,13 @@ impl FileBrowser {
                 model.set_preferences(*actor_preferences.lock_or_recover());
                 let mut reopen_due = retry_at.is_some_and(|at| Instant::now() >= at);
                 while let Ok(intent) = receiver.try_recv() {
+                    if intent.scope != actor_scope {
+                        continue;
+                    }
                     let refresh_root = matches!(intent.action, FilesAction::Refresh)
                         && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
                     if replica.is_none() && refresh_root {
                         reopen_due = true;
-                    }
-                    if intent.scope != actor_scope {
-                        continue;
                     }
                     if refresh_root {
                         *intent_error = model.refresh_replica_root().err().map(|e| e.to_string());
@@ -143,6 +143,9 @@ impl FileBrowser {
                             *replica = Some(source);
                             *stream_error = None;
                             interest.clear();
+                            if model.replica_interest().is_empty() {
+                                let _ = model.begin_root_load();
+                            }
                             *retry_failures = 0;
                             *retry_at = None;
                         }
@@ -223,18 +226,22 @@ impl FileBrowser {
                         Arc::new(move || notify.notify_one())
                     }
                 };
-                let (mut replica, mut stream_error) = match open() {
+                let (mut replica, mut stream_error, mut retry_failures, mut retry_at) = match open()
+                {
                     Ok(mut replica) => {
                         replica.set_wake(make_wake());
-                        (Some(replica), None)
+                        (Some(replica), None, 0u32, None)
                     }
-                    Err(error) => (None, Some(error)),
+                    Err(_error) => (
+                        None,
+                        None,
+                        1u32,
+                        Some(Instant::now() + Duration::from_millis(250)),
+                    ),
                 };
                 let mut interest = Vec::new();
                 let mut intent_error = None;
                 let mut ignored_reads = VecDeque::new();
-                let mut retry_failures = 0u32;
-                let mut retry_at = None;
                 let _ = model.begin_root_load();
                 while run_step(
                     &mut model,
@@ -282,18 +289,22 @@ impl FileBrowser {
                     let wake = wake.clone();
                     Arc::new(move || wake.unpark())
                 };
-                let (mut replica, mut stream_error) = match open() {
+                let (mut replica, mut stream_error, mut retry_failures, mut retry_at) = match open()
+                {
                     Ok(mut replica) => {
                         replica.set_wake(make_wake());
-                        (Some(replica), None)
+                        (Some(replica), None, 0u32, None)
                     }
-                    Err(error) => (None, Some(error)),
+                    Err(_error) => (
+                        None,
+                        None,
+                        1u32,
+                        Some(Instant::now() + Duration::from_millis(250)),
+                    ),
                 };
                 let mut interest = Vec::new();
                 let mut intent_error = None;
                 let mut ignored_reads = VecDeque::new();
-                let mut retry_failures = 0u32;
-                let mut retry_at = None;
                 let _ = model.begin_root_load();
                 while run_step(
                     &mut model,

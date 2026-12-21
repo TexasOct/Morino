@@ -37,7 +37,11 @@ impl Target {
     fn validate(&self, model: &Snapshot, value: &str) -> Result<(), NameError> {
         match self {
             Self::Project(_) => validate_registry_name(value),
-            Self::Workspace(capture) => validate_name(&model.workspaces, &capture.workspace, value),
+            Self::Workspace(capture) => validate_name(
+                model.workspaces_for_backend(&capture.service.backend),
+                &capture.workspace,
+                value,
+            ),
         }
     }
 
@@ -45,8 +49,8 @@ impl Target {
         match self {
             Self::Project(capture) => project_current(capture, model),
             Self::Workspace(capture) => capture.current(
-                model.matches_registry(capture.request, &capture.service),
-                &model.workspaces,
+                model.can_manage_archive_for(capture.request, &capture.service),
+                model.workspaces_for_backend(&capture.service.backend),
             ),
         }
     }
@@ -54,8 +58,8 @@ impl Target {
 
 fn project_current(capture: &ProjectCapture, model: &Snapshot) -> bool {
     capture.current(
-        model.matches_registry(capture.request, &capture.service),
-        &model.projects,
+        model.can_manage_archive_for(capture.request, &capture.service),
+        model.projects_for_backend(&capture.service.backend),
     )
 }
 
@@ -188,17 +192,12 @@ fn can_rename_workspace_with(
         && !naming_state.active()
         && state.link.connection.is_some()
         && state.link.model.with(|model| {
+            let rows = model.workspaces_for_backend(&key.backend);
             service
                 .as_ref()
-                .is_some_and(|service| model.matches_registry(request, service))
-                && model
-                    .workspaces
-                    .iter()
-                    .filter(|row| &row.key == key)
-                    .count()
-                    == 1
-                && model
-                    .workspaces
+                .is_some_and(|service| model.can_manage_archive_for(request, service))
+                && rows.iter().filter(|row| &row.key == key).count() == 1
+                && rows
                     .iter()
                     .any(|row| &row.key == key && row.naming.is_some())
         })
@@ -216,7 +215,10 @@ pub(in crate::nsh) fn rename_workspace(
         return;
     }
     let Some((capture, value)) = state.link.model.with_untracked(|model| {
-        let row = model.workspaces.iter().find(|row| row.key == key)?;
+        let row = model
+            .workspaces_for_backend(&key.backend)
+            .iter()
+            .find(|row| row.key == key)?;
         Some((
             WorkspaceCapture {
                 request,
@@ -289,7 +291,10 @@ fn project_rename_capture_with(
     }
     let service = service?;
     state.link.model.with(|model| {
-        let row = model.projects.iter().find(|row| &row.id == project)?;
+        let row = model
+            .projects_for_backend(&service.backend)
+            .iter()
+            .find(|row| &row.id == project)?;
         let capture = ProjectCapture {
             request,
             service,

@@ -29,6 +29,8 @@ pub(super) fn bootstrap() -> WireBootstrap {
             epoch: 7,
         },
         capabilities: WireCapabilities::catalog(),
+        can_manage_host: true,
+        can_manage_pairing: true,
     }
 }
 

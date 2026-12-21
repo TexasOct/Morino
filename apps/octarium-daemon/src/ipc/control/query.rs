@@ -38,8 +38,10 @@ impl QueryJob {
         request: OperationRequest,
         history: bool,
     ) -> Self {
-        let paged_delivery =
-            request.arguments["query"]["kind"].as_str() == Some("session_history_page");
+        let paged_delivery = matches!(
+            request.arguments["query"]["kind"].as_str(),
+            Some("session_history_page" | "session_history_around")
+        );
         Self {
             paged_delivery,
             state,

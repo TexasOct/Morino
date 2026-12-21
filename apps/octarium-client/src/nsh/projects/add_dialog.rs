@@ -89,9 +89,6 @@ fn format_rtt(rtt: Duration) -> String {
 
 fn connected_hosts(state: &ShellState) -> Vec<ConnectedHost> {
     state.link.model.with(|m| {
-        if !m.connected {
-            return Vec::new();
-        }
         m.daemons
             .iter()
             .enumerate()
@@ -120,6 +117,21 @@ fn connected_hosts(state: &ShellState) -> Vec<ConnectedHost> {
     })
 }
 
+fn target_host_connected(
+    model: Signal<octarium_ui_workspace::snapshot::Snapshot>,
+    service: &ServiceId,
+) -> bool {
+    model.try_get().is_none_or(|m| {
+        if m.daemons.is_empty() {
+            m.connected
+        } else {
+            m.daemons
+                .iter()
+                .any(|d| d.connected && d.service.as_ref() == Some(service))
+        }
+    })
+}
+
 fn resolve_active_host(
     hosts: &[ConnectedHost],
     selected_key: Option<&str>,
@@ -130,14 +142,14 @@ fn resolve_active_host(
 }
 
 fn expand_preview_path(parent: &str, name: &str) -> String {
-    let p = parent.trim().trim_end_matches('/');
+    let p = parent.trim();
     let n = name.trim();
     if p.is_empty() {
         n.to_owned()
     } else if n.is_empty() {
         p.to_owned()
     } else {
-        format!("{p}/{n}")
+        octarium_paths::remote::remote_join(p, n)
     }
 }
 
@@ -162,19 +174,16 @@ fn resolve_typed_path(raw: &str, home: Option<&std::path::Path>) -> Option<PathB
     if trimmed == "~" {
         return home.map(std::path::Path::to_path_buf);
     }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
         return home.map(|h| {
-            let rest = rest.trim_end_matches('/');
-            if rest.is_empty() {
-                h.to_path_buf()
-            } else {
-                h.join(rest)
-            }
+            let base = h.to_string_lossy();
+            PathBuf::from(octarium_paths::remote::remote_join(&base, rest))
         });
     }
-    std::path::Path::new(trimmed)
-        .is_absolute()
-        .then(|| PathBuf::from(trimmed))
+    octarium_paths::remote::is_remote_absolute(trimmed).then(|| PathBuf::from(trimmed))
 }
 
 fn format_dialog_error(copy: Locale, raw: &str) -> String {
@@ -678,7 +687,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 )?;
                                 loop {
                                     if !dialog_state.open.try_get().unwrap_or(false)
-                                        || model.try_get().is_some_and(|m| !m.connected)
+                                        || !target_host_connected(model, &host.service)
                                     {
                                         return Ok(false);
                                     }
@@ -784,7 +793,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         let result: Result<bool, String> = async {
                                             let cloned_path = loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -820,7 +829,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )?;
                                             loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -908,7 +917,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         let result: Result<bool, String> = async {
                                             let created_path = loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }
@@ -946,7 +955,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )?;
                                             loop {
                                                 if !dialog_state.open.try_get().unwrap_or(false)
-                                                    || model.try_get().is_some_and(|m| !m.connected)
+                                                    || !target_host_connected(model, &host.service)
                                                 {
                                                     return Ok(false);
                                                 }

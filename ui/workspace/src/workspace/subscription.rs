@@ -52,11 +52,6 @@ where
             ) && snapshot.subscription == id
                 && &snapshot.workspace == workspace
         }
-        WireSubscribeResult::MetadataSnapshot { snapshot } => {
-            mode == WireSubscriptionMode::Metadata
-                && snapshot.subscription == id
-                && &snapshot.workspace == workspace
-        }
     };
     if !valid || reply.subscription != id {
         return Err(SubscribeError::IdentityMismatch);

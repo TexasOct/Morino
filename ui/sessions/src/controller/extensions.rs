@@ -6,10 +6,10 @@
 use std::time::Instant;
 
 use octarium_api::{
-    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId, RequestPoll,
-    ServiceId, SessionKey,
+    BackendHandle, BackendSnapshot, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
+    RequestPoll, ServiceId, SessionKey, WorkspaceKey,
     commands::ExtensionAnswer,
-    identity::{ExtensionRequestVersion, RuntimeLease},
+    identity::{EventCursor, ExtensionRequestVersion, RuntimeLease},
     snapshots::SessionSnapshot,
 };
 use octarium_domain::session::message::{ExtensionMethod, ExtensionRequest};
@@ -76,6 +76,8 @@ pub struct ExtensionIntent {
 struct Response {
     target: ExtensionTarget,
     request: RequestId,
+    observed_at: EventCursor,
+    removed: bool,
     handle: Option<RequestHandle<CommandResult>>,
     terminal: bool,
     blocked: bool,
@@ -153,12 +155,13 @@ impl ExtensionResponses {
                 {
                     response.handle = None;
                     response.blocked = false;
-                    response.status = UiText::message(MessageId::SessionExtensionRefusedReason).with_arg(
-                        "reason",
-                        UiValue::Text(
-                            crate::controller::error_copy::user_facing_error_summary(&error),
-                        ),
-                    );
+                    response.status = UiText::message(MessageId::SessionExtensionRefusedReason)
+                        .with_arg(
+                            "reason",
+                            UiValue::Text(
+                                crate::controller::error_copy::user_facing_error_summary(&error),
+                            ),
+                        );
                 }
                 _ => {
                     response.handle = None;
@@ -174,6 +177,7 @@ impl ExtensionResponses {
     fn admit(
         &mut self,
         backend: &BackendHandle,
+        cursor: &EventCursor,
         service: &ServiceId,
         snapshot: &SessionSnapshot,
         intent: ExtensionIntent,
@@ -223,15 +227,14 @@ impl ExtensionResponses {
                 version: target.version,
                 answer: intent.answer,
             })
-            .map_err(|error| {
-                crate::controller::error_copy::user_facing_error_summary(&error)
-            })?;
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         let correlated = handle.id().service == target.service && handle.id().sequence != 0;
-        self.responses
-            .retain(|response| response.target != *target);
+        self.responses.retain(|response| response.target != *target);
         self.responses.push(Response {
             target: intent.target,
             request: handle.id().clone(),
+            observed_at: cursor.clone(),
+            removed: false,
             handle: Some(handle),
             terminal: false,
             blocked: true,
@@ -242,6 +245,73 @@ impl ExtensionResponses {
             },
         });
         Ok(())
+    }
+
+    pub(super) fn record_snapshot_removals(
+        &mut self,
+        service: &ServiceId,
+        workspace: &WorkspaceKey,
+        snapshot: &BackendSnapshot,
+        complete: bool,
+    ) {
+        for response in &mut self.responses {
+            if response.removed
+                || response.target.service != *service
+                || response.target.session.workspace != *workspace
+                || snapshot.cursor.service != *service
+                || response.observed_at.service != *service
+                || snapshot.cursor.revision < response.observed_at.revision
+            {
+                continue;
+            }
+            let current = snapshot
+                .sessions
+                .iter()
+                .find(|session| session.key == response.target.session);
+            let gone = match current {
+                Some(session) => {
+                    session.generation != Some(response.target.generation)
+                        || session
+                            .conversation
+                            .pending_extension_request
+                            .as_ref()
+                            .map(|request| request.id.as_str())
+                            != Some(response.target.request.as_str())
+                        || session.extension_request_version != Some(response.target.version)
+                }
+                None => complete,
+            };
+            if gone {
+                response.removed = true;
+            }
+        }
+    }
+
+    pub(super) fn record_release(&mut self, cursor: &EventCursor, lease: &RuntimeLease) {
+        for response in &mut self.responses {
+            if !response.removed
+                && response.target.service == cursor.service
+                && response.observed_at.service == cursor.service
+                && lease.service == cursor.service
+                && response.target.session == lease.session
+                && response.target.generation == lease.generation
+                && cursor.revision >= response.observed_at.revision
+            {
+                response.removed = true;
+            }
+        }
+    }
+
+    pub(super) fn reclaim_removed(&mut self) -> Vec<SessionKey> {
+        let mut changed = Vec::new();
+        self.responses.retain(|response| {
+            let reclaimed = response.terminal && response.removed;
+            if reclaimed {
+                changed.push(response.target.session.clone());
+            }
+            !reclaimed
+        });
+        changed
     }
 }
 
@@ -275,6 +345,7 @@ impl SessionController {
             .ok_or("Extension session is no longer observed")?;
         self.extension_responses.admit(
             &client.backend,
+            &canonical.cursor,
             &client.service,
             snapshot,
             intent,
@@ -290,10 +361,7 @@ impl SessionController {
             .sessions
             .iter()
             .find(|snapshot| &snapshot.key == key)?;
-        let request = snapshot
-            .conversation
-            .pending_extension_request
-            .clone()?;
+        let request = snapshot.conversation.pending_extension_request.clone()?;
         let target = ExtensionTarget::from_snapshot(&client.service, snapshot)?;
         let ready = !client.closed && !client.resync && client.subscription.is_some();
         let response = self
@@ -311,16 +379,17 @@ impl SessionController {
         } else {
             UiText::message(MessageId::SessionExtensionDisconnected)
         };
-        let deadline_remaining_ms = snapshot
-            .conversation
-            .pending_extension_deadline
-            .map(|deadline| {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(u64::MAX)
-            });
+        let deadline_remaining_ms =
+            snapshot
+                .conversation
+                .pending_extension_deadline
+                .map(|deadline| {
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .try_into()
+                        .unwrap_or(u64::MAX)
+                });
         Some(ExtensionView {
             target,
             request,
@@ -341,7 +410,11 @@ mod tests {
     use octarium_api::snapshots::OpeningSnapshot;
     use std::num::NonZeroU64;
 
-    fn fixture() -> (std::sync::Arc<CommandBackend>, SessionSnapshot, ExtensionTarget) {
+    fn fixture() -> (
+        std::sync::Arc<CommandBackend>,
+        SessionSnapshot,
+        ExtensionTarget,
+    ) {
         let backend = CommandBackend::new(8);
         let mut snapshot = test_snapshot(&backend.session("extension"));
         snapshot.generation = Some(1);
@@ -371,6 +444,10 @@ mod tests {
     #[test]
     fn original_response_custody_blocks_duplicate_and_retires_on_refusal() {
         let (backend, snapshot, target) = fixture();
+        let cursor = EventCursor {
+            service: backend.service.clone(),
+            revision: 1,
+        };
         let mut responses = ExtensionResponses::default();
         let intent = |submission, answer| ExtensionIntent {
             submission,
@@ -380,6 +457,7 @@ mod tests {
         responses
             .admit(
                 &(backend.clone() as BackendHandle),
+                &cursor,
                 &backend.service,
                 &snapshot,
                 intent(1, ExtensionAnswer::Text("small".into())),
@@ -395,6 +473,7 @@ mod tests {
             responses
                 .admit(
                     &(backend.clone() as BackendHandle),
+                    &cursor,
                     &backend.service,
                     &snapshot,
                     intent(2, ExtensionAnswer::Text("large".into())),
@@ -415,6 +494,7 @@ mod tests {
         responses
             .admit(
                 &(backend.clone() as BackendHandle),
+                &cursor,
                 &backend.service,
                 &snapshot,
                 intent(3, ExtensionAnswer::Text("large".into())),
@@ -425,6 +505,10 @@ mod tests {
     #[test]
     fn stale_version_or_wrong_answer_kind_refuses_before_command() {
         let (backend, snapshot, target) = fixture();
+        let cursor = EventCursor {
+            service: backend.service.clone(),
+            revision: 1,
+        };
         let mut responses = ExtensionResponses::default();
         let stale = ExtensionIntent {
             submission: 1,
@@ -438,6 +522,7 @@ mod tests {
             responses
                 .admit(
                     &(backend.clone() as BackendHandle),
+                    &cursor,
                     &backend.service,
                     &snapshot,
                     stale
@@ -453,6 +538,7 @@ mod tests {
             responses
                 .admit(
                     &(backend.clone() as BackendHandle),
+                    &cursor,
                     &backend.service,
                     &snapshot,
                     wrong
@@ -460,5 +546,121 @@ mod tests {
                 .is_err()
         );
         assert!(backend.try_next().is_none());
+    }
+
+    #[test]
+    fn terminal_responses_reclaim_on_snapshot_removal_or_release_only_after_settlement() {
+        let (backend, snapshot, target) = fixture();
+        let cursor = EventCursor {
+            service: backend.service.clone(),
+            revision: 5,
+        };
+        let mut responses = ExtensionResponses::default();
+        responses
+            .admit(
+                &(backend.clone() as BackendHandle),
+                &cursor,
+                &backend.service,
+                &snapshot,
+                ExtensionIntent {
+                    submission: 1,
+                    target: target.clone(),
+                    answer: ExtensionAnswer::Text("small".into()),
+                },
+            )
+            .unwrap();
+        let request = backend.try_next().unwrap();
+
+        let mut cleared = snapshot.clone();
+        cleared.conversation.pending_extension_request = None;
+        let stale_backend = BackendSnapshot {
+            cursor: EventCursor {
+                service: backend.service.clone(),
+                revision: 4,
+            },
+            registry: Default::default(),
+            sessions: vec![std::sync::Arc::new(cleared.clone())],
+            terminal_agents: Vec::new(),
+            queue_recoveries: Vec::new(),
+        };
+        responses.record_snapshot_removals(
+            &backend.service,
+            &target.session.workspace,
+            &stale_backend,
+            true,
+        );
+        assert!(!responses.responses[0].removed);
+
+        let removed_backend = BackendSnapshot {
+            cursor: EventCursor {
+                service: backend.service.clone(),
+                revision: 6,
+            },
+            ..stale_backend
+        };
+        responses.record_snapshot_removals(
+            &backend.service,
+            &target.session.workspace,
+            &removed_backend,
+            true,
+        );
+        assert!(responses.responses[0].removed);
+        assert!(responses.reclaim_removed().is_empty());
+        assert!(!responses.is_empty());
+
+        request
+            .completion
+            .complete(Ok(CommandResult::Applied { revision: 1 }))
+            .unwrap();
+        assert_eq!(responses.tick(), vec![target.session.clone()]);
+        assert_eq!(responses.reclaim_removed(), vec![target.session.clone()]);
+        assert!(responses.is_empty());
+
+        // SessionReleased also marks removal and reclaims after settlement.
+        responses
+            .admit(
+                &(backend.clone() as BackendHandle),
+                &EventCursor {
+                    service: backend.service.clone(),
+                    revision: 7,
+                },
+                &backend.service,
+                &snapshot,
+                ExtensionIntent {
+                    submission: 2,
+                    target: target.clone(),
+                    answer: ExtensionAnswer::Cancel,
+                },
+            )
+            .unwrap();
+        let request = backend.try_next().unwrap();
+        let lease = RuntimeLease {
+            service: backend.service.clone(),
+            session: target.session.clone(),
+            generation: target.generation,
+        };
+        responses.record_release(
+            &EventCursor {
+                service: backend.service.clone(),
+                revision: 6,
+            },
+            &lease,
+        );
+        assert!(!responses.responses[0].removed);
+        responses.record_release(
+            &EventCursor {
+                service: backend.service.clone(),
+                revision: 8,
+            },
+            &lease,
+        );
+        assert!(responses.responses[0].removed);
+        request
+            .completion
+            .complete(Ok(CommandResult::Applied { revision: 2 }))
+            .unwrap();
+        responses.tick();
+        assert_eq!(responses.reclaim_removed(), vec![target.session]);
+        assert!(responses.is_empty());
     }
 }

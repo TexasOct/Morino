@@ -107,6 +107,7 @@ pub const QUERY_CATALOG: &[&str] = &[
     "session",
     "history",
     "session_history_page",
+    "session_history_around",
     "preview_session_history",
     "settings",
     "resolve_file",

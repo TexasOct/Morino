@@ -23,6 +23,7 @@ use crate::{
 /// Process-local binding request identities. Restored layout tabs reserve their
 /// persisted request so their panel resource key stays stable across restarts.
 static BINDING: AtomicU64 = AtomicU64::new(1 << 63);
+static INCARNATION: AtomicU64 = AtomicU64::new(1);
 
 mod admission;
 mod closing;
@@ -37,6 +38,7 @@ pub use saved::SavedTerminal;
 pub struct Binding<O> {
     /// Binding identity is independent of the workspace observation request.
     pub request: u64,
+    pub incarnation: u64,
     pub authority_request: u64,
     pub retired: Arc<AtomicBool>,
     pub controller: TerminalController,
@@ -57,6 +59,7 @@ impl<O> Binding<O> {
     ) -> Result<Self, String> {
         Ok(Self {
             request,
+            incarnation: INCARNATION.fetch_add(1, Ordering::Relaxed),
             authority_request: request,
             retired: Arc::new(AtomicBool::new(false)),
             controller: TerminalController::start().map_err(|error| error.to_string())?,
@@ -106,6 +109,7 @@ impl<O> Binding<O> {
 impl<O> PartialEq for Binding<O> {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
+            && self.incarnation == other.incarnation
             && self.authority_request == other.authority_request
             && self.scope == other.scope
     }
@@ -118,6 +122,7 @@ impl<O> PartialEq for Binding<O> {
 #[derive(Clone)]
 pub struct BindingView {
     pub request: u64,
+    pub incarnation: u64,
     pub authority_request: u64,
     pub controller: TerminalController,
     pub scope: TerminalScope,
@@ -129,6 +134,7 @@ impl<O> From<&Binding<O>> for BindingView {
     fn from(binding: &Binding<O>) -> Self {
         Self {
             request: binding.request,
+            incarnation: binding.incarnation,
             authority_request: binding.authority_request,
             controller: binding.controller.clone(),
             scope: binding.scope.clone(),
@@ -141,6 +147,7 @@ impl<O> From<&Binding<O>> for BindingView {
 impl PartialEq for BindingView {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
+            && self.incarnation == other.incarnation
             && self.authority_request == other.authority_request
             && self.scope == other.scope
     }
@@ -313,6 +320,7 @@ impl<O: Clone> Registry<O> {
         };
         let binding = Binding {
             request,
+            incarnation: INCARNATION.fetch_add(1, Ordering::Relaxed),
             authority_request: current.authority_request,
             retired: Arc::new(AtomicBool::new(false)),
             controller: TerminalController::start().map_err(|error| error.to_string())?,
@@ -351,6 +359,78 @@ impl<O: Clone> Registry<O> {
             return Err("Saved terminal identity belongs to an unavailable retained owner".into());
         }
         Ok(retained.cloned())
+    }
+
+    /// Rebind active or failed bindings whose previous owner/service died to
+    /// the newly attached workspace observation, preserving logical `request`
+    /// and `WorkspaceTerminalId`. Closing, closed, close-failed and exited
+    /// bindings are never rebound.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebind_disconnected(
+        &mut self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        root: &Path,
+        service: &ServiceId,
+        is_live: impl Fn(&O) -> bool,
+        owner: &O,
+        make_opener: impl Fn() -> DaemonPtyOpener,
+    ) -> Result<Vec<Binding<O>>, String> {
+        self.prune_retired();
+        let mut candidates: Vec<u64> = self
+            .bindings
+            .values()
+            .filter(|binding| {
+                binding.scope.workspace() == workspace
+                    && binding.scope.root() == root
+                    && !binding.retired.load(Ordering::Acquire)
+                    && (&binding.control_service != service || !is_live(&binding.owner))
+                    && binding.controller.latest().is_none_or(|view| {
+                        !matches!(
+                            view.state,
+                            TerminalState::Closing
+                                | TerminalState::Closed
+                                | TerminalState::CloseFailed
+                                | TerminalState::Exited
+                        )
+                    })
+            })
+            .map(|binding| binding.request)
+            .collect();
+        candidates.sort_unstable();
+        let mut rebound = Vec::new();
+        for request_id in candidates {
+            let Some(old) = self.bindings.get(&request_id).cloned() else {
+                continue;
+            };
+            let saved = old.saved();
+            let (opener, agent_intent) = match saved {
+                SavedTerminal::Shell(_) => (Arc::new(make_opener()) as PtyOpener, None),
+                SavedTerminal::Managed { restore, .. } => {
+                    let Some(kind) = restore.kind() else {
+                        continue;
+                    };
+                    (make_opener().managed(kind, Some(restore.clone())), Some(restore))
+                }
+            };
+            let replacement = Binding {
+                request: old.request,
+                incarnation: INCARNATION.fetch_add(1, Ordering::Relaxed),
+                authority_request: request,
+                retired: Arc::new(AtomicBool::new(false)),
+                controller: TerminalController::start().map_err(|error| error.to_string())?,
+                scope: old.scope.clone(),
+                opener,
+                agent_intent,
+                owner: owner.clone(),
+                control_service: service.clone(),
+            };
+            old.retired.store(true, Ordering::Release);
+            self.bindings.insert(request_id, replacement.clone());
+            self.current.entry(workspace.clone()).or_insert(request_id);
+            rebound.push(replacement);
+        }
+        Ok(rebound)
     }
 
     /// A failed display may retain its saved identity. Only a reusable

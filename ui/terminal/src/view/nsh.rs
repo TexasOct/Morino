@@ -317,9 +317,15 @@ impl Grid {
     fn paste_clipboard(self: &Rc<Self>) {
         let Some(frame) = self.frame() else { return };
         let target = (frame.mount, frame.generation);
+        let worker = self.worker.clone();
         let grid = Rc::downgrade(self);
         spawn(async move {
-            let Some(text) = paste::read_clipboard_paste().await else {
+            let Some(text) = paste::read_clipboard_paste(move |mime, bytes| {
+                let worker = worker.clone();
+                Box::pin(async move { worker.stage_image(mime, bytes).await })
+            })
+            .await
+            else {
                 return;
             };
             let Some(grid) = grid.upgrade() else { return };

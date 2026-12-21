@@ -462,7 +462,7 @@ fn row_can_rename_with(
             };
             can && state.link.model.with(|model| {
                 model
-                    .workspaces
+                    .workspaces_for_backend(&key.backend)
                     .iter()
                     .any(|current| &current.key == key && &current.project_id == project)
             })

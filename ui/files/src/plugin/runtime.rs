@@ -247,7 +247,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             root: attached.owner.workspace_root().to_path_buf(),
         });
         if retain_view {
-            self.files.detach_retaining_view(cache_key, &self.view);
+            self.files.detach_retaining_view(cache_key, &mut self.view);
         } else {
             self.files.withdraw(cache_key, &mut self.view);
         }

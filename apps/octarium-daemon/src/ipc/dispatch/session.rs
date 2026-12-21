@@ -243,6 +243,16 @@ pub(crate) fn admit_command(
     } else {
         None
     };
+    let preferred_recovery = if matches!(
+        &command,
+        octarium_api::Command::ClearQueue { .. }
+            | octarium_api::Command::StopWork { .. }
+            | octarium_api::Command::ChangeQueueItem { .. }
+    ) {
+        state.active_recovery_owner_for_origin(origin, &workspace)
+    } else {
+        None
+    };
     let (pending, release_revision) = admit_before_handle(|| {
         state.admit_command(&workspace, &command, || {
             if let Some(owner) = &recovery_owner {
@@ -251,6 +261,8 @@ pub(crate) fn admit_command(
                 handle.permission_decision_command(command.clone(), owner.clone())
             } else if let Some(owner) = &close_owner {
                 handle.session_close_command(command.clone(), owner.clone())
+            } else if preferred_recovery.is_some() {
+                handle.queue_control_command(command.clone(), preferred_recovery.clone())
             } else {
                 handle.command(command.clone())
             }

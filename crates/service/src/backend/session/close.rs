@@ -75,6 +75,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         session: SessionKey,
     ) -> Result<CommandResult, BackendError> {
+        self.abandon_session_closes();
         self.validate_session(&session)?;
         if !self.is_open(&session.session) {
             return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
@@ -116,6 +117,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 capture,
                 token: token.clone(),
                 owner: None,
+                created_at: std::time::Instant::now(),
             },
         );
         let lease = generation.map(|generation| RuntimeLease {

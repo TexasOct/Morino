@@ -15,10 +15,12 @@ use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     git::{
-        OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, WireGitBegin, WireGitJob,
-        WireGitMutationReceipt, WireGitObservation, WireGitOperation, WireGitRequest,
-        WireGitResult, WireGitSnapshot,
+        MAX_GIT_SUMMARY_WORKSPACES, OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN,
+        OPERATION_GIT_SUMMARIES, WireGitBegin, WireGitJob, WireGitMutationReceipt,
+        WireGitObservation, WireGitOperation, WireGitRequest, WireGitResult, WireGitSnapshot,
+        WireGitSummariesReply, WireGitSummariesRequest, WireGitSummaryEntry,
     },
+    ids::{WirePath, WireWorkspaceKey},
 };
 
 pub(super) mod managed_worktree;
@@ -437,6 +439,19 @@ pub fn answer(
             Some(state.workspace_operation()?)
         };
         match request.name.as_str() {
+            OPERATION_GIT_SUMMARIES => {
+                let body: WireGitSummariesRequest =
+                    serde_json::from_value(request.arguments.clone())
+                        .map_err(|e| WireBackendError::invalid(e.to_string()))?;
+                schema(body.schema)?;
+                if body.workspaces.len() > MAX_GIT_SUMMARY_WORKSPACES {
+                    return Err(WireBackendError::invalid(
+                        "too many workspaces requested for Git summaries",
+                    ));
+                }
+                let reply = git_summaries(state, &body)?;
+                serde_json::to_value(reply).map_err(|e| WireBackendError::invalid(e.to_string()))
+            }
             OPERATION_GIT_BEGIN => {
                 let body: WireGitBegin = serde_json::from_value(request.arguments.clone())
                     .map_err(|e| WireBackendError::invalid(e.to_string()))?;
@@ -502,3 +517,124 @@ fn schema(value: u32) -> Result<(), WireBackendError> {
         Err(WireBackendError::invalid("Git schema mismatch"))
     }
 }
+
+fn git_summaries(
+    state: &super::state::DaemonState,
+    request: &WireGitSummariesRequest,
+) -> Result<WireGitSummariesReply, WireBackendError> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let registry = loop {
+        match state.registry_snapshot().and_then(|s| s.to_api()) {
+            Ok(snapshot) => break snapshot,
+            Err(error)
+                if matches!(error.code, WireErrorCode::Busy) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let backend = state.info().backend_id.as_str();
+    let requested: std::collections::HashSet<octarium_domain::workspace::WorkspaceId> = request
+        .workspaces
+        .iter()
+        .filter_map(|wire| wire.to_api().ok())
+        .filter(|key| key.backend.as_str() == backend)
+        .map(|key| key.workspace)
+        .collect();
+    let filter_by_request = !request.workspaces.is_empty();
+    let mut cache: HashMap<PathBuf, Option<(Option<String>, PathBuf, bool)>> = HashMap::new();
+    let mut summaries = Vec::new();
+    for workspace in registry.workspaces {
+        if filter_by_request && !requested.contains(&workspace.id) {
+            continue;
+        }
+        if summaries.len() >= MAX_GIT_SUMMARY_WORKSPACES {
+            break;
+        }
+        let root = workspace.root().to_path_buf();
+        if !root.is_dir() {
+            continue;
+        }
+        let probed = cache
+            .entry(root.clone())
+            .or_insert_with(|| probe_summary(&root));
+        if let Some((branch, worktree, linked_worktree)) = probed {
+            let key = WorkspaceKey {
+                backend: octarium_api::BackendId::parse(backend.to_owned())
+                    .map_err(WireBackendError::invalid)?,
+                workspace: workspace.id,
+            };
+            summaries.push(WireGitSummaryEntry {
+                workspace: WireWorkspaceKey::from(&key),
+                root: WirePath::from_path(&root)?,
+                branch: branch.clone(),
+                worktree: WirePath::from_path(worktree)?,
+                linked_worktree: *linked_worktree,
+            });
+        }
+    }
+    Ok(WireGitSummariesReply {
+        schema: WIRE_SCHEMA_VERSION,
+        summaries,
+    })
+}
+
+fn probe_summary(path: &std::path::Path) -> Option<(Option<String>, PathBuf, bool)> {
+    let rev = run_bounded_git(
+        path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+    )?;
+    let mut lines = rev.lines();
+    let worktree = PathBuf::from(lines.next()?.trim());
+    let git_dir = PathBuf::from(lines.next()?.trim());
+    let common_dir = PathBuf::from(lines.next()?.trim());
+    let branch = run_bounded_git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    Some((branch, worktree, git_dir != common_dir))
+}
+
+fn run_bounded_git(path: &std::path::Path, args: &[&str]) -> Option<String> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = String::new();
+                child.stdout.take()?.read_to_string(&mut stdout).ok()?;
+                return Some(stdout);
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

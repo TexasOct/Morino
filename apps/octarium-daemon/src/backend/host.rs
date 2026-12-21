@@ -71,11 +71,11 @@ impl Host {
         capabilities.features.push(
             octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_IMAGE_EXECUTION.to_owned(),
         );
-        #[cfg(unix)]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         capabilities
             .features
             .push(octarium_wire::files::create::FEATURE_FILE_CREATE.to_owned());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         capabilities
             .features
             .push(octarium_wire::files::create::FEATURE_DIRECTORY_CREATE.to_owned());

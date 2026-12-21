@@ -190,6 +190,7 @@ mod tests {
         });
         Binding {
             request: 1,
+            incarnation: 1,
             authority_request: 1,
             retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             controller,

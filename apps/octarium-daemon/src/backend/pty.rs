@@ -22,12 +22,14 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
-    ids::{WireTerminalAgentSnapshot, WireWorkspaceKey},
+    ids::{WirePath, WireTerminalAgentSnapshot, WireWorkspaceKey},
     pty::{
-        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
-        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, OPERATION_PTY_RESUME, OPERATION_PTY_WRITE,
-        WirePtyAgent, WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput,
-        WirePtyRead, WirePtyResize, WirePtySize, WirePtyStatus, WirePtyTarget, WirePtyWrite,
+        MAX_PTY_STAGED_IMAGE_BYTES, OPERATION_PTY_CLOSE, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP,
+        OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN, OPERATION_PTY_READ, OPERATION_PTY_RESIZE,
+        OPERATION_PTY_RESUME, OPERATION_PTY_STAGE_IMAGE, OPERATION_PTY_WRITE, WirePtyAgent,
+        WirePtyAgentKind, WirePtyListReply, WirePtyListRequest, WirePtyLookup, WirePtyMapping,
+        WirePtyOpen, WirePtyOutput, WirePtyRead, WirePtyResize, WirePtySize, WirePtyStageImage,
+        WirePtyStagedImage, WirePtyStatus, WirePtySummary, WirePtyTarget, WirePtyWrite,
     },
 };
 use rust_pty::{ExitStatus, NativePtySystem, PtyConfig, PtyMaster, PtySystem, WindowSize};
@@ -62,7 +64,18 @@ const EXIT_RETENTION: Duration = Duration::from_secs(60);
 
 enum Input {
     Write(input::Write),
-    Resize(WirePtySize),
+}
+
+#[derive(Default)]
+struct ResizeState {
+    active_input_origin: Option<u64>,
+    origin_sizes: HashMap<u64, WirePtySize>,
+    pending: Option<WirePtySize>,
+    last_size: Option<(u16, u16, u16, u16)>,
+}
+
+fn size_key(size: WirePtySize) -> (u16, u16, u16, u16) {
+    (size.rows, size.columns, size.pixel_width, size.pixel_height)
 }
 
 struct Output {
@@ -88,6 +101,8 @@ struct Terminal {
     closing: AtomicBool,
     output: Mutex<Output>,
     observers: Mutex<Vec<Weak<Notify>>>,
+    resize_state: Mutex<ResizeState>,
+    resize_notify: Arc<Notify>,
     worker: Mutex<Option<Worker>>,
     agent: Mutex<Option<octarium_host::TerminalAgentReporter>>,
 }
@@ -219,6 +234,8 @@ impl PtyService {
             input,
             close_tx,
             observers: Mutex::new(Vec::new()),
+            resize_state: Mutex::default(),
+            resize_notify: Arc::new(Notify::new()),
             closing: AtomicBool::new(false),
             output: Mutex::new(Output {
                 first: 0,
@@ -405,6 +422,7 @@ impl PtyService {
                 .transpose()?,
         })
     }
+    #[cfg(test)]
     pub fn write(
         &self,
         workspace: &WorkspaceKey,
@@ -412,26 +430,63 @@ impl PtyService {
         id: u64,
         bytes: Vec<u8>,
     ) -> Result<(), WireBackendError> {
+        self.write_for_origin(workspace, service, id, bytes, None)
+    }
+    pub(crate) fn write_for_origin(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        bytes: Vec<u8>,
+        origin: Option<u64>,
+    ) -> Result<(), WireBackendError> {
         if bytes.is_empty() || bytes.len() > WRITE_BYTES {
             return Err(WireBackendError::invalid(
                 "PTY writes require 1..=16384 bytes",
             ));
         }
-        self.enqueue(
-            workspace,
-            service,
-            id,
-            Input::Write(input::Write::new(bytes, None)),
-        )
+        let terminal = self.get(workspace, service, id)?;
+        if terminal.closing.load(Ordering::Acquire)
+            || terminal.output.lock_or_recover().finished.is_some()
+        {
+            return Err(failure(WireErrorCode::Stopping, "PTY is closed"));
+        }
+        terminal
+            .input
+            .try_send(Input::Write(input::Write::new(bytes, None)))
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => {
+                    failure(WireErrorCode::Busy, "PTY input queue is full")
+                }
+                mpsc::error::TrySendError::Closed(_) => {
+                    failure(WireErrorCode::Stopping, "PTY worker is closed")
+                }
+            })?;
+        if let Some(origin) = origin {
+            terminal.note_input_origin(origin);
+        }
+        Ok(())
     }
     /// Nonblocking admission; completion follows the original OS writes, outside
     /// authority locks. Dropping admitted work completes Failed, never replays it.
+    #[cfg(test)]
     pub(crate) fn write_observed(
         &self,
         workspace: &WorkspaceKey,
         service: &ServiceId,
         id: u64,
         bytes: Vec<u8>,
+        completion: WriteCompletion,
+    ) {
+        self.write_observed_for_origin(workspace, service, id, bytes, None, completion);
+    }
+    pub(crate) fn write_observed_for_origin(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        bytes: Vec<u8>,
+        origin: Option<u64>,
         completion: WriteCompletion,
     ) {
         let invalid = bytes.is_empty() || bytes.len() > WRITE_BYTES;
@@ -454,14 +509,18 @@ impl PtyService {
             return;
         }
         match terminal.input.try_send(Input::Write(write)) {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(origin) = origin {
+                    terminal.note_input_origin(origin);
+                }
+            }
             Err(
                 mpsc::error::TrySendError::Full(Input::Write(write))
                 | mpsc::error::TrySendError::Closed(Input::Write(write)),
             ) => write.reject(),
-            Err(_) => unreachable!("write admission returns the original write"),
         }
     }
+    #[cfg(test)]
     pub fn resize(
         &self,
         workspace: &WorkspaceKey,
@@ -469,34 +528,76 @@ impl PtyService {
         id: u64,
         size: WirePtySize,
     ) -> Result<(), WireBackendError> {
-        validate_size(size)?;
-        self.enqueue(workspace, service, id, Input::Resize(size))
+        self.resize_for_origin(workspace, service, id, None, size)
     }
-    fn enqueue(
+    pub(crate) fn resize_for_origin(
         &self,
         workspace: &WorkspaceKey,
         service: &ServiceId,
         id: u64,
-        input: Input,
+        origin: Option<u64>,
+        size: WirePtySize,
     ) -> Result<(), WireBackendError> {
+        validate_size(size)?;
         let terminal = self.get(workspace, service, id)?;
         if terminal.closing.load(Ordering::Acquire)
             || terminal.output.lock_or_recover().finished.is_some()
         {
             return Err(failure(WireErrorCode::Stopping, "PTY is closed"));
         }
-        terminal
-            .input
-            .try_send(input)
-            .map_err(|error| match error {
-                mpsc::error::TrySendError::Full(_) => {
-                    failure(WireErrorCode::Busy, "PTY input queue is full")
-                }
-                mpsc::error::TrySendError::Closed(_) => {
-                    failure(WireErrorCode::Stopping, "PTY worker is closed")
-                }
-            })?;
+        terminal.queue_resize(origin, size);
         Ok(())
+    }
+    pub(crate) fn release_origin(&self, origin: u64) {
+        let terminals: Vec<_> = self
+            .state
+            .lock_or_recover()
+            .terminals
+            .values()
+            .cloned()
+            .collect();
+        for terminal in terminals {
+            terminal.release_origin(origin);
+        }
+    }
+    pub(crate) fn list(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+    ) -> Result<WirePtyListReply, WireBackendError> {
+        let state = self.state.lock_or_recover();
+        if state.stopping {
+            return Err(failure(
+                WireErrorCode::Stopping,
+                "daemon PTY service is stopping",
+            ));
+        }
+        let mut terminals: Vec<WirePtySummary> = state
+            .terminals
+            .iter()
+            .filter_map(|(&id, terminal)| {
+                if &terminal.workspace != workspace || &terminal.current_service() != service {
+                    return None;
+                }
+                let output = terminal.output.lock_or_recover();
+                if output.finished.is_some() {
+                    return None;
+                }
+                Some(WirePtySummary {
+                    terminal: id,
+                    identity: terminal.identity.clone(),
+                    agent: terminal.launch.as_ref().map(|launch| launch.kind),
+                    first: output.first,
+                    next: output.first + output.bytes.len() as u64,
+                    status: output.status.clone(),
+                })
+            })
+            .collect();
+        terminals.sort_by_key(|entry| entry.terminal);
+        Ok(WirePtyListReply {
+            schema: WIRE_SCHEMA_VERSION,
+            terminals,
+        })
     }
     pub fn close(
         &self,
@@ -673,6 +774,8 @@ impl PtyService {
                 input,
                 close_tx,
                 observers: Mutex::new(Vec::new()),
+                resize_state: Mutex::default(),
+                resize_notify: Arc::new(Notify::new()),
                 closing: AtomicBool::new(false),
                 output: Mutex::new(Output {
                     first: 0,
@@ -781,6 +884,79 @@ impl Terminal {
             }
             thread::sleep(remaining.min(Duration::from_millis(2)));
         }
+    }
+
+    fn note_input_origin(&self, origin: u64) {
+        let mut notify = false;
+        {
+            let mut resize = self.resize_state.lock_or_recover();
+            let changed = resize.active_input_origin != Some(origin);
+            resize.active_input_origin = Some(origin);
+            if changed
+                && let Some(&size) = resize.origin_sizes.get(&origin)
+                && resize.last_size != Some(size_key(size))
+            {
+                resize.last_size = Some(size_key(size));
+                resize.pending = Some(size);
+                notify = true;
+            }
+        }
+        if notify {
+            self.resize_notify.notify_one();
+        }
+    }
+
+    fn queue_resize(&self, origin: Option<u64>, size: WirePtySize) {
+        let mut notify = false;
+        {
+            let mut resize = self.resize_state.lock_or_recover();
+            match origin {
+                Some(origin) => {
+                    resize.origin_sizes.insert(origin, size);
+                    let blocked_by_other = resize.active_input_origin.is_some_and(|active| {
+                        active != origin && resize.origin_sizes.contains_key(&active)
+                    });
+                    if !blocked_by_other {
+                        resize.last_size = Some(size_key(size));
+                        resize.pending = Some(size);
+                        notify = true;
+                    }
+                }
+                None => {
+                    resize.last_size = Some(size_key(size));
+                    resize.pending = Some(size);
+                    notify = true;
+                }
+            }
+        }
+        if notify {
+            self.resize_notify.notify_one();
+        }
+    }
+
+    fn release_origin(&self, origin: u64) {
+        let mut notify = false;
+        {
+            let mut resize = self.resize_state.lock_or_recover();
+            resize.origin_sizes.remove(&origin);
+            if resize.active_input_origin == Some(origin) {
+                resize.active_input_origin = None;
+                if let Some((_, &size)) = resize.origin_sizes.iter().min_by_key(|(id, _)| *id)
+                    && resize.last_size != Some(size_key(size))
+                {
+                    resize.last_size = Some(size_key(size));
+                    resize.pending = Some(size);
+                    notify = true;
+                }
+            }
+        }
+        if notify {
+            self.resize_notify.notify_one();
+        }
+    }
+
+    fn take_pending_resize(&self) -> Option<WirePtySize> {
+        self.resize_state.lock_or_recover().pending.take()
     }
 
     fn output_changed(&self) {
@@ -1513,6 +1689,11 @@ async fn drive(
             let _ = child.inner.kill();
             escalated = true;
         }
+        if stopping.is_none()
+            && let Some(size) = terminal.take_pending_resize()
+        {
+            master.resize(window_size(size))?;
+        }
         for _ in 0..64 {
             // Keep the channel backpressured instead of consuming input that
             // cannot fit in the worker's independent 1 MiB pending byte budget.
@@ -1521,9 +1702,6 @@ async fn drive(
             }
             match receive.try_recv() {
                 Ok(Input::Write(write)) if stopping.is_none() => pending.push(write),
-                Ok(Input::Resize(size)) if stopping.is_none() => {
-                    master.resize(window_size(size))?;
-                }
                 Ok(_) => {}
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => {
@@ -1616,10 +1794,10 @@ async fn drive(
             message = receive.recv(), if accept_input => {
                 match message {
                     Some(Input::Write(write)) => pending.push(write),
-                    Some(Input::Resize(size)) => master.resize(window_size(size))?,
                     None => terminal.close(),
                 }
             }
+            () = terminal.resize_notify.notified(), if stopping.is_none() => {}
             changed = close_rx.changed(), if stopping.is_none() => {
                 if changed.is_err() {
                     terminal.close();
@@ -1715,6 +1893,27 @@ pub fn answer(
     request: &octarium_protocol::OperationRequest,
 ) -> octarium_protocol::Outcome {
     let result = (|| -> Result<serde_json::Value, WireBackendError> {
+        if request.name.as_str() == OPERATION_PTY_LIST {
+            let body: WirePtyListRequest =
+                serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+            schema(body.schema)?;
+            let workspace = body.workspace.to_api()?;
+            let service = state.handle(origin, &workspace)?.identity();
+            return serde_json::to_value(state.pty.list(&workspace, &service)?).map_err(io_failure);
+        }
+        if request.name.as_str() == OPERATION_PTY_STAGE_IMAGE {
+            let body: WirePtyStageImage =
+                serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+            schema(body.schema)?;
+            let workspace = body.workspace.to_api()?;
+            state.handle(origin, &workspace)?;
+            let path = stage_image_file(&body.mime_type, &body.bytes_base64)?;
+            return serde_json::to_value(WirePtyStagedImage {
+                schema: WIRE_SCHEMA_VERSION,
+                path: WirePath::from_path(&path)?,
+            })
+            .map_err(io_failure);
+        }
         if request.name.as_str() == OPERATION_PTY_LOOKUP {
             let body: WirePtyLookup =
                 serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
@@ -1795,17 +1994,25 @@ pub fn answer(
             OPERATION_PTY_WRITE => {
                 let body: WirePtyWrite =
                     serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
-                state
-                    .pty
-                    .write(&workspace, &service, target.terminal, body.bytes)?;
+                state.pty.write_for_origin(
+                    &workspace,
+                    &service,
+                    target.terminal,
+                    body.bytes,
+                    Some(origin),
+                )?;
                 Ok(serde_json::Value::Null)
             }
             OPERATION_PTY_RESIZE => {
                 let body: WirePtyResize =
                     serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
-                state
-                    .pty
-                    .resize(&workspace, &service, target.terminal, body.size)?;
+                state.pty.resize_for_origin(
+                    &workspace,
+                    &service,
+                    target.terminal,
+                    Some(origin),
+                    body.size,
+                )?;
                 Ok(serde_json::Value::Null)
             }
             OPERATION_PTY_CLOSE => {
@@ -1825,6 +2032,91 @@ fn schema(value: u32) -> Result<(), WireBackendError> {
         Ok(())
     } else {
         Err(WireBackendError::invalid("PTY schema mismatch"))
+    }
+}
+
+fn image_extension_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/bmp" => Some("bmp"),
+        _ => None,
+    }
+}
+
+fn stage_image_file(mime_type: &str, bytes_base64: &str) -> Result<PathBuf, WireBackendError> {
+    use base64::Engine as _;
+    let extension = image_extension_for_mime(mime_type)
+        .ok_or_else(|| WireBackendError::invalid("unsupported image MIME type"))?;
+    let max_b64 = MAX_PTY_STAGED_IMAGE_BYTES.div_ceil(3) * 4 + 4;
+    if bytes_base64.is_empty() || bytes_base64.len() > max_b64 {
+        return Err(WireBackendError::invalid(
+            "invalid staged image payload size",
+        ));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes_base64)
+        .map_err(|_| WireBackendError::invalid("invalid base64 image payload"))?;
+    if bytes.is_empty() || bytes.len() > MAX_PTY_STAGED_IMAGE_BYTES {
+        return Err(WireBackendError::invalid(
+            "invalid staged image byte length",
+        ));
+    }
+    let dir = std::env::temp_dir().join("octarium-terminal-images");
+    write_staged_image(&dir, extension, &bytes)
+}
+
+fn write_staged_image(
+    directory: &Path,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, WireBackendError> {
+    use std::io::Write as _;
+    static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::fs::create_dir_all(directory).map_err(io_failure)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io_failure)?
+        .as_millis();
+    let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed) % 10_000;
+    let path = directory.join(format!("paste-{stamp:013}-{seq:04}.{extension}"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(io_failure)?;
+    file.write_all(bytes).map_err(io_failure)?;
+    prune_staged_images(directory, 16);
+    Ok(path)
+}
+
+fn prune_staged_images(directory: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut pastes: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("paste-"))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    if pastes.len() <= keep {
+        return;
+    }
+    pastes.sort();
+    let stale = pastes.len() - keep;
+    for path in pastes.into_iter().take(stale) {
+        if let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return;
+        }
     }
 }
 

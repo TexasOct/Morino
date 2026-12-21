@@ -23,6 +23,7 @@ const WHEEL_STEPS: i32 = 20;
 pub(super) fn payload_bytes(command: &Command) -> usize {
     match command {
         Command::Text(text) | Command::Paste(text) | Command::Error(text) => text.len(),
+        Command::PasteLocalImage { mime, path } => mime.len() + path.len(),
         Command::Key { key, character, .. } => {
             key.len() + character.as_ref().map_or(0, String::len)
         }
@@ -118,6 +119,24 @@ pub(super) async fn apply(
         Command::Text(text) => operations.write(text.into_bytes()).await,
         Command::Paste(text) => {
             let bytes = crate::input::encode_paste(mode, &text);
+            operations.write(bytes).await
+        }
+        Command::PasteLocalImage { mime, path } => {
+            let Some(bytes) = crate::image_paste::read_bounded(std::path::Path::new(&path)) else {
+                return Ok(());
+            };
+            let rx = controller.stage_image(mime, bytes)?;
+            let staged = rx
+                .await
+                .map_err(|_| "Image staging task stopped before replying".to_owned())?;
+            let quoted = match staged {
+                Ok(remote_path) => crate::image_paste::quote_remote(&remote_path),
+                Err(error) if error.code == octarium_api::ErrorCode::Unsupported => {
+                    crate::image_paste::quote(std::path::Path::new(&path))
+                }
+                Err(_) => return Ok(()),
+            };
+            let bytes = crate::input::encode_paste(mode, &quoted);
             operations.write(bytes).await
         }
         Command::Key {

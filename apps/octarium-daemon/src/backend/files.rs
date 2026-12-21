@@ -1,5 +1,4 @@
 //! Filesystem authority and bounded, connection-owned observation resources.
-#[cfg(unix)]
 pub(in crate::backend) mod create;
 #[cfg(test)]
 mod tests;
@@ -10,7 +9,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
 pub(crate) use create::wire::answer as answer_create;
 use octarium_api::WorkspaceKey;
 use octarium_domain::files::{FileOperationError, MAX_IMAGE_BYTES};
@@ -53,7 +51,6 @@ struct Origin {
     images: HashMap<u64, Image>,
     watches: HashMap<u64, Watch>,
     scopes: HashMap<WorkspaceKey, u64>,
-    #[cfg(unix)]
     creates: HashMap<u64, create::Create>,
 }
 #[derive(Default)]
@@ -61,7 +58,6 @@ struct State {
     origins: HashMap<u64, Origin>,
     tree_holds: HashMap<WorkspaceKey, usize>,
     loading_images: HashMap<u64, u64>,
-    #[cfg(unix)]
     loading_creates: HashMap<u64, u64>,
     next: u64,
     stopping: bool,
@@ -213,7 +209,6 @@ impl FileService {
     pub fn release_scope(&self, origin: u64, workspace: &WorkspaceKey) {
         if let Some(owner) = self.state.lock_or_recover().origins.get_mut(&origin) {
             owner.scopes.remove(workspace);
-            #[cfg(unix)]
             owner
                 .creates
                 .retain(|_, create| &create.workspace != workspace);
@@ -229,7 +224,6 @@ impl FileService {
         let mut state = self.state.lock_or_recover();
         for owner in state.origins.values_mut() {
             owner.scopes.remove(workspace);
-            #[cfg(unix)]
             owner
                 .creates
                 .retain(|_, create| &create.workspace != workspace);
@@ -586,7 +580,6 @@ fn owner_at<'a>(
 }
 fn expire(state: &mut State) {
     for owner in state.origins.values_mut() {
-        #[cfg(unix)]
         owner
             .creates
             .retain(|_, create| create.used.elapsed() < RESOURCE_IDLE);

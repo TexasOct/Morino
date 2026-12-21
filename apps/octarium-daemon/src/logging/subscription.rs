@@ -133,7 +133,6 @@ pub(crate) static INVENTORY: &[&EventSpec] = &[
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SubscriptionMode {
-    Metadata,
     WorkspaceControl,
     Full,
 }
@@ -141,7 +140,6 @@ pub(crate) enum SubscriptionMode {
 impl SubscriptionMode {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Metadata => "metadata",
             Self::WorkspaceControl => "workspace_control",
             Self::Full => "full",
         }
@@ -151,7 +149,6 @@ impl SubscriptionMode {
 impl From<WireSubscriptionMode> for SubscriptionMode {
     fn from(mode: WireSubscriptionMode) -> Self {
         match mode {
-            WireSubscriptionMode::Metadata => Self::Metadata,
             WireSubscriptionMode::WorkspaceControl => Self::WorkspaceControl,
             WireSubscriptionMode::Full => Self::Full,
         }
@@ -162,7 +159,6 @@ impl From<WireSubscriptionMode> for SubscriptionMode {
 pub(crate) enum UpdateKind {
     SessionChanged,
     SessionUpdated,
-    SessionMetadata,
     SessionRemoved,
     SessionReleased,
     Registry,
@@ -176,7 +172,6 @@ impl UpdateKind {
         match self {
             Self::SessionChanged => "session_changed",
             Self::SessionUpdated => "session_updated",
-            Self::SessionMetadata => "session_metadata",
             Self::SessionRemoved => "session_removed",
             Self::SessionReleased => "session_released",
             Self::Registry => "registry",
@@ -188,7 +183,6 @@ impl UpdateKind {
 
     pub(crate) fn of(body: &WireSubscriptionEventBody) -> Self {
         match body {
-            WireSubscriptionEventBody::SessionMetadataChanged { .. } => Self::SessionMetadata,
             WireSubscriptionEventBody::RegistryChanged { .. } => Self::Registry,
             WireSubscriptionEventBody::TerminalAgentsChanged { .. } => Self::TerminalAgents,
             WireSubscriptionEventBody::QueueRecoveriesChanged => Self::QueueRecoveries,
@@ -541,7 +535,7 @@ mod tests {
                 },
                 7,
                 9,
-                SubscriptionMode::Metadata,
+                SubscriptionMode::WorkspaceControl,
             ),
             (service.clone(), 8, 9, SubscriptionMode::Full),
         ];
@@ -707,7 +701,7 @@ mod tests {
         );
         log.update_delivered_at(
             12,
-            UpdateKind::SessionMetadata,
+            UpdateKind::SessionUpdated,
             started + Duration::from_secs(1),
         );
         assert_eq!(logger.health().invalid_fields(), 0);
@@ -720,7 +714,7 @@ mod tests {
         assert_eq!(update[0]["fields"]["kind"], "session_changed");
         assert_eq!(update[1]["fields"]["updates"], 3);
         assert_eq!(update[1]["fields"]["revision"], 12);
-        assert_eq!(update[1]["fields"]["kind"], "session_metadata");
+        assert_eq!(update[1]["fields"]["kind"], "session_updated");
     }
 
     #[test]
@@ -820,29 +814,20 @@ mod tests {
     #[test]
     fn bounded_label_sets_cover_every_enum_variant() {
         assert_eq!(
-            [
-                SubscriptionMode::Metadata,
-                SubscriptionMode::WorkspaceControl,
-                SubscriptionMode::Full
-            ]
-            .map(SubscriptionMode::label),
-            ["metadata", "workspace_control", "full"]
+            [SubscriptionMode::WorkspaceControl, SubscriptionMode::Full]
+                .map(SubscriptionMode::label),
+            ["workspace_control", "full"]
         );
         for mode in [
-            WireSubscriptionMode::Metadata,
             WireSubscriptionMode::WorkspaceControl,
             WireSubscriptionMode::Full,
         ] {
-            assert!(
-                ["metadata", "workspace_control", "full"]
-                    .contains(&SubscriptionMode::from(mode).label())
-            );
+            assert!(["workspace_control", "full"].contains(&SubscriptionMode::from(mode).label()));
         }
         assert_eq!(
             [
                 UpdateKind::SessionChanged,
                 UpdateKind::SessionUpdated,
-                UpdateKind::SessionMetadata,
                 UpdateKind::SessionRemoved,
                 UpdateKind::SessionReleased,
                 UpdateKind::Registry,
@@ -854,7 +839,6 @@ mod tests {
             [
                 "session_changed",
                 "session_updated",
-                "session_metadata",
                 "session_removed",
                 "session_released",
                 "registry",

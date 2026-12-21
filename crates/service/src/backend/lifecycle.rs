@@ -8,6 +8,8 @@ mod preparation;
 mod release;
 mod retirement;
 
+#[cfg(test)]
+pub(in crate::backend) use close_ownership::SESSION_CLOSE_PREPARATION_TTL;
 pub(in crate::backend) use close_ownership::{is_session_close, revoked};
 pub(in crate::backend) use opening::{
     ColdReadingState, OpeningState, retain_query_outcome, session_error,

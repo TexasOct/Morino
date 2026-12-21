@@ -420,12 +420,13 @@ impl Editor {
             return 0;
         }
         let now = Instant::now();
+        if self
+            .0
+            .last_disk_check
+            .lock_or_recover()
+            .is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN)
         {
-            let mut last = self.0.last_disk_check.lock_or_recover();
-            if last.is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN) {
-                return 0;
-            }
-            *last = Some(now);
+            return 0;
         }
         let (active, targets): (Option<WorkspaceFileId>, Vec<(WorkspaceFileId, u64)>) = {
             let view = self.0.view.lock_or_recover();
@@ -440,6 +441,9 @@ impl Editor {
                 .collect();
             (view.active.clone(), targets)
         };
+        if targets.is_empty() {
+            return 0;
+        }
         let mut ordered = targets;
         ordered.sort_by_key(|(file, _)| Some(file) != active.as_ref());
         let mut sent = 0;
@@ -455,6 +459,9 @@ impl Editor {
             {
                 sent += 1;
             }
+        }
+        if sent > 0 {
+            *self.0.last_disk_check.lock_or_recover() = Some(now);
         }
         sent
     }
@@ -874,12 +881,16 @@ impl Actor {
                 if self.pending_opens.contains_key(&file) {
                     return;
                 }
-                self.sequence += 1;
-                self.pending_opens.insert(file.clone(), self.sequence);
+                let Some(sequence) = self.sequence.checked_add(1) else {
+                    self.error = Some("Editor operation sequence exhausted".into());
+                    return;
+                };
+                self.sequence = sequence;
+                self.pending_opens.insert(file.clone(), sequence);
                 self.run(
                     scope,
                     file.clone(),
-                    self.sequence,
+                    sequence,
                     access::Operation::Resolve(file),
                 );
             }
@@ -1066,13 +1077,17 @@ impl Actor {
                         self.active = Some(canonical);
                         return;
                     }
-                    self.sequence += 1;
+                    let Some(sequence) = self.sequence.checked_add(1) else {
+                        self.error = Some("Editor operation sequence exhausted".into());
+                        return;
+                    };
+                    self.sequence = sequence;
                     let mut document = match Document::new(
                         outcome.scope.workspace.clone(),
                         canonical.clone(),
-                        self.sequence,
+                        sequence,
                         self.drafts.clone(),
-                        draft_completion(&self.weak, canonical.clone(), self.sequence),
+                        draft_completion(&self.weak, canonical.clone(), sequence),
                     ) {
                         Ok(mut document) => {
                             document.set_wake(self.wake.clone());
@@ -1290,11 +1305,16 @@ fn install(shared: &Arc<Shared>, actor: Actor) {
     *slot = Some(actor);
     let Some(actor) = slot.as_mut() else { return };
     {
+        let mut edits = shared.edits.lock_or_recover();
+        actor.apply_edits(&mut edits);
+    }
+    {
         let mut pending = shared.pending.lock_or_recover();
         for command in pending.drain(..) {
             actor.command(command);
         }
     }
+    actor.remove_closed();
     publish(shared, actor);
 }
 

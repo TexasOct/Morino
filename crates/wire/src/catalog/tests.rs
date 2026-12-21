@@ -223,6 +223,14 @@ fn every_query_variant_converts_and_is_advertised() {
             session: session.clone(),
             since: Some("entry-1".into()),
         },
+        Query::SessionHistoryAround {
+            target: api::MessageKey {
+                session: session.clone(),
+                source_epoch: 1,
+                native_session: octarium_domain::SessionId::new("native-1"),
+                entry_id: "entry-1".into(),
+            },
+        },
         Query::PreviewSessionHistory {
             session: session.clone(),
             source: std::path::PathBuf::from("/tmp/history.jsonl"),
@@ -742,6 +750,14 @@ fn every_query_has_a_nonempty_fixture_and_roundtrips() {
             session: session.clone(),
             since: Some("entry-1".into()),
         },
+        Query::SessionHistoryAround {
+            target: api::MessageKey {
+                session: session.clone(),
+                source_epoch: 1,
+                native_session: octarium_domain::SessionId::new("native-1"),
+                entry_id: "entry-1".into(),
+            },
+        },
         Query::PreviewSessionHistory {
             session: session.clone(),
             source: std::path::PathBuf::from("/tmp/history.jsonl"),
@@ -1183,6 +1199,8 @@ fn schema_mismatch_is_refused_at_the_request_and_bootstrap() {
         schema: crate::WIRE_SCHEMA_VERSION + 1,
         service: wire_service(),
         capabilities: WireCapabilities::catalog(),
+        can_manage_host: true,
+        can_manage_pairing: true,
     };
     let error = bootstrap
         .check_schema()

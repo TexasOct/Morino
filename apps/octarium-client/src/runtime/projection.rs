@@ -246,7 +246,7 @@ mod tests {
             FileBrowser::subscribe(
                 scope(),
                 "root".into(),
-                || Err("tree observation failed".into()),
+                || Err("tree read failed".into()),
                 worker.request.clone(),
                 FileTreePreferences::default(),
                 Disclosure {
@@ -262,7 +262,7 @@ mod tests {
             files.snapshot().value.view.error.is_some()
         });
         let view = files.snapshot().value.view;
-        assert_eq!(view.error.as_deref(), Some("tree observation failed"));
+        assert_eq!(view.error.as_deref(), Some("tree read failed"));
         assert_eq!(
             view.preferences_error.as_deref(),
             Some("preference bootstrap refused")

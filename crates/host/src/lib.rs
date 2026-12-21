@@ -33,7 +33,6 @@ mod runtime {
 mod backend_host;
 mod config;
 pub mod execution_reservations;
-mod services;
 
 #[cfg(test)]
 #[path = "../tests/support/test_support.rs"]
@@ -49,7 +48,6 @@ pub use octarium_service::{
     SUBSCRIPTION_CAPACITY, TerminalAgentAdmission, TerminalAgentReporter,
     capabilities::desktop as desktop_capabilities,
 };
-pub use services::{AppServices, BACKEND_SHUTDOWN_TIMEOUT};
 
 /// Desktop startup activation helper.
 ///

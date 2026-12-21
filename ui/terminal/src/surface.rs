@@ -387,17 +387,26 @@ impl PanelInstance for TerminalInstance {
                 Rc::new(RefCell::new(None));
             effect(move || {
                 let _ = watch_state.binding_version.get();
-                if binding_signal.with_untracked(Option::is_some) {
-                    return;
-                }
-                if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
-                    return;
-                }
+                let current_incarnation =
+                    binding_signal.with_untracked(|b| b.as_ref().map(|b| b.incarnation));
                 let Some(backend) = watch_state.backend.as_ref() else {
                     return;
                 };
                 if let Some(next) = backend.binding(request) {
-                    binding_signal.set(Some(next));
+                    if current_incarnation != Some(next.incarnation) {
+                        if !TerminalDock::can_reclaim(
+                            watch_state.mounts.composing().get_untracked(),
+                        ) {
+                            return;
+                        }
+                        binding_signal.set(Some(next));
+                    }
+                    return;
+                }
+                if current_incarnation.is_some() {
+                    return;
+                }
+                if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
                     return;
                 }
                 let Some(restored) = &restored else {
@@ -441,7 +450,7 @@ impl PanelInstance for TerminalInstance {
             .h_full()
             .child(each(
                 move || binding_signal.get().into_iter().collect::<Vec<_>>(),
-                |binding| binding.request,
+                |binding| (binding.request, binding.incarnation),
                 move |live_binding, _| {
                     let binding = live_binding.get_untracked();
                     let req = binding.request;
@@ -558,8 +567,14 @@ impl PanelInstance for TerminalInstance {
             // restored from disk instead of dropping it on the first capture.
             return self.saved_label.clone();
         };
-        let workspace = self.host.snapshot.workspace_id.get_untracked()?;
-        let workspace = serde_json::from_str::<WorkspaceKey>(&workspace).ok()?;
+        let workspace = backend
+            .binding(self.request)
+            .map(|binding| binding.scope.workspace().clone())
+            .or_else(|| self.restored.as_ref().map(|restored| restored.workspace.clone()))
+            .or_else(|| {
+                let raw = self.host.snapshot.workspace_id.get_untracked()?;
+                serde_json::from_str::<WorkspaceKey>(&raw).ok()
+            })?;
         encode_saved_terminal(&workspace, saved).or_else(|| self.saved_label.clone())
     }
 

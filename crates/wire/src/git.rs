@@ -31,6 +31,32 @@ pub struct WireGitBranchNode {
 pub const OPERATION_GIT_BEGIN: &str = "git.begin";
 pub const OPERATION_GIT_RUN: &str = "git.run";
 pub const OPERATION_GIT_CANCEL: &str = "git.cancel";
+pub const OPERATION_GIT_SUMMARIES: &str = "git.summaries.v1";
+pub const MAX_GIT_SUMMARY_WORKSPACES: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireGitSummariesRequest {
+    pub schema: u32,
+    pub workspaces: Vec<WireWorkspaceKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireGitSummaryEntry {
+    pub workspace: WireWorkspaceKey,
+    pub root: WirePath,
+    pub branch: Option<String>,
+    pub worktree: WirePath,
+    pub linked_worktree: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireGitSummariesReply {
+    pub schema: u32,
+    pub summaries: Vec<WireGitSummaryEntry>,
+}
 
 impl WireGitGraphFilter {
     pub fn has_structured_filters(&self) -> bool {
@@ -1189,5 +1215,34 @@ mod tests {
         assert_eq!(value["content"]["kind"], "conflict");
         let decoded: WireGitWorktreeDiff = serde_json::from_value(value).unwrap();
         assert_eq!(api::GitWorktreeDiff::try_from(decoded).unwrap(), result);
+    }
+
+    #[test]
+    fn summaries_request_and_reply_round_trip_strictly() {
+        let workspace = WireWorkspaceKey::from(&octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("tests").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        });
+        let request = WireGitSummariesRequest {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            workspaces: vec![workspace.clone()],
+        };
+        let encoded = serde_json::to_value(&request).unwrap();
+        let decoded: WireGitSummariesRequest = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let reply = WireGitSummariesReply {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            summaries: vec![WireGitSummaryEntry {
+                workspace,
+                root: WirePath::from_path(std::path::Path::new("/repo")).unwrap(),
+                branch: Some("main".into()),
+                worktree: WirePath::from_path(std::path::Path::new("/repo")).unwrap(),
+                linked_worktree: false,
+            }],
+        };
+        let encoded = serde_json::to_value(&reply).unwrap();
+        let decoded: WireGitSummariesReply = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, reply);
     }
 }

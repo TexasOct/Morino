@@ -52,7 +52,7 @@ const ADMISSION_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
     match request.name.as_str() {
         OPERATION_BACKEND_INFO => completed(&state.info()),
-        OPERATION_BOOTSTRAP => completed(&state.bootstrap()),
+        OPERATION_BOOTSTRAP => completed(&state.bootstrap_for_origin(origin)),
         octarium_wire::workspace::browser_links::OPERATION => {
             registry::browser_links(state, origin, request)
         }
@@ -63,7 +63,6 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         | octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION => {
             crate::backend::provisioning::answer_execution(state, request)
         }
-        #[cfg(unix)]
         octarium_wire::files::create::OPERATION_FILE_CREATE => {
             crate::backend::files::answer_create(state, origin, request)
         }
@@ -72,7 +71,8 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         }
         octarium_wire::git::OPERATION_GIT_BEGIN
         | octarium_wire::git::OPERATION_GIT_RUN
-        | octarium_wire::git::OPERATION_GIT_CANCEL => git::answer(state, origin, request),
+        | octarium_wire::git::OPERATION_GIT_CANCEL
+        | octarium_wire::git::OPERATION_GIT_SUMMARIES => git::answer(state, origin, request),
         octarium_wire::pty::OPERATION_PTY_OPEN
         | octarium_wire::pty::OPERATION_PTY_RESUME
         | octarium_wire::pty::OPERATION_PTY_MAPPING
@@ -80,7 +80,9 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         | octarium_wire::pty::OPERATION_PTY_READ
         | octarium_wire::pty::OPERATION_PTY_WRITE
         | octarium_wire::pty::OPERATION_PTY_RESIZE
-        | octarium_wire::pty::OPERATION_PTY_CLOSE => pty::answer(state, origin, request),
+        | octarium_wire::pty::OPERATION_PTY_CLOSE
+        | octarium_wire::pty::OPERATION_PTY_LIST
+        | octarium_wire::pty::OPERATION_PTY_STAGE_IMAGE => pty::answer(state, origin, request),
         OPERATION_REGISTRY_REGISTER_PROJECT => registry::register_project(state, request),
         OPERATION_REGISTRY_REGISTER_WORKSPACE => registry::register_workspace(state, request),
         octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES => {
@@ -109,15 +111,17 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::local_tls::OPERATION_LOCAL_TLS_ENROLL => {
             crate::local_tls::enroll(state, request)
         }
-        octarium_wire::pairing::OPERATION_PAIRING_BEGIN => crate::remote_tls::begin(state, request),
+        octarium_wire::pairing::OPERATION_PAIRING_BEGIN => {
+            crate::remote_tls::begin(state, origin, request)
+        }
         octarium_wire::pairing::OPERATION_PAIRING_STATUS => {
             crate::remote_tls::status(state, request)
         }
         octarium_wire::pairing::OPERATION_PAIRING_DECIDE => {
-            crate::remote_tls::decide(state, request)
+            crate::remote_tls::decide(state, origin, request)
         }
         octarium_wire::pairing::OPERATION_PAIRING_CANCEL => {
-            crate::remote_tls::cancel(state, request)
+            crate::remote_tls::cancel(state, origin, request)
         }
         octarium_wire::pairing::OPERATION_PAIRING_REVOKE => {
             crate::remote_tls::revoke(state, request)

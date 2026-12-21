@@ -6,25 +6,23 @@ use octarium_api::{
         summary::{Inventory, WorkspaceActivity, reduce_activity},
     },
 };
-use octarium_ui_core::ipc::{
-    inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
-    observe::{OpenAck, PreparedOpen},
-    request::{RequestError, Requests},
-    subscription::BoundSubscription,
+use octarium_ui_core::{
+    ipc::{
+        inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
+        observe::{OpenAck, PreparedOpen},
+        request::{RequestError, Requests},
+        subscription::BoundSubscription,
+    },
+    runtime::clock::AwakeDeadline,
 };
 use octarium_wire::{lifecycle::WireSubscriptionEventBody, observe::Receiver};
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, sync::Arc, thread, time::Duration};
 
 pub struct Members {
     stream: BoundSubscription,
     receiver: Receiver,
     pending: Option<OpenAck>,
-    baseline_deadline: Option<Instant>,
+    baseline_deadline: Option<AwakeDeadline>,
     _owner: Arc<dyn Send + Sync>,
 }
 
@@ -83,7 +81,7 @@ impl Members {
                 None => return Ok(None),
                 Some(()) => {
                     self.pending = None;
-                    self.baseline_deadline = Some(Instant::now() + Duration::from_secs(5));
+                    self.baseline_deadline = Some(AwakeDeadline::after(Duration::from_secs(5)));
                 }
             }
         }
@@ -104,7 +102,7 @@ impl Members {
         if !changed {
             return if self
                 .baseline_deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
+                .is_some_and(|deadline| deadline.is_expired())
             {
                 Err(())
             } else {

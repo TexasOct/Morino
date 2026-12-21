@@ -129,34 +129,21 @@ fn install_link_services(state: &SharedState, host: HostBridge) {
     services.register(Rc::new(file_host));
 }
 
-fn normalize_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut normalized = std::path::PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                if !normalized.pop() {
-                    return None;
-                }
-            }
-            std::path::Component::CurDir => {}
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    Some(normalized)
-}
-
 fn resolve_link_file_id(
     target: &FileTarget,
     workspace_root: Option<&std::path::Path>,
 ) -> Option<WorkspaceFileId> {
-    let raw = if target.path.is_absolute() {
-        target.path.clone()
+    let target_text = target.path.to_str()?;
+    let root_text = workspace_root.and_then(|root| root.to_str());
+    let raw = if octarium_paths::remote::is_remote_absolute(target_text) {
+        target_text.to_owned()
     } else {
-        workspace_root?.join(&target.path)
+        octarium_paths::remote::remote_join(root_text?, target_text)
     };
-    let normalized = normalize_path(&raw)?;
-    if let Some(root) = workspace_root.and_then(normalize_path)
-        && let Ok(relative) = normalized.strip_prefix(&root)
+    let normalized = octarium_paths::remote::remote_normalize(&raw)?;
+    if let Some(root) = root_text
+        && let Some(relative) = octarium_paths::remote::remote_strip_prefix(&normalized, root)
+        && !relative.is_empty()
         && let Ok(file) = WorkspaceFileId::new(relative)
     {
         return Some(file);

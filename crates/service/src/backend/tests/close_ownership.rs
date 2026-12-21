@@ -317,3 +317,34 @@ fn eof_preserves_local_preparation_and_fresh_connection_custody() {
         RequestPoll::Ready(Ok(_))
     ));
 }
+
+#[test]
+fn stale_uncommitted_close_preparation_expires_after_ttl() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "expired-close");
+    let owner = SessionCloseOwner::default();
+    let token = prepare(&mut h, &key, &owner, 0);
+    h.worker
+        .state
+        .lifecycle
+        .session_closes
+        .get_mut(&token.sequence)
+        .unwrap()
+        .created_at = std::time::Instant::now()
+        - crate::backend::lifecycle::SESSION_CLOSE_PREPARATION_TTL
+        - Duration::from_secs(1);
+    assert_eq!(h.worker.abandon_session_closes(), 1);
+    assert!(h.worker.state.lifecycle.session_closes.is_empty());
+    assert!(h.worker.state.sessions.contains(&key.session));
+    assert!(
+        h.worker
+            .state
+            .services
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
+}

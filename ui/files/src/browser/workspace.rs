@@ -239,10 +239,11 @@ impl Runtime {
         *view = FilesView::default();
     }
 
-    pub fn detach_retaining_view(&mut self, key: Option<TreeCacheKey>, view: &FilesView) {
+    pub fn detach_retaining_view(&mut self, key: Option<TreeCacheKey>, view: &mut FilesView) {
         if let Some(key) = key {
             self.cache.remember_retained(key, view);
         }
+        view.error = None;
         self.browser = None;
         self.admission_error = None;
     }

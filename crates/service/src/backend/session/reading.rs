@@ -137,6 +137,10 @@ impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<
 
     /// Refreshes the complete durable read index at most once per interval.
     /// Only sessions whose index entry changed are republished.
+    pub(in crate::backend) fn invalidate_read_registry_cache(&mut self) {
+        self.state.services.reading.last_refresh = None;
+    }
+
     pub(in crate::backend) fn refresh_session_read_registry(&mut self, now: Instant) {
         if self
             .state
@@ -305,6 +309,7 @@ impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<
                 "read target is not a canonical branch message",
             ));
         };
+        let at_latest = target + 1 == branch.len();
         if let Some(old) = &source.read_through {
             let same_scope = old.session == source.session
                 && old.source_epoch == source.source_epoch
@@ -345,6 +350,11 @@ impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<
                 .registry
                 .sessions
                 .insert(session.clone(), committed);
+            if at_latest
+                && let Some(resource) = self.state.sessions.get_mut(&session)
+            {
+                resource.clear_unread_activity();
+            }
         }
         self.publish_session(&session)?;
         Ok(result)

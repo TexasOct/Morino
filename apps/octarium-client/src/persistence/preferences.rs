@@ -163,18 +163,20 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePrefe
 /// Device-local file-tree preferences for clients without a local daemon
 /// preference store (e.g. iOS connecting to paired remote hosts).
 pub struct DeviceFileTreePreferences {
+    path: std::path::PathBuf,
     state: std::sync::Mutex<octarium_domain::settings::file_tree::FileTreePreferences>,
 }
 
 impl DeviceFileTreePreferences {
     pub fn load(directory: &Path) -> Self {
-        let initial =
-            ClientPreferenceStore::read_local_document(&directory.join("client-state-v4.json"))
-                .ok()
-                .flatten()
-                .map(|document| document.file_tree)
-                .unwrap_or_default();
+        let path = directory.join("client-state-v4.json");
+        let initial = ClientPreferenceStore::read_local_document(&path)
+            .ok()
+            .flatten()
+            .map(|document| document.file_tree)
+            .unwrap_or_default();
         Self {
+            path,
             state: std::sync::Mutex::new(initial),
         }
     }
@@ -193,6 +195,8 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for DeviceFileTreePref
         &self,
         preferences: octarium_domain::settings::file_tree::FileTreePreferences,
     ) -> Result<(), String> {
+        ClientPreferenceStore::save_local_file_tree(&self.path, preferences)
+            .map_err(|e| e.to_string())?;
         *self.state.lock().unwrap_or_else(|p| p.into_inner()) = preferences;
         Ok(())
     }
@@ -509,6 +513,8 @@ mod tests {
                             epoch: 9,
                         },
                         capabilities: WireCapabilities::catalog(),
+                        can_manage_host: true,
+                        can_manage_pairing: true,
                     })
                     .unwrap(),
                 },
@@ -572,5 +578,7 @@ mod tests {
         updated.show_hidden = !updated.show_hidden;
         store.save_file_tree(updated).unwrap();
         assert_eq!(store.file_tree(), Some(updated));
+        let reloaded = DeviceFileTreePreferences::load(directory.path());
+        assert_eq!(reloaded.file_tree(), Some(updated));
     }
 }

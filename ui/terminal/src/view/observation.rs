@@ -334,6 +334,25 @@ impl Worker {
         )
     }
 
+    pub(super) async fn stage_image(
+        &self,
+        mime_type: String,
+        bytes: Vec<u8>,
+    ) -> Result<String, octarium_api::BackendError> {
+        let rx = self
+            .controller
+            .stage_image(mime_type, bytes)
+            .map_err(|detail| {
+                octarium_api::BackendError::new(octarium_api::ErrorCode::Closed, detail)
+            })?;
+        rx.await.map_err(|_| {
+            octarium_api::BackendError::new(
+                octarium_api::ErrorCode::UnknownOutcome,
+                "image staging task ended before replying",
+            )
+        })?
+    }
+
     /// Admit one native command under the admission epoch, then send. Only the
     /// metadata lock and a bounded channel send happen here; no IO.
     pub(super) fn submit(&self, event: Event) -> Result<(), String> {

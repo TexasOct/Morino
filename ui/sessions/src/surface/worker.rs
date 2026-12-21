@@ -157,6 +157,17 @@ impl SessionBinding {
         }
     }
 
+    fn sync_reading_to_worker(&self) {
+        if let Some(handle) = &self.handle {
+            let scope = self.scope.get_untracked();
+            handle.set_reading_sessions(
+                scope.request,
+                scope.service,
+                self.reading_sessions.borrow().clone(),
+            );
+        }
+    }
+
     pub(super) fn set_reading(&self, key: &SessionKey, reading: bool) {
         {
             let mut set = self.reading_sessions.borrow_mut();
@@ -166,6 +177,7 @@ impl SessionBinding {
                 set.remove(key);
             }
         }
+        self.sync_reading_to_worker();
         if reading && let Some(activity_sig) = self.activity.try_with(|sig| *sig) {
             let mut next = activity_sig.get_untracked();
             next.read(key);
@@ -433,6 +445,7 @@ impl SessionBinding {
                 }
                 self.scope.set(scope.clone());
                 self.window.store.set(Default::default());
+                self.sync_reading_to_worker();
             }
             if let Some(value) = publication {
                 let marks = value.watermarks;

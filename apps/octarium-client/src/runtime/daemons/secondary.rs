@@ -93,6 +93,18 @@ impl SecondaryDaemon {
                 snapshot::DaemonEndpointSummary::Remote { host, port }
             }
         };
+        let (can_manage_host, can_manage_pairing) = if self.connected {
+            self.owner
+                .as_ref()
+                .and_then(|owner| owner.control().ok())
+                .map(|control| {
+                    let bootstrap = control.bootstrap();
+                    (bootstrap.can_manage_host, bootstrap.can_manage_pairing)
+                })
+                .unwrap_or((false, false))
+        } else {
+            (false, false)
+        };
         snapshot::DaemonRow {
             id: Some(self.record.id.clone()),
             key: self.record.id.as_str().to_owned(),
@@ -109,6 +121,8 @@ impl SecondaryDaemon {
             connecting,
             connected: self.connected,
             connect_supported: !self.record.configuration.endpoint.is_unsupported(),
+            can_manage_host,
+            can_manage_pairing,
             member_feed: self.cached.member_feed,
             link_health: self.link_health,
             reconnect: self.reconnect.snapshot(),

@@ -1211,7 +1211,9 @@ impl FrameState {
         let mut found = false;
         let mut strongest = StatusLight::Normal;
         for instance in self.instances.values() {
-            if instance.slot != SurfaceSlot::Tiling {
+            if instance.slot != SurfaceSlot::Tiling
+                || instance.key.workspace_scope.as_deref() != Some(raw.as_str())
+            {
                 continue;
             }
             if let Some(memo) = instance.instance.tab_status() {

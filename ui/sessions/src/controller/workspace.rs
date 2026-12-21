@@ -329,6 +329,9 @@ impl SessionController {
         result
             .dirty_sessions
             .extend(self.permission_decisions.reclaim_removed());
+        result
+            .dirty_sessions
+            .extend(self.extension_responses.reclaim_removed());
         self.workspace_state.permission_ready =
             self.client.permission_consumer.is_some() && !self.client.closed;
         let permission_projection = (
@@ -425,6 +428,8 @@ impl SessionController {
                             && self.client.subscription.is_some() =>
                     {
                         self.permission_decisions
+                            .record_release(&event.cursor, lease);
+                        self.extension_responses
                             .record_release(&event.cursor, lease);
                     }
                     BackendEvent::QueueRecoveriesChanged => self.client.refresh_observations(),

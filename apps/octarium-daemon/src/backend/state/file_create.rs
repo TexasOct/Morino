@@ -120,7 +120,7 @@ impl DaemonState {
 mod tests {
     use std::time::{Duration, Instant};
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     use octarium_api::files::operations::FileOperationRefusal;
     use octarium_api::files::operations::{FileCreateKind, FileOperationId, FileOperationStatus};
     use octarium_wire::catalog::WireWorkspacePoll;
@@ -389,7 +389,7 @@ mod tests {
                 },
             )
             .unwrap();
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             assert!(matches!(
                 reply.value,
                 WireFileCreateValue::Original {
@@ -403,9 +403,9 @@ mod tests {
                     ..
                 }
             ));
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             assert!(!dir.path().join("project/folder").exists());
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             {
                 assert!(matches!(
                     reply.value,
@@ -663,7 +663,7 @@ mod tests {
                 ),
             )
             .unwrap();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             assert!(matches!(
                 receipt.status,
@@ -671,7 +671,7 @@ mod tests {
             ));
             assert!(dir.path().join("project/folder").is_dir());
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             assert!(matches!(
                 receipt.status,

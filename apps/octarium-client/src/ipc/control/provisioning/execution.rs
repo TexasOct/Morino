@@ -124,6 +124,8 @@ mod tests {
             schema: WIRE_SCHEMA_VERSION,
             service: expected.into(),
             capabilities,
+            can_manage_host: true,
+            can_manage_pairing: true,
         }
     }
 

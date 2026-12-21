@@ -62,6 +62,20 @@ impl DaemonState {
             })
     }
 
+    pub(crate) fn active_recovery_owner_for_origin(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+    ) -> Option<QueueRecoveryOwner> {
+        self.recovery_grants
+            .lock_or_recover()
+            .values()
+            .find(|entry| {
+                entry.origin == origin && &entry.workspace == workspace && !entry.owner.is_revoked()
+            })
+            .map(|entry| entry.owner.clone())
+    }
+
     pub(crate) fn release_recovery(
         &self,
         origin: u64,

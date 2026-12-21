@@ -129,6 +129,17 @@ pub trait PtyOpen: Send + Sync + 'static {
     }
     /// Refresh the mapping of an existing terminal id without spawning.
     fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String>;
+    /// Stage an encoded clipboard image on the daemon host and return its path.
+    fn stage_image(
+        &self,
+        _mime_type: &str,
+        _bytes: &[u8],
+    ) -> Result<String, octarium_api::BackendError> {
+        Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
+            "daemon does not support image staging",
+        ))
+    }
 }
 
 /// A cloneable opening capability.

@@ -222,6 +222,7 @@ struct Inner {
     closed: Arc<AtomicBool>,
     display_active: Arc<AtomicBool>,
     recapture: Arc<AtomicBool>,
+    latest_opener: Arc<Mutex<Option<PtyOpener>>>,
 
     colors: Arc<Mutex<Option<[[u8; 3]; 2]>>>,
 }
@@ -338,6 +339,7 @@ impl TerminalController {
                 closed,
                 display_active,
                 recapture,
+                latest_opener: Arc::new(Mutex::new(None)),
                 colors,
             }),
         })
@@ -351,6 +353,7 @@ impl TerminalController {
         scope: TerminalScope,
         opener: PtyOpener,
     ) -> Result<(), String> {
+        *self.inner.latest_opener.lock_or_recover() = Some(opener.clone());
         self.send(Command::Launch {
             request,
             scope,
@@ -367,6 +370,7 @@ impl TerminalController {
         scope: TerminalScope,
         opener: PtyOpener,
     ) -> Result<(), String> {
+        *self.inner.latest_opener.lock_or_recover() = Some(opener.clone());
         self.send_entry(
             Command::Launch {
                 request,
@@ -385,12 +389,33 @@ impl TerminalController {
         opener: PtyOpener,
         terminal: u64,
     ) -> Result<(), String> {
+        *self.inner.latest_opener.lock_or_recover() = Some(opener.clone());
         self.send(Command::Attach {
             request,
             scope,
             opener,
             terminal,
         })
+    }
+
+    /// Stage an encoded clipboard image via the latest admitted PTY opener.
+    pub(crate) fn stage_image(
+        &self,
+        mime_type: String,
+        bytes: Vec<u8>,
+    ) -> Result<tokio::sync::oneshot::Receiver<Result<String, octarium_api::BackendError>>, String>
+    {
+        let opener = self
+            .inner
+            .latest_opener
+            .lock_or_recover()
+            .clone()
+            .ok_or_else(|| "Terminal opener is unavailable".to_owned())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::executor::runtime().spawn_blocking(move || {
+            let _ = tx.send(opener.stage_image(&mime_type, &bytes));
+        });
+        Ok(rx)
     }
 
     /// Wake the observer thread to re-check its stream without altering input.

@@ -85,6 +85,16 @@ impl Recoveries {
         for recovery in recoveries {
             self.discover_key(&recovery.key);
         }
+        if let Some(custody) = &mut self.custody {
+            for transfer in &mut custody.transfers {
+                if matches!(transfer.phase, Phase::Claim)
+                    && !recoveries.iter().any(|r| r.key == transfer.key)
+                {
+                    transfer.phase = Phase::Done;
+                    transfer.status = "Returned queue work was already recovered.".into();
+                }
+            }
+        }
     }
     pub(crate) fn discover_key(&mut self, key: &QueueRecoveryKey) {
         let Some(custody) = &mut self.custody else {
@@ -174,6 +184,13 @@ impl Recoveries {
                                 "Returned queue work saved locally and acknowledged.".into();
                         }
                         Err(error)
+                            if error.code == ErrorCode::NotFound
+                                && valid_request(&request, &custody.service) =>
+                        {
+                            transfer.phase = Phase::Done;
+                            transfer.status = "Returned queue work was already recovered.".into();
+                        }
+                        Err(error)
                             if retryable(error.code)
                                 && valid_request(&request, &custody.service) =>
                         {
@@ -255,6 +272,11 @@ impl Recoveries {
                         transfer.status = "Invalid recovery request identity; no replay.".into();
                         changed = true;
                     }
+                    Err(error) if error.code == ErrorCode::NotFound => {
+                        transfer.phase = Phase::Done;
+                        transfer.status = "Returned queue work was already recovered.".into();
+                        changed = true;
+                    }
                     Err(error) if retryable(error.code) => transfer.defer(now, error.to_string()),
                     Err(error) => {
                         transfer.phase = Phase::Blocked;
@@ -308,7 +330,7 @@ impl Transfer {
     }
 }
 fn retryable(code: ErrorCode) -> bool {
-    matches!(code, ErrorCode::Busy | ErrorCode::NotFound)
+    code == ErrorCode::Busy
 }
 
 #[cfg(test)]
@@ -393,6 +415,48 @@ mod tests {
             Phase::Imported { .. }
         ));
         assert!(!composers.recovery_durable(&key));
+    }
+    #[test]
+    fn not_found_claim_and_disappeared_discovery_settle_without_retry() {
+        let (mut recoveries, key, receiver) = custody();
+        recoveries.discover(&[QueueRecoverySnapshot {
+            key: key.clone(),
+            payloads: vec![],
+        }]);
+        let mut composers = Composers::without_persistence();
+        let snapshots = HashMap::new();
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        let request = receiver.try_recv().unwrap();
+        assert!(request.completion.begin_execution().unwrap());
+        request
+            .completion
+            .complete(Err(octarium_api::BackendError::new(
+                ErrorCode::NotFound,
+                "already claimed",
+            )))
+            .unwrap();
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(matches!(
+            recoveries.custody.as_ref().unwrap().transfers[0].phase,
+            Phase::Done
+        ));
+        assert!(recoveries.is_settled());
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(receiver.try_recv().is_err());
+
+        // Pending Phase::Claim removed from discovery settles immediately.
+        let (mut recoveries, key2, receiver2) = custody();
+        recoveries.discover(&[QueueRecoverySnapshot {
+            key: key2,
+            payloads: vec![],
+        }]);
+        recoveries.discover(&[]);
+        assert!(matches!(
+            recoveries.custody.as_ref().unwrap().transfers[0].phase,
+            Phase::Done
+        ));
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(receiver2.try_recv().is_err());
     }
     #[test]
     fn malformed_claim_does_not_import_or_ack_and_withdraw_retains_original_observer() {

@@ -653,6 +653,42 @@ impl GitReader {
         self.view.scope = Some(scope);
     }
 
+    pub fn attach_retaining_view(
+        &mut self,
+        scope: GitScope,
+        service_id: ServiceId,
+        service: GitService,
+        workspace_root: std::path::PathBuf,
+    ) {
+        let same_workspace = self
+            .view
+            .scope
+            .as_ref()
+            .is_some_and(|previous| previous.workspace == scope.workspace);
+        let same_root = self.view.overview.as_ref().is_none_or(|overview| {
+            matches!(
+                overview.as_ref(),
+                GitOverview::Repository { repository, .. }
+                    if repository.workspace_root == workspace_root
+            )
+        });
+        if same_workspace && same_root && self.view.presence != GitPresence::Unknown {
+            if let Some(cancel) = self.active.take() {
+                cancel.cancel();
+            }
+            self.pending.lock_or_recover().take();
+            self.view.generation = self.view.generation.saturating_add(1);
+            self.service_id = Some(service_id);
+            self.service = Some(service);
+            self.workspace_root = Some(workspace_root);
+            self.view.scope = Some(scope);
+            self.view.loading = false;
+            self.view.error = None;
+            return;
+        }
+        self.attach(scope, service_id, service, workspace_root);
+    }
+
     pub fn hide(&mut self) {
         if let Some(cancel) = self.active.take() {
             cancel.cancel();

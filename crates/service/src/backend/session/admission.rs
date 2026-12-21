@@ -395,6 +395,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         snapshot.input_capabilities = self.input_capabilities(id);
         self.decorate_cold_reading(id, &mut snapshot);
         snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
+        if matches!(snapshot.read_state.unread, octarium_api::UnreadCount::Count(0)) {
+            snapshot.summary.unread_activity = false;
+        }
         self.decorate_agent_settings(id, &mut snapshot.settings);
         let snapshot = std::sync::Arc::new(snapshot);
         self.inner.hub.publish_with_viewport(|state, revision| {

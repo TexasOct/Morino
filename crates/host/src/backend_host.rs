@@ -26,17 +26,16 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::files::FilesClientPersistence;
-use octarium_api::{Backend as _, BackendId, DraftScope};
+use octarium_api::{Backend as _, BackendId};
 use octarium_sync::PoisonExt;
 
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
     files::{FileServiceAdapter, WorkspaceService},
     persistence::{
-        DraftStore, GenerationDraftStore, MigrationError, MigrationOutcome, MigrationRequest,
-        PublishedGeneration, SplitStorePaths, UiMetadataStore, load_activation, migrate,
-        paths_for_metadata_store, read_generation,
+        DraftStore, MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
+        SplitStorePaths, UiMetadataStore, load_activation, migrate, paths_for_metadata_store,
+        read_generation,
     },
     sessions::service::RuntimeService,
     workspaces::WorkspaceRegistryAdapter,
@@ -227,7 +226,6 @@ pub struct LocalBackendHost {
     paths: SplitStorePaths,
     generation: String,
     backend_id: BackendId,
-    file_drafts: Option<GenerationDraftStore>,
     workspace: Option<octarium_api::WorkspaceKey>,
     session_root_override: Option<PathBuf>,
     runtime_dependencies: RuntimeDependencies,
@@ -493,24 +491,6 @@ impl LocalBackendHost {
                 "workspace belongs to another backend".into(),
             ));
         }
-        let file_drafts = workspace.as_ref().map(|key| {
-            let scope = match adopted
-                .published
-                .backend_state
-                .workspaces
-                .get(&key.workspace)
-                .and_then(|definition| definition.session_ids.last())
-                .cloned()
-            {
-                Some(session) => DraftScope::for_session(
-                    adopted.backend_id.clone(),
-                    key.workspace.clone(),
-                    session,
-                ),
-                None => DraftScope::new(adopted.backend_id.clone(), key.workspace.clone()),
-            };
-            GenerationDraftStore::new(paths.clone(), adopted.generation.clone(), scope)
-        });
 
         // Compose the service only when a workspace is restored. A backend
         // without a workspace still validates the pair but exposes no scoped
@@ -524,7 +504,6 @@ impl LocalBackendHost {
                 paths,
                 generation: adopted.generation,
                 backend_id: adopted.backend_id,
-                file_drafts,
                 workspace: None,
                 session_root_override: None,
                 runtime_dependencies,
@@ -661,7 +640,6 @@ impl LocalBackendHost {
             paths,
             generation: adopted.generation,
             backend_id: adopted.backend_id,
-            file_drafts,
             workspace: Some(workspace),
             session_root_override: None,
             runtime_dependencies,
@@ -744,12 +722,6 @@ impl LocalBackendHost {
 
     pub fn workspace(&self) -> Option<&octarium_api::WorkspaceKey> {
         self.workspace.as_ref()
-    }
-
-    pub fn file_drafts(&self) -> Option<std::sync::Arc<dyn FilesClientPersistence>> {
-        self.file_drafts.as_ref().map(|store| {
-            std::sync::Arc::new(store.clone()) as std::sync::Arc<dyn FilesClientPersistence>
-        })
     }
 
     /// Stop the worker thread and wait a bounded time for it to finish.

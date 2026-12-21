@@ -169,6 +169,15 @@ pub trait Backend: Send + Sync {
             "owned queue recovery unavailable",
         ))
     }
+    /// Admit a destructive queue control command with an optional preferred
+    /// recovery owner captured from the submitting client.
+    fn queue_control_command(
+        &self,
+        command: Command,
+        _preferred_recovery: Option<QueueRecoveryOwner>,
+    ) -> Result<RequestHandle<CommandResult>, BackendError> {
+        self.command(command)
+    }
     /// Admit one query before observing it. The pre-admission `Busy` contract
     /// is the same as [`Backend::command`].
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError>;

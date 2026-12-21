@@ -113,6 +113,8 @@ pub struct DaemonRow {
     pub connecting: bool,
     pub connected: bool,
     pub connect_supported: bool,
+    pub can_manage_host: bool,
+    pub can_manage_pairing: bool,
     pub member_feed: MemberFeedState,
     pub link_health: Option<LinkHealthSnapshot>,
     pub reconnect: ReconnectSnapshot,
@@ -204,6 +206,22 @@ impl Snapshot {
                     .is_some_and(|s| &s.backend == backend)
                 {
                     self.projects.as_slice()
+                } else {
+                    &[]
+                }
+            })
+    }
+
+    pub fn workspaces_for_backend(&self, backend: &BackendId) -> &[WorkspaceRow] {
+        self.daemon_for_backend(backend)
+            .map(|daemon| daemon.workspaces.as_slice())
+            .unwrap_or_else(|| {
+                if self
+                    .registry_service
+                    .as_ref()
+                    .is_some_and(|s| &s.backend == backend)
+                {
+                    self.workspaces.as_slice()
                 } else {
                     &[]
                 }
@@ -373,17 +391,26 @@ impl Snapshot {
         &self,
         path: &std::path::Path,
     ) -> Option<WorkspaceKey> {
-        let backend = self
-            .selected
-            .as_ref()
-            .map(|key| key.backend.clone())
-            .or_else(|| self.workspaces.first().map(|row| row.key.backend.clone()))?;
-        let mut rows = self
-            .workspaces
-            .iter()
-            .filter(|row| row.key.backend == backend && row.project_id.as_path() == path);
-        let row = rows.next()?;
-        rows.next().is_none().then(|| row.key.clone())
+        let mut seen = std::collections::HashSet::new();
+        let all: Vec<&WorkspaceRow> = self
+            .all_connected_workspaces()
+            .filter(|row| seen.insert(row.key.clone()))
+            .collect();
+        if let Some(selected) = &self.selected {
+            let mut on_backend = all.iter().filter(|row| {
+                row.key.backend == selected.backend && row.project_id.as_path() == path
+            });
+            if let Some(first) = on_backend.next()
+                && on_backend.next().is_none()
+            {
+                return Some(first.key.clone());
+            }
+        }
+        let mut matches = all
+            .into_iter()
+            .filter(|row| row.project_id.as_path() == path);
+        let first = matches.next()?;
+        matches.next().is_none().then(|| first.key.clone())
     }
 
     pub fn project_create_scope(
@@ -672,6 +699,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -695,6 +724,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -723,6 +754,8 @@ mod tests {
                 connecting: false,
                 connected: false,
                 connect_supported: false,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Unknown,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -843,6 +876,8 @@ mod tests {
             connecting: false,
             connected: true,
             connect_supported: true,
+            can_manage_host: false,
+            can_manage_pairing: false,
             member_feed: MemberFeedState::Live,
             link_health: None,
             reconnect: ReconnectSnapshot::default(),
@@ -989,6 +1024,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1012,6 +1049,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1031,5 +1070,69 @@ mod tests {
             Some(Some(v_secondary))
         );
         assert_eq!(model.registry_version_for_row(4, &primary), None);
+    }
+
+    #[test]
+    fn unique_workspace_for_project_path_finds_secondary_daemon_workspaces() {
+        let primary = BackendId::parse("primary").unwrap();
+        let secondary = BackendId::parse("secondary").unwrap();
+        let sec_key = WorkspaceKey {
+            backend: secondary.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("ws-sec").unwrap(),
+        };
+        let target_path = std::path::Path::new("/remote/only");
+        let project_id = ProjectId::from_persisted_path(target_path).unwrap();
+        let mut model = Snapshot::connecting(1);
+        model.workspaces = vec![WorkspaceRow {
+            key: WorkspaceKey {
+                backend: primary,
+                workspace: octarium_domain::workspace::WorkspaceId::parse("ws-pri").unwrap(),
+            },
+            title: "Primary".into(),
+            project: "Local".into(),
+            project_id: ProjectId::from_persisted_path(std::path::Path::new("/local/only"))
+                .unwrap(),
+            checkout: None,
+            naming: None,
+        }];
+        model.daemons = vec![DaemonRow {
+            id: None,
+            key: "sec".into(),
+            label: "Sec".into(),
+            primary: false,
+            endpoint: DaemonEndpointSummary::Remote {
+                host: "127.0.0.1".into(),
+                port: 9000,
+            },
+            service: Some(ServiceId {
+                backend: secondary.clone(),
+                epoch: 2,
+            }),
+            hostname: None,
+            verified_backend: Some(secondary),
+            connecting: false,
+            connected: true,
+            connect_supported: false,
+            can_manage_host: false,
+            can_manage_pairing: false,
+            member_feed: MemberFeedState::Live,
+            link_health: None,
+            reconnect: ReconnectSnapshot::default(),
+            error: None,
+            registry_version: None,
+            projects: Vec::new(),
+            workspaces: vec![WorkspaceRow {
+                key: sec_key.clone(),
+                title: "Remote".into(),
+                project: "Remote".into(),
+                project_id,
+                checkout: None,
+                naming: None,
+            }],
+        }];
+        assert_eq!(
+            model.unique_workspace_for_project_path(target_path),
+            Some(sec_key)
+        );
     }
 }

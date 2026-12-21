@@ -134,10 +134,10 @@ impl ClientPreferenceStore {
             removal_authority: None,
             file_identity: None,
         };
+        let projection = source.registry_projection(CLIENT_GENERATION)?;
         let _write = crate::SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
-        let projection = source.registry_projection(CLIENT_GENERATION)?;
         let mut state = if path
             .try_exists()
             .map_err(|e| ClientPreferenceError::Io(e.to_string()))?
@@ -203,6 +203,33 @@ impl ClientPreferenceStore {
         }
         self
     }
+    /// Persist only the device-local file-tree preferences when no daemon
+    /// preference store is attached (e.g. mobile connecting to paired hosts).
+    pub fn save_local_file_tree(
+        path: &std::path::Path,
+        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+    ) -> Result<(), ClientPreferenceError> {
+        let _write = crate::SPLIT_STORE_WRITE_LOCK
+            .write()
+            .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
+        let mut state = match super::read_document::<ClientStateV4>(path) {
+            Ok(state) => state,
+            Err(ClientPreferenceError::NotActivated) => ClientStateV4::new(
+                CLIENT_GENERATION.into(),
+                BackendId::parse("local").expect("local backend"),
+            ),
+            Err(error) => return Err(error),
+        };
+        if state.generation != CLIENT_GENERATION {
+            return Err(ClientPreferenceError::Encoding(
+                "detached client generation mismatch".into(),
+            ));
+        }
+        state.validate_local()?;
+        state.file_tree = preferences;
+        super::write_client_state_atomic(path, &state)
+    }
+
     /// Full client-only readback for startup. Registry definitions are not
     /// embedded in this document and must be obtained from the daemon.
     pub fn load_document(&self) -> Result<ClientStateV4, ClientPreferenceError> {

@@ -101,6 +101,23 @@ impl PtyOpener {
             (OPERATION_PTY_OPEN, None),
         )
     }
+    /// Stage an encoded clipboard image in the daemon's temp directory and
+    /// return the remote path string.
+    pub fn stage_image(&self, mime_type: &str, bytes: &[u8]) -> Result<String, BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
+        let staged = pty::stage_image(&self.lane.requests, &self.workspace, mime_type, bytes)
+            .map_err(request_failed)?;
+        if !octarium_wire::schema_is_supported(staged.schema) {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "PTY staged image schema mismatch",
+            ));
+        }
+        Ok(staged.path.to_path_buf().to_string_lossy().into_owned())
+    }
+
     /// Refresh the daemon mapping for an existing terminal id without spawning.
     pub fn attach(&self, terminal: u64) -> Result<RemotePty, BackendError> {
         RemotePty::attach(

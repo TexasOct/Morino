@@ -91,12 +91,20 @@ pub(in crate::nsh::sidebar) struct SidebarProjection {
 }
 
 impl SidebarProjection {
-    pub(in crate::nsh::sidebar) fn toggle(&mut self, project: &ProjectId) {
-        self.navigator.toggle(project);
+    pub(in crate::nsh::sidebar) fn toggle(
+        &mut self,
+        backend: Option<&BackendId>,
+        project: &ProjectId,
+    ) {
+        self.navigator.toggle(backend, project);
     }
 
-    pub(in crate::nsh::sidebar) fn expand(&mut self, project: &ProjectId) {
-        self.navigator.expand(project);
+    pub(in crate::nsh::sidebar) fn expand(
+        &mut self,
+        backend: Option<&BackendId>,
+        project: &ProjectId,
+    ) {
+        self.navigator.expand(backend, project);
     }
 
     pub(in crate::nsh::sidebar) fn rows(
@@ -140,16 +148,31 @@ impl SidebarProjection {
         self.vcs.retain(|key, _| model.has_workspace(key));
 
         let mut status_overrides: HashMap<WorkspaceKey, ActivityLevel> = HashMap::new();
+        let active_override = workspace_statuses.active;
         for (key, bg_status) in workspace_statuses.background {
             if bg_status == StatusLight::Normal {
                 continue;
             }
-            let daemon_status = status_light(ActivityLevel::for_workspace(model, &key));
-            let merged = combine_status(bg_status, daemon_status);
+            let merged = if active_override
+                .as_ref()
+                .is_some_and(|(active_ws, _)| active_ws == &key)
+            {
+                bg_status
+            } else {
+                let daemon_status = status_light(ActivityLevel::for_workspace(model, &key));
+                combine_status(bg_status, daemon_status)
+            };
             status_overrides.insert(key, activity_level(merged));
         }
-        if let Some((active_ws, active_status)) = workspace_statuses.active {
-            status_overrides.insert(active_ws, activity_level(active_status));
+        if let Some((active_ws, active_status)) = active_override {
+            let mut merged = active_status;
+            if let Some(&bg_status) = status_overrides.get(&active_ws) {
+                merged = combine_status(merged, status_light(bg_status));
+            }
+            if ActivityLevel::for_workspace(model, &active_ws) == ActivityLevel::Running {
+                merged = combine_status(merged, StatusLight::Running);
+            }
+            status_overrides.insert(active_ws, activity_level(merged));
         }
 
         self.navigator
@@ -417,6 +440,55 @@ mod tests {
         );
         assert_eq!(fallback_rows[0].title, "Active");
         assert_eq!(fallback_rows[0].status(), StatusLight::Error);
+
+        // 3. Active tab Normal does not erase background Done or daemon Running on the active workspace.
+        let rows_with_active_bg = projection.rows(
+            &model,
+            RowFacts {
+                vcs_summaries: None,
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup {
+                    active: Some((ws_active.clone(), StatusLight::Normal)),
+                    background: HashMap::from([(ws_active.clone(), StatusLight::Done)]),
+                },
+            },
+            Mode::Activity,
+            None,
+            None,
+        );
+        let active_row = rows_with_active_bg
+            .iter()
+            .find(|row| row.title == "Active")
+            .unwrap();
+        assert_eq!(active_row.status(), StatusLight::Done);
+
+        let mut running_model = model;
+        running_model.member_activity = Arc::new(HashMap::from([(
+            ws_active.clone(),
+            WorkspaceActivity {
+                activity: MemberActivity::Active,
+                running: 1,
+            },
+        )]));
+        let rows_with_active_running = projection.rows(
+            &running_model,
+            RowFacts {
+                vcs_summaries: None,
+                vcs_observed: None,
+                workspace_statuses: WorkspaceStatusRollup {
+                    active: Some((ws_active, StatusLight::Normal)),
+                    background: HashMap::new(),
+                },
+            },
+            Mode::Activity,
+            None,
+            None,
+        );
+        let active_row = rows_with_active_running
+            .iter()
+            .find(|row| row.title == "Active")
+            .unwrap();
+        assert_eq!(active_row.status(), StatusLight::Running);
     }
 
     #[test]
@@ -494,6 +566,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),
@@ -517,6 +591,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),

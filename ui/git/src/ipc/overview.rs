@@ -1,21 +1,19 @@
 //! Typed Git status replica on an already acquired workspace lane.
-use std::{
-    sync::Arc,
-    task::Waker,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, task::Waker, thread, time::Duration};
 
 use octarium_api::{
     ServiceId, WorkspaceKey,
     observe::{Baseline, resources::GitOverview},
 };
-use octarium_ui_core::ipc::{
-    control_lane::ControlLane,
-    inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
-    observe::{OpenAck, PreparedOpen},
-    request::{RequestError, Requests},
-    subscription::LocalSubscription,
+use octarium_ui_core::{
+    ipc::{
+        control_lane::ControlLane,
+        inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
+        observe::{OpenAck, PreparedOpen},
+        request::{RequestError, Requests},
+        subscription::LocalSubscription,
+    },
+    runtime::clock::AwakeDeadline,
 };
 use octarium_wire::observe::Receiver;
 
@@ -24,7 +22,7 @@ pub struct Overview {
     stream: LocalSubscription,
     receiver: Receiver,
     receipt: Option<OpenAck>,
-    deadline: Instant,
+    deadline: AwakeDeadline,
 }
 
 impl Overview {
@@ -51,7 +49,7 @@ impl Overview {
             stream,
             receiver,
             receipt: Some(receipt),
-            deadline: Instant::now() + Duration::from_secs(12),
+            deadline: AwakeDeadline::after(Duration::from_secs(12)),
         })
     }
 
@@ -72,7 +70,7 @@ impl Overview {
         if let Some(receipt) = &self.receipt {
             match receipt.try_ack(&self.requests)? {
                 Some(()) => self.receipt = None,
-                None if Instant::now() < self.deadline => return Ok(None),
+                None if !self.deadline.is_expired() => return Ok(None),
                 None => return Err(RequestError::Timeout),
             }
         }
@@ -91,7 +89,7 @@ impl Overview {
         }
         match self.receiver.value() {
             Some(Baseline::GitOverview(view)) if changed => Ok(Some(view)),
-            None if Instant::now() >= self.deadline => Err(RequestError::Timeout),
+            None if self.deadline.is_expired() => Err(RequestError::Timeout),
             _ => Ok(None),
         }
     }

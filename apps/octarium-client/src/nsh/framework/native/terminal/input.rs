@@ -295,7 +295,18 @@ impl Grid {
     pub(super) fn paste(&self) {
         let board = NSPasteboard::generalPasteboard();
         if let Some(path) = image_path(&board) {
-            self.paste_text(image_paste::quote(&path));
+            let mime = image_paste::mime_for_path(&path)
+                .unwrap_or("image/png")
+                .to_owned();
+            let path_text = path.to_string_lossy().into_owned();
+            if path_text.len() <= 4096 {
+                self.ivars().emit(Command::PasteLocalImage {
+                    mime,
+                    path: path_text,
+                });
+            } else {
+                objc2_app_kit::NSBeep();
+            }
             return;
         }
         if let Some(text) = file_urls(&board).filter(|paths| !paths.is_empty()) {

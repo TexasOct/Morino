@@ -134,11 +134,16 @@ impl Links {
     }
 
     fn close(self) {
+        if let Some(pending) = self.pending_reply.get_untracked() {
+            pending.reply.cancel();
+        }
         if let Some(trigger) = self.trigger.get_untracked() {
             trigger.focus_back(self.overlay);
             self.trigger.set(None);
         }
         batch(|| {
+            self.pending_reply.set(None);
+            self.pending.set(false);
             self.scope.set(None);
             self.remove.set(None);
             self.generation.update(|n| *n = n.wrapping_add(1));
@@ -176,13 +181,24 @@ impl Links {
         action: Action,
         feedback: Option<Stored<Option<BrowserFeedback>>>,
     ) {
+        let is_write = !matches!(action, Action::List);
         if self.pending.get_untracked() {
-            return;
+            if is_write
+                && let Some(active) = self.pending_reply.get_untracked()
+                && !active.write
+            {
+                active.reply.cancel();
+                batch(|| {
+                    self.pending_reply.set(None);
+                    self.pending.set(false);
+                });
+            } else {
+                return;
+            }
         }
         let Some(scope) = self.scope.get_untracked().filter(|s| Self::valid(s, host)) else {
             return;
         };
-        let is_write = !matches!(action, Action::List);
         let Some(reply) = host.request_links(&scope.inner.workspace, action) else {
             self.error.set(true);
             if let Some(feedback) = &feedback {
@@ -225,8 +241,20 @@ impl Links {
         let feedback = Some(stored(use_context::<BrowserFeedback>()));
         let poll = host.clone();
         set_interval(Duration::from_secs(2), move || {
+            if poll.link_phase.get_untracked() != LinkPhase::Connected {
+                return;
+            }
             if let Some(scope) = self.scope.get_untracked() {
                 if Self::valid(&scope, &poll) {
+                    self.request(&poll, Action::List, None);
+                } else if let Some(new_scope) = poll
+                    .current_scope()
+                    .filter(|next| next.workspace == scope.inner.workspace)
+                {
+                    self.scope.set(Some(Scope {
+                        inner: new_scope,
+                        tab: scope.tab,
+                    }));
                     self.request(&poll, Action::List, None);
                 } else {
                     self.close();
@@ -241,11 +269,27 @@ impl Links {
             if phase == LinkPhase::Connected
                 && prev != LinkPhase::Connected
                 && let Some(scope) = self.scope.get_untracked()
-                && Self::valid(&scope, &phase_host)
-                && (self.error.get_untracked() || !self.loaded.get_untracked())
-                && !self.pending.get_untracked()
             {
-                self.request(&phase_host, Action::List, None);
+                let valid = if Self::valid(&scope, &phase_host) {
+                    true
+                } else if let Some(new_scope) = phase_host
+                    .current_scope()
+                    .filter(|next| next.workspace == scope.inner.workspace)
+                {
+                    self.scope.set(Some(Scope {
+                        inner: new_scope,
+                        tab: scope.tab,
+                    }));
+                    true
+                } else {
+                    false
+                };
+                if valid
+                    && (self.error.get_untracked() || !self.loaded.get_untracked())
+                    && !self.pending.get_untracked()
+                {
+                    self.request(&phase_host, Action::List, None);
+                }
             }
         });
         let tr = move |id| tr(copy, id);

@@ -6,9 +6,8 @@ use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     ids::{WireServiceId, WireSessionKey, WireTerminalAgentSnapshot, WireWorkspaceKey},
     lifecycle::{
-        WireMetadataSubscriptionSnapshot, WireSubscribeRequest, WireSubscribeResult,
-        WireSubscriptionEventBody, WireSubscriptionMode, WireSubscriptionResource,
-        WireSubscriptionSnapshot,
+        WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionMode,
+        WireSubscriptionResource, WireSubscriptionSnapshot,
     },
 };
 
@@ -18,32 +17,6 @@ pub(super) fn encode_bootstrap(
     snapshot: &BackendSnapshot,
     payload: &WireSubscribeRequest,
 ) -> Result<(SubscriptionPatchState, WireSubscribeResult), WireBackendError> {
-    if payload.mode == WireSubscriptionMode::Metadata {
-        let sessions = snapshot
-            .sessions
-            .iter()
-            .filter(|session| {
-                backend_event_requested(
-                    &payload.resources,
-                    &BackendEvent::SessionChanged((*session).clone()),
-                )
-            })
-            .map(|session| octarium_wire::session::WireSessionMetadata::from(session.as_ref()))
-            .collect();
-        return Ok((
-            SubscriptionPatchState::metadata(snapshot.cursor.revision),
-            WireSubscribeResult::MetadataSnapshot {
-                snapshot: Box::new(WireMetadataSubscriptionSnapshot {
-                    subscription: payload.subscription,
-                    workspace: payload.workspace.clone(),
-                    service: WireServiceId::from(&snapshot.cursor.service),
-                    revision: snapshot.cursor.revision,
-                    sessions,
-                }),
-            },
-        ));
-    }
-
     let terminal_agents = snapshot
         .terminal_agents
         .iter()
@@ -116,15 +89,6 @@ pub(super) fn event_requested(
         }
         WireSubscriptionEventBody::QueueRecoveriesChanged => {
             resources.contains(&WireSubscriptionResource::QueueRecoveries)
-        }
-        WireSubscriptionEventBody::SessionMetadataChanged { session } => {
-            resources.iter().any(|resource| match resource {
-                WireSubscriptionResource::Workspace(workspace) => {
-                    workspace == &session.key.workspace
-                }
-                WireSubscriptionResource::Session(key) => key == &session.key,
-                _ => false,
-            })
         }
         WireSubscriptionEventBody::SessionChanged { session } => {
             resources.iter().any(|resource| match resource {

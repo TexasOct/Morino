@@ -90,44 +90,68 @@ pub(super) fn execute(
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
     };
-    let reservation: WireGitJob = lane.call(
-        OPERATION_GIT_BEGIN,
-        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}),
-    )?;
-    if !octarium_wire::schema_is_supported(reservation.schema) {
-        return Err(
-            BackendError::new(ErrorCode::Unsupported, "Git reservation schema mismatch").into(),
-        );
-    }
-    cancel.arm(lane.clone(), reservation.job);
-    let _completion = Completion(cancel);
-    if matches!(
-        &operation,
-        WireGitOperation::CommitDiff {
-            ignore_whitespace: true,
-            ..
+    const BUSY_BACKOFF_MS: [u64; 5] = [40, 80, 150, 250, 400];
+    let mut attempt = 0usize;
+    let result: WireGitResult = loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled().into());
         }
-    ) && !reservation.diff_whitespace
-        || matches!(operation, WireGitOperation::WorktreeDiff { .. }) && !reservation.worktree_diff
-        || matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
-        || matches!(&operation, WireGitOperation::Graph { query } if query.filter.has_structured_filters())
-            && !reservation.graph_filters
-        || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
-            && !reservation.topology
-        || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
-            && !reservation.topology
-    {
-        cancel.cancel();
-        return Err(BackendError::new(
-            ErrorCode::Unsupported,
-            "Daemon does not support the requested Git inspection option",
-        )
-        .into());
-    }
-    let result: WireGitResult = lane.call(
-        OPERATION_GIT_RUN,
-        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}),
-    )?;
+        let step = (|| -> Result<WireGitResult, RequestError> {
+            let reservation: WireGitJob = lane.call(
+                OPERATION_GIT_BEGIN,
+                serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}),
+            )?;
+            if !octarium_wire::schema_is_supported(reservation.schema) {
+                return Err(RequestError::Operation(BackendError::new(
+                    ErrorCode::Unsupported,
+                    "Git reservation schema mismatch",
+                )));
+            }
+            cancel.arm(lane.clone(), reservation.job);
+            let _completion = Completion(cancel);
+            if matches!(
+                &operation,
+                WireGitOperation::CommitDiff {
+                    ignore_whitespace: true,
+                    ..
+                }
+            ) && !reservation.diff_whitespace
+                || matches!(operation, WireGitOperation::WorktreeDiff { .. })
+                    && !reservation.worktree_diff
+                || matches!(operation, WireGitOperation::Graph { .. }) && !reservation.graph
+                || matches!(&operation, WireGitOperation::Graph { query } if query.filter.has_structured_filters())
+                    && !reservation.graph_filters
+                || matches!(&operation, WireGitOperation::Graph { query } if query.topology)
+                    && !reservation.topology
+                || matches!(&operation, WireGitOperation::CommitChanges { target } | WireGitOperation::CommitDiff { target, .. } if target.range_base.is_some())
+                    && !reservation.topology
+            {
+                cancel.cancel();
+                return Err(RequestError::Operation(BackendError::new(
+                    ErrorCode::Unsupported,
+                    "Daemon does not support the requested Git inspection option",
+                )));
+            }
+            lane.call(
+                OPERATION_GIT_RUN,
+                serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}),
+            )
+        })();
+        match step {
+            Err(RequestError::Operation(error))
+                if error.code == ErrorCode::Busy && attempt < BUSY_BACKOFF_MS.len() =>
+            {
+                let delay = BUSY_BACKOFF_MS[attempt];
+                attempt += 1;
+                if cancel.is_cancelled() {
+                    return Err(cancelled().into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            Ok(result) => break result,
+            Err(error) => return Err(error.into()),
+        }
+    };
     match result {
         WireGitResult::Snapshot {
             mutation,

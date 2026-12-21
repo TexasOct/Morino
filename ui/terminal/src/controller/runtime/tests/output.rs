@@ -345,3 +345,25 @@ fn try_pull_error_reattaches_at_cursor_resizes_and_never_replays_input() {
     assert!(shared.written.lock().unwrap().is_empty());
     assert!(runtime.state.error.lock().unwrap().is_none());
 }
+
+#[test]
+fn output_gap_preserves_existing_terminal_title() {
+    let shared = Arc::new(Shared::default());
+    let runtime = Runtime::observe(
+        Box::new(EventPty(shared.clone())),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    let title = b"\x1b]0;keep-my-title\x07";
+    let next = 100 + title.len() as u64;
+    shared.push(title, next, PtyStatus::Running, false);
+    until(|| runtime.title() == "keep-my-title");
+
+    shared.push(b"after-gap", 500, PtyStatus::Running, true);
+    until(|| shared.parsed.lock().unwrap().contains(&500));
+    assert_eq!(runtime.title(), "keep-my-title");
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}

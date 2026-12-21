@@ -319,7 +319,6 @@ pub enum WireSubscriptionResource {
     Session(crate::ids::WireSessionKey),
 }
 
-/// Metadata is a distinct observation lane, never a partial canonical snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireSubscriptionMode {
@@ -327,7 +326,6 @@ pub enum WireSubscriptionMode {
     Full,
     /// Workspace control facts only; reading requires an exact session detail stream.
     WorkspaceControl,
-    Metadata,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -351,26 +349,12 @@ pub struct WireSubscribeReply {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscribeResult {
-    MetadataSnapshot {
-        snapshot: Box<WireMetadataSubscriptionSnapshot>,
-    },
     Snapshot {
         snapshot: Box<WireSubscriptionSnapshot>,
     },
     Failed {
         error: WireBackendError,
     },
-}
-
-/// Session metadata only. Missing body is unobserved, not an empty conversation.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WireMetadataSubscriptionSnapshot {
-    pub subscription: u64,
-    pub workspace: WireWorkspaceKey,
-    pub service: WireServiceId,
-    pub revision: u64,
-    pub sessions: Vec<crate::session::WireSessionMetadata>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -448,10 +432,6 @@ pub enum WireSubscriptionEventBody {
     },
     FileDirectoryChanged {
         update: crate::files::WireFileDirectoryUpdate,
-    },
-    /// Observation facts only; grants no body coverage or operation authority.
-    SessionMetadataChanged {
-        session: Box<crate::session::WireSessionMetadata>,
     },
     RegistryChanged {
         registry: WireRegistrySnapshot,

@@ -75,6 +75,9 @@ struct Original {
     receipt: Option<QueueItemReceipt>,
     restored: bool,
     revision: u64,
+    submitted_cursor: Option<u64>,
+    submitted_queue: Vec<octarium_api::snapshots::QueueItemSnapshot>,
+    submitted_queue_state: Option<octarium_domain::session::queue::QueueState>,
     status: UiText,
 }
 #[derive(Default)]
@@ -91,6 +94,14 @@ impl Items {
         snapshot: &SessionSnapshot,
         service: Option<&ServiceId>,
     ) -> QueueView {
+        self.view_at(snapshot, service, None)
+    }
+    pub(crate) fn view_at(
+        &self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+        cursor_revision: Option<u64>,
+    ) -> QueueView {
         let target = service.and_then(|s| StopTarget::from_snapshot(s, snapshot));
         let original = self
             .originals
@@ -99,20 +110,28 @@ impl Items {
             .find(|o| target.as_ref().is_some_and(|t| o.target.lease == t.lease));
         // Await a newer authoritative snapshot as well as terminal receipt; never
         // synthesize survivors or optimistically remove a caption.
+        let awaiting_snapshot = original.is_some_and(|o| {
+            o.revision != 0
+                && snapshot.revision <= o.revision
+                && !cursor_revision
+                    .zip(o.submitted_cursor)
+                    .is_some_and(|(now, before)| now > before)
+                && snapshot.queue == o.submitted_queue
+                && snapshot.queue_state == o.submitted_queue_state
+        });
         let blocked = self
             .originals
             .iter()
             .filter(|o| target.as_ref().is_some_and(|t| o.target.lease == t.lease))
             .any(|o| o.blocked || !o.restored)
-            || original.is_some_and(|o| snapshot.revision <= o.revision);
+            || awaiting_snapshot;
         let capabilities = snapshot.input_capabilities.unwrap_or_default();
         let paused = snapshot.queue_state.is_some_and(|s| s.pause.is_some());
         let resumable = capabilities.queue_resume
             && !snapshot.settings.pending
             && snapshot.settings.operation.is_none()
             && snapshot.settings.failure.is_none()
-            && snapshot.settings.confirmed_lease.as_ref()
-                == target.as_ref().map(|t| &t.lease);
+            && snapshot.settings.confirmed_lease.as_ref() == target.as_ref().map(|t| &t.lease);
         let cards = snapshot
             .queue
             .iter()
@@ -152,20 +171,57 @@ impl Items {
                 .unwrap_or_else(|| UiText::verbatim("")),
         }
     }
+    #[cfg(test)]
     pub(crate) fn submit(
         &mut self,
         backend: &BackendHandle,
         snapshot: &SessionSnapshot,
         intent: QueueIntent,
     ) -> Result<(), String> {
+        self.submit_at(backend, snapshot, intent, None)
+    }
+    fn prune(&mut self, evict_other_settled_for: Option<&octarium_api::identity::RuntimeLease>) {
+        let lease_key = |lease: &octarium_api::identity::RuntimeLease| {
+            (
+                lease.service.clone(),
+                lease.session.clone(),
+                lease.generation,
+            )
+        };
+        let mut latest = HashMap::new();
+        for (idx, o) in self.originals.iter().enumerate() {
+            latest.insert(lease_key(&o.target.lease), idx);
+        }
+        let mut idx = 0;
+        self.originals.retain(|o| {
+            let current_idx = idx;
+            idx += 1;
+            let unresolved = !o.terminal || !o.restored || o.blocked;
+            let is_latest = latest.get(&lease_key(&o.target.lease)) == Some(&current_idx);
+            let evict_other_settled =
+                evict_other_settled_for.is_some_and(|active| &o.target.lease != active);
+            unresolved || (is_latest && !evict_other_settled)
+        });
+    }
+    pub(crate) fn submit_at(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: QueueIntent,
+        cursor_revision: Option<u64>,
+    ) -> Result<(), String> {
         if intent.item.lease().session != snapshot.key
             || !self
-                .view(snapshot, Some(&backend.identity()))
+                .view_at(snapshot, Some(&backend.identity()), cursor_revision)
                 .permits(&intent)
         {
             return Err(
                 "Queue action refused: exact target, capability or inventory changed.".into(),
             );
+        }
+        self.prune(None);
+        if self.originals.len() >= 1024 {
+            self.prune(Some(&intent.target.lease));
         }
         if self.originals.len() >= 1024 {
             return Err("Queue action custody is full; original receipts are retained.".into());
@@ -187,6 +243,9 @@ impl Items {
             receipt: None,
             restored: false,
             revision: snapshot.revision,
+            submitted_cursor: cursor_revision,
+            submitted_queue: snapshot.queue.clone(),
+            submitted_queue_state: snapshot.queue_state,
             status: UiText::message(MessageId::SessionQueuePending),
         });
         Ok(())
@@ -253,6 +312,7 @@ impl Items {
                 }
             }
         }
+        self.prune(None);
         changed
     }
     pub(crate) fn restore(
@@ -299,6 +359,7 @@ impl Items {
                 changed = true;
             }
         }
+        self.prune(None);
         changed
     }
     pub(crate) fn is_settled(&self) -> bool {
@@ -907,5 +968,135 @@ mod tests {
             assert!(!items.view(&snapshot, Some(&backend.service)).cards[0].mutable);
             assert!(backend.try_next().is_none());
         }
+    }
+
+    #[test]
+    fn queue_action_unlocks_on_queue_change_or_cursor_advance_without_transcript_revision() {
+        let (backend, mut snapshot, item) = fixture();
+        let mut items = Items::default();
+        items
+            .submit_at(
+                &(backend.clone() as BackendHandle),
+                &snapshot,
+                intent(
+                    &snapshot,
+                    &backend.service,
+                    &item,
+                    QueueItemAction::Priority,
+                ),
+                Some(10),
+            )
+            .unwrap();
+        let request = backend.try_next().unwrap();
+        request
+            .completion
+            .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
+                request: request.completion.id().clone(),
+                operation: request.completion.id().clone(),
+                lease: item.lease().clone(),
+                item: item.clone(),
+                action: QueueItemAction::Priority,
+                disposition: QueueItemDisposition::Applied,
+                recovery: vec![],
+                error: None,
+            })))
+            .unwrap();
+        items.tick();
+        // Same snapshot revision, same cursor, same queue -> still awaiting snapshot.
+        assert!(
+            !items
+                .view_at(&snapshot, Some(&backend.service), Some(10))
+                .cards[0]
+                .mutable
+        );
+        // Advancing cursor_revision unlocks even without a transcript revision bump.
+        assert!(
+            items
+                .view_at(&snapshot, Some(&backend.service), Some(11))
+                .cards[0]
+                .mutable
+        );
+        // Changing queue payload also unlocks even at the old cursor and transcript revision.
+        snapshot.queue[0].text = "updated".into();
+        assert!(
+            items
+                .view_at(&snapshot, Some(&backend.service), Some(10))
+                .cards[0]
+                .mutable
+        );
+    }
+
+    #[test]
+    fn prunes_superseded_settled_originals_while_retaining_blocked_unrestored_and_pending() {
+        let (backend, mut snapshot, item) = fixture();
+        let mut items = Items::default();
+        let submit_and_settle =
+            |items: &mut Items,
+             snapshot: &mut SessionSnapshot,
+             action: QueueItemAction,
+             error: Option<BackendError>,
+             recovery: Vec<octarium_api::commands::QueuePayload>| {
+                items
+                    .submit_at(
+                        &(backend.clone() as BackendHandle),
+                        snapshot,
+                        intent(snapshot, &backend.service, &item, action),
+                        None,
+                    )
+                    .unwrap();
+                let request = backend.try_next().unwrap();
+                request
+                    .completion
+                    .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
+                        request: request.completion.id().clone(),
+                        operation: request.completion.id().clone(),
+                        lease: item.lease().clone(),
+                        item: item.clone(),
+                        action,
+                        disposition: if error.is_some() {
+                            QueueItemDisposition::Stopped
+                        } else {
+                            QueueItemDisposition::Applied
+                        },
+                        recovery,
+                        error,
+                    })))
+                    .unwrap();
+                items.tick();
+                snapshot.revision += 1;
+            };
+
+        submit_and_settle(
+            &mut items,
+            &mut snapshot,
+            QueueItemAction::Priority,
+            None,
+            vec![],
+        );
+        submit_and_settle(
+            &mut items,
+            &mut snapshot,
+            QueueItemAction::Priority,
+            None,
+            vec![],
+        );
+        assert_eq!(items.originals.len(), 1);
+
+        // Blocked (uncertain) entry must never be pruned.
+        items.originals[0].blocked = true;
+        items.prune(Some(item.lease()));
+        assert_eq!(items.originals.len(), 1);
+
+        // Unrestored entry must never be pruned.
+        items.originals[0].blocked = false;
+        items.originals[0].restored = false;
+        items.prune(None);
+        assert_eq!(items.originals.len(), 1);
+
+        // Pending (non-terminal) entry must never be pruned.
+        items.originals[0].restored = true;
+        items.originals[0].terminal = false;
+        items.prune(None);
+        assert_eq!(items.originals.len(), 1);
     }
 }

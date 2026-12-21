@@ -142,7 +142,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .queue
             .queue_reconciliation
-            .reserve(successor.clone(), Vec::new(), deadline)?;
+            .reserve_with_preferred(
+                successor.clone(),
+                Vec::new(),
+                deadline,
+                completion.recovery_owner().cloned(),
+            )?;
         if let Err(error) =
             self.state
                 .services
@@ -997,7 +1002,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .queue
             .queue_reconciliation
-            .reserve(recovery_owner.clone(), sources, deadline)?;
+            .reserve_with_preferred(
+                recovery_owner.clone(),
+                sources,
+                deadline,
+                completion.recovery_owner().cloned(),
+            )?;
         self.state.services.runtime.own_queue_control(
             completion.id().clone(),
             lease.clone(),

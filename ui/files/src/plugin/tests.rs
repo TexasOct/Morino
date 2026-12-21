@@ -109,6 +109,8 @@ impl FilesWorkspaceOwner for TestOwner {
                 schema: octarium_wire::WIRE_SCHEMA_VERSION,
                 service: octarium_wire::ids::WireServiceId::from(&self.service),
                 capabilities: octarium_wire::catalog::WireCapabilities::catalog(),
+                can_manage_host: true,
+                can_manage_pairing: true,
             },
         )
     }

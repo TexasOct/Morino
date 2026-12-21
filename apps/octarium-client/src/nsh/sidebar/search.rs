@@ -160,7 +160,7 @@ pub(super) fn search_results(
     rows: Memo<Vec<Row>>,
     state: ShellState,
     copy: Locale,
-    on_pick_project: Rc<dyn Fn(ProjectId)>,
+    on_pick_project: Rc<dyn Fn(Option<octarium_api::BackendId>, ProjectId)>,
 ) -> AnyElement {
     let compact = state.compact;
     let workspace_matches = computed(move || {
@@ -223,7 +223,10 @@ pub(super) fn search_results(
                             workspace_result_row(row, copy, compact, move || {
                                 match &captured.target {
                                     Target::Project(id) => {
-                                        on_pick_project(id.clone());
+                                        on_pick_project(
+                                            captured.service.as_ref().map(|s| s.backend.clone()),
+                                            id.clone(),
+                                        );
                                         query.set(String::new());
                                     }
                                     Target::Workspace(_, key) => {

@@ -911,6 +911,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let mut changed = Vec::new();
         let mut attached = Vec::new();
         let mut exited = Vec::new();
+        let mut native_adopted = false;
         let ids: Vec<SessionId> = self.state.sessions.ids().cloned().collect();
         for id in ids {
             let service_generation = self.state.services.runtime.generation(&id);
@@ -924,6 +925,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             if let Some(native) = native_session_id {
                 resource.adopt_native_session_id(native);
             }
+            native_adopted |= native_changed;
             match (resource.runtime_generation(), service_generation) {
                 (Some(current), Some(live)) if current == live => {
                     if native_changed {
@@ -978,6 +980,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Begin and stamp the current context before issuing any read; the
             // existing projection owns state -> levels -> coalesced history.
             let _ = self.bootstrap_attached_settings(&key);
+        }
+        if native_adopted {
+            self.invalidate_read_registry_cache();
         }
         changed
     }

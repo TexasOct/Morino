@@ -33,6 +33,7 @@ pub(crate) struct SessionClosePreparation {
     pub(in crate::backend) capture: crate::backend::lifecycle::SessionCapture,
     pub(in crate::backend) token: octarium_api::identity::PreparationToken,
     pub(in crate::backend) owner: Option<octarium_api::SessionCloseOwner>,
+    pub(in crate::backend) created_at: std::time::Instant,
 }
 
 /// One live workspace-release preparation. Captures the exact generation each

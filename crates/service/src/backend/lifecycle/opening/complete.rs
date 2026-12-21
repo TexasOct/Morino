@@ -362,6 +362,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .expect("resource");
                     if let Some(native) = native {
                         resource.adopt_native_session_id(native);
+                        self.state.services.reading.last_refresh = None;
                     }
                     match result {
                         Ok(loaded) => {

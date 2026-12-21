@@ -431,11 +431,6 @@ impl RemoteWorkspace {
     ) -> Result<Self, RemoteError> {
         let (reply, subscription) = subscribed;
         let snapshot = match reply.result {
-            WireSubscribeResult::MetadataSnapshot { .. } => {
-                return Err(RemoteError::Unsupported(
-                    "metadata is not a full workspace snapshot".into(),
-                ));
-            }
             WireSubscribeResult::Snapshot { snapshot } => snapshot
                 .to_api()
                 .map_err(|error| RemoteError::Operation(error.to_api()))?,

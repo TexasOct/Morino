@@ -58,6 +58,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
         .start_on(&draft_runtime)
     });
     let reading_demand = crate::controller::details::DemandSlot::default();
+    let reading_sessions = handle::ReadingSessionsSlot::default();
     let publication = Arc::new(SessionsSlot::new(env.ui_wake.clone()));
     let mailbox = Arc::new(mailbox);
     let (cmd_tx, cmd_rx) = mpsc::sync_channel(16);
@@ -71,6 +72,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
     let handle = SessionsHandle {
         mailbox: mailbox.clone(),
         reading_demand: reading_demand.clone(),
+        reading_sessions: reading_sessions.clone(),
         request: env.request.clone(),
         stop: env.stop.clone(),
         worker_notify: env.worker_notify.clone(),
@@ -95,6 +97,7 @@ pub fn build<O: SessionsWorkspaceOwner>(
         runtime,
         inbox,
         reading_demand,
+        reading_sessions,
         cmd_rx,
         publication,
         viewport_cache,

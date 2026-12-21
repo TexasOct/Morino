@@ -351,6 +351,14 @@ impl Backend for LocalBackend {
         self.admit_queue_recovery(command, owner)
     }
 
+    fn queue_control_command(
+        &self,
+        command: Command,
+        preferred_recovery: Option<octarium_api::QueueRecoveryOwner>,
+    ) -> Result<CommandRequest, BackendError> {
+        self.admit_owned_command(command, None, None, preferred_recovery)
+    }
+
     fn query(&self, query: Query) -> Result<QueryRequest, BackendError> {
         self.admit_query(query, None)
     }

@@ -1,20 +1,10 @@
 //! Non-blocking UI handle for the Sessions runtime plugin.
 
+use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering, mpsc::SyncSender};
 #[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
-use std::{
-    collections::HashSet,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::SyncSender,
-    },
-};
-#[cfg(feature = "test-support")]
-use std::{sync::Mutex, time::Instant};
+use std::time::Instant;
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-#[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
 #[cfg(feature = "test-support")]
 use octarium_ui_core::runtime::scope::ScopeStamp;
@@ -73,11 +63,18 @@ pub(super) enum SessionCommand {
 #[cfg(feature = "test-support")]
 pub(super) type TestSessionsSeedSlot = Arc<Mutex<Option<(ScopeStamp, Vec<SessionRow>)>>>;
 
+use std::collections::HashSet;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::AtomicUsize;
+
+pub(super) type ReadingSessionsSlot = Arc<Mutex<(u64, Option<ServiceId>, HashSet<SessionKey>)>>;
+
 /// Non-blocking UI handle to the Sessions runtime plugin.
 #[derive(Clone)]
 pub struct SessionsHandle {
     pub(super) mailbox: Arc<SessionMailbox>,
     pub(super) reading_demand: octarium_ui_sessions_demand::DemandSlotAlias,
+    pub(super) reading_sessions: ReadingSessionsSlot,
     pub(super) request: Arc<AtomicU64>,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) worker_notify: Arc<Notify>,
@@ -176,6 +173,20 @@ impl SessionsHandle {
             .register_reading_demand()
             .publish(request, service, visible, inspector)
         {
+            self.worker_notify.notify_one();
+        }
+    }
+
+    pub fn set_reading_sessions(
+        &self,
+        request: u64,
+        service: Option<ServiceId>,
+        sessions: HashSet<SessionKey>,
+    ) {
+        let mut slot = self.reading_sessions.lock_or_recover();
+        let next = (request, service, sessions);
+        if *slot != next {
+            *slot = next;
             self.worker_notify.notify_one();
         }
     }

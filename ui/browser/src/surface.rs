@@ -163,7 +163,7 @@ fn browser_api(state: BrowserWindowState, host: &HostBridge) -> BrowserApi {
         }),
         leaf_id: leaf,
         is_browser_selected: Rc::new(move || visible.get()),
-        should_save_url: Rc::new(move |_id| visible.get()),
+        should_save_url: Rc::new(|_id| true),
         open_browser_at: Rc::new(move |_leaf, url| {
             let id = BrowserTabId::new();
             if let (Some(url), Some(workspace)) = (url, live_workspace(&ws_open)) {
@@ -254,6 +254,13 @@ impl PanelProvider for BrowserProvider {
         let id = tab::tab_id(&resource).unwrap_or_default();
         let state = shared_state(&self.state);
         let workspace = live_workspace(&host);
+        if let Some(workspace) = &workspace
+            && state.url(workspace, &id).is_none()
+            && let Some(saved) = host.saved_label()
+            && let Some(url) = octarium_domain::workspace::BrowserUrl::parse(saved)
+        {
+            state.set_url(workspace.clone(), id.clone(), url);
+        }
         let feedback_host = host.clone();
         let feedback: Rc<dyn Fn(UiText, FeedbackLevel)> = Rc::new(move |message, level| {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
@@ -317,6 +324,13 @@ impl PanelInstance for BrowserInstance {
 
     fn close_kind(&self) -> CloseKind {
         CloseKind::Direct
+    }
+
+    fn persisted_label(&self) -> Option<String> {
+        let workspace = self.workspace.as_ref()?;
+        self.state
+            .url(workspace, &self.id)
+            .map(|url| url.as_str().to_owned())
     }
 
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
@@ -567,5 +581,29 @@ mod tests {
         core.set_components(nsh_base::registry());
         core.mount_root(&Root::new::<FrameReadyHarness>(|| ()));
         core.commit().unwrap();
+    }
+
+    #[test]
+    fn browser_persisted_label_round_trips_through_saved_label() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("backend").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        };
+        let ws_json = serde_json::to_string(&workspace).unwrap();
+        let mut snap = snapshot();
+        snap.workspace_id = computed(move || Some(ws_json.clone()));
+        let saved_url = "https://example.com/docs";
+        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})))
+            .with_saved_label(Some(saved_url.to_owned()));
+
+        let mut registry = PluginRegistry::new();
+        registry.install(&BrowserPlugin::new()).unwrap();
+        let provider = registry.provider(BROWSER_KIND).unwrap();
+        let id = BrowserTabId::new();
+        let instance = provider.instantiate(tab::resource(&id), host);
+        assert_eq!(instance.persisted_label().as_deref(), Some(saved_url));
     }
 }

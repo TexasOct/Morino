@@ -147,9 +147,8 @@ fn start_subscription(
     let mode = SubscriptionMode::from(payload.mode);
     let revision = snapshot.cursor.revision;
     // Report the sessions actually encoded in the reply, not every backend
-    // session the filters removed from a metadata or workspace control snapshot.
+    // session the filters removed from a workspace control snapshot.
     let session_count = match &result {
-        WireSubscribeResult::MetadataSnapshot { snapshot } => snapshot.sessions.len(),
         WireSubscribeResult::Snapshot { snapshot } => snapshot.sessions.len(),
         WireSubscribeResult::Failed { .. } => {
             unreachable!("subscribe only builds snapshot replies")

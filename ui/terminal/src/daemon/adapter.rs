@@ -67,6 +67,13 @@ impl PtyOpen for Managed {
     fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
         PtyOpen::attach(&self.opener, terminal)
     }
+    fn stage_image(
+        &self,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Result<String, octarium_api::BackendError> {
+        PtyOpener::stage_image(&self.opener, mime_type, bytes)
+    }
 }
 
 impl PtyOpen for PtyOpener {
@@ -84,6 +91,14 @@ impl PtyOpen for PtyOpener {
         PtyOpener::attach(self, terminal)
             .map(|remote| Box::new(remote) as Box<dyn Pty>)
             .map_err(|error| error.to_string())
+    }
+
+    fn stage_image(
+        &self,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Result<String, octarium_api::BackendError> {
+        PtyOpener::stage_image(self, mime_type, bytes)
     }
 }
 

@@ -1,6 +1,7 @@
 //! One default home for Morino-owned data, independent of UI and adapters.
 
 pub mod private;
+pub mod remote;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},

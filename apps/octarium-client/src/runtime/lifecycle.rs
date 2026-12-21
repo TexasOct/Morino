@@ -414,8 +414,32 @@ impl Worker {
         self.retained_service = None;
         self.reconnect.clear();
         self.model.reconnect = self.reconnect.snapshot();
-        self.daemons.clear_primary_authority();
-        self.daemons.set_primary_error(Some(error.clone()));
+        if let Some(backend) = self
+            .model
+            .selected
+            .as_ref()
+            .map(|key| key.backend.clone())
+            .filter(|backend| self.daemons.owns_backend(backend))
+            .or_else(|| {
+                self.model
+                    .selected
+                    .is_none()
+                    .then(|| {
+                        self.model
+                            .registry_service
+                            .as_ref()
+                            .map(|s| s.backend.clone())
+                    })
+                    .flatten()
+                    .filter(|backend| self.daemons.owns_backend(backend))
+            })
+        {
+            self.daemons
+                .mark_secondary_link_lost(&backend, error.clone());
+        } else {
+            self.daemons.clear_primary_authority();
+            self.daemons.set_primary_error(Some(error.clone()));
+        }
         self.model.error = Some(error);
         self.model.service = None;
         self.model.registry_service = None;
@@ -955,7 +979,13 @@ impl Worker {
                                 self.reconnect.clear();
                                 self.observation_retry.clear();
                                 self.model.reconnect = self.reconnect.snapshot();
-                                ("connect", self.connect(request))
+                                self.daemons
+                                    .handle_command(daemons::Command::ProbeOffline, &self.backend);
+                                if self.selected_is_secondary() && self.backend.control().is_ok() {
+                                    ("connect", Ok(()))
+                                } else {
+                                    ("connect", self.connect(request))
+                                }
                             }
                             Action::Select(request, key, expected, hints) => {
                                 self.observation_retry.clear();
@@ -994,29 +1024,49 @@ impl Worker {
                 changed |= self.maybe_reacquire_observation();
                 changed |= self.with_workspace_runtime(|worker, ws| ws.poll_renames(worker));
                 self.apply_locale();
-                let catalog =
-                    (!stopping).then(|| octarium_ui_core::runtime::scope::WorkspaceCatalog {
-                        connected: self.model.connected,
-                        workspaces: self
-                            .model
-                            .workspaces
-                            .iter()
-                            .map(|row| octarium_ui_core::runtime::scope::WorkspaceLocation {
-                                key: row.key.clone(),
-                                project_id: row.project_id.clone(),
-                                root: row.root().to_path_buf(),
-                                local: self.model.daemon_for_backend(&row.key.backend).map_or_else(
-                                    || self.backend.local_socket().is_some(),
-                                    |daemon| {
-                                        matches!(
-                                            daemon.endpoint,
-                                            snapshot::DaemonEndpointSummary::Unix { .. }
-                                        )
+                let catalog = (!stopping).then(|| {
+                    let backend_requests = self.daemons.connected_requests(&self.backend);
+                    let mut seen = std::collections::HashSet::new();
+                    let mut workspaces = Vec::new();
+                    if self.model.daemons.is_empty() {
+                        for row in &self.model.workspaces {
+                            if seen.insert(row.key.clone()) {
+                                workspaces.push(
+                                    octarium_ui_core::runtime::scope::WorkspaceLocation {
+                                        key: row.key.clone(),
+                                        project_id: row.project_id.clone(),
+                                        root: row.root().to_path_buf(),
+                                        local: self.backend.local_socket().is_some(),
                                     },
-                                ),
-                            })
-                            .collect(),
-                    });
+                                );
+                            }
+                        }
+                    } else {
+                        for daemon in self.model.daemons.iter().filter(|d| d.connected) {
+                            let local = matches!(
+                                daemon.endpoint,
+                                snapshot::DaemonEndpointSummary::Unix { .. }
+                            );
+                            for row in &daemon.workspaces {
+                                if seen.insert(row.key.clone()) {
+                                    workspaces.push(
+                                        octarium_ui_core::runtime::scope::WorkspaceLocation {
+                                            key: row.key.clone(),
+                                            project_id: row.project_id.clone(),
+                                            root: row.root().to_path_buf(),
+                                            local,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    octarium_ui_core::runtime::scope::WorkspaceCatalog {
+                        connected: self.model.connected || !backend_requests.is_empty(),
+                        workspaces,
+                        backend_requests,
+                    }
+                });
                 {
                     let scope_healthy = self.scope_healthy();
                     self.with_workspace_runtime(|worker, ws| {

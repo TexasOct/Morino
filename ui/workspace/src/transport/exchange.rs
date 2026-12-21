@@ -35,7 +35,10 @@ pub async fn query(
     sequence: u64,
     query: &Query,
 ) -> Result<QueryResult, ExchangeError> {
-    let fragmented = matches!(query, Query::SessionHistoryPage { .. });
+    let fragmented = matches!(
+        query,
+        Query::SessionHistoryPage { .. } | Query::SessionHistoryAround { .. }
+    );
     let query =
         WireQuery::try_from(query).map_err(|error| ExchangeError::Encode(error.to_api()))?;
     let payload = WireQueryRequest::new(WireWorkspaceKey::from(workspace), query);

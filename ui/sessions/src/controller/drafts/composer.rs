@@ -9,8 +9,11 @@ use std::{
 
 use octarium_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
-    ServiceId, SessionDraft, SessionDraftPersistence, SessionKey, commands::PromptMode,
-    identity::RuntimeLease, session_delivery, snapshots::SessionSnapshot,
+    ServiceId, SessionDraft, SessionDraftPersistence, SessionKey,
+    commands::PromptMode,
+    identity::{EditorTextVersion, RuntimeLease},
+    session_delivery,
+    snapshots::SessionSnapshot,
 };
 use octarium_domain::{
     ConversationDrafts,
@@ -243,6 +246,7 @@ struct DraftState {
     preferred: DraftMode,
     binding: u64,
     context: Option<(ServiceId, Option<u64>, Option<u64>)>,
+    applied_editor_text: Option<(RuntimeLease, EditorTextVersion)>,
     settlement: Option<Settlement>,
     restoration: u64,
     acknowledged_restoration: u64,
@@ -306,6 +310,7 @@ impl Composers {
                 preferred: DraftMode::FollowUp,
                 binding: 1,
                 context: None,
+                applied_editor_text: None,
                 settlement: None,
                 restoration: 0,
                 acknowledged_restoration: 0,
@@ -472,7 +477,35 @@ impl Composers {
             }
         }
         state.bound = Some(next);
-        context_changed || !initialized || previous != next
+        let mut editor_text_applied = false;
+        match &snapshot.editor_text {
+            None => {
+                state.applied_editor_text = None;
+            }
+            Some(editor_text)
+                if service == Some(&editor_text.lease.service)
+                    && snapshot.generation == Some(editor_text.lease.generation)
+                    && !snapshot.transition_prepared =>
+            {
+                let key = (editor_text.lease.clone(), editor_text.version);
+                if state.applied_editor_text.as_ref() != Some(&key) {
+                    state.applied_editor_text = Some(key);
+                    if state.drafts.draft(next) != editor_text.text {
+                        state.binding = state
+                            .binding
+                            .checked_add(1)
+                            .expect("draft binding exhausted");
+                        state.settlement = None;
+                        state.appends.clear();
+                        state.acknowledged_restoration = state.restoration;
+                        state.drafts.set_draft(next, editor_text.text.clone());
+                        editor_text_applied = true;
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+        context_changed || !initialized || previous != next || editor_text_applied
     }
 
     /// Atomic local append + proof, frozen ahead of subsequent live edits. Only
@@ -1906,6 +1939,7 @@ mod tests {
             preferred: DraftMode::FollowUp,
             binding: 1,
             context: None,
+            applied_editor_text: None,
             settlement: None,
             restoration: 0,
             acknowledged_restoration: 0,
@@ -2992,5 +3026,92 @@ mod tests {
         assert_eq!(composers.view(&idle, None).slot, DraftMode::Prompt);
         assert!(composers.reconcile(&running, None, false));
         assert_eq!(composers.view(&running, None).slot, DraftMode::FollowUp);
+    }
+
+    #[test]
+    fn editor_text_applies_once_per_lease_and_version_and_respects_fences() {
+        let (key, state, _) = local_state();
+        let service = ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 1,
+        };
+        let foreign_service = ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 2,
+        };
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let make_editor = |service: &ServiceId, generation: u64, version: u64, text: &str| {
+            octarium_api::snapshots::EditorTextObservation {
+                lease: RuntimeLease {
+                    service: service.clone(),
+                    session: key.clone(),
+                    generation,
+                },
+                version: EditorTextVersion::new(std::num::NonZeroU64::new(version).unwrap()),
+                text: text.into(),
+            }
+        };
+
+        let mut snapshot = test_snapshot(&key);
+        snapshot.editor_text = Some(make_editor(&service, 1, 1, "from extension"));
+
+        // Pinned view does not apply.
+        assert!(!composers.reconcile(&snapshot, Some(&service), true));
+        assert_eq!(composers.view(&snapshot, Some(&service)).text, "");
+
+        // Foreign service / stale generation / transition_prepared do not apply.
+        snapshot.editor_text = Some(make_editor(&foreign_service, 1, 1, "foreign"));
+        assert!(composers.reconcile(&snapshot, Some(&service), false));
+        assert_eq!(composers.view(&snapshot, Some(&service)).text, "");
+        snapshot.editor_text = Some(make_editor(&service, 2, 1, "stale gen"));
+        assert!(!composers.reconcile(&snapshot, Some(&service), false));
+        assert_eq!(composers.view(&snapshot, Some(&service)).text, "");
+        snapshot.transition_prepared = true;
+        snapshot.editor_text = Some(make_editor(&service, 1, 1, "prepared"));
+        assert!(!composers.reconcile(&snapshot, Some(&service), false));
+        assert_eq!(composers.view(&snapshot, Some(&service)).text, "");
+
+        // Valid editor_text applies once and bumps binding.
+        snapshot.transition_prepared = false;
+        snapshot.editor_text = Some(make_editor(&service, 1, 1, "from extension"));
+        let binding_before = composers.view(&snapshot, Some(&service)).binding;
+        assert!(composers.reconcile(&snapshot, Some(&service), false));
+        let applied = composers.view(&snapshot, Some(&service));
+        assert_eq!(applied.text, "from extension");
+        assert!(applied.binding > binding_before);
+
+        // User edit on the new binding is not overwritten by reconciling the same version.
+        composers
+            .edit(
+                &key,
+                applied.slot,
+                applied.binding,
+                applied.restoration,
+                "user edited".into(),
+                1,
+            )
+            .unwrap();
+        assert!(!composers.reconcile(&snapshot, Some(&service), false));
+        assert_eq!(
+            composers.view(&snapshot, Some(&service)).text,
+            "user edited"
+        );
+
+        // Bumped version (including empty clear) applies again.
+        snapshot.editor_text = Some(make_editor(&service, 1, 2, ""));
+        assert!(composers.reconcile(&snapshot, Some(&service), false));
+        let cleared = composers.view(&snapshot, Some(&service));
+        assert_eq!(cleared.text, "");
+        assert!(cleared.binding > applied.binding);
+
+        // None clears tracking so the same version can apply if observed anew.
+        snapshot.editor_text = None;
+        assert!(!composers.reconcile(&snapshot, Some(&service), false));
+        snapshot.editor_text = Some(make_editor(&service, 1, 2, "reapplied"));
+        assert!(composers.reconcile(&snapshot, Some(&service), false));
+        assert_eq!(composers.view(&snapshot, Some(&service)).text, "reapplied");
     }
 }

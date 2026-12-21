@@ -108,6 +108,8 @@ fn bootstrap_pair(
                         .collect(),
                     ..WireCapabilities::catalog()
                 },
+                can_manage_host: true,
+                can_manage_pairing: true,
             })
             .expect("bootstrap encoding"),
         );

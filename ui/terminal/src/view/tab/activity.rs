@@ -85,5 +85,6 @@ pub fn activity(
         outcome,
         receipt: None, // Revision also changes for names/coverage: not a turn ID.
         initially_unread: true,
+        acknowledged: false,
     })
 }

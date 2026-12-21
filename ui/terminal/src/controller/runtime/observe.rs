@@ -212,7 +212,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     let ready = if fresh_parser {
                         now.saturating_duration_since(since) >= Duration::from_millis(400)
                     } else {
-                        debounce && now.saturating_duration_since(since) >= Duration::from_millis(40)
+                        debounce
+                            && now.saturating_duration_since(since) >= Duration::from_millis(40)
                             || now.saturating_duration_since(since) >= Duration::from_millis(400)
                     };
                     if ready {
@@ -296,7 +297,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     replies: ReplySink(replies.clone()),
                 },
             );
-            state.title.lock_or_recover().clear();
             parser = Processor::new();
             capture = crate::capture::Capture::new();
             fresh_parser = true;

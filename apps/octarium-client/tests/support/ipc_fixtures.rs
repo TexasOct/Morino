@@ -161,6 +161,8 @@ impl ScriptedControl {
                         schema: octarium_wire::WIRE_SCHEMA_VERSION,
                         service: service.clone(),
                         capabilities,
+                        can_manage_host: true,
+                        can_manage_pairing: true,
                     })
                     .unwrap()
                 }
@@ -247,6 +249,8 @@ pub fn scripted_registry_daemon(
                 schema: octarium_wire::WIRE_SCHEMA_VERSION,
                 service: service.clone(),
                 capabilities: WireCapabilities::catalog(),
+                can_manage_host: true,
+                can_manage_pairing: true,
             })
             .unwrap(),
             octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => {

@@ -141,6 +141,10 @@ pub struct WireBootstrap {
     pub schema: u32,
     pub service: crate::ids::WireServiceId,
     pub capabilities: WireCapabilities,
+    #[serde(default)]
+    pub can_manage_host: bool,
+    #[serde(default)]
+    pub can_manage_pairing: bool,
 }
 
 impl WireBootstrap {

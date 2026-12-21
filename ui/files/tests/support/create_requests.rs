@@ -209,6 +209,8 @@ pub(crate) fn bootstrap_for(service: &ServiceId) -> WireBootstrap {
             epoch: service.epoch,
         },
         capabilities,
+        can_manage_host: true,
+        can_manage_pairing: true,
     }
 }
 

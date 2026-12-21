@@ -97,6 +97,7 @@ pub struct SessionsFeature<O> {
     pub(super) runtime: tokio::runtime::Handle,
     pub(super) inbox: SessionInbox,
     pub(super) reading_demand: crate::controller::details::DemandSlot,
+    pub(super) reading_sessions: super::handle::ReadingSessionsSlot,
     pub(super) commands: Receiver<SessionCommand>,
     pub(super) publication: Arc<SessionsSlot>,
     active: Option<ActiveScope<O>>,
@@ -122,6 +123,15 @@ pub struct SessionsFeature<O> {
     connected: bool,
     locale_dirty: bool,
     activity_mode: ClientActivityMode,
+    pub(super) mark_reads: HashMap<
+        SessionKey,
+        (
+            ServiceId,
+            octarium_api::MessageKey,
+            octarium_api::RequestHandle<octarium_api::CommandResult>,
+        ),
+    >,
+    pub(super) marked_read: HashMap<SessionKey, (ServiceId, octarium_api::MessageKey)>,
     #[cfg(feature = "test-support")]
     pub(super) test_close_authorities: Arc<Mutex<Vec<(u64, CloseAuthority)>>>,
     #[cfg(feature = "test-support")]
@@ -138,6 +148,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         runtime: tokio::runtime::Handle,
         inbox: SessionInbox,
         reading_demand: crate::controller::details::DemandSlot,
+        reading_sessions: super::handle::ReadingSessionsSlot,
         commands: Receiver<SessionCommand>,
         publication: Arc<SessionsSlot>,
         viewport_cache: viewport_cache::Cache,
@@ -156,6 +167,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             runtime,
             inbox,
             reading_demand,
+            reading_sessions,
             commands,
             publication,
             active: None,
@@ -181,6 +193,8 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             connected: false,
             locale_dirty: false,
             activity_mode: ClientActivityMode::ForegroundActive,
+            mark_reads: HashMap::new(),
+            marked_read: HashMap::new(),
             #[cfg(feature = "test-support")]
             test_close_authorities,
             #[cfg(feature = "test-support")]
@@ -238,12 +252,87 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 
     fn retire_active(&mut self) {
         self.clear_readings_only();
+        self.marked_read.clear();
         if let Some(mut active) = self.active.take() {
             active.sessions.withdraw_workspace_observation();
             if active.sessions.has_permission_receipts() || active.sessions.has_custody() {
                 self.retired_sessions.push(active.sessions);
             }
         }
+    }
+
+    fn sync_mark_read(&mut self, request: u64) -> bool {
+        let mut settled = Vec::new();
+        for (key, (_, _, handle)) in &self.mark_reads {
+            match handle.try_poll() {
+                Ok(octarium_api::RequestPoll::Pending) => {}
+                Ok(octarium_api::RequestPoll::Ready(_)) | Err(_) => {
+                    settled.push(key.clone());
+                }
+            }
+        }
+        let changed = !settled.is_empty();
+        for key in settled {
+            self.mark_reads.remove(&key);
+        }
+        let (req, svc, sessions) = self
+            .reading_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if req != request {
+            return changed;
+        }
+        let Some(active) = &self.active else {
+            return changed;
+        };
+        if svc.as_ref() != Some(&active.service) {
+            return changed;
+        }
+        self.marked_read.retain(|k, _| sessions.contains(k));
+        for key in sessions {
+            let Some(snapshot) = self
+                .snapshots
+                .get(&key)
+                .or_else(|| self.inbox.reading_detail(&key))
+            else {
+                continue;
+            };
+            let Some(latest) = snapshot.read_state.latest.as_ref() else {
+                continue;
+            };
+            if latest.session != key {
+                continue;
+            }
+            let needs_mark = snapshot.read_state.read_through.as_ref() != Some(latest)
+                || snapshot.summary.unread_activity;
+            if !needs_mark {
+                continue;
+            }
+            let target = (active.service.clone(), latest.clone());
+            if self
+                .mark_reads
+                .get(&key)
+                .is_some_and(|(s, m, _)| s == &target.0 && m == &target.1)
+                || self.marked_read.get(&key) == Some(&target)
+            {
+                continue;
+            }
+            match active.backend.command(octarium_api::Command::MarkRead {
+                service: active.service.clone(),
+                through: latest.clone(),
+            }) {
+                Ok(handle) => {
+                    self.mark_reads
+                        .insert(key.clone(), (target.0.clone(), target.1.clone(), handle));
+                    self.marked_read.insert(key, target);
+                }
+                Err(_) => {
+                    self.marked_read.insert(key, target);
+                }
+            }
+        }
+        changed
     }
 
     fn poll_retired_sessions(&mut self) -> bool {
@@ -1119,6 +1208,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             changed = true;
             self.inbox.mark_all_dirty();
         }
+        if !ctx.stopping {
+            changed |= self.sync_mark_read(ctx.active_request);
+        }
         changed |= self
             .inbox
             .poll_history(ctx.current_request.load(Ordering::Acquire));
@@ -1335,5 +1427,18 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
 
     fn finished(&mut self) {
         self.finished_inner();
+    }
+}
+
+#[cfg(test)]
+impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
+    pub(super) fn test_update_snapshot(
+        &mut self,
+        key: &SessionKey,
+        update: impl FnOnce(&mut SessionSnapshot),
+    ) {
+        let mut next = (*self.snapshots[key]).clone();
+        update(&mut next);
+        self.snapshots.insert(key.clone(), Arc::new(next));
     }
 }

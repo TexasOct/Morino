@@ -6,6 +6,9 @@ use crate::backend::{
 };
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
+pub(in crate::backend) const SESSION_CLOSE_PREPARATION_TTL: std::time::Duration =
+    std::time::Duration::from_secs(60);
+
 pub(in crate::backend) fn revoked() -> BackendError {
     BackendError::new(
         ErrorCode::Cancelled,
@@ -130,6 +133,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     /// Worker-owned cleanup: no queue capacity, returned receipt or UI retry needed.
     pub(in crate::backend) fn abandon_session_closes(&mut self) -> usize {
+        let now = std::time::Instant::now();
         let tokens: Vec<_> = self
             .state
             .lifecycle
@@ -140,6 +144,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .owner
                     .as_ref()
                     .is_some_and(SessionCloseOwner::is_revoked)
+                    || now.saturating_duration_since(entry.created_at)
+                        >= SESSION_CLOSE_PREPARATION_TTL
             })
             .map(|entry| entry.token.clone())
             .collect();

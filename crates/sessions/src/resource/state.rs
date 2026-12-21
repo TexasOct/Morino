@@ -363,25 +363,6 @@ impl SessionResource {
         &mut self.conversation.drafts
     }
 
-    pub fn draft_images(
-        &self,
-        mode: octarium_domain::session::DraftMode,
-    ) -> &[octarium_domain::session::PromptImage] {
-        self.drafts().draft_images(mode)
-    }
-
-    pub fn set_draft_images(
-        &mut self,
-        mode: octarium_domain::session::DraftMode,
-        images: Vec<octarium_domain::session::PromptImage>,
-    ) {
-        self.drafts_mut().set_draft_images(mode, images);
-    }
-
-    pub fn set_draft(&mut self, mode: octarium_domain::session::DraftMode, text: String) {
-        self.drafts_mut().set_draft(mode, text);
-    }
-
     /// Marks this session as the mounted foreground tab, or as a retained
     /// background tab.
     ///
@@ -392,6 +373,10 @@ impl SessionResource {
         if active {
             self.summary.unread_activity = false;
         }
+    }
+
+    pub fn clear_unread_activity(&mut self) {
+        self.summary.unread_activity = false;
     }
 
     pub fn is_active(&self) -> bool {

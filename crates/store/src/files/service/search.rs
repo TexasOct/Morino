@@ -265,17 +265,12 @@ fn normalize_query(raw: &str) -> String {
 fn query_explicitly_names(query_lower: &str, name: &str) -> bool {
     let target = name.to_ascii_lowercase();
     !query_lower.is_empty()
-        && query_lower
-            .split('/')
-            .any(|seg| !seg.is_empty() && (seg == target || target.starts_with(seg) && seg.len() >= 3))
+        && query_lower.split('/').any(|seg| {
+            !seg.is_empty() && (seg == target || target.starts_with(seg) && seg.len() >= 3)
+        })
 }
 
-fn score_match(
-    query_lower: &str,
-    rel_path: &str,
-    name: &str,
-    is_dir: bool,
-) -> Option<MatchScore> {
+fn score_match(query_lower: &str, rel_path: &str, name: &str, is_dir: bool) -> Option<MatchScore> {
     let depth = rel_path.bytes().filter(|&b| b == b'/').count();
     let path_len = rel_path.len();
     if query_lower.is_empty() {
@@ -380,8 +375,8 @@ fn fuzzy_subsequence_penalty(query_lower: &str, path_lower: &str) -> Option<u32>
             } else {
                 gaps = gaps.saturating_add((pi.min(255)) as u32);
             }
-            let at_boundary = pi == 0
-                || matches!(p_bytes[pi - 1], b'/' | b'_' | b'-' | b'.' | b' ');
+            let at_boundary =
+                pi == 0 || matches!(p_bytes[pi - 1], b'/' | b'_' | b'-' | b'.' | b' ');
             if !at_boundary && prev_match != Some(pi.saturating_sub(1)) {
                 non_boundary_hits = non_boundary_hits.saturating_add(1);
             }
@@ -419,11 +414,8 @@ impl WorkspaceService {
         }
 
         let root = self.root();
-        let exclude_scope = IgnoreScope::from_file(
-            &root.join(".git").join("info").join("exclude"),
-            "",
-            None,
-        );
+        let exclude_scope =
+            IgnoreScope::from_file(&root.join(".git").join("info").join("exclude"), "", None);
         let root_scope = IgnoreScope::from_file(&root.join(".gitignore"), "", Some(exclude_scope));
 
         let started = Instant::now();
@@ -514,7 +506,8 @@ impl WorkspaceService {
         }
 
         candidates.sort_by(|(sa, ma), (sb, mb)| {
-            sa.cmp(sb).then_with(|| ma.relative_path.cmp(&mb.relative_path))
+            sa.cmp(sb)
+                .then_with(|| ma.relative_path.cmp(&mb.relative_path))
         });
         candidates.truncate(limit);
         Ok(candidates.into_iter().map(|(_, item)| item).collect())
@@ -546,8 +539,11 @@ mod tests {
             let outside = tempfile::tempdir().expect("outside");
             fs::write(outside.path().join("escape.txt"), "secret").unwrap();
             std::os::unix::fs::symlink(outside.path(), root.join("link_out")).unwrap();
-            std::os::unix::fs::symlink(outside.path().join("escape.txt"), root.join("link_file.txt"))
-                .unwrap();
+            std::os::unix::fs::symlink(
+                outside.path().join("escape.txt"),
+                root.join("link_file.txt"),
+            )
+            .unwrap();
         }
 
         let service = WorkspaceService::new(root).expect("service");
@@ -560,13 +556,23 @@ mod tests {
         assert!(!paths.contains(&"debug.log"));
         assert!(!paths.contains(&"ignored_dir/secret.txt"));
         assert!(!paths.contains(&"src/generated.rs"));
-        assert!(!paths.iter().any(|p| p.contains("escape") || p.contains("link_")));
+        assert!(
+            !paths
+                .iter()
+                .any(|p| p.contains("escape") || p.contains("link_"))
+        );
 
         let fuzzy = service.search_files("nhlp", 10).expect("fuzzy");
-        assert_eq!(fuzzy.first().map(|m| m.relative_path.as_str()), Some("src/nested/helper.rs"));
+        assert_eq!(
+            fuzzy.first().map(|m| m.relative_path.as_str()),
+            Some("src/nested/helper.rs")
+        );
 
         let exact = service.search_files("main.rs", 10).expect("exact");
-        assert_eq!(exact.first().map(|m| m.relative_path.as_str()), Some("src/main.rs"));
+        assert_eq!(
+            exact.first().map(|m| m.relative_path.as_str()),
+            Some("src/main.rs")
+        );
     }
 
     #[test]

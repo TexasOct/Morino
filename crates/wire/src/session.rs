@@ -1338,10 +1338,8 @@ impl WirePreparedOpening {
     }
 }
 
-mod metadata;
 mod patch;
 
-pub use metadata::WireSessionMetadata;
 pub use patch::{
     WireFieldUpdate, WireOptionalSelectionUpdate, WireOptionalSessionSettingsUpdate,
     WireSelectionUpdate, WireSessionFieldsUpdate, WireSessionSettingsUpdate, WireSessionUpdate,

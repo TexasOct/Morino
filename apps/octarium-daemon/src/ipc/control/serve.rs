@@ -138,10 +138,16 @@ impl Routing {
     async fn read(&self, mut lane: UnixHalf) -> Result<()> {
         let origin = self.origin.clone();
         let writer = self.writer.clone();
+        let (can_manage_host, can_manage_pairing) = (self.can_manage_host, self.can_manage_pairing);
         self.tasks
             .origin(move || {
                 if !writer.is_closed() {
                     origin.state.register_close_owner(origin.id);
+                    origin.state.register_origin_capabilities(
+                        origin.id,
+                        can_manage_host,
+                        can_manage_pairing,
+                    );
                     origin.state.files.register_origin(origin.id);
                 }
             })

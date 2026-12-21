@@ -33,6 +33,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         snapshot.input_capabilities = self.input_capabilities(&key.session);
         self.decorate_cold_reading(&key.session, &mut snapshot);
         snapshot.read_state = self.session_read_state(&key.session, &snapshot.conversation);
+        if matches!(snapshot.read_state.unread, octarium_api::UnreadCount::Count(0)) {
+            snapshot.summary.unread_activity = false;
+        }
         self.decorate_agent_settings(&key.session, &mut snapshot.settings);
         Ok(snapshot)
     }

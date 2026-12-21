@@ -119,19 +119,20 @@ impl NavigatorRow {
 #[derive(Default)]
 pub struct WorkspaceNavigator {
     backend: Option<BackendId>,
-    collapsed: HashSet<ProjectId>,
+    collapsed: HashSet<(Option<BackendId>, ProjectId)>,
     last_selected: Option<WorkspaceKey>,
 }
 
 impl WorkspaceNavigator {
-    pub fn toggle(&mut self, project: &ProjectId) {
-        if !self.collapsed.remove(project) {
-            self.collapsed.insert(project.clone());
+    pub fn toggle(&mut self, backend: Option<&BackendId>, project: &ProjectId) {
+        let key = (backend.cloned(), project.clone());
+        if !self.collapsed.remove(&key) {
+            self.collapsed.insert(key);
         }
     }
 
-    pub fn expand(&mut self, project: &ProjectId) {
-        self.collapsed.remove(project);
+    pub fn expand(&mut self, backend: Option<&BackendId>, project: &ProjectId) {
+        self.collapsed.remove(&(backend.cloned(), project.clone()));
     }
 
     pub fn rows(
@@ -334,20 +335,30 @@ impl WorkspaceNavigator {
 
         if self.last_selected != model.selected
             && let Some(selected) = &model.selected
-            && let Some((_, parent, _, _)) = groups
+            && let Some((service, parent, _, _)) = groups
                 .iter()
                 .find(|(_, _, children, _)| children.iter().any(|w| &w.key == selected))
         {
-            self.collapsed.remove(&parent.id);
+            self.collapsed.remove(&(
+                service.as_ref().map(|s| s.backend.clone()),
+                parent.id.clone(),
+            ));
         }
         self.last_selected = model.selected.clone();
 
-        self.collapsed
-            .retain(|id| groups.iter().any(|(_, project, _, _)| &project.id == id));
+        self.collapsed.retain(|(backend, id)| {
+            groups.iter().any(|(service, project, _, _)| {
+                service.as_ref().map(|s| &s.backend) == backend.as_ref() && &project.id == id
+            })
+        });
 
         let mut rows = Vec::new();
         for (service, project, children, diagnostic) in groups {
-            let expanded = diagnostic.is_some() || !self.collapsed.contains(&project.id);
+            let expanded = diagnostic.is_some()
+                || !self.collapsed.contains(&(
+                    service.as_ref().map(|s| s.backend.clone()),
+                    project.id.clone(),
+                ));
             if mode == NavigatorMode::Projects {
                 rows.push(NavigatorRow {
                     service: service.clone(),
@@ -523,7 +534,7 @@ mod tests {
         let p_empty = ProjectId::from_persisted_path(std::path::Path::new("/tmp/empty")).unwrap();
         let p_full = ProjectId::from_persisted_path(std::path::Path::new("/tmp/full")).unwrap();
         let ws = WorkspaceKey {
-            backend,
+            backend: backend.clone(),
             workspace: WorkspaceId::parse("ws-1").unwrap(),
         };
 
@@ -563,7 +574,7 @@ mod tests {
             NavigatorTarget::Workspace(p_full.clone(), ws.clone())
         );
 
-        nav.toggle(&p_full);
+        nav.toggle(Some(&backend), &p_full);
         let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
         assert_eq!(collapsed.len(), 2);
 
@@ -808,6 +819,8 @@ mod tests {
             connecting: false,
             connected: true,
             connect_supported: true,
+            can_manage_host: false,
+            can_manage_pairing: false,
             member_feed: MemberFeedState::Live,
             link_health: None,
             reconnect: ReconnectSnapshot::default(),
@@ -975,6 +988,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: Default::default(),
                 link_health: None,
                 reconnect: Default::default(),
@@ -998,6 +1013,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: Default::default(),
                 link_health: None,
                 reconnect: Default::default(),
@@ -1090,6 +1107,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1113,6 +1132,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1126,7 +1147,7 @@ mod tests {
         let mut nav = WorkspaceNavigator::default();
         let initial = nav.rows(&model, NavigatorMode::Projects, None, None);
         assert_eq!(initial.len(), 4);
-        nav.toggle(&p_local);
+        nav.toggle(Some(&local_backend), &p_local);
         let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
         assert_eq!(collapsed.len(), 3);
         assert_eq!(collapsed[0].title, "LocalProj");
@@ -1260,6 +1281,8 @@ mod tests {
                 connecting: true,
                 connected: false,
                 connect_supported: false,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Stale,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1295,6 +1318,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1318,6 +1343,8 @@ mod tests {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: false,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: ReconnectSnapshot::default(),
@@ -1352,6 +1379,14 @@ mod tests {
         assert_eq!(rows[6].title, "FedoraOrphan");
         assert_eq!(rows[6].diagnostic, Some("Project authority unavailable"));
         assert_eq!(rows[2].target, NavigatorTarget::Project(p_shared.clone()));
-        assert_eq!(rows[4].target, NavigatorTarget::Project(p_shared));
+        assert_eq!(rows[4].target, NavigatorTarget::Project(p_shared.clone()));
+
+        let fedora_backend = model.daemons[1].verified_backend.clone().unwrap();
+        nav.toggle(Some(&fedora_backend), &p_shared);
+        let collapsed = nav.rows(&model, NavigatorMode::Projects, None, None);
+        assert_eq!(collapsed.len(), 6);
+        assert!(!collapsed[2].expanded);
+        assert!(collapsed[3].expanded);
+        assert_eq!(collapsed[4].title, "UbuntuWs");
     }
 }

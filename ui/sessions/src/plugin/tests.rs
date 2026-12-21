@@ -520,3 +520,118 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
     assert!(feature.settled());
     feature.finished();
 }
+
+#[test]
+fn set_reading_sessions_dispatches_mark_read_once_per_service_and_latest() {
+    use crate::controller::workspace::client::tests::CommandBackend;
+    use octarium_api::{Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount};
+    use octarium_domain::{SessionId, SessionSummary, RuntimeState};
+    use octarium_ui_core::runtime::scope::ScopeAttachment;
+    use std::{any::Any, collections::HashSet};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let backend = CommandBackend::new(16);
+    let session = backend.session("read-once");
+    let service = backend.identity();
+    backend.publish_session(
+        SessionSummary {
+            id: SessionId::new("read-once"),
+            session_file: None,
+            workspace_root: PathBuf::from("/workspace"),
+            name: Some("Read Once".into()),
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: true,
+        },
+        false,
+        None,
+    );
+
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(3)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: PathBuf::from(temp.path()),
+    };
+    let (handle, mut feature) = build::<MockOwner>(&env, rt.handle().clone(), None);
+    let mut host = Host {
+        request: 3,
+        ..Default::default()
+    };
+    let requests = dummy_requests();
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(MockOwner {
+        key: backend.workspace.clone(),
+        service: service.clone(),
+        backend: backend.clone(),
+        requests: requests.clone(),
+    });
+    let root = PathBuf::from("/workspace");
+    let scope = ScopeAttachment {
+        request: 3,
+        incarnation: 1,
+        service: &service,
+        daemon_service: &service,
+        workspace: &backend.workspace,
+        root: &root,
+        requests: &requests,
+        owner: &owner,
+        store: None,
+        reconnecting: false,
+        hints: &(),
+        map_request_error: noop_error_map,
+    };
+    feature.event(WorkerEvent::Connected, &mut host);
+    feature.event(WorkerEvent::ScopeAttached { scope: &scope }, &mut host);
+    feature.poll(&mut host);
+
+    let latest = MessageKey {
+        session: session.clone(),
+        source_epoch: 1,
+        native_session: SessionId::new("native-read-once"),
+        entry_id: "leaf-1".into(),
+    };
+    feature.test_update_snapshot(&session, |snap| {
+        snap.summary.unread_activity = true;
+        snap.read_state = SessionReadState {
+            read_through: None,
+            unread: UnreadCount::Count(1),
+            latest: Some(latest.clone()),
+        };
+    });
+
+    handle.set_reading_sessions(3, Some(service.clone()), HashSet::from([session.clone()]));
+    feature.poll(&mut host);
+    let admitted = backend.try_next().expect("MarkRead must be dispatched");
+    assert!(matches!(
+        &admitted.payload,
+        Command::MarkRead {
+            service: actual_service,
+            through
+        } if actual_service == &service && through == &latest
+    ));
+    assert!(
+        backend.try_next().is_none(),
+        "only one MarkRead should be submitted"
+    );
+
+    // Subsequent polls before and after settlement do not duplicate MarkRead.
+    feature.poll(&mut host);
+    assert!(backend.try_next().is_none());
+    admitted
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 1 }))
+        .unwrap();
+    feature.poll(&mut host);
+    assert!(backend.try_next().is_none());
+
+    feature.event(WorkerEvent::Shutdown, &mut host);
+    assert!(feature.settled());
+    feature.finished();
+}

@@ -55,23 +55,20 @@ impl Drafts {
         if !self.worktree_path.get().is_empty() {
             return;
         }
-        let name = root
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("worktree");
+        let root_text = root.to_string_lossy();
+        let (parent, leaf) = octarium_paths::remote::remote_parent_and_name(&root_text);
+        let name = leaf.as_deref().unwrap_or("worktree");
         let branch = self.worktree_branch.get_untracked().trim().to_owned();
         let suffix = if branch.is_empty() {
             "wt".to_owned()
         } else {
             branch.clone()
         };
-        if let Some(parent) = root.parent() {
-            self.worktree_path.set(
-                parent
-                    .join(format!("{name}-{suffix}"))
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+        if let Some(parent) = parent {
+            self.worktree_path.set(octarium_paths::remote::remote_join(
+                &parent,
+                &format!("{name}-{suffix}"),
+            ));
         }
         if branch.is_empty() {
             self.worktree_branch.set(format!("{name}-wt"));

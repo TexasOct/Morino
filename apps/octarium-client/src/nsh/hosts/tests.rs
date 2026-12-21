@@ -324,6 +324,8 @@ fn PairedRemoteShell() -> impl IntoElement {
                 connecting: false,
                 connected: true,
                 connect_supported: true,
+                can_manage_host: false,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),
@@ -489,6 +491,8 @@ fn LocalProjectShell() -> impl IntoElement {
                 connecting: false,
                 connected: true,
                 connect_supported: false,
+                can_manage_host: true,
+                can_manage_pairing: true,
                 member_feed: MemberFeedState::Live,
                 link_health: None,
                 reconnect: Default::default(),
@@ -604,6 +608,8 @@ fn MultiHostAllHostsShell() -> impl IntoElement {
                     connecting: false,
                     connected: true,
                     connect_supported: false,
+                    can_manage_host: true,
+                    can_manage_pairing: true,
                     member_feed: MemberFeedState::Live,
                     link_health: None,
                     reconnect: Default::default(),
@@ -631,6 +637,8 @@ fn MultiHostAllHostsShell() -> impl IntoElement {
                     connecting: false,
                     connected: true,
                     connect_supported: true,
+                    can_manage_host: false,
+                    can_manage_pairing: true,
                     member_feed: MemberFeedState::Live,
                     link_health: None,
                     reconnect: Default::default(),
@@ -724,4 +732,60 @@ fn all_hosts_view_always_shows_local_and_remote_projects_even_when_remote_is_sel
     );
 
     connection.stop();
+}
+
+#[test]
+fn host_scope_capture_respects_can_manage_host_independent_of_endpoint() {
+    use super::details::HostScope;
+    use octarium_api::{BackendId, ServiceId, snapshots::RegistryVersion};
+    use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
+
+    let backend = BackendId::parse("cap-backend").unwrap();
+    let row = |endpoint, can_manage_host, can_manage_pairing| DaemonRow {
+        id: None,
+        key: "cap".into(),
+        label: "Cap".into(),
+        primary: false,
+        endpoint,
+        service: Some(ServiceId {
+            backend: backend.clone(),
+            epoch: 1,
+        }),
+        hostname: None,
+        verified_backend: Some(backend.clone()),
+        connecting: false,
+        connected: true,
+        connect_supported: true,
+        can_manage_host,
+        can_manage_pairing,
+        member_feed: MemberFeedState::Live,
+        link_health: None,
+        reconnect: Default::default(),
+        error: None,
+        registry_version: Some(RegistryVersion {
+            generation: "g1".into(),
+            revision: 1,
+        }),
+        projects: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    let unix_denied = row(
+        DaemonEndpointSummary::Unix {
+            socket: std::path::PathBuf::from("/tmp/x.sock"),
+        },
+        false,
+        false,
+    );
+    assert!(HostScope::capture(Some(&unix_denied)).is_none());
+
+    let remote_allowed = row(
+        DaemonEndpointSummary::PairedTls {
+            host: "127.0.0.1".into(),
+            port: 9000,
+            device_id: "dev".into(),
+        },
+        true,
+        true,
+    );
+    assert!(HostScope::capture(Some(&remote_allowed)).is_some());
 }

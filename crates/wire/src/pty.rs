@@ -14,9 +14,53 @@ pub const OPERATION_PTY_READ: &str = "pty.read";
 pub const OPERATION_PTY_WRITE: &str = "pty.write";
 pub const OPERATION_PTY_RESIZE: &str = "pty.resize";
 pub const OPERATION_PTY_CLOSE: &str = "pty.close";
+pub const OPERATION_PTY_LIST: &str = "pty.list.v1";
+pub const OPERATION_PTY_STAGE_IMAGE: &str = "pty.stage_image.v1";
+pub const MAX_PTY_STAGED_IMAGE_BYTES: usize = 8 << 20;
 pub const OPERATION_PTY_OUTPUT_ATTACH: &str = "pty.output.attach";
 pub const OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS: &str = "pty.output.attach_with_status";
 pub const FEATURE_PTY_BINARY_OUTPUT: &str = "pty.binary_output.v1";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyListRequest {
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtySummary {
+    pub terminal: u64,
+    pub identity: Option<String>,
+    pub agent: Option<WirePtyAgentKind>,
+    pub first: u64,
+    pub next: u64,
+    pub status: WirePtyStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyListReply {
+    pub schema: u32,
+    pub terminals: Vec<WirePtySummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyStageImage {
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+    pub mime_type: String,
+    pub bytes_base64: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyStagedImage {
+    pub schema: u32,
+    pub path: crate::ids::WirePath,
+}
 
 /// Serialized by each control origin; failed/lost results require a new sequence.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -291,6 +335,61 @@ mod tests {
         assert_eq!(decoded, mapping);
         assert_eq!(decoded.target().terminal, 7);
     }
+
+    #[test]
+    fn stage_image_request_and_reply_round_trip() {
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("img-backend").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("img-workspace").unwrap(),
+        };
+        let request = WirePtyStageImage {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(&workspace),
+            mime_type: "image/png".into(),
+            bytes_base64: "cG5n".into(),
+        };
+        let encoded = serde_json::to_string(&request).unwrap();
+        let decoded: WirePtyStageImage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let reply = WirePtyStagedImage {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            path: crate::ids::WirePath::from_path(std::path::Path::new("/tmp/paste.png")).unwrap(),
+        };
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: WirePtyStagedImage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, reply);
+    }
+
+    #[test]
+    fn list_request_and_reply_round_trip() {
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("list-backend").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("list-workspace").unwrap(),
+        };
+        let request = WirePtyListRequest {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(&workspace),
+        };
+        let encoded = serde_json::to_string(&request).unwrap();
+        let decoded: WirePtyListRequest = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let reply = WirePtyListReply {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            terminals: vec![WirePtySummary {
+                terminal: 3,
+                identity: Some("term-3".into()),
+                agent: Some(WirePtyAgentKind::Codex),
+                first: 10,
+                next: 42,
+                status: WirePtyStatus::Running,
+            }],
+        };
+        let encoded = serde_json::to_string(&reply).unwrap();
+        let decoded: WirePtyListReply = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, reply);
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WirePtyRead {
@@ -307,7 +406,7 @@ pub struct WirePtyResize {
     pub target: WirePtyTarget,
     pub size: WirePtySize,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WirePtyStatus {
     Starting,

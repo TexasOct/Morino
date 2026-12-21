@@ -6,13 +6,32 @@ use octarium_wire::{
     pty::{
         OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
         OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, OPERATION_PTY_READ,
-        OPERATION_PTY_RESIZE, WirePtyAgent, WirePtyAgentKind, WirePtyLookup, WirePtyMapping,
-        WirePtyOpen, WirePtyOutput, WirePtyOutputAttach, WirePtyOutputGrant, WirePtyRead,
-        WirePtyResize, WirePtySize, WirePtyTarget,
+        OPERATION_PTY_RESIZE, OPERATION_PTY_STAGE_IMAGE, WirePtyAgent, WirePtyAgentKind,
+        WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput, WirePtyOutputAttach,
+        WirePtyOutputGrant, WirePtyRead, WirePtyResize, WirePtySize, WirePtyStageImage,
+        WirePtyStagedImage, WirePtyTarget,
     },
 };
 
 use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
+
+pub fn stage_image(
+    requests: &Requests,
+    workspace: &WorkspaceKey,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<WirePtyStagedImage, RequestError> {
+    use base64::Engine as _;
+    requests.call(
+        OPERATION_PTY_STAGE_IMAGE,
+        encode(WirePtyStageImage {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(workspace),
+            mime_type: mime_type.to_owned(),
+            bytes_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        })?,
+    )
+}
 
 pub fn lookup(
     requests: &Requests,

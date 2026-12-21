@@ -27,6 +27,7 @@ const PER_ORIGIN: usize = 96;
 const TTL: Duration = Duration::from_secs(10);
 
 pub(crate) struct OutputLease {
+    pub origin: u64,
     pub workspace: WorkspaceKey,
     pub service: ServiceId,
     pub terminal: u64,
@@ -131,6 +132,7 @@ impl OutputRegistry {
             return Err(error(WireErrorCode::QueueFull));
         }
         let lease = Arc::new(OutputLease {
+            origin,
             workspace,
             service: backend.identity(),
             backend,

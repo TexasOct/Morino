@@ -46,6 +46,8 @@ fn bootstrap(feature: bool) -> WireBootstrap {
             epoch: 7,
         },
         capabilities,
+        can_manage_host: true,
+        can_manage_pairing: true,
     }
 }
 fn peer(

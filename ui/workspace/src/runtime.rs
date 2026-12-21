@@ -605,10 +605,11 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
         let changed = renames.poll(|request, service, publication| match publication {
             Publication::Applied(AppliedRename::Workspace(rename)) => {
                 let model = host.snapshot_mut();
-                if let Some(row) = model
-                    .workspaces
-                    .iter_mut()
-                    .find(|row| &row.key == rename.key())
+                if model.registry_service.as_ref() == Some(service)
+                    && let Some(row) = model
+                        .workspaces
+                        .iter_mut()
+                        .find(|row| &row.key == rename.key())
                 {
                     rename.patch(
                         model.registry_service.as_ref(),
@@ -616,14 +617,36 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                         &mut row.naming,
                     );
                 }
+                if let Some(daemon) = model
+                    .daemons
+                    .iter_mut()
+                    .find(|daemon| daemon.service.as_ref() == Some(service))
+                    && let Some(row) = daemon
+                        .workspaces
+                        .iter_mut()
+                        .find(|row| &row.key == rename.key())
+                {
+                    rename.patch(daemon.service.as_ref(), &mut row.title, &mut row.naming);
+                }
+                host.refresh_registry(request, service);
             }
             Publication::Applied(AppliedRename::Project(rename)) => {
                 let covered = host.current_registry(request, service) && {
                     let model = host.snapshot();
+                    let (projection_service, projects) = if model
+                        .registry_service
+                        .as_ref()
+                        .is_some_and(|s| s.backend == service.backend)
+                    {
+                        (model.registry_service.as_ref(), model.projects.as_slice())
+                    } else if let Some(daemon) = model.daemon_for_backend(&service.backend) {
+                        (daemon.service.as_ref(), daemon.projects.as_slice())
+                    } else {
+                        (None, &[][..])
+                    };
                     rename.covered_by(
-                        model.registry_service.as_ref(),
-                        model
-                            .projects
+                        projection_service,
+                        projects
                             .iter()
                             .map(|row| (&row.id, row.version.as_ref(), row.title.as_str())),
                     )

@@ -45,6 +45,7 @@ pub(in crate::runtime) struct DaemonPool {
     startup_profile: Option<ProfileId>,
     startup_label: Option<String>,
     primary_cached: CachedRegistry,
+    last_primary_backend: Option<BackendId>,
     primary_hostname: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
     primary_error: Option<String>,
@@ -81,6 +82,7 @@ impl DaemonPool {
         self.primary_error = None;
         self.primary_link_health = None;
         self.primary_reconnect = Default::default();
+        self.last_primary_backend = None;
         // On Disconnect the profile remains saved. Retain its read-only snapshot,
         // but never hand it to a registration whose endpoint or pin was changed.
         if let Ok(catalog) = ProfileStore::new(client_directory).and_then(|store| store.load()) {
@@ -110,6 +112,7 @@ impl DaemonPool {
         registry: &RegistrySnapshot,
         hostname: Option<String>,
     ) {
+        self.last_primary_backend = Some(service.backend.clone());
         self.primary_cached.set(service, registry);
         self.primary_hostname = hostname;
         self.primary_error = None;
@@ -134,6 +137,10 @@ impl DaemonPool {
             .service
             .as_ref()
             .map(|service| &service.backend)
+    }
+
+    pub(in crate::runtime) fn last_primary_backend(&self) -> Option<&BackendId> {
+        self.last_primary_backend.as_ref()
     }
 
     pub(in crate::runtime) fn profile_backend(&self, id: &ProfileId) -> Option<&BackendId> {
@@ -950,10 +957,13 @@ impl DaemonPool {
                     self.dirty |= sec.cached.poll_members(owner, sec.connected);
                 }
             }
-            if self
-                .primary_cached
-                .poll_registry(primary, primary_connected, activity, policy, waker)
-            {
+            if self.primary_cached.poll_registry(
+                primary,
+                primary_connected,
+                activity,
+                policy,
+                waker,
+            ) {
                 self.dirty = true;
                 if let Some(service) = &self.primary_cached.service
                     && model.registry_service.as_ref() == Some(service)
@@ -1003,7 +1013,6 @@ impl DaemonPool {
                     .iter()
                     .find(|sec| sec.backend_id() == Some(backend))
                     .and_then(|sec| sec.link_health)
-                    .or(self.primary_link_health)
             }
         } else {
             self.primary_link_health
@@ -1026,16 +1035,17 @@ impl DaemonPool {
             if *self.member_activity != activity {
                 self.member_activity = std::sync::Arc::new(activity);
             }
-            let populated: std::collections::HashSet<WorkspaceKey> =
-                std::iter::once(&self.primary_cached)
-                    .chain(
-                        self.secondary
-                            .iter()
-                            .filter(|sec| sec.connected)
-                            .map(|sec| &sec.cached),
-                    )
-                    .flat_map(|cached| cached.populated_workspaces.iter().cloned())
-                    .collect();
+            let populated: std::collections::HashSet<WorkspaceKey> = primary_connected
+                .then_some(&self.primary_cached)
+                .into_iter()
+                .chain(
+                    self.secondary
+                        .iter()
+                        .filter(|sec| sec.connected)
+                        .map(|sec| &sec.cached),
+                )
+                .flat_map(|cached| cached.populated_workspaces.iter().cloned())
+                .collect();
             if *self.populated_workspaces != populated {
                 self.populated_workspaces = std::sync::Arc::new(populated);
             }
@@ -1088,6 +1098,18 @@ impl DaemonPool {
             } else {
                 id.as_ref().map_or(ATTACHED_DAEMON_ROW, ProfileId::as_str)
             };
+            let (can_manage_host, can_manage_pairing) = if primary_connected {
+                primary
+                    .control()
+                    .ok()
+                    .map(|control| {
+                        let bootstrap = control.bootstrap();
+                        (bootstrap.can_manage_host, bootstrap.can_manage_pairing)
+                    })
+                    .unwrap_or((false, false))
+            } else {
+                (false, false)
+            };
             let primary_row = snapshot::DaemonRow {
                 id: id.clone(),
                 key: key.to_owned(),
@@ -1113,6 +1135,8 @@ impl DaemonPool {
                 connecting: self.primary_reconnect.active,
                 connected: primary_connected,
                 connect_supported: false,
+                can_manage_host,
+                can_manage_pairing,
                 member_feed: self.primary_cached.member_feed,
                 link_health: self.primary_link_health,
                 reconnect: self.primary_reconnect,
@@ -1138,6 +1162,8 @@ impl DaemonPool {
                     connecting: false,
                     connected: false,
                     connect_supported: false,
+                    can_manage_host: false,
+                    can_manage_pairing: false,
                     member_feed: Default::default(),
                     link_health: None,
                     reconnect: Default::default(),
@@ -1180,7 +1206,11 @@ impl DaemonPool {
                 .ok_or("Daemon connection unavailable")?
                 .control();
         }
-        primary.control()
+        if self.primary_backend() == Some(backend) {
+            primary.control()
+        } else {
+            Err("Daemon connection unavailable")
+        }
     }
 
     pub(in crate::runtime) fn local_control_at<'a>(
@@ -1276,6 +1306,37 @@ impl DaemonPool {
             }
         }
         services
+    }
+
+    pub(in crate::runtime) fn connected_requests(
+        &self,
+        primary: &BackendOwner,
+    ) -> Vec<octarium_ui_core::runtime::scope::BackendRequests> {
+        let mut entries = Vec::new();
+        if let Some(service) = &self.primary_cached.service
+            && let Ok(control) = primary.control()
+            && control.client().closed_reason().is_none()
+        {
+            entries.push(octarium_ui_core::runtime::scope::BackendRequests {
+                backend: service.backend.clone(),
+                requests: control.client().requests().clone(),
+            });
+        }
+        for sec in &self.secondary {
+            if sec.connected
+                && let Some(service) = &sec.cached.service
+                && let Some(owner) = &sec.owner
+                && let Ok(control) = owner.control()
+                && control.client().closed_reason().is_none()
+                && !entries.iter().any(|entry| entry.backend == service.backend)
+            {
+                entries.push(octarium_ui_core::runtime::scope::BackendRequests {
+                    backend: service.backend.clone(),
+                    requests: control.client().requests().clone(),
+                });
+            }
+        }
+        entries
     }
 
     pub(in crate::runtime) fn projects_for_backend<'a>(

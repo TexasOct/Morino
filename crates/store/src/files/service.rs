@@ -27,9 +27,7 @@ mod snapshot;
 pub use image::FileImageSnapshotExt;
 #[cfg(unix)]
 use snapshot::same_file;
-#[cfg(unix)]
 mod live_create;
-#[cfg(unix)]
 pub use live_create::FileCreateGrant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

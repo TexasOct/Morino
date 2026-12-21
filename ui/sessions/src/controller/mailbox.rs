@@ -775,6 +775,10 @@ impl SessionInbox {
         self.reading_details.contains_key(key)
     }
 
+    pub(crate) fn reading_detail(&self, key: &SessionKey) -> Option<&Arc<SessionSnapshot>> {
+        self.reading_details.get(key)
+    }
+
     /// A retained native editor holds this session’s draft.
     pub fn composing(&self, key: &SessionKey) -> bool {
         self.composing
@@ -1147,10 +1151,17 @@ impl SessionInbox {
                         );
                         continue;
                     }
+                    let cursor_revision = admission
+                        .owner
+                        .as_ref()
+                        .and_then(|owner| owner.workspace_observation().snapshot)
+                        .map(|snapshot| snapshot.cursor.revision);
                     let result = snapshots
                         .get(&intent.target.lease.session)
                         .ok_or_else(|| "Queue session is no longer observed".into())
-                        .and_then(|snapshot| session.change_queue_item(backend, snapshot, intent));
+                        .and_then(|snapshot| {
+                            session.change_queue_item_at(backend, snapshot, intent, cursor_revision)
+                        });
                     if let Err(error) = result {
                         outcome.fail(error);
                     }
@@ -1513,7 +1524,10 @@ impl SessionInbox {
             if row.composer != composer {
                 row.composer = composer;
             }
-            let queue = session.queue_view(snapshot, service);
+            let cursor_revision = owner
+                .and_then(|owner| owner.workspace_observation().snapshot)
+                .map(|snapshot| snapshot.cursor.revision);
+            let queue = session.queue_view_at(snapshot, service, cursor_revision);
             if row.queue != queue {
                 row.queue = queue;
             }

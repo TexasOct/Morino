@@ -140,8 +140,12 @@ impl GitFeature {
         });
         let pending = self.pending_sweeps.clone();
         let tasks = host.tasks();
-        self.runtime
-            .refresh_summaries(self.catalog.connected, workspaces, now, |scan| {
+        self.runtime.refresh_summaries(
+            self.catalog.connected,
+            workspaces,
+            &self.catalog.backend_requests,
+            now,
+            |scan| {
                 tasks.cancel_owner("git:summary");
                 if let Some(scan) = scan {
                     tasks.spawn(TaskKey::new("git:summary", 0), async move {
@@ -150,12 +154,13 @@ impl GitFeature {
                         }
                     });
                 }
-            });
+            },
+        );
     }
 
     fn on_scope_attached(&mut self, scope: &ScopeAttachment<'_>) {
         if self.foreground.is_some() {
-            self.withdraw_foreground(scope.request, false);
+            self.withdraw_foreground(scope.request, scope.reconnecting);
         }
         let service = RemoteGit::new(
             scope.requests.clone(),
@@ -163,17 +168,28 @@ impl GitFeature {
             scope.map_request_error,
         )
         .service();
-        self.runtime.attach(
-            GitScope {
-                workspace: scope.workspace.clone(),
-                request: scope.request,
-                incarnation: scope.incarnation,
-            },
-            scope.service.clone(),
-            service,
-            scope.root.to_path_buf(),
-            &mut self.published_view,
-        );
+        let git_scope = GitScope {
+            workspace: scope.workspace.clone(),
+            request: scope.request,
+            incarnation: scope.incarnation,
+        };
+        if scope.reconnecting {
+            self.runtime.attach_retaining_view(
+                git_scope,
+                scope.service.clone(),
+                service,
+                scope.root.to_path_buf(),
+                &mut self.published_view,
+            );
+        } else {
+            self.runtime.attach(
+                git_scope,
+                scope.service.clone(),
+                service,
+                scope.root.to_path_buf(),
+                &mut self.published_view,
+            );
+        }
         self.foreground = Some(ForegroundBinding {
             request: scope.request,
             service: scope.service.clone(),
@@ -284,6 +300,12 @@ impl WorkerPlugin for GitFeature {
             }
             WorkerEvent::CatalogUpdated { catalog } => {
                 self.catalog = catalog.clone();
+                let before = self.summaries.len();
+                self.summaries
+                    .retain(|key, _| catalog.workspaces.iter().any(|row| &row.key == key));
+                if self.summaries.len() != before {
+                    self.publish(host.request());
+                }
                 self.maybe_refresh_summaries(host, Instant::now());
             }
             WorkerEvent::ActivityChanged(mode) => {

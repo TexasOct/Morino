@@ -2,10 +2,7 @@
 //! `process-supervisor` `supervisor.v2` container socket.
 use std::{
     path::PathBuf,
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::Ordering,
-    },
+    sync::{Arc, Condvar, Mutex, atomic::Ordering},
     time::Duration,
 };
 
@@ -159,7 +156,10 @@ pub(super) fn spawn_worker(
     agent: AgentLaunch,
 ) -> Worker {
     spawn_supervised_task(owned, move |task_owned| async move {
-        spawn_and_drive(task_owned, client, proc_id, root, size, receive, close_rx, agent).await
+        spawn_and_drive(
+            task_owned, client, proc_id, root, size, receive, close_rx, agent,
+        )
+        .await
     })
 }
 
@@ -386,7 +386,11 @@ async fn adopt_and_drive(
         }
         _ => None,
     };
-    let prepared = match (&checkpoint.hook_dir, &checkpoint.hook_token, &checkpoint.launch) {
+    let prepared = match (
+        &checkpoint.hook_dir,
+        &checkpoint.hook_token,
+        &checkpoint.launch,
+    ) {
         (Some(dir), Some(token), Some(launch)) => {
             octarium_terminal_agents::PreparedAgent::reattach_receiver(
                 launch.kind.into(),
@@ -407,7 +411,9 @@ async fn adopt_and_drive(
         Ok(attached) => attached,
         Err(error) => {
             let _ = ready_tx.send(());
-            return Err(anyhow::anyhow!("supervisor adopt proc_attach failed: {error}"));
+            return Err(anyhow::anyhow!(
+                "supervisor adopt proc_attach failed: {error}"
+            ));
         }
     };
 
@@ -582,10 +588,20 @@ async fn drive_stream(
             return Ok(u32::try_from(code).unwrap_or(0));
         }
 
+        if !terminal.closing.load(Ordering::Acquire)
+            && !terminal.handoff.load(Ordering::Acquire)
+            && let Some(size) = terminal.take_pending_resize()
+        {
+            ctx.size = size;
+            let _ = stream
+                .resize(size.rows, size.columns, size.pixel_width, size.pixel_height)
+                .await;
+        }
         tokio::select! {
             _ = close_rx.changed() => {
                 // Loop top handles handoff vs explicit close.
             }
+            () = terminal.resize_notify.notified(), if !terminal.closing.load(Ordering::Acquire) && !terminal.handoff.load(Ordering::Acquire) => {}
             input = receive.recv() => {
                 match input {
                     Some(Input::Write(write)) => {
@@ -600,12 +616,6 @@ async fn drive_stream(
                                 drop(completion);
                             }
                         }
-                    }
-                    Some(Input::Resize(size)) => {
-                        ctx.size = size;
-                        let _ = stream
-                            .resize(size.rows, size.columns, size.pixel_width, size.pixel_height)
-                            .await;
                     }
                     None => {
                         terminal.close();

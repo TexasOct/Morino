@@ -79,6 +79,7 @@ impl Target<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct WorkspaceRename<'a> {
     service: &'a ServiceId,
     key: &'a WorkspaceKey,

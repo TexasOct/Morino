@@ -167,6 +167,8 @@ mod tests {
                                 schema: WIRE_SCHEMA_VERSION,
                                 service: service(7),
                                 capabilities,
+                                can_manage_host: true,
+                                can_manage_pairing: true,
                             })
                             .unwrap()
                         }

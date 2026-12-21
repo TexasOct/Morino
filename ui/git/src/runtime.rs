@@ -81,6 +81,19 @@ impl Runtime {
         }
     }
 
+    pub fn attach_retaining_view(
+        &mut self,
+        scope: GitScope,
+        service_id: ServiceId,
+        service: GitService,
+        root: PathBuf,
+        published: &mut GitView,
+    ) {
+        self.reader
+            .attach_retaining_view(scope, service_id, service, root);
+        *published = self.reader.view.clone();
+    }
+
     pub fn attach(
         &mut self,
         scope: GitScope,
@@ -138,10 +151,12 @@ impl Runtime {
         &mut self,
         connected: bool,
         workspaces: impl Iterator<Item = WorkspaceLocation<'a>>,
+        backend_requests: &[octarium_ui_core::runtime::scope::BackendRequests],
         now: Instant,
         replace: impl FnOnce(Option<Scan>),
     ) {
-        self.sweep.refresh(connected, workspaces, now, replace);
+        self.sweep
+            .refresh(connected, workspaces, backend_requests, now, replace);
     }
 
     pub fn apply_summaries(
@@ -297,5 +312,61 @@ mod tests {
         assert!(demand.update(Some(17), 17, None));
         assert!(demand.update(Some(17), 17, Some(service.clone())));
         assert!(!submit(17, &service));
+    }
+
+    #[test]
+    fn attach_retaining_view_preserves_presence_and_setup_across_reconnect() {
+        let service_v1 = ServiceId {
+            backend: BackendId::parse("git-reconnect").unwrap(),
+            epoch: 1,
+        };
+        let service_v2 = ServiceId {
+            epoch: 2,
+            ..service_v1.clone()
+        };
+        let workspace = WorkspaceKey {
+            backend: service_v1.backend.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let mut runtime = Runtime::start().unwrap();
+        let mut published = GitView::default();
+        let git_service = GitService::new(|_| {
+            crate::port::PreparedGit::new(std::sync::Arc::new(|| {}), || {
+                Err(octarium_api::BackendError::new(
+                    octarium_api::ErrorCode::Cancelled,
+                    "unused",
+                ))
+            })
+        });
+        runtime.attach(
+            GitScope {
+                workspace: workspace.clone(),
+                request: 1,
+                incarnation: 1,
+            },
+            service_v1,
+            git_service.clone(),
+            "/repo".into(),
+            &mut published,
+        );
+        runtime.reader.view.presence = crate::reader::GitPresence::Repository;
+        runtime.reader.view.setup.dismissed_worktree = true;
+        runtime.reader.view.error = Some("transient link loss".into());
+
+        runtime.attach_retaining_view(
+            GitScope {
+                workspace: workspace.clone(),
+                request: 2,
+                incarnation: 2,
+            },
+            service_v2,
+            git_service,
+            "/repo".into(),
+            &mut published,
+        );
+        assert_eq!(published.presence, crate::reader::GitPresence::Repository);
+        assert!(published.setup.dismissed_worktree);
+        assert!(published.error.is_none());
+        assert_eq!(published.scope.as_ref().unwrap().request, 2);
     }
 }

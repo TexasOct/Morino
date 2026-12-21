@@ -25,10 +25,50 @@ const CAPACITY: usize = 64;
 // Leave executor workers available for Inspect, explicit release and shutdown.
 const MAX_RUNNING: usize = crate::ipc::control::tasks::BUSINESS_THREADS / 2;
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(110);
+static SETTLED_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub(in crate::backend::state) struct Execution {
     original: Box<WorkspaceReservationRecord>,
     state: WireWorkspaceExecutionState,
+    settled_seq: Option<u64>,
+}
+
+fn evict_settled_execution(
+    registry: &WorkspaceRegistryAdapter,
+    executions: &mut std::collections::HashMap<WorkspaceProvisioningId, Execution>,
+) -> bool {
+    let pick = |pred: &dyn Fn(&Execution) -> bool| {
+        executions
+            .iter()
+            .filter(|(_, entry)| pred(entry))
+            .min_by_key(|(_, entry)| entry.settled_seq.unwrap_or(u64::MAX))
+            .map(|(id, _)| id.clone())
+    };
+    let victim = pick(&|entry| {
+        matches!(
+            entry.state,
+            WireWorkspaceExecutionState::AcceptedInProcess { .. }
+        )
+    })
+    .or_else(|| {
+        pick(&|entry| {
+            matches!(entry.state, WireWorkspaceExecutionState::Unknown { .. })
+                && matches!(
+                    registry.workspace_dispatch_armed(
+                        &entry.original.original.client,
+                        &entry.original.original.intent.operation,
+                    ),
+                    Ok(Some(_))
+                )
+        })
+    })
+    .or_else(|| pick(&|entry| matches!(entry.state, WireWorkspaceExecutionState::Refused { .. })));
+    if let Some(id) = victim {
+        executions.remove(&id);
+        true
+    } else {
+        false
+    }
 }
 
 struct Running<'a>(&'a std::sync::atomic::AtomicUsize);
@@ -154,7 +194,9 @@ impl DaemonState {
                     {
                         return Ok(execution_reply(&record, observed));
                     }
-                    if executions.len() >= CAPACITY {
+                    if executions.len() >= CAPACITY
+                        && !evict_settled_execution(&registry, &mut executions)
+                    {
                         return Err(WireBackendError::new(
                             WireErrorCode::Backpressure,
                             "retained execution custody is full",
@@ -165,6 +207,7 @@ impl DaemonState {
                         Execution {
                             original: Box::new(record.clone()),
                             state: WireWorkspaceExecutionState::Pending,
+                            settled_seq: None,
                         },
                     );
                 }
@@ -183,11 +226,14 @@ impl DaemonState {
                     },
                     Err(_) => unknown("original execution worker panicked; never replay"),
                 };
-                self.provisioning_executions
-                    .lock_or_recover()
+                let mut executions = self.provisioning_executions.lock_or_recover();
+                let entry = executions
                     .get_mut(&operation)
-                    .expect("retained executions are never evicted")
-                    .state = execution.clone();
+                    .expect("retained executions are never evicted while Pending");
+                entry.state = execution.clone();
+                entry.settled_seq =
+                    Some(SETTLED_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                drop(executions);
                 Ok(execution_reply(&record, execution))
             }
         }
@@ -1066,6 +1112,7 @@ mod tests {
                 Execution {
                     original: Box::new(record.clone()),
                     state: WireWorkspaceExecutionState::Pending,
+                    settled_seq: None,
                 },
             );
         }
@@ -1419,6 +1466,101 @@ mod tests {
             );
         }
         settle_task(&state, &record, &trace);
+        state.shutdown().unwrap();
+    }
+
+    #[test]
+    fn settled_executions_evict_safely_past_capacity_and_preserve_durable_ack() {
+        let (_dir, state, trace) = fixture();
+        let reserve_named = |tag: &str| {
+            let mut request = reservation::request(
+                &state,
+                reservation::project(&state),
+                &format!("evict-ws-{tag}"),
+                &format!("evict-s-{tag}"),
+            );
+            request.intent.target.agent =
+                octarium_api::workspace::drafts::WorkspaceDraftAgent::Session {
+                    agent: "pi".into(),
+                };
+            request.intent.target.settings.model =
+                Some(octarium_api::workspace::drafts::WorkspaceDraftModel {
+                    provider: "isolated".into(),
+                    id: "model".into(),
+                });
+            request.intent.target.settings.thinking = Some("off".into());
+            request.intent.payload.text = tag.into();
+            request.intent.payload.attachments.clear();
+            state.reserve_workspace(request).unwrap()
+        };
+        let first_record = reserve_named("first");
+        let first_reply = execute(&state, &first_record).unwrap();
+        assert!(matches!(
+            first_reply.execution,
+            WireWorkspaceExecutionState::AcceptedInProcess { .. }
+        ));
+        settle_task(&state, &first_record, &trace);
+
+        {
+            let mut executions = state.provisioning_executions.lock_or_recover();
+            for _ in 0..(CAPACITY - 1) {
+                executions.insert(
+                    WorkspaceProvisioningId::generate().unwrap(),
+                    Execution {
+                        original: Box::new(first_record.clone()),
+                        state: WireWorkspaceExecutionState::Pending,
+                        settled_seq: None,
+                    },
+                );
+            }
+            assert_eq!(executions.len(), CAPACITY);
+        }
+
+        let first = Running::acquire(&state).unwrap();
+        let second = Running::acquire(&state).unwrap();
+
+        let refused_0 = reserve_named("refused-0");
+        let reply_0 = execute(&state, &refused_0).unwrap();
+        assert!(matches!(
+            reply_0.execution,
+            WireWorkspaceExecutionState::Refused { .. }
+        ));
+        {
+            let executions = state.provisioning_executions.lock_or_recover();
+            assert_eq!(executions.len(), CAPACITY);
+            assert!(
+                !executions.contains_key(&first_record.original.intent.operation),
+                "AcceptedInProcess entry should have been evicted while Pending entries remain"
+            );
+        }
+
+        let refused_1 = reserve_named("refused-1");
+        let reply_1 = execute(&state, &refused_1).unwrap();
+        assert!(matches!(
+            reply_1.execution,
+            WireWorkspaceExecutionState::Refused { .. }
+        ));
+        {
+            let mut executions = state.provisioning_executions.lock_or_recover();
+            assert_eq!(executions.len(), CAPACITY);
+            assert!(!executions.contains_key(&refused_0.original.intent.operation));
+            let entry = executions
+                .get_mut(&refused_1.original.intent.operation)
+                .unwrap();
+            entry.state = WireWorkspaceExecutionState::Pending;
+            entry.settled_seq = None;
+        }
+
+        let blocked = reserve_named("blocked-2");
+        assert_eq!(
+            execute(&state, &blocked).unwrap_err().code,
+            WireErrorCode::Backpressure
+        );
+
+        state.provisioning_executions.lock_or_recover().clear();
+        drop((first, second));
+        // Evicting the in-memory AcceptedInProcess entry still reconstructs it from disk.
+        assert_eq!(inspect(&state, &first_record), first_reply);
         state.shutdown().unwrap();
     }
 }

@@ -51,11 +51,32 @@ impl Observation {
 impl Worker {
     /// Nonblocking display-only refresh; never reconnect or migrate receipt custody.
     pub(in crate::runtime) fn refresh_server_hostname(&mut self) -> bool {
-        let control = if let Some(key) = &self.model.selected {
-            self.daemons
-                .control_for_backend(&self.backend, &key.backend)
-        } else {
-            self.backend.control()
+        let active_backend = self
+            .model
+            .selected
+            .as_ref()
+            .map(|key| &key.backend)
+            .or_else(|| {
+                self.model
+                    .registry_service
+                    .as_ref()
+                    .map(|service| &service.backend)
+            });
+        let control = match active_backend {
+            Some(backend) if self.daemons.owns_backend(backend) => {
+                self.daemons.control_for_backend(&self.backend, backend)
+            }
+            Some(backend) => self
+                .daemons
+                .control_for_backend(&self.backend, backend)
+                .or_else(|_| {
+                    if self.daemons.primary_backend().is_none() && self.model.selected.is_none() {
+                        self.backend.control()
+                    } else {
+                        Err("Daemon connection unavailable")
+                    }
+                }),
+            None => self.backend.control(),
         };
         let hostname = match control {
             Ok(control) => match control.server_hostname_snapshot() {
@@ -195,27 +216,27 @@ impl Worker {
     }
 
     pub(in crate::runtime) fn connect(&mut self, request: u64) -> Result<(), Failure> {
-        let reconnecting_primary = self.daemons.primary_backend().is_some()
+        let reconnecting_primary = self.daemons.last_primary_backend().is_some()
             || self.model.selected.is_some()
             || self.model.service.is_some()
             || self.has_observed_content;
-        let previous_backend = self.daemons.primary_backend().cloned().or_else(|| {
-            self.model
-                .registry_service
-                .as_ref()
-                .or(self.model.service.as_ref())
-                .map(|service| service.backend.clone())
-        });
-        let selected_on_secondary = self
+        let previous_backend = self.daemons.last_primary_backend().cloned();
+        let secondary_active = self
             .model
             .selected
             .as_ref()
-            .is_some_and(|key| self.daemons.owns_backend(&key.backend));
-        let reconnecting = reconnecting_primary && !selected_on_secondary;
+            .is_some_and(|key| self.daemons.owns_backend(&key.backend))
+            || (self.model.selected.is_none()
+                && self
+                    .model
+                    .registry_service
+                    .as_ref()
+                    .is_some_and(|service| self.daemons.owns_backend(&service.backend)));
+        let reconnecting = reconnecting_primary && !secondary_active;
         if reconnecting && self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
-        if !selected_on_secondary {
+        if !secondary_active {
             self.tasks.cancel_where(|_| true);
             {
                 let mut outcomes = self.task_outcomes.lock_or_recover();
@@ -244,7 +265,7 @@ impl Worker {
             }
         }
         self.backend.disconnect();
-        if !selected_on_secondary {
+        if !secondary_active {
             if reconnecting {
                 // Keep the same user-visible workspace and all retained readings.
                 // Only link and observation authority are revoked until the new
@@ -303,7 +324,7 @@ impl Worker {
                 &mut turn,
             );
         });
-        if selected_on_secondary {
+        if secondary_active {
             self.reconnect.clear();
             self.model.reconnect = self.reconnect.snapshot();
             return Ok(());

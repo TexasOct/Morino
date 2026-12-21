@@ -166,20 +166,41 @@ fn path_text(
     action: Action,
     model: &FilesModel,
 ) -> Result<String, MessageId> {
-    let path = match action {
-        Action::Absolute => model
-            .files()
-            .workspace_root
-            .as_ref()
-            .filter(|root| root.is_absolute())
-            .ok_or(MessageId::FileResourceRootUnavailable)?
-            .join(target.path.as_relative_path()),
-        _ if target.path == crate::FilesTreePath::Root => std::path::PathBuf::from("."),
-        _ => target.path.as_relative_path().to_path_buf(),
-    };
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or(MessageId::FileResourcePathEncoding)
+    match action {
+        Action::Absolute => {
+            let root = model
+                .files()
+                .workspace_root
+                .as_ref()
+                .ok_or(MessageId::FileResourceRootUnavailable)?
+                .to_str()
+                .ok_or(MessageId::FileResourcePathEncoding)?;
+            if !octarium_paths::remote::is_remote_absolute(root) {
+                return Err(MessageId::FileResourceRootUnavailable);
+            }
+            if target.path == crate::FilesTreePath::Root {
+                let sep = octarium_paths::remote::separator_for(root);
+                return Ok(if root.ends_with('/') || root.ends_with('\\') {
+                    root.to_owned()
+                } else {
+                    format!("{root}{sep}")
+                });
+            }
+            let relative = target
+                .path
+                .as_relative_path()
+                .to_str()
+                .ok_or(MessageId::FileResourcePathEncoding)?;
+            Ok(octarium_paths::remote::remote_join(root, relative))
+        }
+        _ if target.path == crate::FilesTreePath::Root => Ok(".".to_owned()),
+        _ => target
+            .path
+            .as_relative_path()
+            .to_str()
+            .map(str::to_owned)
+            .ok_or(MessageId::FileResourcePathEncoding),
+    }
 }
 fn reason(
     target: Option<&ResourceTarget>,

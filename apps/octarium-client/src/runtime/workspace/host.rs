@@ -182,8 +182,16 @@ impl Worker {
             self.clear_archived_selection(&key, workers);
         }
         if let Some(store) = self.presentation.get() {
+            let mut first_error = None;
             for key in keys {
-                registry_archive::sync_archived_layout(store, key, true)?;
+                if let Err(error) = registry_archive::sync_archived_layout(store, key, true)
+                    && first_error.is_none()
+                {
+                    first_error = Some(error);
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
             }
         }
         Ok(())
@@ -275,12 +283,11 @@ impl Worker {
         self.model.archive.deselected = Some(key.clone());
         self.model.selected = None;
         self.model.service = None;
-        self.model.status = Status::SelectWorkspace;
-        let mut turn = self.worker_turn();
-        workers.event(
-            octarium_ui_core::runtime::worker::WorkerEvent::Archived { key },
-            &mut turn,
-        );
+        self.model.status = if self.model.preferred_available_workspace().is_some() {
+            Status::SelectWorkspace
+        } else {
+            Status::NoWorkspaces
+        };
     }
 }
 

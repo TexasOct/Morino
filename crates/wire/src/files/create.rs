@@ -75,11 +75,15 @@ impl From<&operations::FileOperationKey> for WireFileOperationKey {
 #[serde(tag = "platform", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WireFileObjectIdentity {
     Unix { device: u64, inode: u64 },
+    Windows { volume: u32, file_index: u64 },
 }
 impl From<operations::FileObjectIdentity> for WireFileObjectIdentity {
     fn from(value: operations::FileObjectIdentity) -> Self {
         match value {
             operations::FileObjectIdentity::Unix { device, inode } => Self::Unix { device, inode },
+            operations::FileObjectIdentity::Windows { volume, file_index } => {
+                Self::Windows { volume, file_index }
+            }
         }
     }
 }
@@ -87,6 +91,9 @@ impl From<WireFileObjectIdentity> for operations::FileObjectIdentity {
     fn from(value: WireFileObjectIdentity) -> Self {
         match value {
             WireFileObjectIdentity::Unix { device, inode } => Self::Unix { device, inode },
+            WireFileObjectIdentity::Windows { volume, file_index } => {
+                Self::Windows { volume, file_index }
+            }
         }
     }
 }
@@ -711,5 +718,18 @@ mod tests {
             },
         };
         assert!(reply.validate().is_err());
+    }
+
+    #[test]
+    fn windows_object_identity_round_trips() {
+        let native = operations::FileObjectIdentity::Windows {
+            volume: 0x1234_5678,
+            file_index: 0xfeed_face_cafe_babe,
+        };
+        let wire = WireFileObjectIdentity::from(native);
+        let json = serde_json::to_value(wire).unwrap();
+        assert_eq!(json["platform"], "windows");
+        let decoded: WireFileObjectIdentity = serde_json::from_value(json).unwrap();
+        assert_eq!(operations::FileObjectIdentity::from(decoded), native);
     }
 }

@@ -853,3 +853,60 @@ fn mark_read_cache_update_does_not_hide_another_residents_refresh() {
         Some(b_leaf)
     );
 }
+
+#[test]
+fn mark_read_through_latest_clears_unread_activity_and_keeps_it_cleared() {
+    let mut h = harness();
+    let (key, epoch, native) = open(&mut h, "reading-clears-unread");
+    let session = key.session.clone();
+    apply(
+        &mut h,
+        &session,
+        vec![
+            message_entry("root", None),
+            message_entry("leaf", Some("root")),
+        ],
+        "leaf",
+    );
+    h.worker
+        .refresh_session_read_registry(Instant::now() + Duration::from_secs(1));
+    branch(&mut h, &session);
+
+    let generation = attach(&mut h, &key);
+    // Route AgentSettled through the real resource path to raise unread_activity.
+    let settled = h
+        .worker
+        .state
+        .sessions
+        .get_mut(&session)
+        .unwrap()
+        .route_runtime_event(octarium_agent_protocol::AgentEnvelope {
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            session_id: session.clone(),
+            generation,
+            kind: octarium_agent_protocol::AgentEvent::Session(
+                octarium_domain::session::event::SessionEvent::AgentSettled,
+            ),
+        });
+    assert_eq!(settled, octarium_sessions::resource::RoutedEvent::Applied);
+    h.worker.publish_session(&session).unwrap();
+    assert!(published(&h, &session).summary.unread_activity);
+
+    let root = message_key(&h, &session, epoch, &native, "root");
+    let current = service(&h);
+    mark(&mut h, current.clone(), root).unwrap();
+    assert!(
+        published(&h, &session).summary.unread_activity,
+        "marking an earlier message leaves unread_activity set"
+    );
+
+    let leaf = message_key(&h, &session, epoch, &native, "leaf");
+    mark(&mut h, current, leaf).unwrap();
+    let after = published(&h, &session);
+    assert_eq!(after.read_state.unread, UnreadCount::Count(0));
+    assert!(!after.summary.unread_activity);
+
+    // Republishing keeps unread_activity cleared.
+    h.worker.publish_session(&session).unwrap();
+    assert!(!published(&h, &session).summary.unread_activity);
+}

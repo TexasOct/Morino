@@ -611,10 +611,18 @@ impl ClientPreferenceStore {
     }
 
     pub fn apply_update(&self, update: &ClientStateUpdate) -> Result<(), ClientPreferenceError> {
+        let remote_backend = self
+            .remote
+            .as_ref()
+            .map(|remote| remote.registry_projection(&self.generation))
+            .transpose()?;
         let _write_guard = crate::SPLIT_STORE_WRITE_LOCK
             .write()
             .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
-        let (mut client, backend) = self.read_validated_pair()?;
+        let (mut client, backend) = match remote_backend {
+            Some(projection) => self.read_validated_pair_with_backend(projection)?,
+            None => self.read_validated_pair()?,
+        };
         if let Some(preferences) = &update.preferences {
             client.appearance = preferences.appearance;
             client.theme_preset = preferences.theme_preset;
@@ -849,6 +857,13 @@ impl ClientPreferenceStore {
         &self,
     ) -> Result<(ClientStateV4, RegistryProjection), ClientPreferenceError> {
         let backend = self.read_backend()?;
+        self.read_validated_pair_with_backend(backend)
+    }
+
+    fn read_validated_pair_with_backend(
+        &self,
+        backend: RegistryProjection,
+    ) -> Result<(ClientStateV4, RegistryProjection), ClientPreferenceError> {
         let mut client: ClientStateV4 = read_document(&self.client_state_path())?;
         if client.generation != self.generation || backend.generation != self.generation {
             return Err(ClientPreferenceError::Encoding(

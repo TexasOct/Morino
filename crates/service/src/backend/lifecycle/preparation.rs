@@ -313,6 +313,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
         now: Instant,
     ) -> bool {
+        self.abandon_session_closes();
         let (supplied, plain_prepare) = match command {
             Command::CommitSessionClose { token } => {
                 // Observers of an already admitted release use its existing owner.

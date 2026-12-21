@@ -442,6 +442,11 @@ pub enum Command {
     Text(String),
     /// Clipboard text, encoded with the terminal's bracketed-paste mode.
     Paste(String),
+    /// A locally staged clipboard image awaiting daemon staging before paste.
+    PasteLocalImage {
+        mime: String,
+        path: String,
+    },
     /// A pointer report or a viewport selection, never both for one press.
     Mouse {
         column: u16,
@@ -498,6 +503,9 @@ impl Event {
             && match &self.command {
                 Command::Text(text) => !text.is_empty() && text.len() <= MAX_TEXT,
                 Command::Paste(text) => !text.is_empty() && text.len() <= MAX_PASTE,
+                Command::PasteLocalImage { mime, path } => {
+                    !mime.is_empty() && mime.len() <= 64 && !path.is_empty() && path.len() <= 4096
+                }
                 Command::Key { key, character, .. } => {
                     key.len() <= 64 && character.as_ref().is_none_or(|text| text.len() <= 64)
                 }

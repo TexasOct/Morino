@@ -162,7 +162,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(in crate::backend) fn cold_history(&self, session: &SessionId) -> Option<&ColdHistory> {
-        match self.state.sessions.opening.sessions.get(session)?.reading.as_ref()? {
+        match self
+            .state
+            .sessions
+            .opening
+            .sessions
+            .get(session)?
+            .reading
+            .as_ref()?
+        {
             ColdReadingState::NativeIndex(cold) => Some(cold),
             ColdReadingState::DurableWindow(_) => None,
         }

@@ -106,9 +106,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     });
     let search_state = state.clone();
     let search_proj = projection.clone();
-    let on_pick_project: Rc<dyn Fn(octarium_domain::workspace::ProjectId)> = Rc::new(move |id| {
+    let on_pick_project: Rc<
+        dyn Fn(Option<octarium_api::BackendId>, octarium_domain::workspace::ProjectId),
+    > = Rc::new(move |backend, id| {
         let mut proj = search_proj.borrow_mut();
-        proj.expand(&id);
+        proj.expand(backend.as_ref(), &id);
         disclosure_revision.update(|rev| *rev += 1);
     });
 
@@ -677,7 +679,10 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                         match &captured.target {
                                             Target::Project(id) => {
                                                 style::animate_disclosure();
-                                                proj_toggle.borrow_mut().toggle(id);
+                                                proj_toggle.borrow_mut().toggle(
+                                                    captured.service.as_ref().map(|s| &s.backend),
+                                                    id,
+                                                );
                                                 disclosure_revision.update(|rev| *rev += 1);
                                             }
                                             Target::Workspace(_, key) => {

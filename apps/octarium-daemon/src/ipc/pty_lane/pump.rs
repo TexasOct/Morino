@@ -156,11 +156,12 @@ async fn receive(
                 wake.notify_one();
             }));
             if !state.outputs.admit_input(lease, || {
-                state.pty.write_observed(
+                state.pty.write_observed_for_origin(
                     &lease.workspace,
                     &lease.service,
                     lease.terminal,
                     bytes,
+                    Some(lease.origin),
                     completion.take().expect("original input completion"),
                 );
             }) {

@@ -47,10 +47,12 @@ crate; its graph excludes the backend execution crates.
   mobile client can attach to an endpoint but never starts, supervises or stops a daemon. Every
   process-lifecycle path (`managed_profile_from_environment`, the managed connector, the tray and
   quit flow) is desktop-only, and `management.rs` keeps only the attach-only types.
-- The iOS shell starts into the style preview: no endpoint is configured on the device, so the
-  sidebar, pages, settings and composer render from local state. `MORINO_IOS_OFFLINE_PREVIEW=0`
-  dials the attach-only profile instead, and `MORINO_IOS_PREVIEW_DRAFT=1` opens a local draft on
-  launch for composer screenshots. The AppKit native editor is macOS-only; the iOS composer is
+- Simulator iOS builds start into the style preview so the sidebar, pages, settings and composer
+  render from local state (`MORINO_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead).
+  Physical iOS builds start in online attach mode so launches from the home screen can pair and
+  connect to remote daemons (`MORINO_IOS_OFFLINE_PREVIEW=1` opts into offline preview).
+  `MORINO_IOS_PREVIEW_DRAFT=1` opens a local draft on launch for composer screenshots. The AppKit
+  native editor is macOS-only; the iOS composer is
   NSH's own multiline input behind the same adoption binding (`octarium-ui-sessions`
   `composer/view/source_editor.rs`).
 

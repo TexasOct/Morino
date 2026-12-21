@@ -451,3 +451,87 @@ fn target_kinds_keep_local_socket_scope_and_reject_unsupported_profiles() {
         Err(ProfileError::Unsupported)
     ));
 }
+
+#[test]
+fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_sandbox_root() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct UnlockGuard(std::path::PathBuf);
+    impl Drop for UnlockGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let container = root.path().join("container");
+    let library = container.join("Library");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&container, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _unlock = UnlockGuard(container.clone());
+
+    let home_os = container.as_os_str().to_os_string();
+    let client_dir = octarium_paths::UserPaths::from_ios_environment(|name| {
+        (name == "HOME").then(|| home_os.clone())
+    })
+    .client()
+    .to_path_buf();
+    let app_support = library.join("Application Support");
+    let morino = app_support.join("Morino");
+    assert_eq!(client_dir, morino.join("client"));
+
+    let visited = std::cell::RefCell::new(Vec::new());
+    storage::prepare_directory_with_sandbox(&client_dir, Some(&app_support), |path| {
+        visited.borrow_mut().push(path.to_path_buf());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        *visited.borrow(),
+        vec![client_dir.clone(), morino.clone(), app_support.clone()]
+    );
+
+    let creds = credentials::PairedCredentials {
+        device_id: "ios-device-1".into(),
+        server_pin: format!("sha256:{}", "ab".repeat(32)),
+        client_cert_der_b64: "AQID".into(),
+        client_key_der_b64: "BAUG".into(),
+    };
+    let cred_store = credentials::CredentialStore::new(&client_dir);
+    cred_store.save(&creds).unwrap();
+    let cred_path = client_dir
+        .join("paired-credentials")
+        .join("ios-device-1.json");
+    assert_eq!(
+        std::fs::metadata(&cred_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(cred_store.load("ios-device-1").unwrap(), creds);
+
+    let store = ProfileStore::new(client_dir.clone()).unwrap();
+    let backend = BackendId::parse("paired-backend").unwrap();
+    let (profile_id, saved) = store
+        .add_paired(
+            ProfileDraft {
+                label: "Mac".into(),
+                endpoint: ProfileEndpoint::PairedTls {
+                    host: "127.0.0.1".into(),
+                    port: 47879,
+                    server_pin: creds.server_pin.clone(),
+                    device_id: creds.device_id.clone(),
+                    endpoints: vec!["127.0.0.1".into()],
+                },
+            },
+            backend,
+        )
+        .unwrap();
+    assert_eq!(store.load().unwrap(), saved);
+    assert!(saved.get(&profile_id).is_some());
+
+    let legacy_err = credentials::CredentialStore::new(&container.join(".morino/client"))
+        .save(&creds)
+        .unwrap_err();
+    assert_eq!(legacy_err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!container.join(".morino").exists());
+}

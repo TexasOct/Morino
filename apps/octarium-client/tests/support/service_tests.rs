@@ -89,6 +89,14 @@ impl BackendOwner {
     }
 }
 
+/// Derive the client data directory under an iOS app container root.
+pub fn ios_client_directory(home: &std::path::Path) -> PathBuf {
+    let home = home.as_os_str().to_os_string();
+    octarium_paths::UserPaths::from_ios_environment(|name| (name == "HOME").then(|| home.clone()))
+        .client()
+        .to_path_buf()
+}
+
 /// The client runtime connection, restricted to the operations a service case drives.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub struct Connection(crate::runtime::Connection);

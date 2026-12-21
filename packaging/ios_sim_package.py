@@ -19,6 +19,7 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -275,6 +276,11 @@ def main():
         action="store_true",
         help="launch with MORINO_IOS_OFFLINE_PREVIEW=0 and skip draft preview",
     )
+    parser.add_argument(
+        "--readonly-home",
+        action="store_true",
+        help="lock the simulator app container root to 0555 to mirror physical iOS",
+    )
     parser.add_argument("--wait", type=float, default=5.0, help="seconds before checking the launch")
     args = parser.parse_args()
 
@@ -290,32 +296,47 @@ def main():
 
     boot(udid)
     install(udid)
-    launch_env = {"MORINO_IOS_OFFLINE_PREVIEW": "0"} if args.online else None
-    pid = launch(udid, launch_env)
-    print(f"Launched {BUNDLE_ID} (pid {pid})")
-    time.sleep(args.wait)
-    if not running(udid):
-        crash = newest_crash()
-        if crash:
-            print(f"Crash log: {crash}")
-            print("\n".join(crash.read_text().splitlines()[:40]))
-        raise SystemExit(f"{BUNDLE_ID} is not running after launch")
-    print(f"{BUNDLE_ID} is running (pid {pid})")
-    screenshot(udid)
-    if args.online:
+    container = Path(run("xcrun", "simctl", "get_app_container", udid, BUNDLE_ID, "data"))
+    original_mode = stat.S_IMODE(container.stat().st_mode)
+    legacy_root = container / ".morino"
+    if args.readonly_home:
+        if legacy_root.exists():
+            shutil.rmtree(legacy_root)
+        os.chmod(container, 0o555)
+    try:
+        launch_env = {"MORINO_IOS_OFFLINE_PREVIEW": "0"} if args.online else None
+        pid = launch(udid, launch_env)
+        print(f"Launched {BUNDLE_ID} (pid {pid})")
+        time.sleep(args.wait)
+        if not running(udid):
+            crash = newest_crash()
+            if crash:
+                print(f"Crash log: {crash}")
+                print("\n".join(crash.read_text().splitlines()[:40]))
+            raise SystemExit(f"{BUNDLE_ID} is not running after launch")
+        if legacy_root.exists():
+            raise SystemExit(f"legacy path created on iOS: {legacy_root}")
+        print(f"{BUNDLE_ID} is running (pid {pid})")
+        screenshot(udid)
+        if args.online:
+            return 0
+        # The composer is one action away in the shell; the preview flag opens the
+        # draft directly so the style pass can see it (and its keyboard) at once.
+        pid = launch(udid, {"MORINO_IOS_PREVIEW_DRAFT": "1"})
+        time.sleep(args.wait)
+        if not running(udid):
+            raise SystemExit(f"{BUNDLE_ID} stopped while opening the draft composer")
+        if legacy_root.exists():
+            raise SystemExit(f"legacy path created on iOS: {legacy_root}")
+        print(f"{BUNDLE_ID} renders the draft composer (pid {pid})")
+        subprocess.run(
+            ["xcrun", "simctl", "io", udid, "screenshot", DRAFT_SCREENSHOT], check=True
+        )
+        print(f"Screenshot: {DRAFT_SCREENSHOT}")
         return 0
-    # The composer is one action away in the shell; the preview flag opens the
-    # draft directly so the style pass can see it (and its keyboard) at once.
-    pid = launch(udid, {"MORINO_IOS_PREVIEW_DRAFT": "1"})
-    time.sleep(args.wait)
-    if not running(udid):
-        raise SystemExit(f"{BUNDLE_ID} stopped while opening the draft composer")
-    print(f"{BUNDLE_ID} renders the draft composer (pid {pid})")
-    subprocess.run(
-        ["xcrun", "simctl", "io", udid, "screenshot", DRAFT_SCREENSHOT], check=True
-    )
-    print(f"Screenshot: {DRAFT_SCREENSHOT}")
-    return 0
+    finally:
+        if args.readonly_home:
+            os.chmod(container, original_mode)
 
 
 if __name__ == "__main__":

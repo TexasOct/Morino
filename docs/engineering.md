@@ -148,7 +148,9 @@ python3 packaging/distribute.py --client-host gpui \
 - iOS 模拟器外壳单独打包，不进 macOS 产物：`python3 packaging/ios_sim_package.py` 构建客户端的
   `octarium` 可执行文件并组装 `Morino.app`。iOS 构建不启用桌面宿主 feature，链接同一个客户端
   crate 与 NSH 的 UIKit 运行时，不链接 daemon、supervisor 或 `octarium-daemon-manager`：
-  iOS 上的客户端是 attach-only，不启动也不托管任何 daemon。命令与验收见
+  iOS 上的客户端是 attach-only，不启动也不托管任何 daemon。模拟器沙盒真路径验证（只读 `0555`
+  `$HOME` 下校验 `Library/Application Support/Morino` 并禁止创建 `.morino`）使用
+  `python3 scripts/test_ios_sim.py`（支持 `--paths-only` 与 `--readonly-home`）。命令与验收见
   [packaging/ios-simulator.md](../packaging/ios-simulator.md)。
 
 ## 跨进程契约变更清单

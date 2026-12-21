@@ -10,6 +10,9 @@ python3 packaging/ios_sim_package.py                 # build, sign, boot, instal
 python3 packaging/ios_sim_package.py --no-launch     # only build and sign
 python3 packaging/ios_sim_package.py --release       # optimized runner
 python3 packaging/ios_sim_package.py --device <UDID|name>  # another simulator
+python3 packaging/ios_sim_package.py --online --readonly-home  # verify read-only $HOME
+python3 scripts/test_ios_sim.py                      # Stage 1 paths + Stage 2 app under 0555 $HOME
+python3 scripts/test_ios_sim.py --paths-only         # only Stage 1 octarium-paths in simulator
 ```
 
 - Artifact: `target/distribution/octarium-client-ios-sim/Morino.app`, with

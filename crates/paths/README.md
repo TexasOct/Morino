@@ -23,6 +23,9 @@ directory exists is the caller's probe.
 
 - Overrides keep their original meaning: `MORINO_UI_DATA_DIR`,
   `MORINO_SESSION_DIR`, `MORINO_CLIENT_DATA_DIR`.
+- On iOS, the default root is `$HOME/Library/Application Support/Morino/`
+  inside the writable app sandbox container; desktop and other platforms keep
+  `~/.morino/`.
 - Native agent configuration and credentials are **not** relocated here.
 - `octarium-bootstrap` performs the filesystem work for the runtime profile.
 

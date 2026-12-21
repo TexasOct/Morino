@@ -201,10 +201,19 @@ pub fn managed_profile_from_environment() -> crate::management::LocalProfile {
     crate::management::LocalProfile::managed(default_socket_path(), launch)
 }
 
-/// Whether the iOS shell renders without dialing: the style preview is the
-/// default until an endpoint is configured on the device, and
-/// `MORINO_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
+/// Whether the iOS shell renders without dialing. Simulator builds default to
+/// the offline style preview (`MORINO_IOS_OFFLINE_PREVIEW=0` dials the
+/// attach-only profile instead). Physical iOS device builds default to online
+/// attach mode so SpringBoard launches can pair and connect to remote daemons
+/// (`MORINO_IOS_OFFLINE_PREVIEW=1` opts into the offline preview).
 #[cfg(target_os = "ios")]
 pub(crate) fn ios_offline_preview() -> bool {
-    std::env::var_os("MORINO_IOS_OFFLINE_PREVIEW").is_none_or(|value| value != "0")
+    #[cfg(target_abi = "sim")]
+    {
+        std::env::var_os("MORINO_IOS_OFFLINE_PREVIEW").is_none_or(|value| value != "0")
+    }
+    #[cfg(not(target_abi = "sim"))]
+    {
+        std::env::var_os("MORINO_IOS_OFFLINE_PREVIEW").is_some_and(|value| value == "1")
+    }
 }

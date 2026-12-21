@@ -11,6 +11,7 @@ use std::{
 /// relocated here. Explicit data/session overrides retain their old meaning.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserPaths {
+    home: PathBuf,
     root: PathBuf,
     data: PathBuf,
     sessions: PathBuf,
@@ -24,12 +25,22 @@ impl UserPaths {
 
     /// Capture a supplied environment without mutating process globals.
     pub fn from_environment(get: impl Fn(&str) -> Option<OsString>) -> Self {
+        Self::from_environment_for(get, cfg!(target_os = "ios"))
+    }
+
+    /// Capture a supplied environment using the iOS app-sandbox layout
+    /// (`<HOME>/Library/Application Support/Morino`).
+    pub fn from_ios_environment(get: impl Fn(&str) -> Option<OsString>) -> Self {
+        Self::from_environment_for(get, true)
+    }
+
+    fn from_environment_for(get: impl Fn(&str) -> Option<OsString>, ios: bool) -> Self {
         let home = get("HOME")
             .filter(|value| !value.is_empty())
             .or_else(|| get("USERPROFILE").filter(|value| !value.is_empty()))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let root = home.join(".morino");
+        let root = default_root(&home, ios);
         let data = get("MORINO_UI_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.clone());
@@ -40,6 +51,7 @@ impl UserPaths {
             .map(PathBuf::from)
             .unwrap_or_else(|| data.join("client"));
         Self {
+            home,
             root,
             data,
             sessions,
@@ -83,10 +95,7 @@ impl UserPaths {
             PathBuf::from("/usr/local/bin"),
             PathBuf::from("/usr/local/sbin"),
         ];
-        let home = self
-            .root
-            .parent()
-            .filter(|home| !home.as_os_str().is_empty());
+        let home = (!self.home.as_os_str().is_empty()).then_some(self.home.as_path());
         if let Some(home) = home {
             for relative in [
                 ".local/bin",
@@ -106,6 +115,16 @@ impl UserPaths {
     }
 }
 
+fn default_root(home: &Path, ios: bool) -> PathBuf {
+    if ios {
+        home.join("Library")
+            .join("Application Support")
+            .join("Morino")
+    } else {
+        home.join(".morino")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -113,7 +132,59 @@ mod tests {
         path::{Path, PathBuf},
     };
 
-    use super::UserPaths;
+    use super::{UserPaths, default_root};
+
+    #[test]
+    fn default_root_uses_application_support_on_ios() {
+        let home = Path::new("/var/mobile/Containers/Data/Application/UUID");
+        assert_eq!(
+            default_root(home, true),
+            Path::new(
+                "/var/mobile/Containers/Data/Application/UUID/Library/Application Support/Morino"
+            )
+        );
+        assert_eq!(
+            default_root(home, false),
+            Path::new("/var/mobile/Containers/Data/Application/UUID/.morino")
+        );
+    }
+
+    #[test]
+    fn ios_environment_always_uses_application_support_under_home() {
+        let paths = UserPaths::from_ios_environment(|name| match name {
+            "HOME" => Some("/var/mobile/Containers/Data/Application/UUID".into()),
+            _ => None,
+        });
+        assert_eq!(
+            paths.root(),
+            Path::new(
+                "/var/mobile/Containers/Data/Application/UUID/Library/Application Support/Morino"
+            )
+        );
+        assert_eq!(
+            paths.client(),
+            Path::new(
+                "/var/mobile/Containers/Data/Application/UUID/Library/Application Support/Morino/client"
+            )
+        );
+    }
+
+    #[cfg(target_os = "ios")]
+    #[test]
+    fn ios_discover_resolves_inside_application_support_under_simulator_home() {
+        let home = std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .expect("iOS environment must define HOME");
+        let paths = UserPaths::discover();
+        let expected = home
+            .join("Library")
+            .join("Application Support")
+            .join("Morino");
+        assert_eq!(paths.root(), expected);
+        assert_eq!(paths.client(), expected.join("client"));
+        assert!(!paths.root().starts_with(home.join(".morino")));
+    }
 
     #[test]
     fn defaults_share_one_home_not_platform_xdg_or_temporary_roots() {
@@ -122,18 +193,13 @@ mod tests {
             "XDG_DATA_HOME" | "XDG_RUNTIME_DIR" | "XDG_STATE_HOME" => Some("/elsewhere".into()),
             _ => None,
         });
-        assert_eq!(paths.root(), Path::new("/users/example/.morino"));
-        assert_eq!(
-            paths.metadata(),
-            Path::new("/users/example/.morino/ui-metadata.json")
-        );
-        assert_eq!(
-            paths.sessions(),
-            Path::new("/users/example/.morino/sessions")
-        );
-        assert_eq!(paths.client(), Path::new("/users/example/.morino/client"));
-        assert_eq!(paths.runtime(), Path::new("/users/example/.morino/run"));
-        assert_eq!(paths.logs(), Path::new("/users/example/.morino/logs"));
+        let expected_root = default_root(Path::new("/users/example"), cfg!(target_os = "ios"));
+        assert_eq!(paths.root(), expected_root);
+        assert_eq!(paths.metadata(), expected_root.join("ui-metadata.json"));
+        assert_eq!(paths.sessions(), expected_root.join("sessions"));
+        assert_eq!(paths.client(), expected_root.join("client"));
+        assert_eq!(paths.runtime(), expected_root.join("run"));
+        assert_eq!(paths.logs(), expected_root.join("logs"));
     }
 
     #[test]
@@ -172,7 +238,10 @@ mod tests {
             "USERPROFILE" => Some("/users/windows".into()),
             _ => None,
         });
-        assert_eq!(paths.root(), Path::new("/users/windows/.morino"));
+        assert_eq!(
+            paths.root(),
+            default_root(Path::new("/users/windows"), cfg!(target_os = "ios"))
+        );
     }
 
     #[test]
@@ -196,7 +265,7 @@ mod tests {
         });
         assert_eq!(
             paths.sessions(),
-            Path::new("/users/windows/.morino/sessions")
+            default_root(Path::new("/users/windows"), cfg!(target_os = "ios")).join("sessions")
         );
     }
 }

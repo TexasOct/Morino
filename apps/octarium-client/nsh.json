@@ -13,6 +13,14 @@
   "updater": {
     "github": "TexasOct/Morino"
   },
+  "ios": {
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsLocalNetworking": true
+      },
+      "NSLocalNetworkUsageDescription": "Morino discovers and pairs with nearby Morino desktop hosts on your local network."
+    }
+  },
   "rust": ".",
   "root": "App"
 }

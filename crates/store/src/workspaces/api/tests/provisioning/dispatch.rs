@@ -687,6 +687,7 @@ fn strict_v3_upgrade_preserves_originals_read_only_then_arm_writes_current_versi
     old.as_object_mut()
         .unwrap()
         .remove("provisioningNativeAcks");
+    old.as_object_mut().unwrap().remove("openSessions");
     old.as_object_mut().unwrap().remove("provisioningDispatch");
     let legacy = serde_json::to_vec_pretty(&old).unwrap();
     fs::write(&path, &legacy).unwrap();
@@ -695,7 +696,9 @@ fn strict_v3_upgrade_preserves_originals_read_only_then_arm_writes_current_versi
         WorkspaceRegistryAdapter::open_published(paths.clone(), "dispatch-v3", backend_id())
             .unwrap();
     assert_eq!(fs::read(&path).unwrap(), legacy);
-    assert_eq!(decode_backend_state(&legacy).unwrap(), current);
+    let mut expected = current.clone();
+    expected.open_sessions.clear();
+    assert_eq!(decode_backend_state(&legacy).unwrap(), expected);
     assert!(
         adapter
             .workspace_dispatch_armed(&record.original.client, &record.original.intent.operation)

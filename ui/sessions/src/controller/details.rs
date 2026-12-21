@@ -22,10 +22,7 @@ use octarium_ui_core::store::LayoutRecord;
 
 use crate::{
     controller::transport::detail::{SessionDetail, ViewportVerification},
-    controller::{
-        SessionHandle,
-        mailbox::{Admission, SessionInbox},
-    },
+    controller::{SessionHandle, mailbox::SessionInbox},
     reading::row::SessionRow,
     reading::viewport_cache::{self, Excerpt, Preview},
     window::tab::saved,
@@ -774,35 +771,18 @@ pub struct DetailRestore<'a> {
 impl SessionInbox {
     pub fn restore_detail_hints(
         &mut self,
-        session: &mut SessionHandle,
+        _session: &mut SessionHandle,
         hints: Vec<SessionKey>,
         pending: &mut HashSet<SessionKey>,
         target: DetailRestore<'_>,
     ) -> Option<String> {
-        let mut error = None;
         for key in hints {
-            if key.workspace != *target.workspace
-                || !pending.insert(key.clone())
-                || target.snapshots.contains_key(&key)
-            {
+            if key.workspace != *target.workspace || !target.snapshots.contains_key(&key) {
                 continue;
             }
-            // Selected saved tabs use the same fenced Open admission as the dock.
-            let admission = Admission {
-                request: target.current_request.load(Ordering::Acquire),
-                published: target.published_request,
-                backend: Some(target.backend),
-                owner: None,
-                snapshots: target.snapshots,
-                project: target.project,
-            };
-            if let Err(failure) =
-                self.restore_session(session, &admission, target.request, target.service, key)
-            {
-                error = Some(failure);
-            }
+            pending.insert(key);
         }
-        error
+        None
     }
 }
 

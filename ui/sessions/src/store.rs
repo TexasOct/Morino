@@ -21,6 +21,10 @@ use crate::{
 /// The window's session projection.
 #[derive(Clone, Default, PartialEq)]
 pub struct SessionsStore {
+    /// True once an authoritative `BackendSnapshot` has landed for the active
+    /// scope, so missing session tabs represent closed sessions rather than
+    /// cold connect/reconnect lag.
+    pub snapshot_ready: bool,
     /// The assembled rows, in the order the dock and the activity fold read.
     pub rows: Vec<SessionRow>,
     pub watermarks: Watermarks,
@@ -47,6 +51,7 @@ impl SessionsStore {
     /// authority for what still exists.
     pub fn apply(&mut self, publication: SessionsPublication, preserve_error: bool) {
         let SessionsPublication {
+            snapshot_ready,
             watermarks,
             sessions,
             history,
@@ -58,6 +63,7 @@ impl SessionsStore {
             creation_settled,
             error,
         } = publication;
+        self.snapshot_ready = snapshot_ready;
         self.watermarks = watermarks;
         self.rows = sessions;
         self.history = history;

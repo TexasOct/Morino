@@ -62,6 +62,9 @@ pub enum HostCommand {
     /// asks the optional window focus hook before activating the leaf.
     ContentFocus(ResourceKey),
     ClosePanel(ResourceKey),
+    /// Remove a panel whose backend resource was already closed elsewhere,
+    /// without invoking `begin_close` or showing a confirmation prompt.
+    RetirePanel(ResourceKey),
     SplitLeaf {
         leaf: LeafId,
         axis: SplitAxis,

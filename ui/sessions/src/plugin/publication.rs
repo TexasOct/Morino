@@ -22,6 +22,9 @@ use crate::{
 /// deltas to itself.
 #[derive(Clone, Default, PartialEq)]
 pub struct SessionsPublication {
+    /// True once an authoritative `BackendSnapshot` has landed for the active
+    /// `(request, service, workspace)` scope and is not refreshing or closed.
+    pub snapshot_ready: bool,
     pub watermarks: Watermarks,
     pub sessions: Vec<SessionRow>,
     pub history: HashMap<SessionKey, HistoryView>,

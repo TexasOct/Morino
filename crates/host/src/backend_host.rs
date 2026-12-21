@@ -584,6 +584,7 @@ impl LocalBackendHost {
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
         if shared_registry.is_some() {
             worker.retain_until_explicit_close();
+            worker.hydrate_persisted_open_sessions();
         }
 
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

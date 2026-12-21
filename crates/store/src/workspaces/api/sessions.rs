@@ -238,6 +238,66 @@ impl WorkspaceRegistryAdapter {
             .map(|(agent, _)| agent)
     }
 
+    /// Returns the workspace's persisted open session IDs in membership order.
+    pub fn open_workspace_sessions(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<SessionId>, BackendError> {
+        self.with_current_state(|state| {
+            if state.archived_workspaces.contains(workspace) {
+                return Vec::new();
+            }
+            let Some(definition) = state.workspaces.get(workspace) else {
+                return Vec::new();
+            };
+            definition
+                .session_ids
+                .iter()
+                .filter(|id| state.open_sessions.contains(*id))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Marks an existing workspace member open without changing its membership
+    /// epoch or agent binding. Returns `false` if already open or unowned.
+    pub fn mark_session_open(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+    ) -> Result<bool, BackendError> {
+        self.mutate_inner(|state| {
+            if state.session_owner(id) != Some(workspace) || state.open_sessions.contains(id) {
+                return Ok(RegistryMutation::Unchanged(false));
+            }
+            state.mutate(|candidate| {
+                candidate.open_sessions.insert(id.clone());
+                Ok(())
+            })?;
+            Ok(RegistryMutation::Written(true))
+        })
+    }
+
+    /// Marks an existing workspace member closed while retaining membership,
+    /// agent binding, read cursor and history metadata. Returns `false` if
+    /// already closed or unowned.
+    pub fn mark_session_closed(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+    ) -> Result<bool, BackendError> {
+        self.mutate_inner(|state| {
+            if state.session_owner(id) != Some(workspace) || !state.open_sessions.contains(id) {
+                return Ok(RegistryMutation::Unchanged(false));
+            }
+            state.mutate(|candidate| {
+                candidate.open_sessions.remove(id);
+                Ok(())
+            })?;
+            Ok(RegistryMutation::Written(true))
+        })
+    }
+
     pub fn bind_session_launch(
         &self,
         workspace: &WorkspaceId,
@@ -245,9 +305,19 @@ impl WorkspaceRegistryAdapter {
         discovered: Option<&str>,
         legacy: &str,
     ) -> Result<(String, u64), BackendError> {
-        let mut bound = None;
-        let mut revision = 0;
-        self.mutate(|state| {
+        self.mutate_inner(|state| {
+            if state.session_owner(&id) == Some(workspace)
+                && let Some(current_agent) = state.session_agents.get(&id).map(String::as_str)
+                && discovered.is_none_or(|key| key == current_agent)
+                && let Some(epoch) = state.session_epochs.get(&id).copied().filter(|e| *e != 0)
+                && state.open_sessions.contains(&id)
+            {
+                return Ok(RegistryMutation::Unchanged((
+                    current_agent.to_owned(),
+                    epoch,
+                )));
+            }
+            let mut bound = None;
             state.mutate(|candidate| {
                 let agent = if let Some(owner) = candidate.session_owner(&id) {
                     if owner != workspace {
@@ -280,15 +350,16 @@ impl WorkspaceRegistryAdapter {
                     agent
                 };
                 candidate.session_agents.insert(id.clone(), agent.clone());
+                candidate.open_sessions.insert(id.clone());
                 bound = Some(agent);
                 Ok(())
             })?;
-            revision = state.session_epochs.get(&id).copied().unwrap_or(0);
-            Ok(CommandResult::Applied {
-                revision: state.revision,
-            })
-        })?;
-        Ok((bound.expect("successful session binding"), revision))
+            let revision = state.session_epochs.get(&id).copied().unwrap_or(0);
+            Ok(RegistryMutation::Written((
+                bound.expect("successful session binding"),
+                revision,
+            )))
+        })
     }
     /// Nonwaiting resident check before retaining a reserved fresh owner. This
     /// grants no launch permission: the background launch must independently
@@ -387,6 +458,7 @@ impl WorkspaceRegistryAdapter {
                 candidate
                     .session_agents
                     .insert(id.clone(), agent.to_owned());
+                candidate.open_sessions.insert(id.clone());
                 // BackendStateV1::mutate validates membership, capacity and
                 // agent identities before publishing this single candidate.
                 Ok(())

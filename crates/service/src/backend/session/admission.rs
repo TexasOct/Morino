@@ -49,6 +49,28 @@ fn same_viewport_publication(
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Hydrates persisted open sessions for this workspace as dormant
+    /// resources so initial snapshots reflect daemon authority without
+    /// spawning agent subprocesses or relying on clients to push local tabs.
+    pub fn hydrate_persisted_open_sessions(&mut self) {
+        let workspace = self.state.services.workspace.clone();
+        let Ok(ids) = self
+            .state
+            .services
+            .registry
+            .open_workspace_sessions(&workspace.workspace)
+        else {
+            return;
+        };
+        for id in ids {
+            let key = SessionKey {
+                workspace: workspace.clone(),
+                session: id,
+            };
+            let _ = self.retain_session(&key);
+        }
+    }
+
     /// True when the session is retained by this backend.
     pub(in crate::backend) fn is_open(&self, id: &SessionId) -> bool {
         self.state.sessions.contains(id)
@@ -354,6 +376,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.services.catalog.merge_discovered([summary]);
         self.register_opening(key, draft_agent_editable);
         self.publish_session(&key.session)?;
+        let _ = self
+            .state
+            .services
+            .registry
+            .mark_session_open(&key.workspace.workspace, &key.session);
         Ok(true)
     }
 
@@ -395,7 +422,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         snapshot.input_capabilities = self.input_capabilities(id);
         self.decorate_cold_reading(id, &mut snapshot);
         snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
-        if matches!(snapshot.read_state.unread, octarium_api::UnreadCount::Count(0)) {
+        if matches!(
+            snapshot.read_state.unread,
+            octarium_api::UnreadCount::Count(0)
+        ) {
             snapshot.summary.unread_activity = false;
         }
         self.decorate_agent_settings(id, &mut snapshot.settings);

@@ -203,6 +203,13 @@ daemon 按会话成员身份保存 Composer 的显式选择，包括模型、思
 关闭决策是显式的（`CloseDecision::StopAndClose` / `Cancel`），不会因为客户端退出而自动
 停止执行。详情见[运行时](../architecture/runtime.md#关闭)。
 
+打开/关闭集合的唯一权威归 daemon 所有（`BackendStateV7.open_sessions`，随工作区释放与
+daemon 重启持久保留）：创建或显式打开会话时写入，仅显式 `CommitSessionClose` 时移除；
+`CommitWorkspaceRelease` 不改动该集合。工作区组合时 daemon 将 `open_sessions` 以 dormant
+状态水合进初始快照，不主动启动 agent 子进程。客户端聚焦、恢复标签或 reveal 时绝不隐式
+发送 `OpenSession`；一旦权威快照落地（`snapshot_ready`），客户端对快照中已缺失的会话
+标签通过 `HostCommand::RetirePanel` 非破坏性移除（不触发 `begin_close` 或确认框）。
+
 ## 快照与事件
 
 会话相关的只读观察走两条通道：

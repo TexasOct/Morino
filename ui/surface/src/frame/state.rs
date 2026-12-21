@@ -3072,6 +3072,22 @@ impl FrameState {
         self.request_close(&key)
     }
 
+    /// Remove every panel bound to `resource` without invoking `begin_close`
+    /// or prompting. Idempotent when the panel has already left the frame.
+    pub fn retire_resource(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
+        let keys: Vec<InstanceKey> = self
+            .instances
+            .values()
+            .filter(|instance| &instance.key.resource == resource)
+            .map(|instance| instance.key.clone())
+            .collect();
+        for key in keys {
+            self.close_queue.retire_target(&key);
+            self.remove_instance(&key);
+        }
+        Ok(())
+    }
+
     /// Run the mutations the user confirmed.
     pub fn confirm_close(&mut self) {
         self.close_queue.confirm();
@@ -3202,6 +3218,7 @@ impl FrameState {
             HostCommand::FocusPanel(resource) => self.focus_resource(&resource),
             HostCommand::ContentFocus(resource) => self.content_focus(&resource),
             HostCommand::ClosePanel(resource) => self.request_close_resource(&resource),
+            HostCommand::RetirePanel(resource) => self.retire_resource(&resource),
             HostCommand::SplitLeaf { leaf, axis } => self.split_leaf(leaf, axis).map(|_| ()),
             HostCommand::ToggleMaximizeLeaf(leaf) => {
                 self.toggle_maximize(leaf);

@@ -117,6 +117,10 @@ impl SessionHandle {
         self.with_composers(|owner| owner.focus(backend, key))?
     }
 
+    pub fn focus_observed(&mut self, service: ServiceId, key: &SessionKey) -> Result<(), String> {
+        self.with_composers(|owner| owner.focus_observed(service, key))?
+    }
+
     pub fn composer_view(
         &self,
         snapshot: &SessionSnapshot,

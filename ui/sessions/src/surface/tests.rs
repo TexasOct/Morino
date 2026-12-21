@@ -3,9 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::{
     ApproxTextEngine, Core,
     element::{Root, reactive::Runtime},
-    prelude::{
-        IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with,
-    },
+    prelude::{IntoElement, Points, ReadSignal, SignalEquals, component, computed, signal_with},
 };
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
@@ -1304,9 +1302,10 @@ fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
 }
 
 #[test]
-fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_independently_of_history() {
+fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_independently_of_history()
+{
     use nsh_core::{EventKind, EventPayload, MountItem, Points, Size};
-    use octarium_api::{SessionKey, ServiceId};
+    use octarium_api::{ServiceId, SessionKey};
     use octarium_domain::{RuntimeState, SessionId};
     use octarium_i18n::message::MessageId;
     use octarium_ui_surface::frame::{FrameServices, FrameState};
@@ -1394,8 +1393,20 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
 
         let mut rows = Vec::new();
         for (sk, title, runtime, has_perm, has_draft) in [
-            (&sk_active, "Active Session", RuntimeState::Idle, false, false),
-            (&sk_tucked, "Tucked Session", RuntimeState::Running, false, false),
+            (
+                &sk_active,
+                "Active Session",
+                RuntimeState::Idle,
+                false,
+                false,
+            ),
+            (
+                &sk_tucked,
+                "Tucked Session",
+                RuntimeState::Running,
+                false,
+                false,
+            ),
             (
                 &sk_perm,
                 "Permission Session",
@@ -1403,7 +1414,13 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
                 true,
                 false,
             ),
-            (&sk_hist, "History Draft Session", RuntimeState::Idle, false, true),
+            (
+                &sk_hist,
+                "History Draft Session",
+                RuntimeState::Idle,
+                false,
+                true,
+            ),
         ] {
             let mut row = crate::reading::row::SessionRow::from_snapshot(
                 &crate::controller::test_snapshot(sk),
@@ -1436,11 +1453,13 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
             }
             rows.push(row);
         }
-        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
-            request: 1,
-            service: Some(service),
-            workspace: Some(ws),
-        });
+        state
+            .scope
+            .set(octarium_ui_core::runtime::scope::ScopeStamp {
+                request: 1,
+                service: Some(service),
+                workspace: Some(ws),
+            });
         state.window.store.update(|store| store.rows = rows);
 
         let mut registry = PluginRegistry::new();
@@ -1448,12 +1467,7 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
         let snap = snapshot();
         let sink = dispatched.clone();
         let services = FrameServices::default();
-        let mut frame = FrameState::new(
-            registry,
-            snap,
-            services,
-            [0.0, 0.0, 1280.0, 800.0],
-        );
+        let mut frame = FrameState::new(registry, snap, services, [0.0, 0.0, 1280.0, 800.0]);
         let res_active = crate::window::identity::resource(&sk_active);
         let res_tucked = crate::window::identity::resource(&sk_tucked);
         frame
@@ -1555,7 +1569,8 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
 }
 
 #[test]
-fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_drawer_toggle_resize_and_pane_switches() {
+fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_drawer_toggle_resize_and_pane_switches()
+ {
     use nsh_core::{MountItem, element::JsEvent, prelude::*};
     use octarium_i18n::message::MessageId;
     use octarium_ui_surface::{
@@ -1708,14 +1723,18 @@ fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_
                     .accessibility_label("Capture Rows")
                     .on_press(move || {
                         CAPTURED_ROWS.with(|slot| {
-                            *slot.borrow_mut() = Some(crate::store::rows(state_binding.window.store));
+                            *slot.borrow_mut() =
+                                Some(crate::store::rows(state_binding.window.store));
                         });
                     }),
             )
             .child(content)
     }
 
-    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(Points(1280.0), Points(800.0)));
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(1280.0), Points(800.0)),
+    );
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<SplitDrawerComposerHarness>(|| ()));
 
@@ -1765,14 +1784,30 @@ fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_
     assert_eq!(editors.len(), 2);
 
     // Toggle drawer open -> resize -> rapid focus switch s2 -> s1 -> close drawer -> resize back.
-    core.component_event(labels["Toggle Drawer Open"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    core.component_event(
+        labels["Toggle Drawer Open"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
     drain(&mut core, &mut editors, &mut labels);
     core.set_viewport(nsh_core::Size::new(Points(820.0), Points(800.0)));
     drain(&mut core, &mut editors, &mut labels);
-    core.component_event(labels["Focus Second"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
-    core.component_event(labels["Focus First"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    core.component_event(
+        labels["Focus Second"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    core.component_event(
+        labels["Focus First"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
     drain(&mut core, &mut editors, &mut labels);
-    core.component_event(labels["Close Drawer Now"], nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    core.component_event(
+        labels["Close Drawer Now"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
     core.set_viewport(nsh_core::Size::new(Points(1280.0), Points(800.0)));
     drain(&mut core, &mut editors, &mut labels);
     assert_eq!(editors.len(), 2);
@@ -1800,7 +1835,10 @@ fn native_composer_retains_instance_draft_and_generation_scoped_receipts_across_
         &rows,
         &crate::window::HostId {
             key: s1.clone(),
-            incarnation: rows.iter().find(|r| r.key == s1).and_then(|r| r.incarnation),
+            incarnation: rows
+                .iter()
+                .find(|r| r.key == s1)
+                .and_then(|r| r.incarnation),
         },
         false,
     );
@@ -1877,11 +1915,13 @@ fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
             row.title = title.into();
             rows.push(row);
         }
-        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
-            request: 1,
-            service: Some(service),
-            workspace: Some(ws),
-        });
+        state
+            .scope
+            .set(octarium_ui_core::runtime::scope::ScopeStamp {
+                request: 1,
+                service: Some(service),
+                workspace: Some(ws),
+            });
         state.window.store.update(|store| store.rows = rows);
 
         let mut registry = PluginRegistry::new();
@@ -1952,9 +1992,21 @@ fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
 
     let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
     assert_eq!(split_groups.len(), 1);
-    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
-    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
-    assert!(!texts.values().any(|t| t == &en(MessageId::NavigatorSessionStateActive)));
+    assert!(
+        !texts
+            .values()
+            .any(|t| t == &en(MessageId::WorkspacePositionLeft))
+    );
+    assert!(
+        !texts
+            .values()
+            .any(|t| t == &en(MessageId::WorkspacePositionRight))
+    );
+    assert!(
+        !texts
+            .values()
+            .any(|t| t == &en(MessageId::NavigatorSessionStateActive))
+    );
 }
 
 #[test]
@@ -2068,11 +2120,13 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
             0,
         );
         row.title = "Primary Session".into();
-        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
-            request: 1,
-            service: Some(service),
-            workspace: Some(ws),
-        });
+        state
+            .scope
+            .set(octarium_ui_core::runtime::scope::ScopeStamp {
+                request: 1,
+                service: Some(service),
+                workspace: Some(ws),
+            });
         state.window.store.update(|store| store.rows = vec![row]);
 
         let mut registry = PluginRegistry::new();
@@ -2106,11 +2160,17 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
             )
             .unwrap();
 
-        let frame = Rc::new(RefCell::new(octarium_ui_surface::frame::WorkspaceFrame::new(
-            state_frame,
-        )));
+        let frame = Rc::new(RefCell::new(
+            octarium_ui_surface::frame::WorkspaceFrame::new(state_frame),
+        ));
         SHARED_FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
-        let section = frame.borrow().state().sidebar_sections().into_iter().next().unwrap();
+        let section = frame
+            .borrow()
+            .state()
+            .sidebar_sections()
+            .into_iter()
+            .next()
+            .unwrap();
         let drain_frame = frame.clone();
         let ime_frame = frame.clone();
         let ime_lease: Rc<RefCell<Option<octarium_ui_surface::plugin::GuardLease>>> =
@@ -2134,9 +2194,10 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
                         if slot.is_some() {
                             slot.take();
                         } else {
-                            *slot = Some(ime_frame.borrow().state().guards().acquire(
-                                octarium_ui_surface::plugin::GuardKind::ImeComposition,
-                            ));
+                            *slot =
+                                Some(ime_frame.borrow().state().guards().acquire(
+                                    octarium_ui_surface::plugin::GuardKind::ImeComposition,
+                                ));
                         }
                     }),
             )
@@ -2221,7 +2282,10 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         false
     };
     assert!(in_split_group(session_row_id));
-    assert_eq!(panel_rows.iter().filter(|&&id| in_split_group(id)).count(), 1);
+    assert_eq!(
+        panel_rows.iter().filter(|&&id| in_split_group(id)).count(),
+        1
+    );
     let solo_panel_row = *panel_rows
         .iter()
         .find(|&&id| !in_split_group(id))
@@ -2235,8 +2299,16 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     assert!(texts.values().any(|t| t == "Build Terminal (solo-term)"));
 
     let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
-    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionLeft)));
-    assert!(!texts.values().any(|t| t == &en(MessageId::WorkspacePositionRight)));
+    assert!(
+        !texts
+            .values()
+            .any(|t| t == &en(MessageId::WorkspacePositionLeft))
+    );
+    assert!(
+        !texts
+            .values()
+            .any(|t| t == &en(MessageId::WorkspacePositionRight))
+    );
 
     // Clicking the split terminal row focuses that terminal resource in the frame.
     let split_term_btn = labels
@@ -2309,10 +2381,7 @@ fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_t
 
     use nsh_core::{MountItem, NodeId, Size, prelude::*};
     use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
-    use octarium_domain::{
-        SessionId,
-        workspace::WorkspaceId,
-    };
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
     use octarium_ui_message::{
         rows::TranscriptRow,
         transcripts::{CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker},
@@ -2378,11 +2447,13 @@ fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_t
             0,
         );
         row.title = "Fade Session".into();
-        state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
-            request: 1,
-            service: Some(service),
-            workspace: Some(ws),
-        });
+        state
+            .scope
+            .set(octarium_ui_core::runtime::scope::ScopeStamp {
+                request: 1,
+                service: Some(service),
+                workspace: Some(ws),
+            });
         state.window.store.update(|store| store.rows = vec![row]);
 
         let mut registry = PluginRegistry::new();
@@ -2440,7 +2511,11 @@ fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_t
             }
         }
     }
-    assert_eq!(headers.len(), 2, "both session and terminal panes mount headers");
+    assert_eq!(
+        headers.len(),
+        2,
+        "both session and terminal panes mount headers"
+    );
     assert_eq!(
         dividers.len(),
         1,
@@ -2485,21 +2560,23 @@ fn session_pane_omits_header_divider_without_affecting_other_plugins_and_fades_t
             .flex_col()
             .w(px(600.0))
             .h(px(600.0))
-            .child(crate::reading::transcript::transcript_with_handoff_autofill(
-                captured,
-                crate::reading::transcript::TranscriptContext {
-                    source,
-                    rows,
-                    reading,
-                    active: Some(computed(|| true)),
-                    paging: None,
-                    message_navigation: None,
-                    inset,
-                    copy,
-                },
-                None,
-                |_| view(),
-            ))
+            .child(
+                crate::reading::transcript::transcript_with_handoff_autofill(
+                    captured,
+                    crate::reading::transcript::TranscriptContext {
+                        source,
+                        rows,
+                        reading,
+                        active: Some(computed(|| true)),
+                        paging: None,
+                        message_navigation: None,
+                        inset,
+                        copy,
+                    },
+                    None,
+                    |_| view(),
+                ),
+            )
             .child(crate::reading::transcript::captured_reading(
                 excerpt,
                 inset,
@@ -2615,14 +2692,16 @@ fn provider_prioritizes_attention_running_and_recent_sessions_and_caps_initial_h
     let state = super::shared_state(&plugin.state);
     let base_key = key();
     let ws = base_key.workspace.clone();
-    state.scope.set(octarium_ui_core::runtime::scope::ScopeStamp {
-        request: 1,
-        service: Some(octarium_api::ServiceId {
-            backend: ws.backend.clone(),
-            epoch: 1,
-        }),
-        workspace: Some(ws.clone()),
-    });
+    state
+        .scope
+        .set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(octarium_api::ServiceId {
+                backend: ws.backend.clone(),
+                epoch: 1,
+            }),
+            workspace: Some(ws.clone()),
+        });
 
     let make_row = |id: &str, title: &str, runtime_state: RuntimeState, last_activity: u64| {
         let sk = SessionKey {
@@ -2650,7 +2729,12 @@ fn provider_prioritizes_attention_running_and_recent_sessions_and_caps_initial_h
         make_row("s-run-2", "Run 2", RuntimeState::Running, 100),
         make_row("s-run-3", "Run 3", RuntimeState::Running, 200),
         make_row("s-run-4", "Run 4", RuntimeState::Running, 300),
-        make_row("s-waiting", "Needs approval", RuntimeState::WaitingForInput, 1),
+        make_row(
+            "s-waiting",
+            "Needs approval",
+            RuntimeState::WaitingForInput,
+            1,
+        ),
     ];
     state.window.store.update(|store| {
         for (row, tab) in entries {
@@ -2698,4 +2782,117 @@ fn provider_prioritizes_attention_running_and_recent_sessions_and_caps_initial_h
     );
     assert!(all[0].attention);
     assert!(!all[1].attention);
+}
+
+#[test]
+fn session_tab_retires_non_destructively_only_after_authoritative_snapshot() {
+    use nsh_core::prelude::signal;
+    use octarium_ui_surface::plugin::HostCommand;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let session_key = key();
+    let resource = crate::window::identity::resource(&session_key);
+    let service = octarium_api::ServiceId {
+        backend: session_key.workspace.backend.clone(),
+        epoch: 1,
+    };
+    state
+        .scope
+        .set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(session_key.workspace.clone()),
+        });
+
+    let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink_commands = commands.clone();
+    let mut snap = snapshot();
+    let connected = signal(true);
+    snap.connected = computed(move || connected.get());
+    let host = HostBridge::new(
+        snap,
+        HostDependencies::new(Rc::new(move |cmd| sink_commands.borrow_mut().push(cmd))),
+    );
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let _instance = registry
+        .provider(SESSION_KIND)
+        .unwrap()
+        .instantiate(resource.clone(), host);
+
+    // Pre-snapshot / reconnecting: missing row must NOT retire the tab.
+    assert!(commands.borrow().is_empty());
+
+    // Authoritative snapshot arrives with the session present.
+    let row = crate::reading::row::SessionRow::from_snapshot(
+        &crate::controller::test_snapshot(&session_key),
+        Default::default(),
+        0,
+    );
+    state.window.store.update(|store| {
+        store.snapshot_ready = true;
+        store.rows.push(row);
+    });
+    assert!(commands.borrow().is_empty());
+
+    // Peer closes session -> removed from authoritative rows -> RetirePanel dispatched once.
+    state.window.store.update(|store| store.rows.clear());
+    assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
+
+    // Subsequent updates do not emit duplicate RetirePanel or ClosePanel commands.
+    state
+        .window
+        .store
+        .update(|store| store.creation_settled = 1);
+    assert_eq!(commands.borrow().len(), 1);
+}
+
+#[test]
+fn restored_stale_tab_retires_when_authoritative_snapshot_omits_it() {
+    use octarium_ui_surface::plugin::HostCommand;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let session_key = key();
+    let resource = crate::window::identity::resource(&session_key);
+    let service = octarium_api::ServiceId {
+        backend: session_key.workspace.backend.clone(),
+        epoch: 1,
+    };
+    state
+        .scope
+        .set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(session_key.workspace.clone()),
+        });
+
+    let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink_commands = commands.clone();
+    let mut snap = snapshot();
+    snap.connected = computed(|| true);
+    let host = HostBridge::new(
+        snap,
+        HostDependencies::new(Rc::new(move |cmd| sink_commands.borrow_mut().push(cmd))),
+    )
+    .with_restored(true)
+    .with_saved_label(None);
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let _instance = registry
+        .provider(SESSION_KIND)
+        .unwrap()
+        .instantiate(resource.clone(), host);
+
+    assert!(commands.borrow().is_empty());
+
+    state.window.store.update(|store| {
+        store.snapshot_ready = true;
+    });
+    assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
 }

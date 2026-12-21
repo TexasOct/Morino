@@ -699,7 +699,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .services
                 .runtime
                 .close_session(&capture.key.session, None);
-            self.remove_session(&capture.key.session)?;
+            self.close_and_remove_session(&capture.key.session)?;
             self.state.lifecycle.session_closes.remove(&token.sequence);
             self.finish_release_observer(completion, Ok(CommandResult::Applied { revision: 0 }));
         }
@@ -854,7 +854,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ));
                 } else {
                     self.state.services.runtime.close_session(&key.0, None);
-                    if let Err(error) = self.remove_session(&key.0) {
+                    if let Err(error) = self.close_and_remove_session(&key.0) {
                         result = Err(error);
                     }
                 }

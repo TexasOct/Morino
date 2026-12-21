@@ -371,9 +371,7 @@ fn invalid_names_publish_neither_name_nor_fence_while_duplicate_names_succeed() 
     assert_eq!(state.workspaces[&id].name, "oThEr");
     assert_eq!(state.workspaces[&other_id].name, "Other");
     let next = state.workspace_naming[&id].revision;
-    state
-        .rename_workspace(&id, next, "x".repeat(256))
-        .unwrap();
+    state.rename_workspace(&id, next, "x".repeat(256)).unwrap();
 }
 
 #[test]
@@ -454,4 +452,39 @@ fn v2_missing_or_inconsistent_naming_metadata_fails_closed() {
         state.validate(),
         Err(BackendStateError::InvalidWorkspaceNaming)
     );
+}
+
+#[test]
+fn open_sessions_round_trip_legacy_compat_validation_and_pruning() {
+    let (_dir, mut state, id) = fixture();
+    let session = SessionId::new("retained");
+
+    let mut legacy = serde_json::to_value(&state).unwrap();
+    assert!(legacy.get("openSessions").is_none());
+    legacy["version"] = serde_json::json!(7);
+    let decoded = decode_backend_state(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(decoded.open_sessions.is_empty());
+
+    state
+        .mutate(|candidate| {
+            candidate.open_sessions.insert(session.clone());
+            Ok(())
+        })
+        .unwrap();
+    assert!(state.open_sessions.contains(&session));
+    let encoded = serde_json::to_vec(&state).unwrap();
+    let round_tripped = decode_backend_state(&encoded).unwrap();
+    assert_eq!(round_tripped.open_sessions, state.open_sessions);
+
+    let shards = shards_from_backend_state(&state);
+    assert!(shards.bindings.open_sessions.contains(&session));
+    let from_shards = backend_state_from_shards(shards).unwrap();
+    assert!(from_shards.open_sessions.contains(&session));
+
+    let mut invalid = state.clone();
+    invalid.open_sessions.insert(SessionId::new("ghost"));
+    assert_eq!(invalid.validate(), Err(BackendStateError::InvalidSessionId));
+
+    state.remove_workspace(&id).unwrap();
+    assert!(state.open_sessions.is_empty());
 }

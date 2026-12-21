@@ -21,9 +21,10 @@ use octarium_ui_surface::{
     frame::close::{CloseJob, CloseKind, ClosePromptItem},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, GuardKind, GuardLease,
-        HostBridge, HostCommand, MountMode, OctariumPlugin, PaneHeaderDivider, PanelDescriptor,
-        PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey, SearchEntry,
-        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
+        HostBridge, HostCommand, LifecycleEvent, MountMode, OctariumPlugin, PaneHeaderDivider,
+        PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, ResourceKey,
+        SearchEntry, SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
+        WorkspaceResourceSummary,
     },
 };
 use std::{
@@ -402,7 +403,6 @@ impl PanelProvider for SessionProvider {
         let saved_label = host
             .saved_label()
             .and_then(|raw| serde_json::from_str::<SessionTabLabel>(raw).ok());
-        let restored_without_label = host.restored() && saved_label.is_none();
         let store = state.window.store;
         let session = key.clone();
         let facts = computed(move || {
@@ -434,50 +434,41 @@ impl PanelProvider for SessionProvider {
         });
         let dirty = computed(|| false);
         let status = state.tab_status(key.clone());
-        if restored_without_label && let Some(session_key) = key.clone() {
+        let reading_guard = Rc::new(Cell::new(true));
+        if let Some(session_key) = key.clone() {
             let binding = state.clone();
             let bridge = host.clone();
-            let last_requested: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
-                Rc::new(RefCell::new(None));
+            let res = resource.clone();
+            let retired = Rc::new(Cell::new(false));
+            let retire_guard = Rc::downgrade(&reading_guard);
             effect(move || {
-                if !bridge.snapshot.connected.get() {
+                let Some(guard) = retire_guard.upgrade() else {
+                    return;
+                };
+                if !guard.get() || retired.get() || !bridge.snapshot.connected.get() {
                     return;
                 }
                 let scope = binding.scope.get();
                 if scope.workspace.as_ref() != Some(&session_key.workspace) {
                     return;
                 }
-                let Some(service) = scope
+                if !scope
                     .service
-                    .clone()
-                    .filter(|service| service.backend == session_key.workspace.backend)
-                else {
+                    .as_ref()
+                    .is_some_and(|service| service.backend == session_key.workspace.backend)
+                {
                     return;
-                };
-                let missing = binding
+                }
+                let missing_in_authoritative_snapshot = binding
                     .window
                     .store
-                    .with(|store| store.row(&session_key).is_none());
-                if !missing {
-                    return;
-                }
-                let stamp = (scope.request, service);
-                if last_requested.borrow().as_ref() == Some(&stamp) {
-                    return;
-                }
-                let Some(handle) = binding.handle.as_ref() else {
-                    return;
-                };
-                if handle
-                    .mailbox()
-                    .restore(stamp.0, stamp.1.clone(), session_key.clone())
-                    .is_ok()
-                {
-                    *last_requested.borrow_mut() = Some(stamp);
+                    .with(|store| store.snapshot_ready && store.row(&session_key).is_none());
+                if missing_in_authoritative_snapshot {
+                    retired.set(true);
+                    bridge.dispatch(HostCommand::RetirePanel(res.clone()));
                 }
             });
         }
-        let reading_guard = Rc::new(Cell::new(true));
         if let Some(session_key) = key.clone() {
             let focused = host.snapshot.focused;
             let foreground = host.snapshot.window_foreground;
@@ -563,6 +554,12 @@ impl Drop for SessionInstance {
 }
 
 impl PanelInstance for SessionInstance {
+    fn on_lifecycle(&self, event: LifecycleEvent) {
+        if matches!(event, LifecycleEvent::Disposed) {
+            self.reading_guard.set(false);
+        }
+    }
+
     fn mount(&self) -> AnyElement {
         provide_composer_preferences(&self.host);
         let Some(key) = self.key.clone() else {

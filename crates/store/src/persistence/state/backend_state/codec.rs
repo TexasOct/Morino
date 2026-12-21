@@ -95,6 +95,7 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
                 session_read_cursors: old.session_read_cursors,
                 session_titles: HashMap::new(),
                 session_composer: HashMap::new(),
+                open_sessions: std::collections::HashSet::new(),
                 provisioning: old.provisioning.unwrap_or_default(),
                 provisioning_dispatch: old.provisioning_dispatch.unwrap_or_default(),
                 provisioning_native_acks: Vec::new(),

@@ -639,6 +639,23 @@ impl Composers {
         Ok(())
     }
 
+    /// Marks an already-observed session focused for `service` without sending
+    /// `Command::OpenSession`, preventing focus races from resurrecting a
+    /// session concurrently closed by another client.
+    pub(crate) fn focus_observed(
+        &mut self,
+        service: ServiceId,
+        key: &SessionKey,
+    ) -> Result<(), String> {
+        self.observe(key)
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
+        let state = self.states.get_mut(key).expect("observed draft");
+        state.focus_service = Some(service.clone());
+        state.opened = Some(service.clone());
+        state.opening.retain(|(owner, _)| owner != &service);
+        Ok(())
+    }
+
     pub(crate) fn view(
         &self,
         snapshot: &SessionSnapshot,

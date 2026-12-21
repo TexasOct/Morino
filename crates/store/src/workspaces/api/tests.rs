@@ -1012,4 +1012,77 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
         assert!(durable.projects.contains(project));
     }
 }
+
+#[test]
+fn open_session_helpers_persist_and_bind_is_idempotent_when_already_open() {
+    use crate::persistence::BackendStateV2;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-open-sessions");
+    let workspace = register_project_with_workspace(&adapter, root, "Project", None);
+    let path = paths.backend_state_path("gen-open-sessions");
+
+    let s1 = SessionId::new("s-open-1");
+    let (_, epoch1) = adapter
+        .bind_session_launch(&workspace.id, s1.clone(), Some("pi"), "pi")
+        .unwrap();
+    let after_bind: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        adapter.open_workspace_sessions(&workspace.id).unwrap(),
+        vec![s1.clone()]
+    );
+
+    // Rehydrating an already-open session must not bump revision or rewrite disk.
+    let (_, epoch2) = adapter
+        .bind_session_launch(&workspace.id, s1.clone(), Some("pi"), "pi")
+        .unwrap();
+    let after_rebind: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(epoch2, epoch1);
+    assert_eq!(after_rebind.revision, after_bind.revision);
+
+    // Explicit close clears open_sessions while preserving workspace membership.
+    assert!(adapter.mark_session_closed(&workspace.id, &s1).unwrap());
+    let after_close: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(
+        after_close.workspaces[&workspace.id]
+            .session_ids
+            .contains(&s1)
+    );
+    assert!(
+        adapter
+            .open_workspace_sessions(&workspace.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!adapter.mark_session_closed(&workspace.id, &s1).unwrap());
+    let after_close_again: BackendStateV2 =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after_close_again.revision, after_close.revision);
+
+    // Explicit reopen restores open_sessions; repeat is a no-op.
+    assert!(adapter.mark_session_open(&workspace.id, &s1).unwrap());
+    assert_eq!(
+        adapter.open_workspace_sessions(&workspace.id).unwrap(),
+        vec![s1.clone()]
+    );
+    let after_open: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(!adapter.mark_session_open(&workspace.id, &s1).unwrap());
+    let after_open_again: BackendStateV2 =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after_open_again.revision, after_open.revision);
+
+    // Creating a session with a project agent marks it open in the same revision.
+    let s2 = SessionId::new("s-open-2");
+    adapter
+        .bind_new_session_with_project_agent(&workspace.id, s2.clone(), "pi", "pi")
+        .unwrap();
+    let after_create: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after_create.revision, after_open.revision + 1);
+    assert_eq!(
+        adapter.open_workspace_sessions(&workspace.id).unwrap(),
+        vec![s1, s2]
+    );
+}
 mod session_read_cursors;

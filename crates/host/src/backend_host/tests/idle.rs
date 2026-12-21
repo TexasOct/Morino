@@ -675,3 +675,221 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
         std::panic::resume_unwind(panic);
     }
 }
+
+#[test]
+fn explicit_session_close_persists_across_reopen_while_workspace_release_preserves_open_sessions() {
+    let f = stores();
+    let trace = Arc::new(Mutex::new(Trace::default()));
+    let paths = paths_for_metadata_store(&f.store);
+    let adopted = activate(&paths, &f.store, &f.drafts).unwrap();
+    let registry = WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation.clone(),
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    let raw = f.directory.path().join("sessions");
+
+    let open_host = |registry: WorkspaceRegistryAdapter, trace: Arc<Mutex<Trace>>| {
+        let mut adopted = adopted.clone();
+        let snap = registry.snapshot();
+        adopted.published.backend_state.projects = snap
+            .projects
+            .into_iter()
+            .map(|project| (project.id.clone(), project))
+            .collect();
+        adopted.published.backend_state.workspaces = snap
+            .workspaces
+            .into_iter()
+            .map(|workspace| (workspace.id.clone(), workspace))
+            .collect();
+        let deps = RuntimeDependencies::new(
+            move || {
+                Box::new(Runtime {
+                    trace: Arc::clone(&trace),
+                    stop_entered: None,
+                    stop_gate: None,
+                })
+            },
+            reader(),
+        );
+        LocalBackendHost::compose_configured_shared(
+            paths.clone(),
+            adopted,
+            Some(f.workspace.clone()),
+            Some(raw.clone()),
+            deps,
+            Some(registry),
+        )
+        .unwrap()
+    };
+
+    let s1 = SessionKey {
+        workspace: f.workspace.clone(),
+        session: crate::domain::SessionId::new("s-persist-open"),
+    };
+    let s2 = SessionKey {
+        workspace: f.workspace.clone(),
+        session: crate::domain::SessionId::new("s-persist-closed-dormant"),
+    };
+    let s3 = SessionKey {
+        workspace: f.workspace.clone(),
+        session: crate::domain::SessionId::new("s-persist-closed-attached"),
+    };
+    for key in [&s1, &s2, &s3] {
+        registry
+            .bind_session_launch(
+                &f.workspace.workspace,
+                key.session.clone(),
+                Some("pi"),
+                "pi",
+            )
+            .unwrap();
+    }
+
+    let mut host = open_host(registry.clone(), Arc::clone(&trace));
+    let handle = host.handle().unwrap();
+    for key in [&s1, &s2, &s3] {
+        let RequestPoll::Ready(Ok(CommandResult::SessionOpened(_))) = admitted(|| {
+            handle.command(Command::OpenSession {
+                session: key.clone(),
+            })
+        })
+        .wait_timeout(Duration::from_secs(2))
+        .unwrap() else {
+            panic!("open {key:?} failed");
+        };
+    }
+
+    // Start a runtime for s3 so we cover the attached close path too.
+    wait_for(&handle, &s3, |value| value.settings.catalog_loaded);
+    let prompt = admitted(|| {
+        handle.command(Command::Prompt {
+            session: s3.clone(),
+            text: "attach s3".into(),
+            mode: octarium_api::commands::PromptMode::Prompt,
+        })
+    });
+    assert!(matches!(
+        prompt.wait_timeout(Duration::from_secs(2)).unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+    ));
+    wait_for(&handle, &s3, |value| value.generation.is_some());
+
+    // Explicitly close dormant s2 and attached s3.
+    for key in [&s2, &s3] {
+        let response = admitted(|| {
+            handle.command(Command::PrepareSessionClose {
+                session: key.clone(),
+            })
+        })
+        .wait_timeout(Duration::from_secs(2))
+        .unwrap();
+        let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) = response
+        else {
+            panic!("prepare close {key:?} failed: {response:?}");
+        };
+        assert!(matches!(
+            admitted(|| {
+                handle.command(Command::CommitSessionClose {
+                    token: token.clone(),
+                })
+            })
+            .wait_timeout(Duration::from_secs(2))
+            .unwrap(),
+            RequestPoll::Ready(Ok(
+                CommandResult::Applied { .. } | CommandResult::Released { .. }
+            ))
+        ));
+    }
+    assert_eq!(
+        registry
+            .open_workspace_sessions(&f.workspace.workspace)
+            .unwrap(),
+        vec![s1.session.clone()]
+    );
+
+    // Workspace release must NOT mark remaining open session s1 as closed.
+    let RequestPoll::Ready(Ok(CommandResult::Prepared(release_prep))) = admitted(|| {
+        handle.command(Command::PrepareWorkspaceRelease {
+            workspace: f.workspace.clone(),
+        })
+    })
+    .wait_timeout(Duration::from_secs(2))
+    .unwrap() else {
+        panic!("prepare workspace release failed");
+    };
+    let approve_resp = admitted(|| {
+        handle.command(Command::ApproveWorkspaceRelease {
+            token: release_prep.token.clone(),
+            leases: release_prep.leases.clone(),
+        })
+    })
+    .wait_timeout(Duration::from_secs(2))
+    .unwrap();
+    assert!(
+        matches!(
+            approve_resp,
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+        ),
+        "approve workspace release failed: {approve_resp:?}"
+    );
+    let commit_resp = admitted(|| {
+        handle.command(Command::CommitWorkspaceRelease {
+            token: release_prep.token.clone(),
+        })
+    })
+    .wait_timeout(Duration::from_secs(2))
+    .unwrap();
+    assert!(
+        matches!(
+            commit_resp,
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+        ),
+        "commit workspace release failed: {commit_resp:?}"
+    );
+    assert_eq!(
+        registry
+            .open_workspace_sessions(&f.workspace.workspace)
+            .unwrap(),
+        vec![s1.session.clone()],
+        "workspace release must leave open_sessions untouched"
+    );
+    host.shutdown(Duration::from_secs(3)).unwrap();
+
+    // Fresh host reopen hydrates only s1 as dormant without launching any agent process.
+    let reopen_trace = Arc::new(Mutex::new(Trace::default()));
+    let mut reopened = open_host(registry.clone(), Arc::clone(&reopen_trace));
+    let reopened_handle = reopened.handle().unwrap();
+    let bootstrap = reopened_handle.snapshot_subscribe(vec![], None).unwrap();
+    let ids: Vec<_> = bootstrap
+        .snapshot
+        .sessions
+        .iter()
+        .map(|s| s.key.session.clone())
+        .collect();
+    assert_eq!(ids, vec![s1.session.clone()]);
+    assert_eq!(snapshot(&reopened_handle, &s1).generation, None);
+    assert!(
+        reopen_trace.lock().unwrap().starts.is_empty(),
+        "dormant hydration must not spawn agent runtimes"
+    );
+
+    // Explicit OpenSession on closed s2 reopens it and persists it again.
+    let RequestPoll::Ready(Ok(CommandResult::SessionOpened(_))) = admitted(|| {
+        reopened_handle.command(Command::OpenSession {
+            session: s2.clone(),
+        })
+    })
+    .wait_timeout(Duration::from_secs(2))
+    .unwrap() else {
+        panic!("explicit reopen failed");
+    };
+    assert_eq!(
+        registry
+            .open_workspace_sessions(&f.workspace.workspace)
+            .unwrap(),
+        vec![s1.session.clone(), s2.session.clone()]
+    );
+    reopened.shutdown(Duration::from_secs(3)).unwrap();
+}

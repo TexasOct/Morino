@@ -219,7 +219,18 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             return;
         }
         let scope = self.current_scope(request);
+        let snapshot_ready = self.connected
+            && self.active.as_ref().is_some_and(|active| {
+                let observation = active.sessions.workspace_observation();
+                self.selected.as_ref() == Some(active.owner.key())
+                    && self.published_service.as_ref() == Some(&active.service)
+                    && active.published_cursor.is_some()
+                    && !observation.refreshing
+                    && !observation.released
+                    && !observation.closed
+            });
         let published = SessionsPublication {
+            snapshot_ready,
             watermarks: self.state.watermarks,
             sessions: self.state.sessions.clone(),
             history: self.state.history.clone(),

@@ -192,7 +192,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         self.state.services.runtime.close_session(&id, None);
-        self.remove_session(&id)?;
+        self.close_and_remove_session(&id)?;
         Ok(CommandResult::Applied { revision: 0 })
     }
 
@@ -271,11 +271,32 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
     ) -> Result<(), BackendError> {
+        self.remove_session_with_policy(id, false)
+    }
+
+    pub(in crate::backend) fn close_and_remove_session(
+        &mut self,
+        id: &SessionId,
+    ) -> Result<(), BackendError> {
+        self.remove_session_with_policy(id, true)
+    }
+
+    fn remove_session_with_policy(
+        &mut self,
+        id: &SessionId,
+        persist_close: bool,
+    ) -> Result<(), BackendError> {
         if self.state.queue.queue_reconciliation.retains_session(id) {
             return Err(BackendError::new(
                 ErrorCode::Busy,
                 "queue reconciliation or recovery handoff remains owned",
             ));
+        }
+        if persist_close {
+            self.state
+                .services
+                .registry
+                .mark_session_closed(&self.state.services.workspace.workspace, id)?;
         }
         self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
         self.schedule_durable_history_save(id);

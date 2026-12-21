@@ -206,6 +206,12 @@ impl CloseQueue {
         }
     }
 
+    /// Drop any queued close entry for a target whose backend entity has
+    /// already closed elsewhere, without emitting backend cancellation RPCs.
+    pub fn retire_target(&mut self, target: &InstanceKey) {
+        self.entries.retain(|entry| &entry.target != target);
+    }
+
     /// Leave every target as it was.
     pub fn cancel(&mut self) {
         for entry in &mut self.entries {

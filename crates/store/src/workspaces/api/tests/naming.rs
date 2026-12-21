@@ -38,6 +38,7 @@ fn legacy_backend_reads_without_rewrite_then_cas_publishes_current_version_in_pl
     old.as_object_mut()
         .unwrap()
         .remove("provisioningNativeAcks");
+    old.as_object_mut().unwrap().remove("openSessions");
     old["version"] = 1.into();
     old.as_object_mut().unwrap().remove("provisioning");
     old.as_object_mut().unwrap().remove("provisioningDispatch");
@@ -519,6 +520,7 @@ fn auto_and_user_rename_fences_both_orderings_and_legacy_stays_closed() {
         .as_object_mut()
         .unwrap()
         .remove("provisioningNativeAcks");
+    state.as_object_mut().unwrap().remove("openSessions");
     state.as_object_mut().unwrap().remove("workspaceNaming");
     state.as_object_mut().unwrap().remove("provisioning");
     state

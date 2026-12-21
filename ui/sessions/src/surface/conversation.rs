@@ -259,25 +259,17 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             if scope.workspace.as_ref() != Some(&focus_key.workspace) {
                 return;
             }
-            match session.get() {
-                Some(row) => {
-                    let stamp = (scope.request, service, row.incarnation);
-                    if last_focused.borrow().as_ref() == Some(&stamp) {
-                        return;
-                    }
-                    if focus_handle
-                        .mailbox()
-                        .focus(scope.request, focus_key.clone())
-                        .is_ok()
-                    {
-                        *last_focused.borrow_mut() = Some(stamp);
-                    }
+            if let Some(row) = session.get() {
+                let stamp = (scope.request, service, row.incarnation);
+                if last_focused.borrow().as_ref() == Some(&stamp) {
+                    return;
                 }
-                None => {
-                    let _ =
-                        focus_handle
-                            .mailbox()
-                            .restore(scope.request, service, focus_key.clone());
+                if focus_handle
+                    .mailbox()
+                    .focus(scope.request, focus_key.clone())
+                    .is_ok()
+                {
+                    *last_focused.borrow_mut() = Some(stamp);
                 }
             }
         });

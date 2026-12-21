@@ -1085,7 +1085,7 @@ impl SessionInbox {
                     session.acknowledge_binding(&key, binding, restoration)
                 }
                 Command::Focus(_, key) if snapshots.contains_key(&key) => {
-                    if let Err(error) = session.focus(backend, &key) {
+                    if let Err(error) = session.focus_observed(backend.identity(), &key) {
                         outcome.fail(error);
                     }
                 }
@@ -3780,6 +3780,91 @@ mod tests {
         assert_eq!(
             fixture.mailbox.load_older(3, key, None),
             Err(ErrorCode::Closed)
+        );
+    }
+
+    #[test]
+    fn focus_on_observed_session_marks_composer_open_without_sending_open_session() {
+        use octarium_api::SessionDraft;
+
+        let mut f = Fixture::new();
+        let key = f.rows[0].key.clone();
+        let backend: BackendHandle = f.backend.clone();
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::controller::SessionDraftStore::new(
+            directory.path().join("drafts"),
+            octarium_api::DraftScope::new(
+                key.workspace.backend.clone(),
+                key.workspace.workspace.clone(),
+            ),
+        );
+        f.handle
+            .with(|owner| {
+                owner.composers.insert_loaded_test_draft(
+                    key.clone(),
+                    store.start().unwrap(),
+                    SessionDraft::default(),
+                )
+            })
+            .unwrap();
+        f.handle.reconcile(
+            f.snapshots.get(&key).unwrap(),
+            Some(&f.backend.service),
+            false,
+        );
+        f.mailbox.focus(1, key.clone()).unwrap();
+        let outcome = f.inbox.dispatch(
+            &mut f.handle,
+            Admission {
+                request: 1,
+                published: 1,
+                backend: Some(&backend),
+                owner: Some(&mut f.owner),
+                snapshots: &f.snapshots,
+                project: &|_| None,
+            },
+        );
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        assert!(
+            f.backend.try_next().is_none(),
+            "focusing an already-observed session must never emit Command::OpenSession"
+        );
+        let view = f
+            .handle
+            .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+        assert!(view.send_context_ready, "{:?}", view.status);
+    }
+
+    #[test]
+    fn restore_detail_hints_never_restores_missing_sessions_and_keeps_open_hints() {
+        let mut f = Fixture::new();
+        let open_key = f.rows[0].key.clone();
+        let closed_key = f.backend.session("closed-elsewhere");
+        let backend: BackendHandle = f.backend.clone();
+        let request = std::sync::atomic::AtomicU64::new(1);
+        let mut pending = HashSet::new();
+        let project = f.project.clone();
+        let error = f.inbox.restore_detail_hints(
+            &mut f.handle,
+            vec![open_key.clone(), closed_key.clone()],
+            &mut pending,
+            super::super::details::DetailRestore {
+                request: 1,
+                current_request: &request,
+                published_request: 1,
+                workspace: &f.backend.workspace,
+                service: &f.backend.service,
+                backend: &backend,
+                snapshots: &f.snapshots,
+                project: &|_| Some(project.clone()),
+            },
+        );
+        assert!(error.is_none(), "{error:?}");
+        assert!(pending.contains(&open_key));
+        assert!(!pending.contains(&closed_key));
+        assert!(
+            f.backend.try_next().is_none(),
+            "stale saved tab hints must never emit Command::OpenSession"
         );
     }
 }

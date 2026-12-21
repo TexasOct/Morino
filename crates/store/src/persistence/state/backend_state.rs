@@ -119,6 +119,11 @@ pub struct BackendStateV7 {
     pub session_titles: HashMap<octarium_domain::SessionId, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_composer: HashMap<octarium_domain::SessionId, SessionComposerSettings>,
+    /// Authoritative set of currently open sessions owned by workspaces in
+    /// this backend. Explicit session close removes an id here while keeping
+    /// workspace membership; workspace release leaves this set untouched.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub open_sessions: HashSet<octarium_domain::SessionId>,
     /// Required in v3; absence must not erase unresolved originals.
     pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
     /// Required in v4. Historical dispatch consumption must never default away.
@@ -157,6 +162,7 @@ impl BackendStateV7 {
             session_read_cursors: HashMap::new(),
             session_titles: HashMap::new(),
             session_composer: HashMap::new(),
+            open_sessions: HashSet::new(),
             provisioning: Vec::new(),
             provisioning_dispatch: Vec::new(),
             provisioning_native_acks: Vec::new(),
@@ -301,6 +307,9 @@ impl BackendStateV7 {
             .any(|id| !self.session_epochs.contains_key(id))
         {
             return Err(BackendStateError::InvalidSessionBinding);
+        }
+        if self.open_sessions.iter().any(|id| !owners.contains(id)) {
+            return Err(BackendStateError::InvalidSessionId);
         }
         self.validate_provisioning()?;
         Ok(())
@@ -448,6 +457,9 @@ impl BackendStateV7 {
         candidate
             .session_epochs
             .retain(|session, _| sessions.contains(session));
+        candidate
+            .open_sessions
+            .retain(|session| sessions.contains(session));
         for session in &sessions {
             if self.session_owner(session) != candidate.session_owner(session)
                 || self.session_agents.get(session) != candidate.session_agents.get(session)

@@ -54,7 +54,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 样式适配与常用控件配方 | `ui/kit/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
 | 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
 | 动效时长、缓动与弹层进出 | `ui/kit/src/design.rs` 的 `motion`、`ui/kit/src/occlusion/menu_motion.rs` 与 `ui/kit/src/style.rs` |
-| 产品图标族 | `ui/kit/src/icons.rs` + `assets/icons/` |
+| 产品图标族 | `ui/kit/src/icons.rs` + `ui/kit/src/brand.rs` + `ui/kit/src/file_icons.rs` + `assets/icons/` |
 | 窗口材质、遮挡与降级 | `ui/kit/src/occlusion/`、`ui/kit/src/native.rs`；`nsh/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `UnderWindowBackground`，GPUI Fast 保留窗口级模糊 |
 | 页面分栏、内容宽度、滚动区 | 各功能 crate 的视图 |
 | 状态、命令、副作用 | 功能或服务 owner，不进入样式 helper |
@@ -79,6 +79,43 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 ## 4. 间距、圆角、文字与尺寸
 
 间距、圆角、字号、字重和组件尺寸都从 `ui/kit/src/design.rs` 的语义 token 读取。数值相同不代表职责相同，组件内部 padding 由组件负责，组件之间的 gap 由父级负责。图标使用既有产品图标、文件树图标和系统控件约定。
+
+### 图标规范
+
+- **四套图标族与归属边界**：
+  - **UI 控件描边图标**：统一使用 Tabler 图标（`assets/icons/tabler/`，由 `ui/kit/src/icons.rs` 注册）；状态切换配对（如收藏、文件夹、侧栏开关、窗口最大化/还原）必须使用可区分的图元。
+  - **Agent 品牌标**：统一放在 `assets/icons/brand/`，由 `ui/kit/src/brand.rs` 按 ACP registry id / 产品键注册；已适配终端 agent 共用对应品牌标，未适配 agent 仅作展示。
+  - **文件树图标**：由 `ui/kit/src/file_icons.rs` 与 `assets/icons/catppuccin/` 负责，不与通用 UI 操作图标混用。
+  - **Morino 主标与系统托盘**：母版在 `assets/icons/morino/`，启动器/托盘/应用图标在 `assets/icons/brand/` 维护，不参与第三方品牌尺寸归一化。
+  - 禁止使用文字字符或 emoji 充当产品图标。
+- **尺寸阶梯 Token（来自 `ui/kit/src/design.rs` 的 `dimension`）**：
+  - `COMPOSER_REMOVE_ICON`（`10pt`）：附件角标移除按钮内图标
+  - `TAB_CLOSE_ICON`（`11.25pt`）：标签关闭图标
+  - `COMPACT_ICON`（`12pt`）：紧凑工具栏辅助图标
+  - `DISCLOSURE_ICON` / `TOOL_ICON` / `AGENT_STEP_ICON` / `STOP_ICON`（`13.5pt`）：折叠箭头、工具行、子代理步骤与停止标识
+  - `GIT_TOOLBAR_ICON` / `MENU_ICON`（`14pt`）：Git 工具栏与弹出菜单图标
+  - `PICKER_SEARCH_ICON`（`14.25pt`）：选择器搜索框图标
+  - `TOP_TAB_ICON` / `PICKER_OPTION_MARK` / `ACTIVITY_ICON`（`15pt`）：顶栏标签、选择器选项品牌标与活动状态图标
+  - `ICON` / `COMPOSER_AGENT_MARK` / `COMPOSER_ACTION_ICON`（`16pt`）：通用控件图标、Composer 品牌标与主操作按钮图标
+  - `MOBILE_HEADER_ICON`（`19pt`）：移动端顶栏图标（外层可点击命中区仍须 ≥ `MOBILE_TOUCH` `44pt`）
+  - `EMPTY_STATE_ICON`（`24pt`）：空态主图标
+- **画布与视觉关键线（Optical Keyline）**：
+  - 所有内置 SVG 必须采用正方形、原点 `0 0` 的 `viewBox` 并纯矢量绘制；Tabler 与归一化后的 ACP 品牌标统一为 `viewBox="0 0 24 24"`（直接引用的未改动原始品牌标保留其正方形原点 `0 0` 视图框），禁用 `<text>`、`<image>`、`<script>`、`<foreignObject>` 与 `<style>`，且须以 `<svg` 开头（不保留 XML 声明或 DOCTYPE）。
+  - **Tabler UI 图标**：保持 `stroke-width="2"`、`stroke-linecap="round"`、`stroke-linejoin="round"` 与 ≥ `2pt` 四边安全区；除填充状态变体（如 `star-fill`）外统一 `fill="none"`。
+  - **Agent 品牌标**：以 `Codex`（`15.5/24`）、`OpenCode`（`15.0/24`）、`Pi`（`14.25/24`）为视觉基准，保留上游原始矢量路径并仅通过 `<g transform="translate(tx ty) scale(s)">` 归一化：
+    - 高密度实心方形（宽或高填满率高、接近 1:1）：目标最大边 `14.0–14.5 / 24`（约 `58%–60%`）
+    - 标准实心、多边形或竖长矩形：目标最大边 `14.5–15.2 / 24`（约 `60%–63%`）
+    - 圆形、镂空、放射或开口轮廓：目标最大边 `15.2–16.0 / 24`（约 `63%–67%`）
+    - 宽扁/细长符号：宽度上限 `16.0 / 24`（重墨宽标可压至 `15.0 / 24`）并垂直居中
+    - 极端细射线外溢（当前仅白名单 `claude-code` 星芒）须在单测中显式豁免尺寸上限，仍须满足画布居中与防裁切校验
+    - 视觉中心相对画布中心 `(12, 12)` 的偏差 ≤ `8%`（在 `16pt` 槽位内 ≤ `1.28pt`）
+- **固定槽位、着色与无障碍**：
+  - 渲染器必须固定槽位且禁止 SVG 固有尺寸撑大滚动区：`.flex_none().w(px(size)).h(px(size)).overflow_hidden()`。
+  - 单色图标与单色品牌标统一使用 `currentColor` 并由 `ColorRole` 着色，禁止硬编码 `#hex`；官方多色品牌标仅限白名单（当前为 `claude-code`、`pi`）。
+  - 装饰性图标对无障碍树隐藏；纯图标按钮必须在外层控件提供 `accessibility_label` 与桌面 tooltip。
+- **自动化门禁**：
+  - `ui/kit/src/icons.rs` 单测锁定 Tabler `24×24` 几何、`stroke-width="2"` 与 `currentColor` 可染色性。
+  - `ui/kit/src/brand.rs` 单测锁定品牌标纯矢量、无禁止标签、`viewBox` 正方形原点、单色 `currentColor` 合规性、实际回放包围盒边界、中心偏差与视觉比例区间。
 
 ## 5. 组件约定
 

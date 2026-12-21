@@ -154,13 +154,7 @@ pub fn terminal_body(
             });
             let keys_grid = grid.clone();
             let keys_copy = copy.clone();
-            // Inset horizontally; vertical edges stay full-bleed under edge fades.
-            view()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .px(px(super::super::presentation::GRID_INSET))
+            super::super::nsh::grid_container()
                 .child(grid.view())
                 .child(when(
                     move || touch_keys.get() && show_grid.get(),
@@ -580,10 +574,7 @@ pub fn terminal_body(
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .style_when(move || !show_grid.get(), |s| s.hidden())
-                .child(grid)
-                .when(!super::super::in_tree_grid(), |s| {
-                    s.children(octarium_ui_kit::style::reading_edge_fades())
-                }),
+                .child(grid),
         )
         .child(notice)
 }

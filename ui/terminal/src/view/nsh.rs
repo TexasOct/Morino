@@ -30,6 +30,15 @@ use super::{
     protocol::{self, Command, Frame},
 };
 
+pub(super) fn grid_container() -> View {
+    view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .p(px(super::presentation::GRID_INSET))
+}
+
 /// How long a fresh grid waits for a compact snapshot before replaying raw
 /// journal bytes (for example when the emulator owner is already gone).
 const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_millis(750);
@@ -862,7 +871,6 @@ impl Grid {
         provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
             Box::new(
                 super::emulator::AlacrittyEmulator::with_shell(size, scrollback, shell.clone())
-                    .with_bottom_padding_rows(super::emulator::TERMINAL_BOTTOM_PADDING_ROWS)
                     .with_local_clear(local_clear.clone()),
             )
         }));
@@ -892,8 +900,7 @@ impl Grid {
             if previous_metrics.replace(next) != next
                 && let (Some(pane), Some((columns, rows))) =
                     (pane.get_untracked(), grid.settled_cells.get())
-                && let (next_cols, next_rows) = next.cells(pane)
-                && (next_cols, pty_rows(next_rows)) == (columns, rows)
+                && next.cells(pane) == (columns, rows)
             {
                 grid.resize_from(columns, rows);
             }
@@ -915,10 +922,9 @@ impl Grid {
                     grid.send(Command::Text(data.to_string()));
                 }
                 TerminalEvent::Resize(columns, rows) => {
-                    let pty = pty_rows(*rows);
-                    grid.settled_cells.set(Some((*columns, pty)));
+                    grid.settled_cells.set(Some((*columns, *rows)));
                     grid.settled_node.set(grid.terminal.node());
-                    grid.resize_from(*columns, pty);
+                    grid.resize_from(*columns, *rows);
                 }
                 TerminalEvent::TitleChange(_) | TerminalEvent::Bell => {}
             }
@@ -1100,10 +1106,6 @@ impl Grid {
                 .on_wheel(wheel)
                 .into_element()
         });
-        // Keep the list bottom-aligned for scrollback across the full pane
-        // height. One blank trailing row sits behind the bottom fade at rest so
-        // the last live row touches the fade edge cleanly, and scrolled history
-        // slides into the shadow instead of stopping short above a dead gap.
         let grid = self.clone();
         view()
             .relative()
@@ -1119,9 +1121,6 @@ impl Grid {
             .child(pictures)
             .child(terminal)
             .child(overlay)
-            .children(octarium_ui_kit::style::reading_edge_fades_with_bottom(
-                move || bottom_fade_height(pane.get(), measured.get()),
-            ))
             .into_element()
     }
 }
@@ -1177,31 +1176,10 @@ fn replay_geometry(
     Some((columns, rows))
 }
 
-/// PTY row count after reserving the trailing bottom scrollback padding row.
-fn pty_rows(viewport_rows: u32) -> u32 {
-    u32::from(super::emulator::pty_rows_for_viewport(
-        viewport_rows.min(u32::from(u16::MAX)) as u16,
-        super::emulator::TERMINAL_BOTTOM_PADDING_ROWS,
-    ))
-}
-
 /// Fractional space above the bottom-aligned grid rows, matching
 /// `nsh_base::Terminal`'s own sink placement.
 fn top_offset_height(height: f32, viewport_rows: u32, line_height: f32) -> f32 {
     (height - viewport_rows as f32 * line_height).max(0.0)
-}
-
-/// Bottom fade height matched to the reserved blank padding row so the last
-/// live PTY row stays crisp at rest and scrolled history dissolves into it.
-fn bottom_fade_height(pane: Option<nsh_core::Size<Points>>, metrics: Metrics) -> f32 {
-    let Some(size) = pane else {
-        return 0.0;
-    };
-    let (_, viewport_rows) = metrics.cells(size);
-    if pty_rows(viewport_rows) >= viewport_rows {
-        return 0.0;
-    }
-    octarium_ui_kit::design::dimension::READING_FADE_BOTTOM.min(metrics.line_height.max(0.0))
 }
 
 /// Whole wheel steps and the fraction carried to the next event.

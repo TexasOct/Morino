@@ -76,20 +76,11 @@ impl ShellState {
     }
 }
 
-pub(super) const TERMINAL_BOTTOM_PADDING_ROWS: usize = 1;
-
-pub(super) fn pty_rows_for_viewport(viewport_rows: u16, padding_rows: usize) -> u16 {
-    let pad = (padding_rows.min(usize::from(u16::MAX)) as u16).min(viewport_rows.saturating_sub(2));
-    viewport_rows.saturating_sub(pad).max(1)
-}
-
 pub(super) struct AlacrittyEmulator {
     term: Term<Events>,
     parser: Processor,
     events: Events,
     scrollback: usize,
-    bottom_padding_rows: usize,
-    active_bottom_padding: usize,
     /// OSC 9/777 desktop notifications seen in the byte stream.
     notifications: u64,
     local_clear: Option<Rc<std::cell::Cell<bool>>>,
@@ -116,29 +107,11 @@ impl AlacrittyEmulator {
             parser: Processor::new(),
             events,
             scrollback,
-            bottom_padding_rows: 0,
-            active_bottom_padding: 0,
             notifications: 0,
             local_clear: None,
             osc: OscScan::default(),
             shell: Arc::default(),
         }
-    }
-
-    pub(super) fn with_bottom_padding_rows(mut self, rows: usize) -> Self {
-        self.bottom_padding_rows = rows;
-        let viewport_rows = self.term.screen_lines() as u16;
-        let pty_rows = pty_rows_for_viewport(viewport_rows, rows);
-        self.active_bottom_padding = usize::from(viewport_rows.saturating_sub(pty_rows));
-        if pty_rows != viewport_rows {
-            self.term.resize(TerminalSize {
-                rows: pty_rows,
-                columns: self.term.columns() as u16,
-                cell_width: 8,
-                cell_height: 18,
-            });
-        }
-        self
     }
 
     /// An emulator whose shell state a view reads (cwd, command boundaries).
@@ -453,10 +426,8 @@ impl TerminalEmulator for AlacrittyEmulator {
         if self.parser.sync_timeout().sync_timeout().is_some() {
             self.parser.stop_sync(&mut self.term);
         }
-        let pty_rows = pty_rows_for_viewport(size.rows, self.bottom_padding_rows);
-        self.active_bottom_padding = usize::from(size.rows.saturating_sub(pty_rows));
         let dimensions = TerminalSize {
-            rows: pty_rows,
+            rows: size.rows,
             columns: size.cols,
             cell_width: 8,
             cell_height: 18,
@@ -465,13 +436,13 @@ impl TerminalEmulator for AlacrittyEmulator {
     }
 
     fn line_count(&self) -> usize {
-        self.term.grid().total_lines() + self.active_bottom_padding
+        self.term.grid().total_lines()
     }
 
     fn screen_size(&self) -> Option<NshSize> {
         Some(NshSize::new(
             self.term.columns() as u16,
-            (self.term.screen_lines() + self.active_bottom_padding) as u16,
+            self.term.screen_lines() as u16,
         ))
     }
 
@@ -980,46 +951,30 @@ mod tests {
     }
 
     #[test]
-    fn bottom_padding_row_reserves_trailing_blank_line_without_shifting_cursor() {
-        let mut viewport = NshSize::default();
-        viewport.cols = 80;
-        viewport.rows = 24;
-        let mut emulator = AlacrittyEmulator::new(viewport, 100)
-            .with_bottom_padding_rows(TERMINAL_BOTTOM_PADDING_ROWS);
-        assert_eq!(emulator.dimensions().rows, 23);
+    fn last_viewport_row_remains_live_after_scrolling_and_resizing() {
+        let viewport = NshSize::new(80, 24);
+        let mut emulator = AlacrittyEmulator::new(viewport, 100);
+        assert_eq!(emulator.dimensions().rows, 24);
         assert_eq!(emulator.screen_size(), Some(viewport));
-        assert_eq!(emulator.line_count(), 24);
-        assert_eq!(emulator.line(23).text(), "");
 
-        emulator.feed(b"\x1b[23;1Hstatus");
-        let first_screen =
-            emulator.line_count() - usize::from(emulator.screen_size().unwrap().rows);
-        assert_eq!(first_screen, 0);
-        assert_eq!(emulator.line(22).text(), "status");
-        assert_eq!(emulator.line(23).text(), "");
+        emulator.feed(b"\x1b[24;1Hstatus");
+        assert_eq!(emulator.line(23).text(), "status");
         let cursor = emulator.cursor().expect("cursor visible");
-        assert_eq!((cursor.row, cursor.col), (22, 6));
-        assert_eq!(
-            first_screen + usize::from(cursor.row),
-            emulator.line_count() - 2
-        );
+        assert_eq!((cursor.row, cursor.col), (23, 6));
 
-        // Push lines into scrollback history; trailing blank padding row remains last.
         for i in 0..30 {
             emulator.feed(format!("\r\nline-{i}").as_bytes());
         }
         let history = emulator.term.grid().history_size();
         assert!(history > 0);
         assert_eq!(emulator.line_count(), history + 24);
-        assert_eq!(emulator.line(emulator.line_count() - 1).text(), "");
-        assert_eq!(emulator.line(emulator.line_count() - 2).text(), "line-29");
+        assert_eq!(emulator.line(emulator.line_count() - 1).text(), "line-29");
 
-        // Tiny 2-row viewport disables bottom padding so PTY stays usable at 2 rows.
-        let mut tiny = NshSize::default();
-        tiny.cols = 80;
-        tiny.rows = 2;
-        emulator.resize(tiny);
-        assert_eq!(emulator.dimensions().rows, 2);
-        assert_eq!(emulator.screen_size(), Some(tiny));
+        for rows in [2, 10] {
+            let size = NshSize::new(80, rows);
+            emulator.resize(size);
+            assert_eq!(emulator.dimensions().rows, rows);
+            assert_eq!(emulator.screen_size(), Some(size));
+        }
     }
 }

@@ -109,7 +109,7 @@ class ReleaseFixture:
                 "name": f"Morino {identity}",
                 "draft": False,
                 "prerelease": tag.startswith("nightly-"),
-                "assets": [*assets, {"name": "install-daemon.sh"}],
+                "assets": assets,
             }
 
     def digest(self, tag, target):

@@ -611,10 +611,11 @@ fn card_recipes_resolve_material_and_appearance_in_all_four_quadrants() {
 
     for dark in [false, true] {
         for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
-            let size = nsh_core::Size::new(Points(300.0), Points(300.0));
+            let size = nsh_core::Size::new(Points(800.0), Points(600.0));
             let mut core = Core::new(ApproxTextEngine, size);
             core.set_environment(Environment {
                 dark,
+                idiom: nsh_core::platform::Idiom::Desktop,
                 window: size,
                 ..Default::default()
             });
@@ -1378,5 +1379,172 @@ fn mobile_button_primitives_separate_touch_targets_from_visual_caps() {
             frames[&dialog_id].size.height.0, expected_dialog_h,
             "{idiom:?} dialog action height"
         );
+    }
+}
+
+#[test]
+fn ios_shapes_use_larger_continuous_radii_without_changing_desktop() {
+    use nsh_core::{
+        element::Environment,
+        platform::{Appearance, Idiom, Os},
+    };
+
+    #[component]
+    fn ShapesFixture() -> impl IntoElement {
+        view()
+            .flex_col()
+            .child(crate::dialog::card(360.0).test_id("shape-dialog"))
+            .child(
+                crate::dialog::text_action(|| crate::dialog::DialogAction::Primary)
+                    .test_id("shape-dialog-action")
+                    .child(text("Confirm")),
+            )
+            .child(crate::input::text_field().test_id("shape-input"))
+            .child(crate::surface::item_card().test_id("shape-card"))
+            .child(agent_row().test_id("shape-agent-row").child(text("Agent")))
+            .child(
+                crate::button::pill_button(
+                    crate::button::ButtonTone::Secondary,
+                    crate::button::ButtonSize::Default,
+                )
+                .test_id("shape-pill-button")
+                .child(text("Pill")),
+            )
+            .child(
+                crate::button::button(
+                    crate::button::ButtonTone::ElevatedRound,
+                    crate::button::ButtonSize::Default,
+                )
+                .test_id("shape-elevated-round")
+                .child(text("Round")),
+            )
+            .child(elevated_round_icon_button("arrow-down").test_id("shape-elevated-icon"))
+            .child(crate::dialog::close_button().test_id("shape-dialog-close"))
+            .child(
+                menu_trigger()
+                    .adaptive_rounded_full()
+                    .test_id("shape-pill-trigger")
+                    .child(text("Codex")),
+            )
+    }
+
+    for (os, idiom, width, height, continuous, expected) in [
+        (
+            Os::MacOs,
+            Idiom::Desktop,
+            1280.0,
+            800.0,
+            false,
+            [
+                ("shape-dialog", shape::DIALOG),
+                ("shape-dialog-action", shape::CONTROL),
+                ("shape-input", shape::CONTROL),
+                ("shape-card", shape::CARD),
+                ("shape-agent-row", shape::WORKSPACE_ROW),
+            ],
+        ),
+        (
+            Os::Ios,
+            Idiom::Phone,
+            402.0,
+            874.0,
+            true,
+            [
+                ("shape-dialog", shape::MOBILE_DIALOG),
+                ("shape-dialog-action", shape::MOBILE_DIALOG_ACTION),
+                ("shape-input", shape::MOBILE_INPUT),
+                ("shape-card", shape::MOBILE_CARD),
+                ("shape-agent-row", shape::MOBILE_ROW),
+            ],
+        ),
+    ] {
+        let size = nsh_core::Size::new(Points(width), Points(height));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(Environment {
+            os,
+            idiom,
+            window: size,
+            ..Default::default()
+        });
+        core.set_appearance(Appearance::Light);
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<ShapesFixture>(|| ()));
+
+        let mut test_ids = HashMap::<String, NodeId>::new();
+        let mut parents = HashMap::<NodeId, NodeId>::new();
+        let mut styles = HashMap::<NodeId, nsh_core::ViewStyle>::new();
+        for _ in 0..8 {
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else {
+                continue;
+            };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            test_ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        parents.insert(child, parent);
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for (id, radius) in expected {
+            let style = &styles[&test_ids[id]];
+            assert_eq!(
+                style.border_radius.0, radius,
+                "{idiom:?} {id} radius mismatch"
+            );
+            assert_eq!(
+                style.continuous_corners, continuous,
+                "{idiom:?} {id} continuous_corners mismatch"
+            );
+        }
+
+        for id in [
+            "shape-pill-button",
+            "shape-elevated-round",
+            "shape-pill-trigger",
+        ] {
+            let style = &styles[&test_ids[id]];
+            assert!(
+                style.border_radius.0 >= 999.0,
+                "{idiom:?} {id} should stay pill-rounded, got {}",
+                style.border_radius.0
+            );
+        }
+
+        let elevated_icon_id = test_ids["shape-elevated-icon"];
+        let elevated_icon_cap = *parents
+            .iter()
+            .find(|(_, parent)| **parent == elevated_icon_id)
+            .expect("elevated round icon cap")
+            .0;
+        assert!(
+            styles[&elevated_icon_cap].border_radius.0 >= 999.0,
+            "{idiom:?} shape-elevated-icon cap should stay pill-rounded, got {}",
+            styles[&elevated_icon_cap].border_radius.0
+        );
+
+        let close_radius = styles[&test_ids["shape-dialog-close"]].border_radius.0;
+        if idiom == Idiom::Desktop {
+            assert_eq!(
+                close_radius,
+                shape::CONTROL,
+                "Desktop shape-dialog-close radius mismatch"
+            );
+        } else {
+            assert!(
+                close_radius >= 999.0,
+                "{idiom:?} shape-dialog-close should stay circular, got {close_radius}"
+            );
+        }
     }
 }

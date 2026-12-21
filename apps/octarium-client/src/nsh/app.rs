@@ -425,6 +425,10 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                     shape::PANE
                                                 })
                                             })
+                                            .style_when(
+                                                move || compact.get(),
+                                                |s| s.border_curve(BorderCurve::Continuous),
+                                            )
                                             .overflow_hidden()
                                             .bg(style::surface_fill(SurfaceRole::Canvas))
                                             .border(px(dimension::BORDER))

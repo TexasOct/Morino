@@ -19,17 +19,19 @@ use octarium_i18n::{
 type LocaleSignal = ReadSignal<Rc<RefCell<I18n>>>;
 use octarium_ui_kit::{
     design::{dimension, motion, state},
-    menu::{fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item},
-    occlusion::{Popup, context_menu, modal as occlusion_modal},
-    style::{
-        self, ColorRole, ModernStyled, StatusLight, shape, space, typography, weight,
+    menu::{
+        fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator,
+        reactive_menu_item,
     },
+    occlusion::{Popup, context_menu, modal as occlusion_modal},
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography, weight},
 };
 
 use crate::{
     frame::{
-        FrameState, LeafId, SplitAxis, StageId, TuckedTab, navigation_blocked,
+        FrameState, LeafId, SplitAxis, StageId, TuckedTab,
         drag::{DragTarget, TopStripGeometry, TopStripStageRect},
+        navigation_blocked,
         workspace::{
             DragMotion, DragResponderSpec, WorkspaceFrame, attach_drag_responder,
             tab_leading_badges,
@@ -91,7 +93,10 @@ fn collect_stage_specs(frame: &WorkspaceFrame) -> Vec<StageChipSpec> {
     specs
 }
 
-pub(super) fn sync_top_strip_to_frame(frame_ref: &Rc<RefCell<WorkspaceFrame>>, drag_motion: DragMotion) {
+pub(super) fn sync_top_strip_to_frame(
+    frame_ref: &Rc<RefCell<WorkspaceFrame>>,
+    drag_motion: DragMotion,
+) {
     let Some((ox, oy)) = drag_motion.lane_origin.with(|cell| cell.get()) else {
         return;
     };
@@ -293,11 +298,10 @@ fn render_mobile_tab_bar(
         .gap(px(3.0))
         .p(px(3.0))
         .rounded(px(style::shape::MOBILE_TABS_TRACK))
+        .border_curve(BorderCurve::Continuous)
         .bg(style::tile_surface())
         .role(AccessibilityRole::Group)
-        .label(move || {
-            locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSwitchPane, &[]))
-        });
+        .label(move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSwitchPane, &[])));
     if !scroll_tabs {
         track = track.flex_1();
     }
@@ -319,87 +323,91 @@ fn render_mobile_tab_bar(
         ) = read_tab_meta(&frame, &leaf.resource);
         let select_sink = sink.clone();
         let fallback_title = leaf.title.clone();
-        let mut segment = nsh_base::button()
-            .test_id("mobile-tab-item")
-            .h(px(dimension::MOBILE_TAB_BUTTON))
-            .min_w(px(if scroll_tabs { 108.0 } else { 0.0 }))
-            .flex_row()
-            .items_center()
-            .justify_start()
-            .gap(px(6.0))
-            .px(px(space::MD))
-            .rounded(px(style::shape::MOBILE_TAB))
-            .text_color(move || {
-                style::color(if is_active.get() {
-                    ColorRole::Text
-                } else {
-                    ColorRole::Muted
+        let mut segment = style::press_feedback(
+            nsh_base::button()
+                .test_id("mobile-tab-item")
+                .h(px(dimension::MOBILE_TAB_BUTTON))
+                .min_w(px(if scroll_tabs { 108.0 } else { 0.0 }))
+                .flex_row()
+                .items_center()
+                .justify_start()
+                .gap(px(6.0))
+                .px(px(space::MD))
+                .rounded(px(style::shape::MOBILE_TAB))
+                .border_curve(BorderCurve::Continuous)
+                .text_color(move || {
+                    style::color(if is_active.get() {
+                        ColorRole::Text
+                    } else {
+                        ColorRole::Muted
+                    })
                 })
-            })
-            .font_weight(weight::REGULAR)
-            .style_when(move || is_active.get(), |s| {
-                s.bg(style::color(ColorRole::SelectedRow))
-                    .font_weight(weight::EMPHASIS)
-                    .shadow(style::selected_row_shadows())
-            })
-            .style_when(move || is_active.get() && dark(), |s| {
-                s.shadow(style::selected_row_shadows_for(true))
-            })
-            .hover(|s| {
-                s.bg(style::wash_surface())
-                    .text_color(style::color(ColorRole::Text))
-            })
-            .active(|s| s.bg(style::line_border()))
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
-            })
-            .selected(move || is_active.get())
-            .accessibility_state(move || nsh_core::AccessibilityState {
-                selected: is_active.get(),
-                pressed: Some(if is_active.get() {
-                    nsh_core::Checked::True
-                } else {
-                    nsh_core::Checked::False
-                }),
-                ..nsh_core::AccessibilityState::default()
-            })
-            .accessibility_label(tab_a11y_closure(
-                a11y_label,
-                leaf.title.clone(),
-                tab_status,
-                locale,
-            ))
-            .disabled_style(|s| s.opacity(1.0))
-            .disabled(move || blocked.get())
-            .style_when(
-                || !reduce_motion(),
-                |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-            )
-            .on_press(move || {
-                select_sink(HostCommand::FocusStageLeaf {
-                    stage: stage_id,
-                    leaf: leaf_id,
-                });
-            })
-            .children(tab_leading_badges(
-                tab_status,
-                decoration,
-                decoration_renders_status,
-                dirty,
-                false,
-            ))
-            .child(
-                text(move || {
-                    title
-                        .as_ref()
-                        .map_or_else(|| fallback_title.clone(), |t| t.get())
+                .font_weight(weight::REGULAR)
+                .style_when(
+                    move || is_active.get(),
+                    |s| {
+                        s.bg(style::color(ColorRole::SelectedRow))
+                            .font_weight(weight::EMPHASIS)
+                            .shadow(style::selected_row_shadows())
+                    },
+                )
+                .style_when(
+                    move || is_active.get() && dark(),
+                    |s| s.shadow(style::selected_row_shadows_for(true)),
+                )
+                .hover(|s| {
+                    s.bg(style::wash_surface())
+                        .text_color(style::color(ColorRole::Text))
                 })
-                .flex_shrink(1.0)
-                .min_w(px(0.0))
-                .truncate()
-                .modern_type(typography::MOBILE_SEGMENT),
-            );
+                .active(|s| s.bg(style::line_border()))
+                .focus_visible(|s| {
+                    s.outline(px(dimension::FOCUS_RING))
+                        .outline_color(style::color(ColorRole::Focus))
+                })
+                .selected(move || is_active.get())
+                .accessibility_state(move || nsh_core::AccessibilityState {
+                    selected: is_active.get(),
+                    pressed: Some(if is_active.get() {
+                        nsh_core::Checked::True
+                    } else {
+                        nsh_core::Checked::False
+                    }),
+                    ..nsh_core::AccessibilityState::default()
+                })
+                .accessibility_label(tab_a11y_closure(
+                    a11y_label,
+                    leaf.title.clone(),
+                    tab_status,
+                    locale,
+                ))
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get())
+                .on_press(move || {
+                    select_sink(HostCommand::FocusStageLeaf {
+                        stage: stage_id,
+                        leaf: leaf_id,
+                    });
+                })
+                .children(tab_leading_badges(
+                    tab_status,
+                    decoration,
+                    decoration_renders_status,
+                    dirty,
+                    false,
+                ))
+                .child(
+                    text(move || {
+                        title
+                            .as_ref()
+                            .map_or_else(|| fallback_title.clone(), |t| t.get())
+                    })
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .truncate()
+                    .modern_type(typography::MOBILE_SEGMENT),
+                ),
+            motion::PRESS_SCALE,
+        );
         segment = if scroll_tabs {
             segment.flex_none()
         } else {
@@ -454,7 +462,7 @@ fn render_mobile_tab_bar(
                 dimension::COMPOSER_POPUP_MAX,
             )
         })
-        .trigger(
+        .trigger(style::press_feedback(
             nsh_base::button()
                 .test_id("mobile-tab-actions")
                 .relative()
@@ -463,7 +471,7 @@ fn render_mobile_tab_bar(
                 .h(px(dimension::MOBILE_TOUCH))
                 .items_center()
                 .justify_center()
-                .rounded(px(shape::CONTROL))
+                .rounded_full()
                 .text_color(style::color(ColorRole::Muted))
                 .hover(|s| {
                     s.bg(style::wash_surface())
@@ -505,7 +513,8 @@ fn render_mobile_tab_bar(
                             })
                     },
                 )),
-        )
+            motion::ICON_PRESS_SCALE,
+        ))
         .child(each(
             move || vec![menu_opening.get()],
             |opening| *opening,
@@ -522,14 +531,18 @@ fn render_mobile_tab_bar(
                     let row_sink = menu_sink.clone();
                     rows.push(
                         menu_item_with_leading(
-                            style::icon(if is_current { "check" } else { "message-square" })
-                                .w(px(dimension::MENU_ICON))
-                                .h(px(dimension::MENU_ICON))
-                                .text_color(style::color(if is_current {
-                                    ColorRole::Accent
-                                } else {
-                                    ColorRole::Muted
-                                })),
+                            style::icon(if is_current {
+                                "check"
+                            } else {
+                                "message-square"
+                            })
+                            .w(px(dimension::MENU_ICON))
+                            .h(px(dimension::MENU_ICON))
+                            .text_color(style::color(if is_current {
+                                ColorRole::Accent
+                            } else {
+                                ColorRole::Muted
+                            })),
                             leaf.title.clone(),
                         )
                         .disabled_style(|s| s.opacity(1.0))
@@ -658,11 +671,13 @@ fn render_mobile_tab_bar(
         .w_full()
         .min_w(px(0.0))
         .h(move || {
-            px(if window().height.0 <= octarium_ui_kit::design::breakpoint::MOBILE_SHORT_HEIGHT {
-                dimension::MOBILE_TABS_SHORT
-            } else {
-                dimension::MOBILE_TABS_HEIGHT
-            })
+            px(
+                if window().height.0 <= octarium_ui_kit::design::breakpoint::MOBILE_SHORT_HEIGHT {
+                    dimension::MOBILE_TABS_SHORT
+                } else {
+                    dimension::MOBILE_TABS_HEIGHT
+                },
+            )
         })
         .items_center()
         .pl(px(dimension::MOBILE_INSET_X))
@@ -1011,8 +1026,7 @@ fn standalone_stage(
                 .disabled_style(|s| s.opacity(state::TAB_CLOSE_OPACITY))
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
-                    let tab_name =
-                        close_title.map_or_else(|| close_fallback.clone(), |t| t.get());
+                    let tab_name = close_title.map_or_else(|| close_fallback.clone(), |t| t.get());
                     Some(
                         locale
                             .with(|i| {
@@ -1572,7 +1586,9 @@ fn split_group_menu(
                             )
                         })
                     })
-                    .disabled(move || blocked.get() || first_leaf.is_none() || second_leaf.is_none())
+                    .disabled(move || {
+                        blocked.get() || first_leaf.is_none() || second_leaf.is_none()
+                    })
                     .on_select(move || {
                         if let (Some(first), Some(second)) = (first_leaf, second_leaf) {
                             swap_sink(HostCommand::SwapStageLeaves {
@@ -1722,17 +1738,19 @@ fn tucked_strip(
                                 .text_color(style::color(ColorRole::Muted)),
                         ),
                 )
-                .child(fit_menu_body(height).children(overflow_items.into_iter().map(
-                    move |item| {
+                .child(
+                    fit_menu_body(height).children(overflow_items.into_iter().map(move |item| {
                         let restore_sink = sink.clone();
                         let res = item.resource;
                         let icon = item.icon.unwrap_or("panel-right-open");
                         let live_title = live_tab_title(&menu_frame, &res, item.title);
                         reactive_menu_item(Some(icon), move || live_title.get())
-                            .on_select(move || restore_sink(HostCommand::RestoreTucked(res.clone())))
+                            .on_select(move || {
+                                restore_sink(HostCommand::RestoreTucked(res.clone()))
+                            })
                             .into_element()
-                    },
-                ))),
+                    })),
+                ),
         );
     }
 
@@ -1793,7 +1811,8 @@ fn tucked_chip(
         .test_id("titlebar-tucked-item")
         .disabled_style(|s| s.opacity(1.0))
         .accessibility_label(move || {
-            let prefix = locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceRestoreCollapsed, &[]));
+            let prefix =
+                locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceRestoreCollapsed, &[]));
             Some(format!("{prefix}: {}", live_title.get()).into())
         })
         .flex_shrink(1.0)
@@ -1803,11 +1822,7 @@ fn tucked_chip(
         .on_press(move || sink(HostCommand::RestoreTucked(resource.clone())))
         .child(when(
             move || live_status.get() != StatusLight::Normal,
-            move || {
-                view()
-                    .flex_none()
-                    .child(style::status_light(live_status))
-            },
+            move || view().flex_none().child(style::status_light(live_status)),
         ))
         .child(
             style::icon(icon)

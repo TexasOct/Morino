@@ -80,6 +80,18 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 
 间距、圆角、字号、字重和组件尺寸都从 `ui/kit/src/design.rs` 的语义 token 读取。数值相同不代表职责相同，组件内部 padding 由组件负责，组件之间的 gap 由父级负责。图标使用既有产品图标、文件树图标和系统控件约定。
 
+### iOS / 移动端圆角与连续曲率规范
+
+- **独立圆角阶梯（`ui/kit/src/design.rs` 的 `shape`）**：桌面端保持紧凑硬朗（`CONTROL 8`、`CARD 12`、`DIALOG 15`、`COMPOSER 19`、`PANE 12`、`SHEET 22`）；触控端（iOS / 移动端，通过 `ModernStyled::adaptive_rounded` / `adaptive_rounded_t` 与 `is_touch_layout` 切换）统一采用更大的柔和圆角与苹果原生超椭圆连续曲率（`BorderCurve::Continuous` → `kCACornerCurveContinuous`）：
+  - 控件 / 工具按钮 / 编辑器小按钮：`MOBILE_CONTROL = 12`、`MOBILE_COMPOSER_CONTROL = 12`
+  - 输入框 / 对话框主按钮 / 列表行：`MOBILE_INPUT = 14`、`MOBILE_DIALOG_ACTION = 14`、`MOBILE_ROW = 14`
+  - 媒体与卡片 / 弹层 / 浮架 / 折叠工具组：`MOBILE_MEDIA = 14`、`MOBILE_TOOL_GROUP = 12`、`MOBILE_CARD = 18`
+  - 面板容器：`MOBILE_PANE = 24`
+  - Composer 与模态对话框：`MOBILE_COMPOSER = 26`、`MOBILE_DIALOG = 26`
+  - 底部抽屉与弹出菜单 Sheet：`MOBILE_SHEET = 28`
+- **同心嵌套关系**：`MOBILE_TABS_TRACK (18) - 3 = MOBILE_TAB (15)`、`MOBILE_SEGMENTED_TRACK (14) - 3 = MOBILE_SEGMENTED (11)`；移动端顶栏辅助图标（搜索、工具、关闭/返回）与 `+` 保持统一圆形 `rounded_full()`。
+- **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (26)`，确保原生编辑器裁剪与外框完全贴合。
+
 ### 图标规范
 
 - **四套图标族与归属边界**：
@@ -162,15 +174,18 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 
 当前基线保留现有值，阶段 A1 统一收口到 `ui/kit/src/design.rs` 的 `motion` 模块：
 
-- **时长**：`FEEDBACK_MS`（目标 130 ms，对应 Dia `--feedback: 130ms`，A1 统一现有 `INSTANT_MS = 120.0` 及按钮/行 `140.0`）、`FAST_MS`（180 ms）、`OVERLAY_DRAWER_ENTER_MS`（165 ms，覆盖式抽屉入场参考）、`DRAWER_ENTER_MS`（220 ms，停靠抽屉布局弹性）、`DRAWER_EXIT_MS`（180 ms，退出不慢于进入）、`POPUP_ENTER_MS`（150 ms）、`POPUP_EXIT_MS`（100 ms）、`POPUP_TRAVEL`（4 pt）、`TAB_INDICATOR_MS`（240 ms）、`TAB_INDICATOR_DAMPING`（0.88）、`TAB_CONTENT_SLIDE`（10 pt）、`MESSAGE_ENTER_MS`（320 ms）、`STREAM_FADE_MS`（280 ms）。
-- **缓动与弹簧**：`ease_out`（进入与颜色反馈）、`ease_in`（弹层退出）、`ease_in_out`（滑块位移与波浪点）、`ease_bezier(0.22, 1.0, 0.36, 1.0)`（柔顺落位，用于按压与覆盖抽屉滑入）、`LayoutCurve::FittedSpring { damping_ratio: 1.0 }`（停靠抽屉与工具组布局展开）、`Spring::new(220.0)`（侧栏拖拽释放归位）、`DRAG_FOLLOW_STIFFNESS/DAMPING` / `DRAG_SCALE_STIFFNESS/DAMPING` / `DRAG_TILT_STIFFNESS/DAMPING`（抓起拖卡跟手、抬升缩放与速度倾角）、`DRAG_LIFT_SCALE` / `DRAG_TILT_*` / `DRAG_TILT_DECAY_MS`（拖卡抬起与 3D 参数）。
+- **时长**：`FEEDBACK_MS`（目标 130 ms，对应 Dia `--feedback: 130ms`，A1 统一现有 `INSTANT_MS = 120.0` 及按钮/行 `140.0`）、`FAST_MS`（180 ms）、`OVERLAY_DRAWER_ENTER_MS`（165 ms，覆盖式抽屉入场参考）、`DRAWER_ENTER_MS`（220 ms，停靠抽屉布局弹性）、`DRAWER_EXIT_MS`（180 ms，退出不慢于进入）、`POPUP_ENTER_MS`（150 ms）、`POPUP_EXIT_MS`（100 ms）、`POPUP_TRAVEL`（4 pt）、`DIALOG_ENTER_MS`（180 ms）、`DIALOG_ENTER_Y`（10 pt）、`DIALOG_ENTER_SCALE`（0.97）、`TAB_INDICATOR_MS`（240 ms）、`TAB_INDICATOR_DAMPING`（0.88）、`TAB_CONTENT_SLIDE`（10 pt）、`MESSAGE_ENTER_MS`（320 ms）、`STREAM_FADE_MS`（280 ms）。
+- **按压与控件形变**：`PRESS_SCALE`（0.97，标准/胶囊/操作按钮）、`ICON_PRESS_SCALE`（0.95，方形/圆形图标按钮）、`ROW_PRESS_SCALE`（0.985，宽行/选择器/标签/侧栏行）、`SWITCH_PRESS_STRETCH`（1.15，开关圆钮按压横向拉伸）。
+- **缓动与弹簧**：`ease_out`（进入与颜色反馈）、`ease_in`（弹层退出）、`ease_in_out`（滑块位移与波浪点）、`ease_bezier(0.22, 1.0, 0.36, 1.0)`（柔顺落位，用于按压、模态对话框与覆盖抽屉滑入）、`LayoutCurve::FittedSpring { damping_ratio: 1.0 }`（停靠抽屉与工具组布局展开）、`Spring::new(220.0)`（侧栏拖拽释放归位）、`DRAG_FOLLOW_STIFFNESS/DAMPING` / `DRAG_SCALE_STIFFNESS/DAMPING` / `DRAG_TILT_STIFFNESS/DAMPING`（抓起拖卡跟手、抬升缩放与速度倾角）、`DRAG_LIFT_SCALE` / `DRAG_TILT_*` / `DRAG_TILT_DECAY_MS`（拖卡抬起与 3D 参数）。
 
 ### 状态变化清单
 
 | 类别与场景 | 触发条件 | 变化属性 | NSH 实现 | 时长与缓动 Token | 中断行为 | 减少动态效果（`reduce_motion`） |
 | --- | --- | --- | --- | --- | --- | --- |
-| 悬停与按压（按钮、图标按钮、列表行、侧栏行） | 指针悬停、按下、抬起 | 背景色、前景色、按钮轻微按压缩放（不改变邻近布局） | `ui/kit/src/button.rs`、`ui/kit/src/row.rs` 的 `hover()` / `active()` + `.transition()` | `FEEDBACK_MS`（130 ms，当前 120–140 ms）+ `ease_out`；按压落位 `ease_bezier(0.22, 1.0, 0.36, 1.0)` | 移出或拖出取消时从当前值直接反向过渡 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点边框 |
-| 图标与状态文案切换（折叠箭头、发送↔停止、复制成功、运行态文案） | 展开/折叠、任务启动/结束、点击复制 | 箭头 `rotate(0°↔90°)`、图标与状态文案切换 | `disclosure_toggle` / `collapsible_header` 的 `.rotate()` + `.transition()`；发送/停止与复制按真实回执切换 | `FEEDBACK_MS` + `ease_out` | 连续点击立即反向插值，不重放业务提交 | 瞬时旋转与切换，保留状态图标与无障碍文案 |
+| 悬停与按压（按钮、图标按钮、列表行、侧栏行、移动端顶栏与面板按钮） | 指针悬停、按下、抬起 | 背景色、前景色、按钮/图标/行轻微按压缩放（不改变邻近布局） | `ui/kit/src/style.rs` `press_feedback()` / `state_transition()`；`button.rs`、`menu.rs`、`titlebar.rs`、`tab_strip.rs`、`mobile_sheet.rs`、`sidebar.rs` | `FEEDBACK_MS`（130 ms）+ `ease_bezier(0.22, 1.0, 0.36, 1.0)`；`PRESS_SCALE` 0.97 / `ICON_PRESS_SCALE` 0.95 / `ROW_PRESS_SCALE` 0.985 | 移出或拖出取消时从当前值直接反向过渡；侧栏拖动中停用按压缩放 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点边框 |
+| 表单控件与选择器（开关、滑块、下拉触发器、输入框） | 切换开关、拖动/悬停滑块、展开下拉、输入框聚焦 | 开关轨道变色、圆钮位移动画与按压横向拉伸；滑块圆钮悬停/按压缩放；下拉箭头 `rotate(0°↔180°)`；输入框边框过渡 | `ui/kit/src/control.rs` `switch()` / `slider_bar()`、`ui/kit/src/input.rs` `text_field()` / `search_field_frame()` / `select_trigger()`、`ui/surface/src/frame/dialog.rs` `field()`、`mobile_sheet.rs` | `FEEDBACK_MS`（130 ms）+ `ease_out`（颜色/旋转）或 `ease_bezier(0.22, 1.0, 0.36, 1.0)`（位移动画/`SWITCH_PRESS_STRETCH`） | 连续切换或拖动直接从当前帧反向插值 | 瞬时切换颜色、位置与旋转，保留焦点与选中态 |
+| 模态对话框进场（遮罩与卡片） | 打开配对、主机管理、添加项目、命名或确认弹窗 | 遮罩 `opacity` 0→1；卡片 `opacity` 0→1、`translate_y` 10 pt→0、`scale` 0.97→1 | `ui/kit/src/dialog.rs` `backdrop()` / `card()`（`motion().entering(...)` + `.bind_motion(...)`） | 遮罩 `POPUP_ENTER_MS`（150 ms）`Easing::EaseOut`；卡片 `DIALOG_ENTER_MS`（180 ms）`Easing::Bezier(0.22, 1.0, 0.36, 1.0)` | 关闭时直接卸载不阻塞，由 NSH 生命周期托管 | `Motion::play` 自动直达终态（无位移/缩放/淡入） |
+| 图标与状态文案切换（折叠箭头、发送↔加载、复制成功、运行态文案） | 展开/折叠、任务启动/结束、点击复制、移动端 Agent 列表展开 | 箭头 `rotate(0°↔90°)` / `0°↔180°`、双层图标 `opacity` + `scale(0.6↔1.0)` 交叉淡入淡出、状态文案切换 | `disclosure_toggle` / `collapsible_header` 的 `.rotate()` + `.transition()`；`composer_send_action`、`copy_feedback` 双层过渡；`mobile_sheet.rs` `agent_card` 调用 `animate_disclosure()` | `FEEDBACK_MS` + `ease_out`；双层图标交叉切换 `FAST_MS`（180 ms）+ `ease_out` | 连续点击立即反向插值，不重放业务提交 | 瞬时旋转与切换，保留状态图标与无障碍文案 |
 | 选中项（右抽屉分段控件、侧栏行、标签页） | 切换抽屉分段或选中条目 | 分段滑块 `left` / `width`、选中行背景与边框 | `ui/surface/src/frame/workspace.rs` `drawer-tab-indicator` 布局测量 + 过渡；行/标签选中表面过渡 | `TAB_INDICATOR_MS`（240 ms）/ `TAB_INDICATOR_DAMPING`（0.88）；行选中 `FEEDBACK_MS` + `ease_out` | 快速连续切换直接重定目标，不排队 | 瞬时切换到目标分段与选中行，保留 `selected` 与对比度 |
 | 消息与通知进出（新用户消息上浮、工具折叠组、Toast 通知） | 提交确认落地、展开/折叠工具组、通知发布/关闭 | 用户消息 `translate_y` + `opacity`；工具组裁剪高度；Toast 位移与透明度 | `ui/sessions/src/surface/conversation/flight.rs` + `ui/message/src/view.rs`；工具组 `animate_layout`；`ToastManager::new(ToastMotion::sonner())` | 消息 `MESSAGE_ENTER_MS`（320 ms）+ `ease_out`；工具组 `LayoutCurve::Spring` | 切换或滚离阅读时立即解除未落地 flight，不误动无关消息；通知可打断合并 | 立即就位无飞行与弹簧，完整保留消息正文与通知公告 |
 | 菜单与抽屉（Menu/Popover、Select、停靠抽屉、覆盖抽屉、窄屏 BottomSheet） | 打开/关闭、点击遮罩、按 Esc、切换工具 | 菜单 `opacity` + 朝锚点 `POPUP_TRAVEL`（4 pt）位移；Select `opacity`；停靠抽屉宽布局弹性；覆盖/底抽屉 `translate_x`/`translate_y` + 遮罩 `opacity` | `ui/kit/src/occlusion/menu_motion.rs`；`ui/surface/src/frame/workspace.rs`（覆盖/底抽屉退出期间保留内容至动画结束后发 `FinishCloseDrawer`） | 菜单入 `POPUP_ENTER_MS`（150 ms）`ease_out` / 出 `POPUP_EXIT_MS`（100 ms）`ease_in`；停靠 `FittedSpring(1.0)` `DRAWER_ENTER_MS`（220 ms）/ `EaseOut` `DRAWER_EXIT_MS`（180 ms）；覆盖参考 `OVERLAY_DRAWER_ENTER_MS`（165 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)` | 退出中重新打开立即取消关闭定时并反向滑入；切换工作区（`layout_generation` 变化）瞬时快照不跨区播放 | 瞬时显隐与卸载，保留遮罩阻断与焦点归还 |

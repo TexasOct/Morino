@@ -33,7 +33,7 @@ pub(super) fn local_row(
     });
     let pair_state = state.clone();
     item_card()
-        .rounded(px(shape::MEDIA))
+        .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
         .border(px(0.0))
         .bg(style::neutral(style::surface::BADGE))
         .gap(px(space::SM))
@@ -132,7 +132,7 @@ pub(super) fn attached_row(
         move || {
             let pair_state = state.clone();
             item_card()
-                .rounded(px(shape::MEDIA))
+                .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
                 .border(px(0.0))
                 .bg(style::neutral(style::surface::BADGE))
                 .child(
@@ -266,7 +266,7 @@ pub(super) fn profile_list(
                             })
                         });
                         item_card()
-                            .rounded(px(shape::MEDIA))
+                            .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
                             .border(px(0.0))
                             .bg(style::neutral(style::surface::BADGE))
                             .gap(px(space::SM))

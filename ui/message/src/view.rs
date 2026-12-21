@@ -499,7 +499,7 @@ fn standard_message(
             |s| {
                 s.border(px(dimension::BORDER))
                     .border_color(AdaptiveColor::TRANSPARENT)
-                    .rounded(px(style::shape::TOOL_GROUP))
+                    .adaptive_rounded(style::shape::TOOL_GROUP, style::shape::MOBILE_TOOL_GROUP)
             },
         )
         .style_when(
@@ -527,7 +527,7 @@ fn standard_message(
         .style_when(
             move || !grouped.get() && alert.get().is_some(),
             |s| {
-                s.rounded(px(style::shape::TOOL_GROUP))
+                s.adaptive_rounded(style::shape::TOOL_GROUP, style::shape::MOBILE_TOOL_GROUP)
                     .border(px(0.0))
                     .bg(move || match alert.get() {
                         Some(FeedbackLevel::Error) => {
@@ -666,6 +666,9 @@ fn standard_message(
                                         move || compact.get() && !payload.get(),
                                         |s| {
                                             s.rounded(px(style::shape::CODE))
+                                                .style_when(style::is_touch_layout, |s| {
+                                                    s.border_curve(BorderCurve::Continuous)
+                                                })
                                                 .px(px(space::SM))
                                                 .py(px(space::XS))
                                         },
@@ -837,6 +840,9 @@ fn standard_message(
                         |s| {
                             s.bg(style::color(ColorRole::Pane))
                                 .rounded_b(px(style::shape::CODE))
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.border_curve(BorderCurve::Continuous)
+                                })
                                 .border_t(px(dimension::BORDER))
                                 .border_color(style::color(ColorRole::SoftBorder))
                         },
@@ -850,6 +856,9 @@ fn standard_message(
                         |s| {
                             s.bg(style::color(ColorRole::Pane))
                                 .rounded_b(px(style::shape::CODE))
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.border_curve(BorderCurve::Continuous)
+                                })
                                 .border_t(px(dimension::BORDER))
                                 .border_color(style::color(ColorRole::SoftBorder))
                         },
@@ -1146,6 +1155,9 @@ fn user_message(
                             .rounded_tr(px(style::shape::MESSAGE))
                             .rounded_bl(px(style::shape::MESSAGE))
                             .rounded_br(px(style::shape::MESSAGE_TAIL))
+                            .style_when(style::is_touch_layout, |s| {
+                                s.border_curve(BorderCurve::Continuous)
+                            })
                             .style_when(
                                 move || style_kind == RowStyle::Session,
                                 |s| {
@@ -1355,7 +1367,12 @@ fn section_body(
                     .bg(style::color(ColorRole::Chrome))
                     .style_when(
                         move || !compact.get(),
-                        |s| s.rounded_t(px(style::shape::CODE)),
+                        |s| {
+                            s.rounded_t(px(style::shape::CODE))
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.border_curve(BorderCurve::Continuous)
+                                })
+                        },
                     )
                     .child(
                         text(move || {
@@ -1428,7 +1445,12 @@ fn section_body(
                 )
                 .style_when(
                     move || payload.get() && (!compact.get() || last.get()),
-                    |s| s.rounded_b(px(style::shape::CODE)),
+                    |s| {
+                        s.rounded_b(px(style::shape::CODE))
+                            .style_when(style::is_touch_layout, |s| {
+                                s.border_curve(BorderCurve::Continuous)
+                            })
+                    },
                 )
                 .child(reading)
                 .child(images),

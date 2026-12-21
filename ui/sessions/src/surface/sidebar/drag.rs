@@ -326,7 +326,10 @@ impl SidebarDrag {
             .border(px(dimension::BORDER))
             .border_color(style::tint(ColorRole::Accent, 0.42))
             .shadow(style::drag_ghost_shadows())
-            .style_when(move || dark(), |s| s.shadow(style::drag_ghost_shadows_for(true)))
+            .style_when(
+                move || dark(),
+                |s| s.shadow(style::drag_ghost_shadows_for(true)),
+            )
             .opacity(0.97)
             .child(
                 style::icon("grip-vertical")
@@ -371,7 +374,10 @@ impl SidebarDrag {
             })
             .z_index(19)
             .pointer_events(PointerEvents::None)
-            .style_when(move || preview.get().and_then(|p| p.line).is_none(), |s| s.hidden())
+            .style_when(
+                move || preview.get().and_then(|p| p.line).is_none(),
+                |s| s.hidden(),
+            )
             .rounded_full()
             .bg(style::color(ColorRole::Accent))
             .accessibility_elements_hidden(true);
@@ -552,11 +558,7 @@ impl SidebarDrag {
                 flight.start_pointer[1] - source_rect[1],
             ];
             flight.geometry = Some(geometry);
-            if flight.released {
-                slot.take()
-            } else {
-                None
-            }
+            if flight.released { slot.take() } else { None }
         };
         if let Some(flight) = ready {
             self.finish(flight);
@@ -652,9 +654,7 @@ impl RowDragSpec {
         element
             .claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
                 let delta = request.event.gesture.delta;
-                if !claim.inner.blocked.get_untracked()
-                    && delta.x.0.hypot(delta.y.0) >= 5.0
-                {
+                if !claim.inner.blocked.get_untracked() && delta.x.0.hypot(delta.y.0) >= 5.0 {
                     request.claim();
                 }
             }))
@@ -688,7 +688,12 @@ fn line_at(root: [f32; 4], rect: [f32; 4], top: bool) -> [f32; 4] {
     } else {
         rect[1] + rect[3] - 1.0
     };
-    [rect[0] + space::XS - root[0], y - root[1], (rect[2] - 2.0 * space::XS).max(0.0), 2.0]
+    [
+        rect[0] + space::XS - root[0],
+        y - root[1],
+        (rect[2] - 2.0 * space::XS).max(0.0),
+        2.0,
+    ]
 }
 
 fn top_level_line(root: [f32; 4], y: f32) -> [f32; 4] {
@@ -700,7 +705,11 @@ fn top_level_line(root: [f32; 4], y: f32) -> [f32; 4] {
     ]
 }
 
-fn resolve_drop(source: &Source, pointer: [f32; 2], geometry: &DragGeometry) -> Option<DropDecision> {
+fn resolve_drop(
+    source: &Source,
+    pointer: [f32; 2],
+    geometry: &DragGeometry,
+) -> Option<DropDecision> {
     let root = geometry.root_rect;
     if pointer[0] < root[0] - 8.0
         || pointer[0] > root[0] + root[2] + 8.0
@@ -899,7 +908,11 @@ fn resolve_drop(source: &Source, pointer: [f32; 2], geometry: &DragGeometry) -> 
             .find(|pair| pointer[1] <= pair[1].2[1])
             .map(|pair| (&pair[0], &pair[1]))?;
         if pointer[1] - (current.2[1] + current.2[3]) < next.2[1] - pointer[1] {
-            (current, true, (current.2[1] + current.2[3] + next.2[1]) * 0.5)
+            (
+                current,
+                true,
+                (current.2[1] + current.2[3] + next.2[1]) * 0.5,
+            )
         } else {
             (next, false, (current.2[1] + current.2[3] + next.2[1]) * 0.5)
         }

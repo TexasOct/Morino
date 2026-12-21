@@ -10,44 +10,46 @@ use nsh_core::prelude::*;
 
 fn menu_item_shell() -> MenuItemElement {
     let touch_item = style::is_touch_layout;
-    raw_menu_item()
-        .flex_row_reverse()
-        .items_center()
-        .flex_none()
-        .w_full()
-        .min_w(px(0.0))
-        .gap(px(dimension::PICKER_OPTION_GAP))
-        .px(px(dimension::PICKER_OPTION_INSET_X))
-        .py(px(dimension::PICKER_OPTION_INSET_Y))
-        .rounded(px(shape::PICKER_OPTION))
-        .modern_type(typography::PICKER_OPTION)
-        .style_when(touch_item, |s| {
-            s.min_h(px(dimension::MOBILE_TOUCH))
-                .modern_type(typography::UI)
-        })
-        .text_color(style::color(ColorRole::Body))
-        .outline(px(0.0))
-        .indicator_style(|s| {
-            s.flex_none()
-                .w(px(dimension::PICKER_OPTION_MARK))
-                .h(px(dimension::PICKER_OPTION_MARK))
-        })
-        .hover(|s| s.bg(style::wash_surface()))
-        .active(|s| s.bg(style::color(ColorRole::Raised)))
-        .focus(|s| {
-            s.bg(style::color(ColorRole::Raised))
-                .text_color(style::color(ColorRole::Text))
-        })
-        .checked_style(|s| {
-            s.bg(style::wash_surface())
-                .text_color(style::color(ColorRole::Text))
-                .font_weight(weight::STRONG)
-        })
-        .disabled_style(|s| {
-            s.opacity(state::DISABLED_OPACITY)
-                .bg(AdaptiveColor::TRANSPARENT)
-                .outline(px(0.0))
-        })
+    style::state_transition(
+        raw_menu_item()
+            .flex_row_reverse()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(dimension::PICKER_OPTION_GAP))
+            .px(px(dimension::PICKER_OPTION_INSET_X))
+            .py(px(dimension::PICKER_OPTION_INSET_Y))
+            .adaptive_rounded(shape::PICKER_OPTION, shape::MOBILE_ROW)
+            .modern_type(typography::PICKER_OPTION)
+            .style_when(touch_item, |s| {
+                s.min_h(px(dimension::MOBILE_TOUCH))
+                    .modern_type(typography::UI)
+            })
+            .text_color(style::color(ColorRole::Body))
+            .outline(px(0.0))
+            .indicator_style(|s| {
+                s.flex_none()
+                    .w(px(dimension::PICKER_OPTION_MARK))
+                    .h(px(dimension::PICKER_OPTION_MARK))
+            })
+            .hover(|s| s.bg(style::wash_surface()))
+            .active(|s| s.bg(style::color(ColorRole::Raised)))
+            .focus(|s| {
+                s.bg(style::color(ColorRole::Raised))
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .checked_style(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+                    .font_weight(weight::STRONG)
+            })
+            .disabled_style(|s| {
+                s.opacity(state::DISABLED_OPACITY)
+                    .bg(AdaptiveColor::TRANSPARENT)
+                    .outline(px(0.0))
+            }),
+    )
 }
 
 fn menu_item_leading_content(leading: Option<AnyElement>, label_el: impl IntoElement) -> View {
@@ -227,7 +229,8 @@ pub fn fit_menu_popup_style(
         return style
             .modern_menu_card()
             .w_full()
-            .rounded_t(px(shape::SHEET))
+            .rounded_t(px(shape::MOBILE_SHEET))
+            .border_curve(BorderCurve::Continuous)
             .pt(px(space::MD))
             .px(px(space::SM))
             .pb_safe_area_plus(px(space::SM));
@@ -253,7 +256,7 @@ pub fn overlay_card() -> View {
         .bg(style::color(ColorRole::Overlay))
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
-        .rounded(px(shape::COMPLETION))
+        .adaptive_rounded(shape::COMPLETION, shape::MOBILE_CARD)
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
 }
@@ -326,8 +329,15 @@ mod tests {
     #[test]
     fn mobile_tokens_meet_touch_and_chrome_contract() {
         assert_eq!(dimension::MOBILE_TOUCH, 44.0);
-        assert_eq!(shape::MOBILE_PANE, 18.0);
         assert_eq!(dimension::MOBILE_HEADER, 60.0);
+        assert_eq!(shape::MOBILE_PANE, 24.0);
+        assert_eq!(shape::MOBILE_DIALOG, 26.0);
+        assert_eq!(shape::MOBILE_SHEET, 28.0);
+        assert_eq!(shape::MOBILE_CONTROL, 12.0);
+        assert_eq!(shape::MOBILE_INPUT, 14.0);
+        assert_eq!(shape::MOBILE_CARD, 18.0);
+        assert_eq!(shape::MOBILE_TABS_TRACK, 18.0);
+        assert_eq!(shape::MOBILE_TAB, 15.0);
     }
 
     #[test]
@@ -335,7 +345,7 @@ mod tests {
         let (phone_style, phone_frame) = popup_probe(Os::Ios, Idiom::Phone, 402.0, 874.0);
         assert_eq!(
             phone_style.corner_radius.top_left.map(|r| r.0),
-            Some(shape::SHEET)
+            Some(shape::MOBILE_SHEET)
         );
         assert_eq!(
             phone_frame.size.width.0, 402.0,

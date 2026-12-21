@@ -83,6 +83,7 @@ pub fn composer_surface() -> View {
         .border_color(style::tint(ColorRole::Accent, 0.36))
         .style_when(style::is_mobile_layout, |s| {
             s.rounded(px(style::shape::MOBILE_COMPOSER))
+                .border_curve(BorderCurve::Continuous)
                 .border_color(style::surface_edge(style::SurfaceRole::Card))
         });
     if let Some(host) = use_context::<ComposerDensityHost>() {

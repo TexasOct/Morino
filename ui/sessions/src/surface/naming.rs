@@ -449,9 +449,7 @@ pub(super) fn tab_editor(
             let state = state.clone();
             let host = host.clone();
             let capture = capture.clone();
-            computed(move || {
-                host.snapshot.connected.get() && capture_is_current(&state, &capture)
-            })
+            computed(move || host.snapshot.connected.get() && capture_is_current(&state, &capture))
         };
         let valid = computed(move || validate_trimmed_title(value.get().trim()).is_ok());
         let submitted_invalid_name = signal(false);
@@ -543,12 +541,8 @@ pub(super) fn tab_editor(
                             let message = match validate_trimmed_title(value.get().trim()) {
                                 Ok(()) => return (String::new(), ColorRole::Muted),
                                 Err(ValidationError::Empty) => MessageId::NavigatorRenameEmpty,
-                                Err(ValidationError::Invalid) => {
-                                    MessageId::NavigatorRenameInvalid
-                                }
-                                Err(ValidationError::TooLong) => {
-                                    MessageId::NavigatorRenameTooLong
-                                }
+                                Err(ValidationError::Invalid) => MessageId::NavigatorRenameInvalid,
+                                Err(ValidationError::TooLong) => MessageId::NavigatorRenameTooLong,
                             };
                             (message, ColorRole::Danger)
                         }

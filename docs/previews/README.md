@@ -9,7 +9,7 @@
 | --- | --- |
 | [dia-style-redesign-prototype.html](dia-style-redesign-prototype.html) | 当前目标桌面交互稿：支持 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；分阶段改造与验收顺序见 [Dia 改造计划](../dia-redesign-plan.md) |
 | [phase-b-workspace-interaction.html](phase-b-workspace-interaction.html) | Phase B 交互设计稿（沿用 `项目与工作区` + `<当前工作区> · 会话` 结构与 Dia 顶部多分屏胶囊条，覆盖分屏树、拖拽合并/拆出、工作区切换与会话队列示例） |
-| [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 移动端三屏并列对照稿（内嵌加载桌面主稿的窄屏示例），供后续移动端专项探索，不作为本轮桌面交付定稿条件 |
+| [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 移动端双平台（iOS 18 / Android 15）可交互样稿：支持 `?platform=ios\|android&theme=light\|dark&preset=blue&view=session&kb=0`，覆盖同心圆角、右侧滑出工具抽屉、顶部会话下拉、贴底弹窗、键盘模拟、触控热区标注与 Android 返回栈 |
 | [stream-error-style-prototype.html](stream-error-style-prototype.html) | 会话流 error / warning 样式提案：改造前 / 改造后与深浅色切换，含组内失败、剥离出活动组的一级错误、重复错误合并 |
 | [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置页面重设计交互样稿：扁平 6 分类导航、内联快捷键录制与冲突替换、紧凑零高度跳变更新卡片与分段切换器 |
 
@@ -43,7 +43,7 @@ python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 | --- | --- |
 | `dia-style-redesign-prototype.html` | Dia 桌面主交互稿 |
 | `phase-b-workspace-interaction.html` | Phase B 分屏与工作区交互稿 |
-| `mobile-workspace-prototype.html` | 移动端三屏对照稿 |
+| `mobile-workspace-prototype.html` | 移动端双平台（iOS 18 / Android 15）独立可交互样稿 |
 | `git-window-prototype.html` | 独立 Git 窗口交互样稿 |
 | `stream-error-style-prototype.html` | 会话流 error / warning 样式提案与分组剥离规则 |
 | `settings-redesign-prototype.html` | 设置页面重设计交互样稿 |

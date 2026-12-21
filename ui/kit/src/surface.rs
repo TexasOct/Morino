@@ -15,7 +15,7 @@ pub fn style_code_box(
         .modern_inset()
         .border(px(dimension::BORDER))
         .border_color(style::color(ColorRole::SoftBorder))
-        .rounded(px(shape::CODE))
+        .adaptive_rounded(shape::CODE, shape::MOBILE_CARD)
 }
 
 /// Bordered inset box for code snippets, commands, terminal payloads, and evidence text.
@@ -26,7 +26,7 @@ pub fn code_box() -> View {
         .modern_inset()
         .border(px(dimension::BORDER))
         .border_color(style::color(ColorRole::SoftBorder))
-        .rounded(px(shape::CODE))
+        .adaptive_rounded(shape::CODE, shape::MOBILE_CARD)
         .p(px(space::SM))
 }
 
@@ -36,7 +36,7 @@ pub fn item_card() -> View {
         .flex_col()
         .gap(px(space::SM))
         .p(px(space::MD))
-        .rounded(px(shape::CARD))
+        .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
         .bg(style::surface_tint())
         .border(px(dimension::BORDER))
         .border_color(style::color(ColorRole::SoftBorder))
@@ -80,7 +80,7 @@ pub fn sidebar_group_card(expanded: impl Fn() -> bool + Copy + 'static) -> View 
         .w_full()
         .min_w(px(0.0))
         .p(px(space::XXS))
-        .rounded(px(shape::DRAWER_GROUP))
+        .adaptive_rounded(shape::DRAWER_GROUP, shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
         .bg(move || {
             if expanded() {
@@ -130,7 +130,7 @@ pub fn pane_notice(tone: ColorRole, message: impl Fn() -> String + 'static) -> V
                 .px(px(space::MD))
                 .py(px(space::SM))
                 .bg(style::wash_surface())
-                .rounded(px(shape::DRAWER_GROUP))
+                .adaptive_rounded(shape::DRAWER_GROUP, shape::MOBILE_CARD)
                 .border(px(dimension::BORDER))
                 .border_color(style::tint(tone, 0.28))
                 .child(
@@ -246,7 +246,7 @@ pub fn brand_app_icon(size: f32) -> impl IntoElement {
     .flex_none()
     .w(px(size))
     .h(px(size))
-    .rounded(px(shape::CONTROL))
+    .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
     .overflow_hidden()
     .accessibility_elements_hidden(true)
 }

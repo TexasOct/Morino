@@ -458,7 +458,7 @@ impl HostPairing {
                     .gap(px(space::SM))
                     .px(px(space::MD))
                     .py(px(space::XS))
-                    .rounded(px(shape::CONTROL))
+                    .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                     .bg(style::neutral(style::surface::BADGE))
                     .child(
                         style::icon("server")
@@ -536,7 +536,7 @@ impl HostPairing {
                         .flex_col()
                         .gap(px(space::SM))
                         .p(px(space::LG))
-                        .rounded(px(shape::MEDIA))
+                        .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
                         .bg(style::neutral(style::surface::BADGE))
                         .child(
                             view()
@@ -634,7 +634,7 @@ impl HostPairing {
                     let decline_state = decide_state.clone();
                     item_card()
                         .test_id("pair-host-pending")
-                        .rounded(px(shape::MEDIA))
+                        .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
                         .border(px(dimension::BORDER))
                         .border_color(style::tint(ColorRole::Accent, 0.5))
                         .bg(style::tint(ColorRole::Accent, 0.08))
@@ -673,7 +673,7 @@ impl HostPairing {
                                         .flex_none()
                                         .px(px(space::SM))
                                         .py(px(space::XXS))
-                                        .rounded(px(shape::CONTROL))
+                                        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                                         .bg(style::neutral(style::surface::BADGE))
                                         .border(px(dimension::BORDER))
                                         .border_color(style::tint(ColorRole::Accent, 0.45))
@@ -848,7 +848,7 @@ impl HostPairing {
                                     current_device_id.as_deref() == Some(device.device_id.as_str());
                                 item_card()
                                     .test_id("pair-device-row")
-                                    .rounded(px(shape::MEDIA))
+                                    .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
                                     .border(px(0.0))
                                     .bg(style::neutral(style::surface::BADGE))
                                     .flex_row()
@@ -1320,7 +1320,7 @@ impl ClientPairing {
                                 .px(px(space::MD))
                                 .py(px(space::SM))
                                 .justify_start()
-                                .rounded(px(shape::MEDIA))
+                                .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
                                 .disabled(disabled)
                                 .disabled_style(|s| s.opacity(1.0))
                                 .on_press(move || {

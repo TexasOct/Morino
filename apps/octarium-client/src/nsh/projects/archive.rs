@@ -8,7 +8,7 @@ use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::{
     badge::host_dot,
-    button::{ButtonSize, ButtonTone, button, with_availability},
+    button::{ButtonSize, ButtonTone, pill_button, with_availability},
     dialog::{backdrop, card, close_button, notice, overlay},
     input::{search_field_frame, search_inner_input},
 };
@@ -627,8 +627,7 @@ fn archive_host_chip(
     active: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button(ButtonTone::Secondary, ButtonSize::Default)
-        .rounded_full()
+    pill_button(ButtonTone::Secondary, ButtonSize::Default)
         .text_color(style::color(ColorRole::Muted))
         .selected(move || active)
         .selected_style(|s| {

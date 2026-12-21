@@ -233,7 +233,7 @@ pub(super) fn status(
         .flex_none()
         .gap(px(space::XS))
         .p(px(space::XS))
-        .rounded(px(style::shape::SHELF_CARD))
+        .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
         .bg(style::color(ColorRole::SelectedRow))
@@ -1739,9 +1739,11 @@ mod tests {
             texts.iter().any(|text| text == "internal-tool"),
             "the permission header names the requesting tool"
         );
-        assert!(!texts.iter().any(|text| text.contains("internal-request-id")
-            || text.contains("Choose a response")
-            || text.contains("git diff --stat")));
+        assert!(
+            !texts.iter().any(|text| text.contains("internal-request-id")
+                || text.contains("Choose a response")
+                || text.contains("git diff --stat"))
+        );
         let deny = core.measure(buttons[DENY]).unwrap();
         let allow = core.measure(buttons[ALLOW]).unwrap();
         assert!(

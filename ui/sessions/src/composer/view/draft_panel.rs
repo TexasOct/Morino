@@ -138,7 +138,13 @@ pub fn draft_panel_with_ref(
         )
         .child(octarium_ui_kit::native::clip_scope(
             card_ref,
-            || octarium_ui_kit::style::shape::COMPOSER,
+            || {
+                if octarium_ui_kit::style::is_mobile_layout() {
+                    octarium_ui_kit::style::shape::MOBILE_COMPOSER
+                } else {
+                    octarium_ui_kit::style::shape::COMPOSER
+                }
+            },
             move || {
                 source_editor_with_ref(
                     source.clone(),

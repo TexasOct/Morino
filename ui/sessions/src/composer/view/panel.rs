@@ -211,7 +211,13 @@ pub fn panel<R: IntoElement>(
         )
         .child(octarium_ui_kit::native::clip_scope(
             card_ref,
-            || style::shape::COMPOSER,
+            || {
+                if style::is_mobile_layout() {
+                    style::shape::MOBILE_COMPOSER
+                } else {
+                    style::shape::COMPOSER
+                }
+            },
             move || {
                 let proposal = proposal.clone();
                 let completion_policy = completion_policy.clone();
@@ -1762,8 +1768,21 @@ mod tests {
                 "model card must have positive height"
             );
             assert!(m.test_ids.contains_key("mobile-sheet-thinking-card"));
+            assert!(m.test_ids.contains_key("mobile-sheet-thinking-badge"));
+            assert!(m.test_ids.contains_key("mobile-sheet-thinking-ticks"));
+            assert!(m.test_ids.contains_key("mobile-sheet-thinking-stops"));
             let slider_id = m.test_ids["mobile-sheet-thinking-slider"];
             assert!(m.test_ids.contains_key("mobile-sheet-options-card"));
+
+            // Tap a discrete thinking level stop directly.
+            let low_text = m
+                .texts
+                .iter()
+                .find_map(|(id, t)| (t == "Low").then_some(*id))
+                .expect("Low thinking stop text");
+            let low_btn = m.parents[&low_text];
+            core.component_event(low_btn, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
 
             // Navigate into Model sub-page, search, and pick Model B.
             core.component_event(model_row, EventKind::Press, &EventPayload::None);
@@ -1789,11 +1808,18 @@ mod tests {
             core.component_event(plan_btn, EventKind::Press, &EventPayload::None);
             m.pump(&mut core);
 
-            // Check the slider mounted and responds to a ChangeEnd event.
+            // Check the slider mounted and stop press submitted Thinking.
             let _ = slider_id;
             let (_, port) = STATE.with(|slot| slot.borrow().clone().unwrap());
             {
                 let submitted = port.0.borrow();
+                assert!(
+                    submitted.iter().any(|s| matches!(
+                        &s.input,
+                        SettingsInput::Choice { slot: SettingsSlot::Thinking, choice } if choice.id == "session-thinking-option-Low"
+                    )),
+                    "expected thinking stop submission: {submitted:?}"
+                );
                 assert!(
                     submitted.iter().any(|s| matches!(
                         &s.input,
@@ -1859,7 +1885,13 @@ mod tests {
                 "Stop should yield to Send when draft is sendable"
             );
             assert!(
-                core.measure(m.labels[&send_label]).unwrap().frame.size.width.0 > 0.0,
+                core.measure(m.labels[&send_label])
+                    .unwrap()
+                    .frame
+                    .size
+                    .width
+                    .0
+                    > 0.0,
                 "Send should be visible when draft is sendable"
             );
 
@@ -1890,7 +1922,15 @@ mod tests {
             core.component_event(engine, EventKind::Press, &EventPayload::None);
             m.pump(&mut core);
             assert!(!m.labels.contains_key(&stop_label));
-            assert!(core.measure(m.labels[&send_label]).unwrap().frame.size.width.0 > 0.0);
+            assert!(
+                core.measure(m.labels[&send_label])
+                    .unwrap()
+                    .frame
+                    .size
+                    .width
+                    .0
+                    > 0.0
+            );
         }
         thread_local! {
             static MOBILE_COMPOSER: RefCell<Option<Composer>> = const { RefCell::new(None) };

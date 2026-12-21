@@ -143,7 +143,7 @@ pub(super) fn header(
                     .px(px(dimension::TOOL_ROW_INSET_X))
                     .py(px(dimension::TOOL_ROW_INSET_Y))
                     .gap(px(dimension::TOOL_ROW_GAP))
-                    .rounded(px(style::shape::TOOL_GROUP))
+                    .adaptive_rounded(style::shape::TOOL_GROUP, style::shape::MOBILE_TOOL_GROUP)
                     .style_when(
                         move || group.get() && hovered.get(),
                         |s| s.bg(style::neutral(style::surface::TOOL_HOVER)),

@@ -213,7 +213,7 @@ fn attachment_tile(
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
-                .rounded(px(style::shape::SEGMENTED_TRACK))
+                .adaptive_rounded(style::shape::SEGMENTED_TRACK, style::shape::MOBILE_MEDIA)
                 .bg(style::wash_surface())
                 .border_color(move || {
                     if matches!(attachment().content, AttachmentContent::Failed(_)) {

@@ -187,7 +187,7 @@ pub(super) fn view_switcher(
                                 - 2.0 * dimension::SEGMENTED_TRACK_INSET))
                     },
                 )
-                .rounded(px(shape::CONTROL))
+                .adaptive_rounded(shape::CONTROL, shape::MOBILE_SEGMENTED)
                 .selected(move || mode.get() == value)
                 .selected_style(|s| {
                     s.bg(style::color(ColorRole::SelectedRow))

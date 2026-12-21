@@ -54,7 +54,14 @@ fn card(
     copy: Translations,
 ) -> impl IntoElement {
     let selected = signal::<Option<usize>>(None);
-    let draft_text = signal(signal_view.get_untracked().request.prefill.clone().unwrap_or_default());
+    let draft_text = signal(
+        signal_view
+            .get_untracked()
+            .request
+            .prefill
+            .clone()
+            .unwrap_or_default(),
+    );
     let submitting = signal(false);
     effect(move || {
         let current = signal_view.get();
@@ -69,7 +76,14 @@ fn card(
     });
     let method = move || signal_view.get().request.method;
     let title = move || signal_view.get().request.title.clone().unwrap_or_default();
-    let message = move || signal_view.get().request.message.clone().unwrap_or_default();
+    let message = move || {
+        signal_view
+            .get()
+            .request
+            .message
+            .clone()
+            .unwrap_or_default()
+    };
 
     let header = view()
         .flex_row()
@@ -106,7 +120,8 @@ fn card(
             move || signal_view.get().deadline_remaining_ms.is_some(),
             move || {
                 text(move || {
-                    let seconds = signal_view.get()
+                    let seconds = signal_view
+                        .get()
                         .deadline_remaining_ms
                         .map(|ms| ms / 1000)
                         .unwrap_or(0);
@@ -128,7 +143,8 @@ fn card(
             let _ = &options_state;
             each(
                 move || {
-                    signal_view.get()
+                    signal_view
+                        .get()
                         .request
                         .options
                         .into_iter()
@@ -192,59 +208,62 @@ fn card(
     );
 
     let confirm_source = state.clone();
-    let confirm = when(move || method() == ExtensionMethod::Confirm, move || {
-        let decline_state = confirm_source.clone();
-        let confirm_state = confirm_source.clone();
-        let cancel_state = confirm_source.clone();
-        view()
-            .flex_row()
-            .items_center()
-            .flex_wrap()
-            .gap(px(space::SM))
-            .min_w(px(0.0))
-            .child(action_button(
-                move || tr(copy, MessageId::SessionCancel, &[]),
-                "close",
-                octarium_ui_kit::button::ButtonTone::Secondary,
-                editable,
-                move || {
-                    submit(
-                        &cancel_state,
-                        signal_view,
-                        submitting,
-                        ExtensionAnswer::Cancel,
-                    )
-                },
-            ))
-            .child(action_button(
-                move || tr(copy, MessageId::SessionDecline, &[]),
-                "close",
-                octarium_ui_kit::button::ButtonTone::DangerSoft,
-                editable,
-                move || {
-                    submit(
-                        &decline_state,
-                        signal_view,
-                        submitting,
-                        ExtensionAnswer::Confirm(false),
-                    )
-                },
-            ))
-            .child(action_button(
-                move || tr(copy, MessageId::SessionConfirm, &[]),
-                "check",
-                octarium_ui_kit::button::ButtonTone::Primary,
-                editable,
-                move || {
-                    submit(
-                        &confirm_state,
-                        signal_view,
-                        submitting,
-                        ExtensionAnswer::Confirm(true),
-                    )
-                },
-            ))
-    });
+    let confirm = when(
+        move || method() == ExtensionMethod::Confirm,
+        move || {
+            let decline_state = confirm_source.clone();
+            let confirm_state = confirm_source.clone();
+            let cancel_state = confirm_source.clone();
+            view()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(px(space::SM))
+                .min_w(px(0.0))
+                .child(action_button(
+                    move || tr(copy, MessageId::SessionCancel, &[]),
+                    "close",
+                    octarium_ui_kit::button::ButtonTone::Secondary,
+                    editable,
+                    move || {
+                        submit(
+                            &cancel_state,
+                            signal_view,
+                            submitting,
+                            ExtensionAnswer::Cancel,
+                        )
+                    },
+                ))
+                .child(action_button(
+                    move || tr(copy, MessageId::SessionDecline, &[]),
+                    "close",
+                    octarium_ui_kit::button::ButtonTone::DangerSoft,
+                    editable,
+                    move || {
+                        submit(
+                            &decline_state,
+                            signal_view,
+                            submitting,
+                            ExtensionAnswer::Confirm(false),
+                        )
+                    },
+                ))
+                .child(action_button(
+                    move || tr(copy, MessageId::SessionConfirm, &[]),
+                    "check",
+                    octarium_ui_kit::button::ButtonTone::Primary,
+                    editable,
+                    move || {
+                        submit(
+                            &confirm_state,
+                            signal_view,
+                            submitting,
+                            ExtensionAnswer::Confirm(true),
+                        )
+                    },
+                ))
+        },
+    );
 
     let entry_source = state.clone();
     let entry = when(
@@ -254,9 +273,7 @@ fn card(
             let multiline = method() == ExtensionMethod::Editor;
             let field = octarium_ui_kit::input::text_field()
                 .value(move || draft_text.get())
-                .placeholder(move || {
-                    tr(copy, MessageId::SessionExtensionResponsePlaceholder, &[])
-                })
+                .placeholder(move || tr(copy, MessageId::SessionExtensionResponsePlaceholder, &[]))
                 .readonly(move || !editable())
                 .on_change(move |value: &str| draft_text.set(value.to_owned()));
             let field = if multiline {
@@ -283,12 +300,7 @@ fn card(
                             {
                                 let state = state.clone();
                                 move || {
-                                    submit(
-                                        &state,
-                                        signal_view,
-                                        submitting,
-                                        ExtensionAnswer::Cancel,
-                                    )
+                                    submit(&state, signal_view, submitting, ExtensionAnswer::Cancel)
                                 }
                             },
                         ))
@@ -345,7 +357,8 @@ fn card(
                         let Some(index) = selected.get_untracked() else {
                             return;
                         };
-                        let label = signal_view.get_untracked()
+                        let label = signal_view
+                            .get_untracked()
                             .request
                             .options
                             .get(index)
@@ -371,7 +384,7 @@ fn card(
         .style_when(style::is_touch_layout, |s| {
             s.pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
         })
-        .rounded(px(style::shape::SHELF_CARD))
+        .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
         .bg(style::color(ColorRole::SelectedRow))
@@ -379,28 +392,33 @@ fn card(
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
         .min_w(px(0.0))
         .child(header)
-        .child(when(move || !title().is_empty(), move || {
-            text(title)
-                .modern_type(typography::COMPOSER_PICKER)
-                .font_weight(style::weight::MEDIUM)
-                .text_color(style::color(ColorRole::Text))
-                .min_w(px(0.0))
-        }))
-        .child(when(move || !message().is_empty(), move || {
-            text(message)
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Body))
-                .min_w(px(0.0))
-        }))
+        .child(when(
+            move || !title().is_empty(),
+            move || {
+                text(title)
+                    .modern_type(typography::COMPOSER_PICKER)
+                    .font_weight(style::weight::MEDIUM)
+                    .text_color(style::color(ColorRole::Text))
+                    .min_w(px(0.0))
+            },
+        ))
+        .child(when(
+            move || !message().is_empty(),
+            move || {
+                text(message)
+                    .modern_secondary()
+                    .text_color(style::color(ColorRole::Body))
+                    .min_w(px(0.0))
+            },
+        ))
         .child(options)
         .child(confirm)
         .child(entry)
         .child(select_footer)
-        .child(when(move || !status.with(|s| s.is_empty()), move || {
-            text(move || status.get())
-                .modern_secondary()
-                .min_w(px(0.0))
-        }))
+        .child(when(
+            move || !status.with(|s| s.is_empty()),
+            move || text(move || status.get()).modern_secondary().min_w(px(0.0)),
+        ))
 }
 
 fn action_button(

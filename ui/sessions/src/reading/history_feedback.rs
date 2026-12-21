@@ -80,14 +80,13 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
             },
             move || {
                 let retry = retry.clone();
-                octarium_ui_kit::button::button(
+                octarium_ui_kit::button::pill_button(
                     octarium_ui_kit::button::ButtonTone::Secondary,
                     octarium_ui_kit::button::ButtonSize::Compact,
                 )
                 .h(px(26.0))
                 .px(px(space::MD))
                 .gap(px(space::XS + 2.0))
-                .rounded_full()
                 .bg(style::color(ColorRole::Overlay))
                 .border_color(style::tint(ColorRole::Warning, 0.28))
                 .shadow_sm()

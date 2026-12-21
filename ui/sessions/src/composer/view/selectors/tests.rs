@@ -734,16 +734,16 @@ fn bottom_composer_picker_opens_above_its_trigger() {
                             .label("bottom picker trigger")
                             .child(text("Agent")),
                     )
-                    .child(picker_list(false).child(
-                        scrolling_rows(
+                    .child(
+                        picker_list(false).child(scrolling_rows(
                             view().flex_col().w_full().min_w(px(0.0)).child(
                                 picker_row(false)
                                     .accessibility_label("above choice")
                                     .on_select(|| {})
                                     .child(text("Codex")),
                             ),
-                        ),
-                    )),
+                        )),
+                    ),
             )
     }
 
@@ -758,7 +758,8 @@ fn bottom_composer_picker_opens_above_its_trigger() {
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<BottomPickerFixture>(|| ()));
     let mut labels = HashMap::new();
-    let drain = |core: &mut Core<ApproxTextEngine>, labels: &mut HashMap<String, nsh_core::NodeId>| {
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 labels: &mut HashMap<String, nsh_core::NodeId>| {
         for _ in 0..16 {
             let mut events = Vec::new();
             core.take_events(&mut events);

@@ -3,7 +3,7 @@
 
 use nsh_core::{element::input, prelude::*};
 use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
+    self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
 };
 use octarium_ui_kit::{dialog as shared, input::placeholder_quiet};
 
@@ -54,12 +54,22 @@ pub fn field() -> nsh_core::element::Input {
         .w_full()
         .min_w(px(0.0))
         .h(px(dimension::DIALOG_FIELD))
-        .style_when(touch, |s| s.h(px(dimension::MOBILE_TOUCH)))
+        .style_when(touch, |s| {
+            s.h(px(dimension::MOBILE_TOUCH)).px(px(space::MD + 2.0))
+        })
         .px(px(space::MD))
         .placeholder_color(placeholder_quiet)
         .bg(style::surface_fill(SurfaceRole::DialogField))
         .border(px(dimension::BORDER))
         .border_color(style::surface_edge(SurfaceRole::DialogField))
-        .rounded(px(shape::CONTROL))
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
         .focus(|s| s.border_color(style::tint(ColorRole::Focus, style::surface::FIELD_FOCUS)))
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition_colors()
+                    .duration(motion::FEEDBACK_MS)
+                    .ease_out()
+            },
+        )
 }

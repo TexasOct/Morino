@@ -99,7 +99,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                         .element_ref(&trigger)
                         .accessibility_label(move || Some(count_label().into()))
                         .w_full()
-                        .rounded(px(style::shape::CODE))
+                        .adaptive_rounded(style::shape::CODE, style::shape::MOBILE_MEDIA)
                         .gap(px(space::XS))
                         .child(
                             style::icon("window-restore")
@@ -380,7 +380,7 @@ fn file_tile(
                         .w_full()
                         .h_full()
                         .p(px(space::XS))
-                        .rounded(px(style::shape::CODE))
+                        .adaptive_rounded(style::shape::CODE, style::shape::MOBILE_MEDIA)
                         .gap(px(space::XS))
                         .accessibility_label(move || Some(file_title(copy, &title).into()))
                         .on_press(move || open.set(true))

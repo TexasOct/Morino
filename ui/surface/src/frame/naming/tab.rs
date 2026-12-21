@@ -5,9 +5,7 @@ use nsh_core::{
     keymap::When,
     prelude::*,
 };
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, shape, space, typography};
 
 use super::NamingForm;
 
@@ -138,7 +136,13 @@ pub fn tab_inline_naming(
                 .gap(px(space::XXS))
                 .flex_none()
                 .child(each(
-                    move || check_visible.get().then_some(()).into_iter().collect::<Vec<_>>(),
+                    move || {
+                        check_visible
+                            .get()
+                            .then_some(())
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                    },
                     |()| (),
                     move |_, _| {
                         let check_label = check_label.clone();
@@ -148,7 +152,7 @@ pub fn tab_inline_naming(
                             "refresh-cw",
                             dimension::TAB_CLOSE_TARGET,
                         )
-                        .rounded(px(shape::TAB_CLOSE))
+                        .adaptive_rounded(shape::TAB_CLOSE, shape::TAB_CLOSE)
                         .accessibility_label(move || Some(check_label().into()))
                         .disabled_style(|s| {
                             s.opacity(move || {
@@ -172,7 +176,7 @@ pub fn tab_inline_naming(
                         "check",
                         dimension::TAB_CLOSE_TARGET,
                     )
-                    .rounded(px(shape::TAB_CLOSE))
+                    .adaptive_rounded(shape::TAB_CLOSE, shape::TAB_CLOSE)
                     .text_color(move || {
                         style::color(if confirmable.get() {
                             ColorRole::Accent
@@ -183,10 +187,7 @@ pub fn tab_inline_naming(
                     .accessibility_label(move || Some(confirm_label().into()))
                     .disabled_style(|s| {
                         s.opacity(move || {
-                            style::availability_opacity(
-                                !confirmable.get() && !composing.get(),
-                                1.0,
-                            )
+                            style::availability_opacity(!confirmable.get() && !composing.get(), 1.0)
                         })
                     })
                     .disabled(move || !confirmable.get())
@@ -201,14 +202,11 @@ pub fn tab_inline_naming(
                         "close",
                         dimension::TAB_CLOSE_TARGET,
                     )
-                    .rounded(px(shape::TAB_CLOSE))
+                    .adaptive_rounded(shape::TAB_CLOSE, shape::TAB_CLOSE)
                     .accessibility_label(move || Some(dismiss_label().into()))
                     .disabled_style(|s| {
                         s.opacity(move || {
-                            style::availability_opacity(
-                                !cancellable.get() && !composing.get(),
-                                1.0,
-                            )
+                            style::availability_opacity(!cancellable.get() && !composing.get(), 1.0)
                         })
                     })
                     .disabled(move || !cancellable.get())

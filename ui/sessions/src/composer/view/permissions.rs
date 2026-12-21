@@ -257,7 +257,7 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
             s.pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
                 .gap(px(space::SM - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
         })
-        .rounded(px(style::shape::SHELF_CARD))
+        .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
         .bg(style::color(ColorRole::SelectedRow))

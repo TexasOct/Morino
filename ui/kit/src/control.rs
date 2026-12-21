@@ -1,6 +1,6 @@
 //! Unified switch, slider, and segmented control track primitives.
 
-use crate::style::{self, ColorRole, dimension, motion, shape, space, state};
+use crate::style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, state};
 use nsh_base::{SliderElement, SwitchElement, slider as raw_slider, switch as raw_switch};
 use nsh_core::{LayoutCurve, LayoutTransition, prelude::*};
 use std::rc::Rc;
@@ -22,7 +22,7 @@ pub fn switch(
         .items_center()
         .gap(px(space::MD))
         .py(px(space::XS))
-        .rounded(px(shape::CONTROL))
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)
         .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
@@ -33,9 +33,32 @@ pub fn switch(
             } else {
                 ColorRole::Border
             }))
+            .style_when(
+                || !reduce_motion(),
+                |s| {
+                    s.transition_colors()
+                        .duration(motion::FEEDBACK_MS)
+                        .ease_out()
+                },
+            )
         })
-        .thumb_class("w-4 h-4 rounded-full checked:translate-x-4")
-        .thumb_style(|s| s.bg(style::color(ColorRole::Pane)))
+        .thumb_class(move || {
+            Some(SharedString::from(if reduce_motion() {
+                "w-4 h-4 rounded-full checked:translate-x-4"
+            } else {
+                "w-4 h-4 rounded-full checked:translate-x-4 origin-left checked:origin-right active:scale-x-115"
+            }))
+        })
+        .thumb_style(|s| {
+            s.bg(style::color(ColorRole::Pane)).style_when(
+                || !reduce_motion(),
+                |s| {
+                    s.transition_transform()
+                        .duration(motion::FEEDBACK_MS)
+                        .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                },
+            )
+        })
         .on_change(move |next: &bool| on_change(*next))
 }
 
@@ -50,10 +73,24 @@ pub fn slider_bar() -> SliderElement {
         .indicator_style(|s| s.bg(style::color(ColorRole::Border)))
         .range_class("rounded-full")
         .range_style(|s| s.bg(style::color(ColorRole::Accent)))
-        .thumb_class("size-4 rounded-full border focus-visible:border-2")
+        .thumb_class(move || {
+            Some(SharedString::from(if reduce_motion() {
+                "size-4 rounded-full border focus-visible:border-2"
+            } else {
+                "size-4 rounded-full border focus-visible:border-2 hover:scale-110 active:scale-115 data-dragging:scale-115"
+            }))
+        })
         .thumb_style(|s| {
             s.bg(style::color(ColorRole::Pane))
                 .border_color(style::color(ColorRole::Accent))
+                .style_when(
+                    || !reduce_motion(),
+                    |s| {
+                        s.transition_transform()
+                            .duration(motion::FEEDBACK_MS)
+                            .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                    },
+                )
         })
 }
 
@@ -64,7 +101,7 @@ pub fn segmented_track() -> View {
         .items_center()
         .gap(px(dimension::SEGMENTED_GROUP_GAP))
         .p(px(dimension::SEGMENTED_TRACK_INSET))
-        .rounded(px(shape::SEGMENTED_TRACK))
+        .adaptive_rounded(shape::SEGMENTED_TRACK, shape::MOBILE_SEGMENTED_TRACK)
         .bg(style::tile_surface())
 }
 
@@ -99,7 +136,7 @@ pub fn segmented_toggle(
         .items_stretch()
         .gap(px(dimension::SEGMENTED_GROUP_GAP))
         .p(px(dimension::SEGMENTED_TRACK_INSET))
-        .rounded(px(shape::SEGMENTED_TRACK))
+        .adaptive_rounded(shape::SEGMENTED_TRACK, shape::MOBILE_SEGMENTED_TRACK)
         .bg(style::tile_surface())
         .test_id(track_test_id)
         .child(
@@ -109,7 +146,7 @@ pub fn segmented_toggle(
                 .bottom(px(dimension::SEGMENTED_TRACK_INSET))
                 .left(move || px(indicator_frame.get().map_or(0.0, |(left, _)| left)))
                 .w(move || px(indicator_frame.get().map_or(0.0, |(_, width)| width)))
-                .rounded(px(shape::SEGMENTED))
+                .adaptive_rounded(shape::SEGMENTED, shape::MOBILE_SEGMENTED)
                 .bg(style::color(ColorRole::SelectedRow))
                 .border(px(dimension::BORDER))
                 .border_color(style::line_border())

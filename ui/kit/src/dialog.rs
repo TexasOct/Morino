@@ -3,7 +3,8 @@
 use crate::{
     design::breakpoint,
     style::{
-        self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
+        weight,
     },
     viewport,
 };
@@ -130,15 +131,29 @@ pub fn gutter() -> f32 {
 
 /// Full-window translucent scrim behind modal dialogs.
 pub fn backdrop() -> View {
+    let enter = motion().entering(
+        MotionSpec::new(KeyframeTiming::new(motion::POPUP_ENTER_MS).easing(Easing::EaseOut))
+            .values(MotionChannel::Opacity, [0.0, 1.0]),
+    );
     view()
         .focusable(false)
         .absolute()
         .inset_0()
         .bg(style::modal_scrim())
+        .bind_motion(&enter)
 }
 
 /// Modal card surface with consistent elevation, rounded corners, and viewport caps.
 pub fn card(width: f32) -> View {
+    let enter = motion().entering(
+        MotionSpec::new(
+            KeyframeTiming::new(motion::DIALOG_ENTER_MS)
+                .easing(Easing::Bezier(0.22, 1.0, 0.36, 1.0)),
+        )
+        .values(MotionChannel::Opacity, [0.0, 1.0])
+        .values(MotionChannel::TranslateY, [motion::DIALOG_ENTER_Y, 0.0])
+        .values(MotionChannel::Scale, [motion::DIALOG_ENTER_SCALE, 1.0]),
+    );
     view()
         .relative()
         .flex_col()
@@ -150,10 +165,11 @@ pub fn card(width: f32) -> View {
         .bg(style::surface_fill(SurfaceRole::Modal))
         .border(px(dimension::BORDER))
         .border_color(style::surface_edge(SurfaceRole::Modal))
-        .rounded(px(shape::DIALOG))
+        .adaptive_rounded(shape::DIALOG, shape::MOBILE_DIALOG)
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
         .overflow_hidden()
+        .bind_motion(&enter)
 }
 
 pub fn marker(icon: &str) -> View {
@@ -171,7 +187,7 @@ fn marker_with_tone(icon: &str, tone: Option<ColorRole>) -> View {
         .size(px(dimension::DIALOG_CLOSE))
         .items_center()
         .justify_center()
-        .rounded(px(shape::CONTROL))
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .child(glyph)
 }
 
@@ -201,7 +217,11 @@ fn touch() -> bool {
 pub fn close_button() -> ButtonElement {
     icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
         .size(px(dimension::DIALOG_CLOSE))
-        .style_when(touch, |s| s.size(px(dimension::MOBILE_TOUCH)))
+        .style_when(style::is_touch_layout, |s| {
+            s.size(px(dimension::MOBILE_TOUCH))
+                .rounded_full()
+                .bg(style::wash_surface())
+        })
 }
 
 pub fn actions() -> View {
@@ -218,6 +238,9 @@ pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
         .style_when(touch, |s| {
             s.h(px(dimension::MOBILE_DIALOG_ACTION))
                 .min_w(px(dimension::MOBILE_TOUCH))
+                .px(px(space::LG))
+                .rounded(px(shape::MOBILE_DIALOG_ACTION))
+                .border_curve(BorderCurve::Continuous)
                 .modern_type(typography::SEGMENTED)
         })
         .px(px(space::MD))
@@ -232,6 +255,9 @@ pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonEl
         .style_when(touch, |s| {
             s.h(px(dimension::MOBILE_DIALOG_ACTION))
                 .min_w(px(dimension::MOBILE_TOUCH))
+                .px(px(space::LG))
+                .rounded(px(shape::MOBILE_DIALOG_ACTION))
+                .border_curve(BorderCurve::Continuous)
                 .modern_type(typography::SEGMENTED)
         })
         .px(px(space::MD))
@@ -245,7 +271,7 @@ fn notice_surface() -> View {
         .bg(style::surface_tint())
         .border(px(dimension::BORDER))
         .border_color(style::surface_border())
-        .rounded(px(shape::CARD))
+        .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
 }
 
 /// Icon + copy callout inside a dialog.

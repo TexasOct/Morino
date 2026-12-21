@@ -188,63 +188,66 @@ pub(crate) fn apply_reactive_tone(
     btn: ButtonElement,
     tone: impl Fn() -> ButtonTone + Copy + 'static,
 ) -> ButtonElement {
-    focus_ring(btn)
-        .border(px(dimension::BORDER))
-        .bg(move || tone_bg(tone(), false))
-        .border_color(move || tone_border(tone(), false))
-        .text_color(move || tone_ink(tone(), false))
-        .hover(move |s| {
-            let s = s
-                .bg(move || tone_bg(tone(), true))
-                .border_color(move || tone_border(tone(), true))
-                .text_color(move || tone_ink(tone(), true));
-            match tone() {
-                ButtonTone::Danger => s.opacity(0.88),
-                _ => s,
-            }
-        })
-        .active(move |s| match tone() {
-            ButtonTone::Primary => s
-                .bg(style::color(ColorRole::Accent))
-                .brightness(state::SEND_PRESSED_BRIGHTNESS),
-            ButtonTone::Danger => s.opacity(0.76),
-            ButtonTone::DangerSoft => s.opacity(state::DIALOG_PRESSED_OPACITY),
-            ButtonTone::Glass => s.bg(style::neutral(surface::GLASS_ACTIVE)),
-            ButtonTone::ElevatedRound => s.bg(style::color(ColorRole::Raised)),
-            ButtonTone::Secondary
-            | ButtonTone::Surface
-            | ButtonTone::AccentSoft
-            | ButtonTone::SuccessSoft
-            | ButtonTone::Ghost => s.bg(style::raised_surface()),
-        })
-        .selected_style(move |s| match tone() {
-            ButtonTone::Glass => s
-                .bg(style::neutral(surface::GLASS_ACTIVE))
-                .text_color(style::color(ColorRole::Text)),
-            ButtonTone::AccentSoft => s
-                .bg(style::selection_surface())
-                .border_color(style::color(ColorRole::Accent))
-                .text_color(style::color(ColorRole::Accent)),
-            _ => s
-                .bg(style::raised_surface())
-                .text_color(style::color(ColorRole::Text)),
-        })
-        .disabled_style(move |s| match tone() {
-            ButtonTone::AccentSoft => s
-                .bg(AdaptiveColor::TRANSPARENT)
-                .border_color(style::color(ColorRole::SoftBorder))
-                .text_color(style::color(ColorRole::Quiet))
-                .opacity(state::DISABLED_OPACITY),
-            _ => s.opacity(state::DISABLED_OPACITY),
-        })
-        .style_when(
-            || !reduce_motion(),
-            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-        )
+    style::press_feedback(
+        focus_ring(btn)
+            .border(px(dimension::BORDER))
+            .bg(move || tone_bg(tone(), false))
+            .border_color(move || tone_border(tone(), false))
+            .text_color(move || tone_ink(tone(), false))
+            .hover(move |s| {
+                let s = s
+                    .bg(move || tone_bg(tone(), true))
+                    .border_color(move || tone_border(tone(), true))
+                    .text_color(move || tone_ink(tone(), true));
+                match tone() {
+                    ButtonTone::Danger => s.opacity(0.88),
+                    _ => s,
+                }
+            })
+            .active(move |s| match tone() {
+                ButtonTone::Primary => s
+                    .bg(style::color(ColorRole::Accent))
+                    .brightness(state::SEND_PRESSED_BRIGHTNESS),
+                ButtonTone::Danger => s.opacity(0.76),
+                ButtonTone::DangerSoft => s.opacity(state::DIALOG_PRESSED_OPACITY),
+                ButtonTone::Glass => s.bg(style::neutral(surface::GLASS_ACTIVE)),
+                ButtonTone::ElevatedRound => s.bg(style::color(ColorRole::Raised)),
+                ButtonTone::Secondary
+                | ButtonTone::Surface
+                | ButtonTone::AccentSoft
+                | ButtonTone::SuccessSoft
+                | ButtonTone::Ghost => s.bg(style::raised_surface()),
+            })
+            .selected_style(move |s| match tone() {
+                ButtonTone::Glass => s
+                    .bg(style::neutral(surface::GLASS_ACTIVE))
+                    .text_color(style::color(ColorRole::Text)),
+                ButtonTone::AccentSoft => s
+                    .bg(style::selection_surface())
+                    .border_color(style::color(ColorRole::Accent))
+                    .text_color(style::color(ColorRole::Accent)),
+                _ => s
+                    .bg(style::raised_surface())
+                    .text_color(style::color(ColorRole::Text)),
+            })
+            .disabled_style(move |s| match tone() {
+                ButtonTone::AccentSoft => s
+                    .bg(AdaptiveColor::TRANSPARENT)
+                    .border_color(style::color(ColorRole::SoftBorder))
+                    .text_color(style::color(ColorRole::Quiet))
+                    .opacity(state::DISABLED_OPACITY),
+                _ => s.opacity(state::DISABLED_OPACITY),
+            }),
+        motion::PRESS_SCALE,
+    )
 }
 
 /// Apply static tone colors and interaction states to any `ButtonElement`.
 pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement {
+    apply_tone_with_scale(btn, tone, motion::PRESS_SCALE)
+}
+
+fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32) -> ButtonElement {
     let base = focus_ring(btn)
         .border(px(dimension::BORDER))
         .bg(tone_bg(tone, false))
@@ -252,7 +255,7 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
         .text_color(tone_ink(tone, false));
 
     let base = match tone {
-        ButtonTone::ElevatedRound => base.modern_popover().rounded_full(),
+        ButtonTone::ElevatedRound => base.modern_popover().adaptive_rounded_full(),
         _ => base,
     };
 
@@ -316,10 +319,7 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
         }),
         _ => base.disabled_style(|s| s.opacity(state::DISABLED_OPACITY)),
     };
-    base.style_when(
-        || !reduce_motion(),
-        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-    )
+    style::press_feedback(base, press_scale)
 }
 
 /// Standard button frame with unified tone, sizing, and interaction states.
@@ -332,14 +332,14 @@ pub fn button(tone: ButtonTone, size: ButtonSize) -> ButtonElement {
         .min_h(px(size.height()))
         .px(px(size.padding_x()))
         .gap(px(size.gap()))
-        .rounded(px(shape::CONTROL))
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .modern_type(size.typography());
     apply_tone(base, tone)
 }
 
 /// Pill-shaped button variant for top-bar primary actions and status chips.
 pub fn pill_button(tone: ButtonTone, size: ButtonSize) -> ButtonElement {
-    button(tone, size).rounded_full()
+    button(tone, size).adaptive_rounded_full()
 }
 
 /// Button with a reactive tone selector (e.g. confirm dialogs switching between Primary/Danger).
@@ -355,7 +355,7 @@ pub fn reactive_button(
         .h(px(size.height()))
         .px(px(size.padding_x()))
         .gap(px(size.gap()))
-        .rounded(px(shape::CONTROL))
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .modern_type(size.typography());
     apply_reactive_tone(base, tone)
 }
@@ -394,7 +394,7 @@ pub fn compact_action_button(
                 .px(px(space::MD))
                 .gap(px(dimension::COMPOSER_PICKER_GAP))
         })
-        .rounded(px(shape::COMPOSER_CONTROL))
+        .adaptive_rounded(shape::COMPOSER_CONTROL, shape::MOBILE_COMPOSER_CONTROL)
         .border(px(dimension::BORDER))
         .bg(tone_bg(tone, false))
         .border_color(tone_border(tone, false))
@@ -430,39 +430,38 @@ pub fn compact_action_button(
                 }),
         );
 
-    focus_ring(raw_button())
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .max_w(percentage(1.0))
-        .min_w(px(0.0))
-        .min_h(px(ButtonSize::Dense.height()))
-        .style_when(style::is_touch_layout, |s| {
-            s.min_h(px(dimension::MOBILE_TOUCH))
-                .min_w(px(dimension::MOBILE_TOUCH))
-        })
-        .rounded(px(shape::COMPOSER_CONTROL))
-        .bg(AdaptiveColor::TRANSPARENT)
-        .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
-        .active(move |s| match tone {
-            ButtonTone::Primary => s
-                .bg(AdaptiveColor::TRANSPARENT)
-                .brightness(state::SEND_PRESSED_BRIGHTNESS),
-            ButtonTone::Danger => s.bg(AdaptiveColor::TRANSPARENT).opacity(0.76),
-            _ => s
-                .bg(AdaptiveColor::TRANSPARENT)
-                .opacity(state::DIALOG_PRESSED_OPACITY),
-        })
-        .disabled_style(|s| {
-            s.bg(AdaptiveColor::TRANSPARENT)
-                .opacity(state::DISABLED_OPACITY)
-        })
-        .style_when(
-            || !reduce_motion(),
-            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-        )
-        .child(cap)
+    style::press_feedback(
+        focus_ring(raw_button())
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .max_w(percentage(1.0))
+            .min_w(px(0.0))
+            .min_h(px(ButtonSize::Dense.height()))
+            .style_when(style::is_touch_layout, |s| {
+                s.min_h(px(dimension::MOBILE_TOUCH))
+                    .min_w(px(dimension::MOBILE_TOUCH))
+            })
+            .adaptive_rounded(shape::COMPOSER_CONTROL, shape::MOBILE_COMPOSER_CONTROL)
+            .bg(AdaptiveColor::TRANSPARENT)
+            .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
+            .active(move |s| match tone {
+                ButtonTone::Primary => s
+                    .bg(AdaptiveColor::TRANSPARENT)
+                    .brightness(state::SEND_PRESSED_BRIGHTNESS),
+                ButtonTone::Danger => s.bg(AdaptiveColor::TRANSPARENT).opacity(0.76),
+                _ => s
+                    .bg(AdaptiveColor::TRANSPARENT)
+                    .opacity(state::DIALOG_PRESSED_OPACITY),
+            })
+            .disabled_style(|s| {
+                s.bg(AdaptiveColor::TRANSPARENT)
+                    .opacity(state::DISABLED_OPACITY)
+            })
+            .child(cap),
+        motion::PRESS_SCALE,
+    )
 }
 
 /// Square icon-only button with consistent hit target, focus ring, and disabled state.
@@ -476,8 +475,8 @@ pub fn icon_button(tone: ButtonTone, size: ButtonSize, icon_name: &str) -> Butto
         .flex_none()
         .w(px(box_size))
         .h(px(box_size))
-        .rounded(px(shape::CONTROL));
-    apply_tone(base, tone).child(
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL);
+    apply_tone_with_scale(base, tone, motion::ICON_PRESS_SCALE).child(
         style::icon(icon_name)
             .w(px(icon_px))
             .h(px(icon_px))
@@ -494,8 +493,8 @@ pub fn toolbar_icon_button(icon_name: &str, size: f32) -> ButtonElement {
         .flex_none()
         .w(px(size))
         .h(px(size))
-        .rounded(px(shape::CONTROL));
-    apply_tone(base, ButtonTone::Ghost).child(
+        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL);
+    apply_tone_with_scale(base, ButtonTone::Ghost, motion::ICON_PRESS_SCALE).child(
         style::icon(icon_name)
             .w(px(dimension::COMPACT_ICON))
             .h(px(dimension::COMPACT_ICON))
@@ -541,63 +540,69 @@ pub fn disclosure_view(
     label: impl Fn() -> String + Copy + 'static,
     on_toggle: impl Fn() + 'static,
 ) -> View {
-    view()
-        .role(AccessibilityRole::Button)
-        .focusable(true)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
-        .px(px(space::XS))
-        .gap(px(space::XS))
-        .rounded(px(shape::CONTROL))
-        .text_color(style::color(ColorRole::Muted))
-        .hover(|s| {
-            s.bg(style::hover_surface())
-                .text_color(style::color(ColorRole::Text))
-        })
-        .active(|s| s.bg(style::raised_surface()))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
-        .accessibility_state(move || nsh_core::AccessibilityState {
-            expanded: Some(expanded()),
-            ..Default::default()
-        })
-        .optional_label(move || Some(label().into()))
-        .on_press(on_toggle)
-        .child(
-            style::icon("chevron-right")
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
-                .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
-                .accessibility_elements_hidden(true),
-        )
-        .child(text(label))
+    style::press_feedback(
+        view()
+            .role(AccessibilityRole::Button)
+            .focusable(true)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+            .px(px(space::XS))
+            .gap(px(space::XS))
+            .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
+            .text_color(style::color(ColorRole::Muted))
+            .hover(|s| {
+                s.bg(style::hover_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .active(|s| s.bg(style::raised_surface()))
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(style::color(ColorRole::Focus))
+            })
+            .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
+            .accessibility_state(move || nsh_core::AccessibilityState {
+                expanded: Some(expanded()),
+                ..Default::default()
+            })
+            .optional_label(move || Some(label().into()))
+            .on_press(on_toggle)
+            .child(
+                style::icon("chevron-right")
+                    .w(px(dimension::COMPACT_ICON))
+                    .h(px(dimension::COMPACT_ICON))
+                    .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
+                    .style_when(
+                        || !reduce_motion(),
+                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                    )
+                    .accessibility_elements_hidden(true),
+            )
+            .child(text(label)),
+        motion::PRESS_SCALE,
+    )
 }
 
 /// Interactive square/rectangular tile trigger for attachments and media thumbnails.
 pub fn tile_button(size: f32) -> ButtonElement {
-    focus_ring(raw_button())
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .w(px(size))
-        .h(px(size))
-        .rounded(px(shape::MEDIA))
-        .bg(style::color(ColorRole::Inset))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .overflow_hidden()
-        .hover(|s| s.bg(style::wash_surface()))
-        .active(|s| s.bg(style::color(ColorRole::Raised)))
-        .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
+    style::press_feedback(
+        focus_ring(raw_button())
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .w(px(size))
+            .h(px(size))
+            .adaptive_rounded(shape::MEDIA, shape::MOBILE_MEDIA)
+            .bg(style::color(ColorRole::Inset))
+            .border(px(dimension::BORDER))
+            .border_color(style::line_border())
+            .overflow_hidden()
+            .hover(|s| s.bg(style::wash_surface()))
+            .active(|s| s.bg(style::color(ColorRole::Raised)))
+            .disabled_style(|s| s.opacity(state::DISABLED_OPACITY)),
+        motion::PRESS_SCALE,
+    )
 }

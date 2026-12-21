@@ -589,7 +589,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     } else {
                                         dimension::WORKSPACE_INDENT
                                     }))
-                                    .rounded(px(shape::WORKSPACE_ROW))
+                                    .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
                                     .border(px(dimension::BORDER))
                                     .border_color(AdaptiveColor::TRANSPARENT)
                                     .modern_type(if is_project {
@@ -612,6 +612,23 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             })
                                     })
                                     .active(|s| s.bg(style::line_border()))
+                                    .style_when(
+                                        move || !reduce_motion() && !is_dragged.get(),
+                                        |s| {
+                                            s.transition()
+                                                .duration(motion::FEEDBACK_MS)
+                                                .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                                        },
+                                    )
+                                    .active(move |a| {
+                                        a.scale(move || {
+                                            if !reduce_motion() && !is_dragged.get() {
+                                                motion::ROW_PRESS_SCALE
+                                            } else {
+                                                1.0_f32
+                                            }
+                                        })
+                                    })
                                     .disabled_style(|s| s.opacity(1.0))
                                     .selected(move || row.get().selected)
                                     .selected_style(|s| {
@@ -627,10 +644,6 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                     .style_when(
                                         move || row.get().selected && dark(),
                                         |s| s.shadow(style::selected_row_shadows_for(true)),
-                                    )
-                                    .style_when(
-                                        || !reduce_motion(),
-                                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                                     )
                                     .accessibility_label(move || {
                                         Some(row_label(&row.get(), copy).into())
@@ -849,7 +862,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                                                 .h(px(dimension::MOBILE_TOUCH))
                                                                 .items_center()
                                                                 .justify_center()
-                                                                .rounded(px(shape::CONTROL))
+                                                                .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                                                                 .hit_slop(nsh_core::EdgeInsets {
                                                                     top: px(0.0),
                                                                     right: px(6.0),

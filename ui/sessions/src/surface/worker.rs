@@ -302,8 +302,7 @@ impl SessionBinding {
                 };
                 let title = tab.title();
                 let id_str = row.key.session.0.as_str();
-                if title.to_lowercase().contains(&needle)
-                    || id_str.to_lowercase().contains(&needle)
+                if title.to_lowercase().contains(&needle) || id_str.to_lowercase().contains(&needle)
                 {
                     let status = self
                         .activity
@@ -401,7 +400,9 @@ impl SessionBinding {
             && dispatch
         {
             match mailbox.try_create(entry.workspace.clone(), None) {
-                Ok(submission) => self.creating_initial.set(Some((entry.workspace, submission))),
+                Ok(submission) => self
+                    .creating_initial
+                    .set(Some((entry.workspace, submission))),
                 Err(error) => self.window.store.update(|s| s.error = Some(error)),
             }
         }
@@ -527,13 +528,14 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
         cx.services
             .register(Rc::new(super::WorkspaceAgents(state.agents.read_only())));
         let weak = Rc::downgrade(&state);
-        cx.services.register(Rc::new(super::WorkspaceInitialSession::new(
-            Rc::new(move |workspace, select_request| {
-                if let Some(binding) = weak.upgrade() {
-                    binding.queue_initial_session(workspace, select_request);
-                }
-            }),
-        )));
+        cx.services
+            .register(Rc::new(super::WorkspaceInitialSession::new(Rc::new(
+                move |workspace, select_request| {
+                    if let Some(binding) = weak.upgrade() {
+                        binding.queue_initial_session(workspace, select_request);
+                    }
+                },
+            ))));
         assert!(
             self.state.set(state.clone()).is_ok(),
             "start workers before restoring panels"

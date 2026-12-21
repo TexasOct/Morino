@@ -135,30 +135,34 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
         } else {
             format!("{sheet_title}: {display}")
         };
-        let mut button = nsh_base::button()
-            .test_id("mobile-agent-settings-trigger")
-            .flex_row()
-            .items_center()
-            .justify_start()
-            .flex_shrink(1.0)
-            .min_w(px(0.0))
-            .max_w(percentage(1.0))
-            .h(px(dimension::MOBILE_TOUCH))
-            .px(px(space::XS))
-            .gap(px(6.0))
-            .rounded(px(style::shape::COMPOSER_CONTROL))
-            .bg(AdaptiveColor::TRANSPARENT)
-            .hover(|s| s.bg(style::wash_surface()))
-            .active(|s| s.bg(style::tile_surface()))
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
-            })
-            .accessibility_label(Some(a11y_label.into()))
-            .on_press(move || {
-                reset();
-                open.set(true);
-            });
+        let mut button = style::press_feedback(
+            nsh_base::button()
+                .test_id("mobile-agent-settings-trigger")
+                .flex_row()
+                .items_center()
+                .justify_start()
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .max_w(percentage(1.0))
+                .h(px(dimension::MOBILE_TOUCH))
+                .px(px(space::XS))
+                .gap(px(6.0))
+                .rounded(px(style::shape::MOBILE_COMPOSER_CONTROL))
+                .border_curve(BorderCurve::Continuous)
+                .bg(AdaptiveColor::TRANSPARENT)
+                .hover(|s| s.bg(style::wash_surface()))
+                .active(|s| s.bg(style::tile_surface()))
+                .focus_visible(|s| {
+                    s.outline(px(dimension::FOCUS_RING))
+                        .outline_color(style::color(ColorRole::Focus))
+                })
+                .accessibility_label(Some(a11y_label.into()))
+                .on_press(move || {
+                    reset();
+                    open.set(true);
+                }),
+            motion::PRESS_SCALE,
+        );
         if let Some(mark) = mark {
             button = button.child(
                 octarium_ui_kit::brand::composer_mark(mark)
@@ -223,7 +227,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .w_full()
                 .h(px(height))
                 .max_h(percentage(0.85))
-                .rounded_t(px(style::shape::SHEET))
+                .rounded_t(px(style::shape::MOBILE_SHEET))
+                .border_curve(BorderCurve::Continuous)
                 .bg(style::surface_fill(SurfaceRole::Modal))
                 .border_t(px(dimension::BORDER))
                 .border_color(style::surface_edge(SurfaceRole::Modal))
@@ -258,36 +263,40 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                         .child(when(
                             move || page.get() == SheetPage::ModelList,
                             move || {
-                                nsh_base::button()
-                                    .test_id("mobile-agent-settings-back")
-                                    .flex_none()
-                                    .w(px(dimension::MOBILE_TOUCH))
-                                    .h(px(dimension::MOBILE_TOUCH))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(shape::CONTROL))
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .hover(|s| {
-                                        s.bg(style::wash_surface())
-                                            .text_color(style::color(ColorRole::Text))
-                                    })
-                                    .active(|s| s.bg(style::line_border()))
-                                    .focus_visible(|s| {
-                                        s.outline(px(dimension::FOCUS_RING))
-                                            .outline_color(style::color(ColorRole::Focus))
-                                    })
-                                    .accessibility_label(move || {
-                                        Some(tr(copy, MessageId::NavigatorHostBack, &[]).into())
-                                    })
-                                    .on_press(move || {
-                                        page.set(SheetPage::Overview);
-                                        model_query.set(String::new());
-                                    })
-                                    .child(
-                                        style::icon("chevron-left")
-                                            .size(px(dimension::ICON))
-                                            .accessibility_elements_hidden(true),
-                                    )
+                                style::press_feedback(
+                                    nsh_base::button()
+                                        .test_id("mobile-agent-settings-back")
+                                        .flex_none()
+                                        .w(px(dimension::MOBILE_TOUCH))
+                                        .h(px(dimension::MOBILE_TOUCH))
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .bg(style::wash_surface())
+                                        .text_color(style::color(ColorRole::Muted))
+                                        .hover(|s| {
+                                            s.bg(style::wash_surface())
+                                                .text_color(style::color(ColorRole::Text))
+                                        })
+                                        .active(|s| s.bg(style::line_border()))
+                                        .focus_visible(|s| {
+                                            s.outline(px(dimension::FOCUS_RING))
+                                                .outline_color(style::color(ColorRole::Focus))
+                                        })
+                                        .accessibility_label(move || {
+                                            Some(tr(copy, MessageId::NavigatorHostBack, &[]).into())
+                                        })
+                                        .on_press(move || {
+                                            page.set(SheetPage::Overview);
+                                            model_query.set(String::new());
+                                        })
+                                        .child(
+                                            style::icon("chevron-left")
+                                                .size(px(dimension::ICON))
+                                                .accessibility_elements_hidden(true),
+                                        ),
+                                    motion::ICON_PRESS_SCALE,
+                                )
                             },
                         ))
                         .child(
@@ -305,7 +314,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                             .truncate(),
                         ),
                 )
-                .child(
+                .child(style::press_feedback(
                     nsh_base::button()
                         .test_id("mobile-agent-settings-close")
                         .flex_none()
@@ -313,7 +322,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                         .h(px(dimension::MOBILE_TOUCH))
                         .items_center()
                         .justify_center()
-                        .rounded(px(shape::CONTROL))
+                        .rounded_full()
+                        .bg(style::wash_surface())
                         .text_color(style::color(ColorRole::Muted))
                         .hover(|s| {
                             s.bg(style::wash_surface())
@@ -336,7 +346,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                                 .size(px(dimension::ICON))
                                 .accessibility_elements_hidden(true),
                         ),
-                );
+                    motion::ICON_PRESS_SCALE,
+                ));
 
             let body = view()
                 .flex_1()
@@ -388,7 +399,8 @@ fn card_shell() -> View {
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .rounded(px(shape::CARD))
+        .rounded(px(shape::MOBILE_CARD))
+        .border_curve(BorderCurve::Continuous)
         .bg(style::surface_fill(SurfaceRole::Card))
         .border(px(dimension::BORDER))
         .border_color(style::surface_edge(SurfaceRole::Card))
@@ -472,38 +484,44 @@ fn agent_card(
         control: control.clone(),
         slot: Slot::Agent,
     };
-    let mut header = nsh_base::button()
-        .test_id("mobile-sheet-agent-row")
-        .flex_row()
-        .items_center()
-        .w_full()
-        .min_w(px(0.0))
-        .min_h(px(48.0))
-        .px(px(space::MD))
-        .gap(px(space::SM))
-        .hover(|s| s.bg(style::wash_surface()))
-        .active(|s| s.bg(style::tile_surface()))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftAgent, &[]).into()))
-        .on_press(move || expanded.update(|open| *open = !*open))
-        .child(
-            style::icon("layers")
-                .size(px(dimension::ICON))
-                .flex_none()
-                .text_color(style::color(ColorRole::Muted))
-                .accessibility_elements_hidden(true),
-        )
-        .child(
-            text(move || tr(copy, MessageId::WorkspaceDraftAgent, &[]))
-                .flex_none()
-                .modern_type(typography::UI)
-                .font_weight(weight::MEDIUM)
-                .text_color(style::color(ColorRole::Text)),
-        )
-        .child(view().flex_1().min_w(px(0.0)));
+    let mut header = style::press_feedback(
+        nsh_base::button()
+            .test_id("mobile-sheet-agent-row")
+            .flex_row()
+            .items_center()
+            .w_full()
+            .min_w(px(0.0))
+            .min_h(px(48.0))
+            .px(px(space::MD))
+            .gap(px(space::SM))
+            .hover(|s| s.bg(style::wash_surface()))
+            .active(|s| s.bg(style::tile_surface()))
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(style::color(ColorRole::Focus))
+            })
+            .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftAgent, &[]).into()))
+            .on_press(move || {
+                style::animate_disclosure();
+                expanded.update(|open| *open = !*open);
+            }),
+        motion::ROW_PRESS_SCALE,
+    )
+    .child(
+        style::icon("layers")
+            .size(px(dimension::ICON))
+            .flex_none()
+            .text_color(style::color(ColorRole::Muted))
+            .accessibility_elements_hidden(true),
+    )
+    .child(
+        text(move || tr(copy, MessageId::WorkspaceDraftAgent, &[]))
+            .flex_none()
+            .modern_type(typography::UI)
+            .font_weight(weight::MEDIUM)
+            .text_color(style::color(ColorRole::Text)),
+    )
+    .child(view().flex_1().min_w(px(0.0)));
     if let Some(mark) = mark {
         header = header.child(
             octarium_ui_kit::brand::composer_mark(mark)
@@ -553,32 +571,36 @@ fn agent_card(
                     advertised && !enabled_state.session_settings_disabled(&enabled_command)
                 };
                 let mark = choice_mark(choice);
-                let mut row = nsh_base::button()
-                    .flex_row()
-                    .items_center()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .min_h(px(dimension::MOBILE_TOUCH))
-                    .px(px(space::MD))
-                    .py(px(space::XS))
-                    .gap(px(space::SM))
-                    .bg(if selected {
-                        style::selection_surface().into()
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    })
-                    .hover(|s| s.bg(style::wash_surface()))
-                    .active(|s| s.bg(style::tile_surface()))
-                    .disabled(move || !choice_enabled())
-                    .disabled_style(move |s| {
-                        s.opacity(move || style::availability_opacity(!advertised, 1.0))
-                    })
-                    .on_press(move || {
-                        if !press_state.session_settings_disabled(&command) {
-                            press_state.session_settings(command.clone());
-                            expanded.set(false);
-                        }
-                    });
+                let mut row = style::press_feedback(
+                    nsh_base::button()
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .min_h(px(dimension::MOBILE_TOUCH))
+                        .px(px(space::MD))
+                        .py(px(space::XS))
+                        .gap(px(space::SM))
+                        .bg(if selected {
+                            style::selection_surface().into()
+                        } else {
+                            AdaptiveColor::TRANSPARENT
+                        })
+                        .hover(|s| s.bg(style::wash_surface()))
+                        .active(|s| s.bg(style::tile_surface()))
+                        .disabled(move || !choice_enabled())
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!advertised, 1.0))
+                        })
+                        .on_press(move || {
+                            if !press_state.session_settings_disabled(&command) {
+                                press_state.session_settings(command.clone());
+                                style::animate_disclosure();
+                                expanded.set(false);
+                            }
+                        }),
+                    motion::ROW_PRESS_SCALE,
+                );
                 if let Some(mark) = mark {
                     row = row.child(
                         octarium_ui_kit::brand::mark_icon(mark)
@@ -670,39 +692,43 @@ fn model_card(
                 .text_color(style::color(ColorRole::Quiet))
                 .accessibility_elements_hidden(true),
         );
-    nsh_base::button()
-        .test_id("mobile-sheet-model-row")
-        .flex_row()
-        .items_center()
-        .w_full()
-        .min_w(px(0.0))
-        .min_h(px(48.0))
-        .px(px(space::MD))
-        .py(px(space::SM))
-        .gap(px(space::SM))
-        .rounded(px(shape::CARD))
-        .bg(style::surface_fill(SurfaceRole::Card))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Card))
-        .hover(|s| s.bg(style::wash_surface()))
-        .active(|s| s.bg(style::tile_surface()))
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
-        })
-        .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftModel, &[]).into()))
-        .on_press(move || {
-            model_query.set(String::new());
-            page.set(SheetPage::ModelList);
-        })
-        .child(
-            text(move || tr(copy, MessageId::WorkspaceDraftModel, &[]))
-                .flex_none()
-                .modern_type(typography::UI)
-                .font_weight(weight::MEDIUM)
-                .text_color(style::color(ColorRole::Text)),
-        )
-        .child(right)
+    style::press_feedback(
+        nsh_base::button()
+            .test_id("mobile-sheet-model-row")
+            .flex_row()
+            .items_center()
+            .w_full()
+            .min_w(px(0.0))
+            .min_h(px(48.0))
+            .px(px(space::MD))
+            .py(px(space::SM))
+            .gap(px(space::SM))
+            .rounded(px(shape::MOBILE_CARD))
+            .border_curve(BorderCurve::Continuous)
+            .bg(style::surface_fill(SurfaceRole::Card))
+            .border(px(dimension::BORDER))
+            .border_color(style::surface_edge(SurfaceRole::Card))
+            .hover(|s| s.bg(style::wash_surface()))
+            .active(|s| s.bg(style::tile_surface()))
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(style::color(ColorRole::Focus))
+            })
+            .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftModel, &[]).into()))
+            .on_press(move || {
+                model_query.set(String::new());
+                page.set(SheetPage::ModelList);
+            })
+            .child(
+                text(move || tr(copy, MessageId::WorkspaceDraftModel, &[]))
+                    .flex_none()
+                    .modern_type(typography::UI)
+                    .font_weight(weight::MEDIUM)
+                    .text_color(style::color(ColorRole::Text)),
+            )
+            .child(right),
+        motion::ROW_PRESS_SCALE,
+    )
 }
 
 fn thinking_card(
@@ -717,6 +743,7 @@ fn thinking_card(
     let fallback_label = control.value.clone();
     let labels: Vec<String> = choices.iter().map(|c| c.label.clone()).collect();
     let header_labels = labels.clone();
+    let active_idx = move || preview_index.get().unwrap_or(selected_index);
     let active_value_label = move || {
         preview_index
             .get()
@@ -736,7 +763,7 @@ fn thinking_card(
                     style::icon("brain")
                         .size(px(dimension::ICON))
                         .flex_none()
-                        .text_color(style::color(ColorRole::Muted))
+                        .text_color(style::color(ColorRole::Accent))
                         .accessibility_elements_hidden(true),
                 )
                 .child(
@@ -747,10 +774,21 @@ fn thinking_card(
                 )
                 .child(view().flex_1().min_w(px(0.0)))
                 .child(
-                    text(active_value_label)
-                        .modern_type(typography::UI)
-                        .font_weight(weight::MEDIUM)
-                        .text_color(style::color(ColorRole::Muted)),
+                    view()
+                        .test_id("mobile-sheet-thinking-badge")
+                        .flex_none()
+                        .px(px(space::SM + 2.0))
+                        .py(px(space::XXS))
+                        .rounded_full()
+                        .bg(style::selection_surface())
+                        .border(px(dimension::BORDER))
+                        .border_color(style::selection_border())
+                        .child(
+                            text(active_value_label)
+                                .modern_type(typography::SECONDARY)
+                                .font_weight(weight::STRONG)
+                                .text_color(style::color(ColorRole::Accent)),
+                        ),
                 ),
         );
 
@@ -760,29 +798,68 @@ fn thinking_card(
             control: control.clone(),
             slot: Slot::Thinking,
         };
+        let count = choices.len();
         let all_disabled = control.loading || choices.iter().all(|c| !c.enabled);
-        let max_idx = (choices.len() - 1) as f64;
+        let max_idx = (count - 1) as f64;
         let first_label = labels.first().cloned().unwrap_or_default();
         let last_label = labels.last().cloned().unwrap_or_default();
-        let commit_state = state;
-        let commit_choices = choices;
+        let commit_state = state.clone();
+        let commit_choices = choices.clone();
+        let slider_scope = scope.clone();
+
+        let mut ticks_inner = view().relative().w_full().h_full();
+        for idx in 0..count {
+            let frac = idx as f32 / (count - 1) as f32;
+            ticks_inner = ticks_inner.child(
+                view()
+                    .absolute()
+                    .top(relative(0.5))
+                    .left(relative(frac))
+                    .translate_x(relative(-0.5))
+                    .translate_y(relative(-0.5))
+                    .w(px(2.5))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(move || {
+                        if idx <= active_idx() {
+                            style::tint(ColorRole::Accent, 0.85)
+                        } else {
+                            style::tint(ColorRole::Muted, 0.45)
+                        }
+                    }),
+            );
+        }
+        let ticks_overlay = view()
+            .test_id("mobile-sheet-thinking-ticks")
+            .absolute()
+            .inset(px(0.0))
+            .px(px(12.0))
+            .pointer_events(PointerEvents::None)
+            .accessibility_elements_hidden(true)
+            .child(ticks_inner);
+
         let slider = nsh_base::slider()
             .test_id("mobile-sheet-thinking-slider")
             .min(0.0)
             .max(max_idx)
             .step(1.0)
             .value(move || {
-                let idx = preview_index.get().unwrap_or(selected_index);
+                let idx = active_idx();
                 Some(nsh_base::SliderValue::Single(idx as f64))
             })
             .disabled(all_disabled)
             .accessibility_label(move || {
                 Some(tr(copy, MessageId::WorkspaceDraftThinking, &[]).into())
             })
-            .track_style(|s| s.w_full().h(px(dimension::MOBILE_TOUCH)).justify_center())
+            .track_style(|s| {
+                s.w_full()
+                    .h(px(dimension::MOBILE_TOUCH))
+                    .px(px(12.0))
+                    .justify_center()
+            })
             .indicator_style(|s| {
                 s.w_full()
-                    .h(px(22.0))
+                    .h(px(6.0))
                     .rounded_full()
                     .bg(style::wash_surface())
                     .border(px(dimension::BORDER))
@@ -793,14 +870,37 @@ fn thinking_card(
                     .rounded_full()
                     .bg(style::color(ColorRole::Accent))
             })
+            .thumb_class(move || {
+                Some(SharedString::from(if reduce_motion() {
+                    ""
+                } else {
+                    "active:scale-110 data-dragging:scale-110"
+                }))
+            })
             .thumb_style(|s| {
                 s.w(px(24.0))
                     .h(px(24.0))
                     .rounded_full()
                     .bg(style::color(ColorRole::ControlThumb))
-                    .border(px(dimension::BORDER))
+                    .border(px(1.5))
                     .border_color(style::color(ColorRole::Accent))
-                    .shadow(style::selected_row_shadows())
+                    .shadow(style::popover_shadows())
+                    .style_when(
+                        || !reduce_motion(),
+                        |s| {
+                            s.transition_transform()
+                                .duration(motion::FEEDBACK_MS)
+                                .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                        },
+                    )
+            })
+            .render_thumb(|_: &nsh_base::SliderThumbContext| {
+                view().size_full().items_center().justify_center().child(
+                    view()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(style::color(ColorRole::Accent)),
+                )
             })
             .on_change(move |val: &nsh_base::SliderValue| {
                 let idx = val.start().round().max(0.0) as usize;
@@ -813,14 +913,79 @@ fn thinking_card(
                     && choice.enabled
                     && !choice.selected
                 {
-                    let command = submission(&scope, choice);
+                    let command = submission(&slider_scope, choice);
                     if !commit_state.session_settings_disabled(&command) {
                         commit_state.session_settings(command);
                     }
                 }
             });
-        card = card.child(slider).child(
+
+        let stops = if count <= 5 {
+            let mut row = view()
+                .test_id("mobile-sheet-thinking-stops")
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(space::XXS));
+            for (idx, choice) in choices.iter().enumerate() {
+                let command = submission(&scope, choice);
+                let enabled_command = command.clone();
+                let enabled_state = state.clone();
+                let press_state = state.clone();
+                let advertised = choice.enabled;
+                let is_selected = choice.selected;
+                let choice_enabled = move || {
+                    advertised && !enabled_state.session_settings_disabled(&enabled_command)
+                };
+                let mut button = nsh_base::button()
+                    .test_id("mobile-sheet-thinking-stop")
+                    .flex_row()
+                    .items_center()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(28.0))
+                    .px(px(space::XXS))
+                    .rounded(px(shape::CONTROL))
+                    .disabled(move || all_disabled || !choice_enabled())
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!advertised, 1.0))
+                    })
+                    .on_press(move || {
+                        preview_index.set(None);
+                        if !is_selected && !press_state.session_settings_disabled(&command) {
+                            press_state.session_settings(command.clone());
+                        }
+                    });
+                button = if idx == 0 {
+                    button.justify_start()
+                } else if idx + 1 == count {
+                    button.justify_end()
+                } else {
+                    button.justify_center()
+                };
+                button = button.child(
+                    text(choice.label.clone())
+                        .modern_type(typography::SECONDARY)
+                        .font_weight(weight::REGULAR)
+                        .style_when(
+                            move || active_idx() == idx,
+                            |s| s.font_weight(weight::STRONG),
+                        )
+                        .text_color(move || {
+                            style::color(if active_idx() == idx {
+                                ColorRole::Accent
+                            } else {
+                                ColorRole::Muted
+                            })
+                        })
+                        .truncate(),
+                );
+                row = row.child(style::press_feedback(button, motion::ROW_PRESS_SCALE));
+            }
+            row
+        } else {
             view()
+                .test_id("mobile-sheet-thinking-stops")
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -833,8 +998,19 @@ fn thinking_card(
                     text(last_label)
                         .modern_type(typography::SECONDARY)
                         .text_color(style::color(ColorRole::Muted)),
-                ),
-        );
+                )
+        };
+
+        card = card
+            .child(
+                view()
+                    .relative()
+                    .w_full()
+                    .h(px(dimension::MOBILE_TOUCH))
+                    .child(ticks_overlay)
+                    .child(slider),
+            )
+            .child(stops);
     } else if let Some(only) = choices.first() {
         card = card.child(
             text(only.label.clone())
@@ -906,33 +1082,37 @@ fn options_card(
                         .truncate(),
                 );
             }
-            let mut row = nsh_base::button()
-                .flex_row()
-                .items_center()
-                .w_full()
-                .min_w(px(0.0))
-                .min_h(px(dimension::MOBILE_TOUCH))
-                .px(px(space::SM))
-                .py(px(space::XS))
-                .gap(px(space::SM))
-                .rounded(px(shape::CONTROL))
-                .bg(if selected {
-                    style::selection_surface().into()
-                } else {
-                    AdaptiveColor::TRANSPARENT
-                })
-                .hover(|s| s.bg(style::wash_surface()))
-                .active(|s| s.bg(style::tile_surface()))
-                .disabled(move || !choice_enabled())
-                .disabled_style(move |s| {
-                    s.opacity(move || style::availability_opacity(!advertised, 1.0))
-                })
-                .on_press(move || {
-                    if !press_state.session_settings_disabled(&command) {
-                        press_state.session_settings(command.clone());
-                    }
-                })
-                .child(content);
+            let mut row = style::press_feedback(
+                nsh_base::button()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .min_h(px(dimension::MOBILE_TOUCH))
+                    .px(px(space::SM))
+                    .py(px(space::XS))
+                    .gap(px(space::SM))
+                    .rounded(px(shape::MOBILE_ROW))
+                    .border_curve(BorderCurve::Continuous)
+                    .bg(if selected {
+                        style::selection_surface().into()
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    })
+                    .hover(|s| s.bg(style::wash_surface()))
+                    .active(|s| s.bg(style::tile_surface()))
+                    .disabled(move || !choice_enabled())
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!advertised, 1.0))
+                    })
+                    .on_press(move || {
+                        if !press_state.session_settings_disabled(&command) {
+                            press_state.session_settings(command.clone());
+                        }
+                    })
+                    .child(content),
+                motion::ROW_PRESS_SCALE,
+            );
             if selected {
                 row = row.child(
                     style::icon("check")
@@ -965,8 +1145,8 @@ fn model_list_body(
                 .test_id("mobile-sheet-model-search")
                 .w_full()
                 .min_w(px(0.0))
-                .h(px(dimension::MOBILE_DIALOG_ACTION))
-                .px(px(space::MD))
+                .h(px(dimension::MOBILE_TOUCH))
+                .px(px(space::MD + 2.0))
                 .modern_type(typography::UI)
                 .text_color(style::color(ColorRole::Text))
                 .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
@@ -974,10 +1154,19 @@ fn model_list_body(
                 .bg(style::surface_fill(SurfaceRole::DialogField))
                 .border(px(dimension::BORDER))
                 .border_color(style::surface_edge(SurfaceRole::DialogField))
-                .rounded(px(shape::CONTROL))
+                .rounded(px(shape::MOBILE_INPUT))
+                .border_curve(BorderCurve::Continuous)
                 .focus(|s| {
                     s.border_color(style::tint(ColorRole::Focus, style::surface::FIELD_FOCUS))
                 })
+                .style_when(
+                    || !reduce_motion(),
+                    |s| {
+                        s.transition_colors()
+                            .duration(motion::FEEDBACK_MS)
+                            .ease_out()
+                    },
+                )
                 .value(move || model_query.get())
                 .on_change(move |value: &str| model_query.set(value.to_owned())),
         );
@@ -1074,36 +1263,40 @@ fn model_list_body(
                                 .truncate(),
                         );
                     }
-                    let mut row = nsh_base::button()
-                        .test_id("mobile-sheet-model-option")
-                        .flex_row()
-                        .items_center()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .min_h(px(dimension::MOBILE_TOUCH))
-                        .px(px(space::SM))
-                        .py(px(space::XS))
-                        .gap(px(space::SM))
-                        .rounded(px(shape::CONTROL))
-                        .bg(if selected {
-                            style::selection_surface().into()
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        })
-                        .hover(|s| s.bg(style::wash_surface()))
-                        .active(|s| s.bg(style::tile_surface()))
-                        .disabled(move || !choice_enabled())
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(!advertised, 1.0))
-                        })
-                        .on_press(move || {
-                            if !press_state.session_settings_disabled(&command) {
-                                press_state.session_settings(command.clone());
-                                model_query.set(String::new());
-                                page.set(SheetPage::Overview);
-                            }
-                        })
-                        .child(content);
+                    let mut row = style::press_feedback(
+                        nsh_base::button()
+                            .test_id("mobile-sheet-model-option")
+                            .flex_row()
+                            .items_center()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .min_h(px(dimension::MOBILE_TOUCH))
+                            .px(px(space::SM))
+                            .py(px(space::XS))
+                            .gap(px(space::SM))
+                            .rounded(px(shape::MOBILE_ROW))
+                            .border_curve(BorderCurve::Continuous)
+                            .bg(if selected {
+                                style::selection_surface().into()
+                            } else {
+                                AdaptiveColor::TRANSPARENT
+                            })
+                            .hover(|s| s.bg(style::wash_surface()))
+                            .active(|s| s.bg(style::tile_surface()))
+                            .disabled(move || !choice_enabled())
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(!advertised, 1.0))
+                            })
+                            .on_press(move || {
+                                if !press_state.session_settings_disabled(&command) {
+                                    press_state.session_settings(command.clone());
+                                    model_query.set(String::new());
+                                    page.set(SheetPage::Overview);
+                                }
+                            })
+                            .child(content),
+                        motion::ROW_PRESS_SCALE,
+                    );
                     if selected {
                         row = row.child(
                             style::icon("check")

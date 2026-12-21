@@ -296,6 +296,17 @@ fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
         (alpha * 255.0).round() as u8,
     )
 }
+fn tint_color(role: ColorRole, factor: f32, dark: bool) -> nsh_core::Color {
+    let p = octarium_ui_kit::design::color(role);
+    let v = if dark { p.dark } else { p.light };
+    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)] * factor;
+    nsh_core::Color::rgba(
+        (v >> 16) as u8,
+        (v >> 8) as u8,
+        v as u8,
+        (alpha * 255.0).round() as u8,
+    )
+}
 fn assert_type(m: &Mounted, prefix: &str, role: style::TypeRole) -> NodeId {
     let id = m.text(prefix);
     let text = &m.texts[&id];
@@ -893,8 +904,8 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                 let expected =
                     rows::project(421, &groups, &SessionLocale::new(Default::default()), None)
                         .remove(0);
-                let detail = if expected.disclosure {
-                    let header = m.header(&expected.title);
+                let header = expected.disclosure.then(|| m.header(&expected.title));
+                let detail = if let Some(header) = header {
                     press(&mut core, &mut m, header);
                     m.text("complete detail")
                 } else {
@@ -916,18 +927,41 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                         typography::TOOL_COMMAND.line_height
                     );
                 }
-                let surface = *m
-                    .styles
-                    .iter()
-                    .find(|(id, s)| {
-                        m.within(detail, **id)
-                            && s.background_color == color(ColorRole::Inset, dark)
-                            && s.borders
-                                .uniform()
-                                .is_some_and(|(w, _)| w.0 == dimension::BORDER)
-                    })
-                    .unwrap()
-                    .0;
+                let surface = if let Some(level) = expected.alert {
+                    let surface = m.surface(header.expect("alert rows disclose"));
+                    let style = &m.styles[&surface];
+                    let expected_wash = match level {
+                        octarium_ui_kit::design::FeedbackLevel::Error => {
+                            Some(tint_color(ColorRole::DangerWash, 0.12, dark))
+                        }
+                        octarium_ui_kit::design::FeedbackLevel::Warning => {
+                            Some(tint_color(ColorRole::Warning, 0.12, dark))
+                        }
+                        octarium_ui_kit::design::FeedbackLevel::Info => None,
+                    };
+                    assert_eq!(
+                        style.background_color,
+                        expected_wash.unwrap_or(nsh_core::Color::rgba(0, 0, 0, 0)),
+                        "alert row wash for {variant:?}"
+                    );
+                    assert!(
+                        !style.borders.is_visible(),
+                        "alert row has no pill border for {variant:?}"
+                    );
+                    surface
+                } else {
+                    *m.styles
+                        .iter()
+                        .find(|(id, s)| {
+                            m.within(detail, **id)
+                                && s.background_color == color(ColorRole::Inset, dark)
+                                && s.borders
+                                    .uniform()
+                                    .is_some_and(|(w, _)| w.0 == dimension::BORDER)
+                        })
+                        .unwrap()
+                        .0
+                };
                 assert_eq!(
                     divider_count(&m, surface),
                     2,
@@ -1210,24 +1244,22 @@ fn canonical_info_notice_folds_by_tone_and_copies_full_original() {
             m.frames[&payload].size.height.0 > 0.0,
             "opening the notice reveals its full text"
         );
-        let surface = *m
-            .styles
-            .iter()
-            .find(|(id, s)| {
-                m.within(payload, **id)
-                    && s.background_color == color(ColorRole::Inset, false)
-                    && s.borders
-                        .uniform()
-                        .is_some_and(|(w, _)| w.0 == dimension::BORDER)
-            })
-            .unwrap()
-            .0;
-        let (_, border) = m.styles[&surface].borders.uniform().unwrap();
+        let surface = m.surface(header);
+        let style = &m.styles[&surface];
+        let expected = match level {
+            2 => tint_color(ColorRole::DangerWash, 0.12, false),
+            1 => tint_color(ColorRole::Warning, 0.12, false),
+            _ => nsh_core::Color::rgba(0, 0, 0, 0),
+        };
         assert_eq!(
-            border,
-            color(tone, false),
-            "folded notice keeps its tone in the outer frame"
+            style.background_color, expected,
+            "folded notice keeps a quiet tone wash (or none for info)"
         );
+        assert!(
+            !style.borders.is_visible(),
+            "alert rows have no outlined pill frame"
+        );
+        let _ = tone;
         assert!(
             m.labels.keys().all(|label| !label.contains("operation")),
             "notice is not an execution group"

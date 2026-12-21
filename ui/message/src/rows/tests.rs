@@ -439,12 +439,14 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
             ActivityVisual::Other,
             "not an execution kind"
         );
-        let grouped = compact
-            && !matches!(
-                kind,
-                InformationKind::Compaction
-                    | InformationKind::Message(MessageRole::CompactionSummary)
-            )
+        let boundary = matches!(
+            kind,
+            InformationKind::Compaction
+                | InformationKind::MessageError
+                | InformationKind::Notice(ExtensionNotificationLevel::Error)
+                | InformationKind::Message(MessageRole::CompactionSummary)
+        );
+        let grouped = compact && !boundary
             || matches!(
                 kind,
                 InformationKind::Message(MessageRole::System | MessageRole::Custom(_))
@@ -577,4 +579,63 @@ fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
         assert_eq!(rows[0].error, state == ActivityState::Failed);
         assert_eq!(rows[0].status, "1 operation");
     }
+}
+
+#[test]
+fn consecutive_identical_alerts_fold_and_groups_count_failed_children() {
+    use octarium_domain::session::message::ExtensionNotificationLevel as Level;
+    let locale = SessionLocale::new(SupportedLocale::EnUs);
+    let alert_row = |key: u64, message: &str| DisplayRow {
+        sent_at: None,
+        key: DisplayKey(key),
+        sources: Vec::new(),
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Notice(Level::Error),
+            label: None,
+            summary: Default::default(),
+            sections: vec![DetailSection {
+                kind: SectionKind::Detail,
+                sources: Vec::new(),
+                contents: vec![Content::text(message.to_string())],
+            }],
+            expandable: true,
+            error: true,
+            state: None,
+            timing: None,
+            execution_duration: None,
+        }),
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rows = vec![
+        alert_row(1, "same failure"),
+        alert_row(2, "same failure"),
+        alert_row(3, "other failure"),
+    ];
+    let rows = project(7, &groups, &locale, None);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].repeat_count, 2);
+    assert_eq!(rows[1].repeat_count, 1);
+
+    let failed_tool = DisplayRow {
+        sent_at: None,
+        key: DisplayKey(10),
+        sources: Vec::new(),
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Tool,
+            label: None,
+            summary: Default::default(),
+            sections: Vec::new(),
+            expandable: false,
+            error: true,
+            state: Some(ActivityState::Failed),
+            timing: None,
+            execution_duration: None,
+        }),
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&[failed_tool], |_| false);
+    let rows = project(7, &groups, &locale, None);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].group);
+    assert_eq!(rows[0].error_count, 1);
 }

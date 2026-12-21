@@ -12,6 +12,7 @@ use nsh_core::{
 };
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_kit::{
+    design::FeedbackLevel,
     file_links::{FileOpenHost, file_token},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
@@ -519,20 +520,23 @@ fn standard_message(
             move || compact.get() && (!disclosable.get() || open.get()),
             octarium_ui_kit::surface::style_code_box,
         )
-        // A folded notice or failure keeps a visible frame in its own tone.
-        // The header icon carries the same tone, so severity survives collapse.
+        // A folded failure or warning keeps a quiet tone wash instead of an
+        // outlined pill. The header icon carries the same tone, so severity
+        // survives collapse; info rows stay unframed. Grouped children never
+        // paint their own frame over the chain.
         .style_when(
-            move || alert.get().is_some(),
+            move || !grouped.get() && alert.get().is_some(),
             |s| {
-                s.modern_inset()
-                    .rounded(px(style::shape::CODE))
-                    .border(px(dimension::BORDER))
-                    .border_color(move || {
-                        style::color(
-                            alert
-                                .get()
-                                .map_or(ColorRole::SoftBorder, |level| level.color()),
-                        )
+                s.rounded(px(style::shape::TOOL_GROUP))
+                    .border(px(0.0))
+                    .bg(move || match alert.get() {
+                        Some(FeedbackLevel::Error) => {
+                            style::tint(ColorRole::DangerWash, 0.12).into()
+                        }
+                        Some(FeedbackLevel::Warning) => {
+                            style::tint(ColorRole::Warning, 0.12).into()
+                        }
+                        _ => AdaptiveColor::TRANSPARENT,
                     })
             },
         )
@@ -1194,9 +1198,7 @@ fn user_message(
                 .justify_end()
                 .w_full()
                 .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                .style_when(style::is_touch_layout, |s| {
-                    s.h(px(dimension::MOBILE_TOUCH))
-                })
+                .style_when(style::is_touch_layout, |s| s.h(px(dimension::MOBILE_TOUCH)))
                 .flex_shrink(0.0)
                 .gap(px(space::XS))
                 .opacity(0.0)

@@ -202,6 +202,10 @@ pub struct RowRecord {
     pub sources: Vec<(u64, u64)>,
     pub accessibility_label: String,
     pub error: bool,
+    /// Failed or errored children in a shared activity group header.
+    pub error_count: u32,
+    /// Consecutive identical alert rows folded into this one.
+    pub repeat_count: u32,
     pub sections: Vec<Section>,
     /// Authoritative producer send/result instant, formatted only at the local-time UI boundary.
     pub sent_at: Option<octarium_i18n::format::SentAt>,
@@ -262,6 +266,7 @@ pub fn project(
                 native.error = native.children.iter().any(|child| {
                     child.error || child.activity_state == Some(ActivityState::Failed)
                 });
+                native.error_count = group.error_count();
                 native.execution_duration = None;
                 // Keep typed outcomes/error facts, but the group summary is
                 // neutral on settlement. Individual children own diagnostics.
@@ -281,7 +286,33 @@ pub fn project(
             }
             Some(native)
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .fold(Vec::new(), |mut rows, row| {
+            if let Some(previous) = rows.last_mut()
+                && same_alert_repeat(previous, &row)
+            {
+                let record = Arc::make_mut(&mut previous.0);
+                record.repeat_count = record.repeat_count.saturating_add(row.repeat_count);
+            } else {
+                rows.push(row);
+            }
+            rows
+        })
+}
+
+fn same_alert_repeat(a: &TranscriptRow, b: &TranscriptRow) -> bool {
+    a.alert.is_some()
+        && a.alert == b.alert
+        && !a.group
+        && !b.group
+        && a.title == b.title
+        && a.summary == b.summary
+        && a.sections.len() == b.sections.len()
+        && a.sections
+            .iter()
+            .zip(&b.sections)
+            .all(|(left, right)| left.label == right.label && left.text == right.text)
 }
 
 /// Full authoritative projection with structural sharing of equal records.
@@ -367,6 +398,8 @@ fn native_row(
             .collect(),
         accessibility_label: String::new(),
         error: false,
+        error_count: 0,
+        repeat_count: 1,
         sections: Vec::new(),
         sent_at: row.sent_at,
         work_started_at: None,

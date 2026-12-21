@@ -295,6 +295,16 @@ pub(super) fn header(
                                             |s| s.flex_none().w_full(),
                                         )
                                 },
+                            ))
+                            .child(when(
+                                move || row.with(|row| row.repeat_count > 1),
+                                move || {
+                                    text(move || format!("×{}", row.with(|row| row.repeat_count)))
+                                        .modern_type(typography::TOOL_META)
+                                        .text_color(style::color(ColorRole::Muted))
+                                        .flex_none()
+                                        .tabular_nums()
+                                },
                             )),
                     )
                     .child(activity::metadata(row, open, grouped))

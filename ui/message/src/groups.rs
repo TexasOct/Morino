@@ -39,6 +39,11 @@ impl Group {
         self.summary.is_active()
     }
 
+    /// Failed or errored children currently folded into this chain.
+    pub fn error_count(&self) -> u32 {
+        u32::try_from(self.errors.len()).unwrap_or(u32::MAX)
+    }
+
     pub fn operations_label(&self, locale: &super::locale::SessionLocale) -> String {
         use crate::i18n::message::{MessageId, UiValue};
         locale.tr(
@@ -103,14 +108,17 @@ impl ActivityGroups {
         self.locations = vec![Vec::new(); canonical.len()];
         // Process notices and suppressed records join the surrounding work. All
         // body prose and user content stay outside groups regardless of producer
-        // or final-answer phase. Context compaction is the one informational
-        // boundary: it renders as a first-level item and may split the chain
-        // before and after it.
+        // or final-answer phase. Compaction and turn-fatal failures are reading
+        // boundaries: they render as first-level items and split the chain before
+        // and after them. Recoverable tool failures stay children of the chain.
         let eligible = |row: &DisplayRow| {
             !row.sources.iter().any(|source| source.user)
                 && matches!(&row.body,
             DisplayBody::Information(info) if !matches!(info.kind,
                 InformationKind::Compaction
+                    | InformationKind::MessageError
+                    | InformationKind::Notice(
+                        crate::domain::session::message::ExtensionNotificationLevel::Error)
                     | InformationKind::Message(
                         MessageRole::User | MessageRole::Assistant | MessageRole::CompactionSummary)))
         };

@@ -148,6 +148,7 @@ enum Command {
         category: Category,
         submission: u64,
     },
+    FlushCheckpoint(std::sync::mpsc::Sender<Result<(), String>>),
 }
 
 struct RetryOpen {
@@ -166,6 +167,7 @@ enum StoreOpener {
 pub struct LocalStateHandle {
     commands: mpsc::Sender<Command>,
     state: Arc<Mutex<LocalState>>,
+    opened: Arc<AtomicBool>,
     retry: Option<Arc<RetryOpen>>,
 }
 
@@ -229,6 +231,21 @@ impl LocalStateHandle {
             .unwrap_or_else(|p| p.into_inner())
             .error
             .clone()
+    }
+
+    /// Synchronously flush any already-admitted preference writes without
+    /// retiring the worker (safe to call on Inactive/Background transitions).
+    pub fn flush_blocking(&self, timeout: Duration) -> Result<(), String> {
+        if !self.opened.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+        self.commands
+            .try_send(Command::FlushCheckpoint(reply_tx))
+            .map_err(|error| error.to_string())?;
+        reply_rx
+            .recv_timeout(timeout)
+            .map_err(|_| "timed out waiting for client preference checkpoint flush".to_owned())?
     }
 
     /// Ask a retryable preference worker whose online store has not opened yet
@@ -437,6 +454,7 @@ impl Preferences {
         let local = LocalStateHandle {
             commands: commands.clone(),
             state: Arc::new(Mutex::new(LocalState::default())),
+            opened: opened_flag.clone(),
             retry: retry_state.clone(),
         };
         let local_output = local.state.clone();
@@ -630,6 +648,10 @@ impl Preferences {
                 // Each explicit Flush keeps its own receipt, bounded so a UI fault
                 // cannot grow this queue without limit.
                 let mut flushes: VecDeque<(Category, u64, ClientFlushReceipt)> = VecDeque::new();
+                let mut checkpoint_flushes: VecDeque<(
+                    std::sync::mpsc::Sender<Result<(), String>>,
+                    ClientFlushReceipt,
+                )> = VecDeque::new();
                 let mut local_pending = false;
                 loop {
                     if stopped.load(Ordering::Acquire) {
@@ -641,7 +663,7 @@ impl Preferences {
                             Some(command) => Some(command),
                             None => break,
                         },
-                        _ = writer_wake.changed(), if pending.iter().any(Option::is_some) || !flushes.is_empty() || local_pending => None,
+                        _ = writer_wake.changed(), if pending.iter().any(Option::is_some) || !flushes.is_empty() || !checkpoint_flushes.is_empty() || local_pending => None,
                         _ = wake.notified() => None,
                     };
                     writer_wake.borrow_and_update();
@@ -766,6 +788,12 @@ impl Preferences {
                                 }
                             }
                         }
+                        Some(Command::FlushCheckpoint(reply)) => match writer.begin_flush() {
+                            Ok(receipt) => checkpoint_flushes.push_back((reply, receipt)),
+                            Err(error) => {
+                                let _ = reply.send(Err(error));
+                            }
+                        },
                         None => {}
                     }
                     while let Some(event) = writer.try_recv() {
@@ -825,6 +853,17 @@ impl Preferences {
                                         revision: Some(revision),
                                         result: result.map(|_| ()),
                                     });
+                                }
+                            }
+                            None => index += 1,
+                        }
+                    }
+                    let mut index = 0;
+                    while index < checkpoint_flushes.len() {
+                        match checkpoint_flushes[index].1.try_poll() {
+                            Some(result) => {
+                                if let Some((reply, _)) = checkpoint_flushes.remove(index) {
+                                    let _ = reply.send(result.map(|_| ()));
                                 }
                             }
                             None => index += 1,
@@ -1894,6 +1933,7 @@ mod tests {
             let local = LocalStateHandle {
                 commands,
                 state: Arc::new(Mutex::new(LocalState::default())),
+                opened: Arc::new(AtomicBool::new(true)),
                 retry: None,
             };
             assert!(local.save_file_tree(choice()).is_err());
@@ -2056,6 +2096,52 @@ mod tests {
             *shutdown.completion.0.lock().unwrap() = Some(Ok(()));
             assert_eq!(shutdown.wait_for_install(), Ok(()));
             assert_eq!(shutdown.wait_for_install(), Ok(()));
+        }
+
+        #[test]
+        fn flush_blocking_persists_debounced_locale_and_keeps_worker_alive() {
+            use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
+
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("client-state-v4.json");
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_time()
+                .build()
+                .unwrap();
+            let open_path = path.clone();
+            let worker = Preferences::start_with_local_retry_on(
+                runtime.handle(),
+                || Ok(SettingsPreferences::default()),
+                move || ClientPreferenceStore::device_local(&open_path).map_err(|e| e.to_string()),
+            )
+            .unwrap();
+            assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
+            worker.activate();
+            let mut selection = Selection::default();
+            selection.apply(next(&worker), Some(&worker));
+            assert!(selection.loaded);
+
+            let local = worker.local_state();
+            selection.select_locale(
+                LocalePreference::Explicit(SupportedLocale::ZhCn),
+                Some(&worker),
+            );
+            local.flush_blocking(Duration::from_secs(2)).unwrap();
+            let saved = ClientPreferenceStore::read_local_document(&path)
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.locale_override.as_deref(), Some("zh-CN"));
+
+            selection.select_locale(
+                LocalePreference::Explicit(SupportedLocale::EnUs),
+                Some(&worker),
+            );
+            local.flush_blocking(Duration::from_secs(2)).unwrap();
+            let saved = ClientPreferenceStore::read_local_document(&path)
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.locale_override.as_deref(), Some("en-US"));
         }
     }
 }

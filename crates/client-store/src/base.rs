@@ -10,8 +10,8 @@ mod private_blob;
 pub mod private_directory;
 
 pub use draft_io::{
-    lock_document, private_directory, private_directory_with_sync, sync_directory,
-    verify_private_directory,
+    lock_document, private_directory, private_directory_with_sandbox_and_sync,
+    private_directory_with_sync, sync_directory, verify_private_directory,
 };
 pub use private_blob::PrivateBlobStore;
 pub use private_directory::Directory;

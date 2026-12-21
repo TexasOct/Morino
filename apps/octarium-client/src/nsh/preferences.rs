@@ -94,40 +94,29 @@ pub(super) fn install(
     // preference store is reached.
     let directory = crate::persistence::preferences::client_directory();
     let local_directory = directory.clone();
-    let file_tree_directory = directory.clone();
     let syntax_directory = directory.join("syntax-resources");
-    #[cfg(not(target_os = "ios"))]
-    let open_remote = crate::persistence::preferences::open_profile_preferences(
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let open_preferences = crate::persistence::preferences::open_profile_preferences(
         crate::nsh::process::profile(),
         directory,
     );
-    #[cfg(target_os = "ios")]
-    let open_remote = move || -> Result<octarium_client_store::ClientPreferenceStore, String> {
-        let _ = &directory;
-        Err("Remote preferences require a paired host".into())
-    };
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let open_preferences =
+        crate::persistence::preferences::open_device_local_preferences(directory);
     let preferences = Preferences::start_with_local_retry_on(
         crate::async_runtime::runtime(),
         move || crate::persistence::preferences::load_local_preferences(&local_directory),
-        open_remote,
+        open_preferences,
     );
     if let Ok(preferences) = &preferences {
         crate::nsh::process::retain_preference_shutdown(preferences.shutdown_handle());
+        crate::nsh::process::retain_preference_flush(preferences.local_state());
     }
-    #[cfg(not(target_os = "ios"))]
-    let file_tree = {
-        let _ = &file_tree_directory;
-        preferences.as_ref().ok().map(|prefs| {
-            Arc::new(crate::persistence::preferences::LocalFileTreePreferences(
-                prefs.local_state(),
-            )) as Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>
-        })
-    };
-    #[cfg(target_os = "ios")]
-    let file_tree: Option<Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>> =
-        Some(Arc::new(
-            crate::persistence::preferences::DeviceFileTreePreferences::load(&file_tree_directory),
-        ));
+    let file_tree = preferences.as_ref().ok().map(|prefs| {
+        Arc::new(crate::persistence::preferences::LocalFileTreePreferences(
+            prefs.local_state(),
+        )) as Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>
+    });
     let version = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
         .filter(|value| !value.is_empty())
         .unwrap_or(env!("CARGO_PKG_VERSION"));
@@ -168,13 +157,8 @@ pub(super) fn install(
     settings.attach_syntax_service(syntax.clone(), Rc::new(syntax::pick_resource));
     let ready = settings.local_ready();
     let activate = settings.clone();
-    // The online phase opens the daemon's preference store over the local Unix
-    // socket. On iOS, paired remote hosts are added explicitly rather than
-    // dialing a sandbox socket, so local client preferences stay offline here.
-    #[cfg(target_os = "ios")]
-    let online = false;
-    #[cfg(target_os = "macos")]
-    let online = true;
+    // Activate the preference store after the initial answer commit so local
+    // effects and queued theme tokens reach the surface first on every platform.
     effect(move || {
         if ready.get() {
             let activate = activate.clone();
@@ -182,9 +166,7 @@ pub(super) fn install(
             // Wait for the next answer commit, not just a timer/mailbox turn:
             // local effects and queued theme tokens must reach the surface first.
             nsh_core::element::after_answer(move || {
-                if online {
-                    activate.activate_preferences();
-                }
+                activate.activate_preferences();
                 local_ready.store(true, std::sync::atomic::Ordering::Release);
             });
         }

@@ -30,9 +30,10 @@ pub(crate) fn profile() -> crate::management::LocalProfile {
         .clone()
 }
 
-/// Whether the iOS shell renders without dialing: the style preview is the
-/// default until an endpoint is configured on the device, and
-/// `MORINO_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
+/// Whether the iOS shell renders without dialing. Simulator builds default to
+/// the offline style preview (`MORINO_IOS_OFFLINE_PREVIEW=0` dials attach-only);
+/// physical device builds default to online attach mode
+/// (`MORINO_IOS_OFFLINE_PREVIEW=1` opts into offline preview).
 #[cfg(target_os = "ios")]
 pub(crate) fn offline_preview() -> bool {
     crate::daemon::ios_offline_preview()
@@ -72,6 +73,29 @@ pub(crate) fn retain_preference_shutdown(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .push(shutdown);
+}
+
+static PREFERENCE_FLUSH: std::sync::Mutex<
+    Vec<octarium_ui_settings::preferences::LocalStateHandle>,
+> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn retain_preference_flush(handle: octarium_ui_settings::preferences::LocalStateHandle) {
+    PREFERENCE_FLUSH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(handle);
+}
+
+pub(crate) fn flush_preferences(timeout: std::time::Duration) {
+    let handles = PREFERENCE_FLUSH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    for handle in handles {
+        if let Err(error) = handle.flush_blocking(timeout) {
+            eprintln!("Preference checkpoint flush: {error}");
+        }
+    }
 }
 
 static PREPARED_PRESENTATION: std::sync::Mutex<Option<Result<PreparedPresentationStore, String>>> =

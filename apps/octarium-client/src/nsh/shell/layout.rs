@@ -454,6 +454,7 @@ impl ShellState {
         if let Some(presentation) = self.presentation() {
             let _ = presentation.flush(Duration::from_millis(500));
         }
+        crate::nsh::process::flush_preferences(Duration::from_millis(500));
     }
 
     pub(super) fn checkpoint_before_install(

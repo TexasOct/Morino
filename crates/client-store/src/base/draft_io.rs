@@ -39,11 +39,27 @@ pub fn private_directory_with_sync(
     path: &Path,
     sync: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
+    #[cfg(target_os = "ios")]
+    let sandbox_root = octarium_paths::private::ios_sandbox_root(path);
+    #[cfg(not(target_os = "ios"))]
+    let sandbox_root: Option<std::path::PathBuf> = None;
+    private_directory_with_sandbox_and_sync(path, sandbox_root.as_deref(), sync)
+}
+
+pub fn private_directory_with_sandbox_and_sync(
+    path: &Path,
+    sandbox_root: Option<&Path>,
+    sync: &mut impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let at_sandbox_root = sandbox_root == Some(path);
+    let parent = (!at_sandbox_root)
+        .then(|| {
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+        })
+        .flatten();
     if let Some(parent) = parent {
-        private_directory_with_sync(parent, sync)?;
+        private_directory_with_sandbox_and_sync(parent, sandbox_root, sync)?;
     }
     if !path.is_dir() {
         let mut builder = fs::DirBuilder::new();
@@ -111,4 +127,59 @@ pub fn lock_document(_path: &Path) -> Result<fs::File, BackendError> {
         ErrorCode::Unsupported,
         "durable composer locking is unavailable on this platform",
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn ios_sandbox_root_stops_sync_and_creates_private_dirs_under_readonly_home() {
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join("container");
+        let app_support = home.join("Library").join("Application Support");
+        fs::create_dir_all(&app_support).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let sandbox_root = octarium_paths::private::ios_sandbox_root_for(
+            &app_support.join("Morino/client/client-presentation"),
+            Some(&home),
+        );
+        assert_eq!(sandbox_root.as_deref(), Some(app_support.as_path()));
+
+        for leaf in ["client-presentation", "surface-frame"] {
+            let target = app_support.join("Morino").join("client").join(leaf);
+            let mut synced = Vec::new();
+            private_directory_with_sandbox_and_sync(
+                &target,
+                sandbox_root.as_deref(),
+                &mut |path| {
+                    synced.push(path.to_path_buf());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(
+                synced.iter().all(|path| path.starts_with(&app_support)),
+                "must never sync above sandbox root: {synced:?}"
+            );
+            assert!(
+                !synced.contains(&home),
+                "must never sync read-only HOME: {synced:?}"
+            );
+            verify_private_directory(&target).unwrap();
+            for dir in [
+                app_support.join("Morino"),
+                app_support.join("Morino/client"),
+                target,
+            ] {
+                let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "expected 0o700 on {}", dir.display());
+            }
+        }
+
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }

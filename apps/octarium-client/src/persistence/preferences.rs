@@ -52,6 +52,15 @@ pub fn open_profile_preferences(
     }
 }
 
+/// Open a device-local preference store for clients without a local daemon
+/// (e.g. iOS/Android connecting only to paired remote hosts).
+pub fn open_device_local_preferences(
+    directory: std::path::PathBuf,
+) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
+    let path = directory.join("client-state-v4.json");
+    move || ClientPreferenceStore::device_local(&path).map_err(|e| e.to_string())
+}
+
 pub fn open_remote_preferences(
     control: &ClientControl,
     directory: &Path,
@@ -580,5 +589,62 @@ mod tests {
         assert_eq!(store.file_tree(), Some(updated));
         let reloaded = DeviceFileTreePreferences::load(directory.path());
         assert_eq!(reloaded.file_tree(), Some(updated));
+    }
+
+    #[test]
+    fn device_local_preferences_persist_locale_and_appearance_after_flush_and_reopen() {
+        use octarium_domain::settings::{
+            appearance::AppearancePreference,
+            locale::{LocalePreference, SupportedLocale},
+        };
+        use octarium_ui_settings::{
+            preferences::{Preferences, Update},
+            selection::Selection,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let local_dir = directory.path().to_path_buf();
+        let open_dir = directory.path().to_path_buf();
+        let worker = Preferences::start_with_local_retry_on(
+            crate::async_runtime::runtime(),
+            move || load_local_preferences(&local_dir),
+            open_device_local_preferences(open_dir),
+        )
+        .unwrap();
+
+        let next = |worker: &Preferences| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                if let Some(update) = worker.take_next() {
+                    return update;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for preference update"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+
+        assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
+        worker.activate();
+        let mut selection = Selection::default();
+        selection.apply(next(&worker), Some(&worker));
+        assert!(selection.loaded);
+
+        selection.select_locale(
+            LocalePreference::Explicit(SupportedLocale::ZhCn),
+            Some(&worker),
+        );
+        selection.select(AppearancePreference::Dark, Some(&worker));
+        worker
+            .local_state()
+            .flush_blocking(std::time::Duration::from_secs(2))
+            .unwrap();
+        drop(worker);
+
+        let reloaded = load_local_preferences(directory.path()).unwrap();
+        assert_eq!(reloaded.locale_override.as_deref(), Some("zh-CN"));
+        assert_eq!(reloaded.appearance, AppearancePreference::Dark);
     }
 }

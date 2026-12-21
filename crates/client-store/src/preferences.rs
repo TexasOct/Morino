@@ -272,6 +272,8 @@ pub struct ClientPreferenceStore {
     /// A detached client document uses daemon readback for validation only.
     /// It never opens the backend generation or its activation manifest.
     remote: Option<remote::RemoteClientStore>,
+    /// Device-local preference document for clients without a local daemon.
+    local: Option<remote::LocalClientStore>,
     /// Backend-side paired split-store hook injected by `octarium-store`.
     paired: Option<Arc<dyn PairedBackendAccess>>,
 }
@@ -286,6 +288,7 @@ impl ClientPreferenceStore {
             paths,
             generation: generation.into(),
             remote: None,
+            local: None,
             paired: Some(paired),
         }
     }
@@ -396,6 +399,9 @@ impl ClientPreferenceStore {
 
     /// Backend namespace validated by this writer's bootstrap.
     pub fn backend_id(&self) -> Result<octarium_api::BackendId, ClientPreferenceError> {
+        if let Some(local) = &self.local {
+            return Ok(local.backend.clone());
+        }
         Ok(self.read_backend()?.backend_id)
     }
 
@@ -404,10 +410,13 @@ impl ClientPreferenceStore {
     }
 
     pub fn client_state_path(&self) -> std::path::PathBuf {
-        self.remote.as_ref().map_or_else(
-            || self.paths.client_state_path(&self.generation),
-            |remote| remote.path.clone(),
-        )
+        if let Some(remote) = &self.remote {
+            remote.path.clone()
+        } else if let Some(local) = &self.local {
+            local.path.clone()
+        } else {
+            self.paths.client_state_path(&self.generation)
+        }
     }
 
     /// File drafts in this client's existing generation and namespace. The
@@ -611,6 +620,46 @@ impl ClientPreferenceStore {
     }
 
     pub fn apply_update(&self, update: &ClientStateUpdate) -> Result<(), ClientPreferenceError> {
+        if let Some(local) = &self.local {
+            if !update.file_languages.is_empty()
+                || update.navigation.is_some()
+                || update.active_workspace.is_some()
+                || !update.snapshots.is_empty()
+                || !update.workspace_removals.is_empty()
+            {
+                return Err(ClientPreferenceError::Encoding(
+                    "backend-scoped preference updates require a daemon registry".into(),
+                ));
+            }
+            let _write_guard = crate::SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
+                ClientPreferenceError::Io("split-state write lock is poisoned".into())
+            })?;
+            let mut client = self.read_device_local(local)?;
+            if let Some(preferences) = &update.preferences {
+                client.appearance = preferences.appearance;
+                client.theme_preset = preferences.theme_preset;
+                client.locale_override = preferences.locale_override.clone();
+            }
+            if let Some(id) = &update.syntax_light {
+                client.syntax_themes.light = id.clone();
+            }
+            if let Some(id) = &update.syntax_dark {
+                client.syntax_themes.dark = id.clone();
+            }
+            client.shortcuts.apply(&update.shortcuts);
+            if let Some(fonts) = &update.fonts {
+                client.fonts = fonts.clone();
+            }
+            if let Some(materials) = update.materials {
+                client.materials = materials;
+            }
+            if let Some(preferences) = update.file_tree {
+                client.file_tree = preferences;
+            }
+            client.validate_local()?;
+            write_client_state_atomic(&local.path, &client)?;
+            return Ok(());
+        }
         let remote_backend = self
             .remote
             .as_ref()
@@ -850,6 +899,9 @@ impl ClientPreferenceStore {
     }
 
     pub fn read_validated_client(&self) -> Result<ClientStateV4, ClientPreferenceError> {
+        if let Some(local) = &self.local {
+            return self.read_device_local(local);
+        }
         self.read_validated_pair().map(|(client, _)| client)
     }
 

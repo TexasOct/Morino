@@ -8,6 +8,12 @@ use super::{ClientPreferenceError, ClientPreferenceStore, ClientStateV4, Registr
 
 const CLIENT_GENERATION: &str = "remote-client-v1";
 
+#[derive(Clone, Debug)]
+pub(super) struct LocalClientStore {
+    pub(super) path: PathBuf,
+    pub(super) backend: BackendId,
+}
+
 #[derive(Clone)]
 pub(super) struct RemoteClientStore {
     pub(super) path: PathBuf,
@@ -167,8 +173,64 @@ impl ClientPreferenceStore {
             ),
             generation: CLIENT_GENERATION.into(),
             remote: Some(source),
+            local: None,
             paired: None,
         })
+    }
+
+    /// Open a device-local client preference document without requiring a
+    /// daemon registry (used on mobile clients that only attach to paired
+    /// remote hosts). Existing corrupt or wrong-generation files are refused
+    /// rather than overwritten.
+    pub fn device_local(path: impl Into<PathBuf>) -> Result<Self, ClientPreferenceError> {
+        let path = path.into();
+        let backend = BackendId::parse("local").expect("local backend");
+        let _write = crate::SPLIT_STORE_WRITE_LOCK
+            .write()
+            .map_err(|_| ClientPreferenceError::Io("split-state write lock is poisoned".into()))?;
+        if path
+            .try_exists()
+            .map_err(|e| ClientPreferenceError::Io(e.to_string()))?
+        {
+            let state: ClientStateV4 = super::read_document(&path)?;
+            if state.generation != CLIENT_GENERATION {
+                return Err(ClientPreferenceError::Encoding(
+                    "detached client generation mismatch".into(),
+                ));
+            }
+            state.validate_local()?;
+        }
+        Ok(Self {
+            paths: super::SplitStorePaths::new(
+                path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+            ),
+            generation: CLIENT_GENERATION.into(),
+            remote: None,
+            local: Some(LocalClientStore { path, backend }),
+            paired: None,
+        })
+    }
+
+    pub(super) fn read_device_local(
+        &self,
+        local: &LocalClientStore,
+    ) -> Result<ClientStateV4, ClientPreferenceError> {
+        let state = match super::read_document::<ClientStateV4>(&local.path) {
+            Ok(state) => state,
+            Err(ClientPreferenceError::NotActivated) => {
+                let mut state = ClientStateV4::new(CLIENT_GENERATION.into(), local.backend.clone());
+                state.backends.clear();
+                return Ok(state);
+            }
+            Err(error) => return Err(error),
+        };
+        if state.generation != CLIENT_GENERATION {
+            return Err(ClientPreferenceError::Encoding(
+                "detached client generation mismatch".into(),
+            ));
+        }
+        state.validate_local()?;
+        Ok(state)
     }
 
     /// Supply authoritative revision readback for captured client removals.
@@ -738,5 +800,122 @@ mod tests {
                 .remote_file_language_patch(&workspace, "../escape", None)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn device_local_persists_all_global_preferences_across_cold_reopen() {
+        use octarium_domain::settings::{
+            file_tree::{
+                FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
+            },
+            fonts::FontPreferences,
+            material::{MaterialIntensity, MaterialPreferences},
+            syntax::SyntaxThemePatch,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client-state-v4.json");
+        let store = ClientPreferenceStore::device_local(&path).unwrap();
+        assert_eq!(store.load_document().unwrap().locale_override, None);
+
+        let prefs = ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Amber,
+            Some("zh-CN".into()),
+        );
+        let fonts = FontPreferences {
+            ui: Some("SF Pro".into()),
+            ..Default::default()
+        };
+        let materials = MaterialPreferences {
+            enabled: false,
+            intensity: MaterialIntensity::new(64).unwrap(),
+        };
+        let file_tree = FileTreePreferences {
+            field: Field::Modified,
+            direction: Direction::Descending,
+            show_hidden: false,
+        };
+        store.apply(&prefs).unwrap();
+        store.apply_fonts(fonts.clone()).unwrap();
+        store.apply_materials(materials).unwrap();
+        store
+            .apply_syntax_theme_patch(SyntaxThemePatch::Dark(Some("midnight".into())))
+            .unwrap();
+        store.apply_file_tree(file_tree).unwrap();
+        drop(store);
+
+        let loaded = ClientPreferenceStore::read_local_document(&path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.appearance, AppearancePreference::Dark);
+        assert_eq!(loaded.theme_preset, ThemePreset::Amber);
+        assert_eq!(loaded.locale_override.as_deref(), Some("zh-CN"));
+        assert_eq!(loaded.fonts, fonts);
+        assert_eq!(loaded.materials, materials);
+        assert_eq!(loaded.syntax_themes.dark.as_deref(), Some("midnight"));
+        assert_eq!(loaded.file_tree, file_tree);
+
+        let reopened = ClientPreferenceStore::device_local(&path).unwrap();
+        assert_eq!(reopened.load_document().unwrap(), loaded);
+    }
+
+    #[test]
+    fn device_local_preserves_existing_backends_and_rejects_backend_scoped_updates_and_corrupt_files()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client-state-v4.json");
+        let existing_backend = backend();
+        let mut seed = ClientStateV4::new(CLIENT_GENERATION.into(), existing_backend.clone());
+        seed.locale_override = Some("en-US".into());
+        super::super::write_client_state_atomic(&path, &seed).unwrap();
+
+        let store = ClientPreferenceStore::device_local(&path).unwrap();
+        store
+            .apply(&ClientPreferences::new(
+                AppearancePreference::Dark,
+                ThemePreset::Blue,
+                Some("zh-CN".into()),
+            ))
+            .unwrap();
+        let updated = store.load_document().unwrap();
+        assert_eq!(updated.backends, seed.backends);
+        assert_eq!(updated.locale_override.as_deref(), Some("zh-CN"));
+
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            store
+                .apply_update(&ClientStateUpdate {
+                    navigation: Some(super::super::ClientNavigation {
+                        backend_id: existing_backend,
+                        project_order: Vec::new(),
+                        workspace_order: Vec::new(),
+                        active_workspace: None,
+                    }),
+                    ..Default::default()
+                })
+                .is_err()
+        );
+        assert!(
+            store
+                .apply(&ClientPreferences::new(
+                    AppearancePreference::Light,
+                    ThemePreset::Blue,
+                    Some("bad\nlocale".into()),
+                ))
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let mut wrong_gen = updated;
+        wrong_gen.generation = "wrong-gen".into();
+        let wrong_bytes = serde_json::to_vec(&wrong_gen).unwrap();
+        std::fs::write(&path, &wrong_bytes).unwrap();
+        assert!(ClientPreferenceStore::device_local(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), wrong_bytes);
+
+        std::fs::write(&path, b"corrupt").unwrap();
+        assert!(ClientPreferenceStore::device_local(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
     }
 }

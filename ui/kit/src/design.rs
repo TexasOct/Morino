@@ -641,16 +641,29 @@ pub mod surfaces {
 pub mod material {
     pub const SHELL_TINT: f32 = 0.72;
     const SHELL_OPACITY_FLOOR: f32 = 0.58;
-    // AppKit retains its system tint under our fill; leave more of it visible.
-    const APPKIT_SHELL_OPACITY_FLOOR: f32 = 0.46;
+    // AppKit's `HUDWindow` material keeps a native frosted tint under our fill
+    // (0.48 light, 0.40 dark, at the same 30pt blur radius as GPUI's stripped
+    // `BlurredView`). Solving `(1 - sys) * (1 - app) = 1 - gpui` aligns
+    // AppKit's effective desktop transmission 1:1 with GPUI across 0..=100%.
+    const APPKIT_BACKDROP_LIGHT_ALPHA: f32 = 0.48;
+    const APPKIT_BACKDROP_DARK_ALPHA: f32 = 0.40;
+    const APPKIT_SHELL_OPACITY_FLOOR_LIGHT: f32 =
+        1.0 - (1.0 - SHELL_OPACITY_FLOOR) / (1.0 - APPKIT_BACKDROP_LIGHT_ALPHA);
+    const APPKIT_SHELL_OPACITY_FLOOR_DARK: f32 =
+        1.0 - (1.0 - SHELL_OPACITY_FLOOR) / (1.0 - APPKIT_BACKDROP_DARK_ALPHA);
 
     /// Keep foreground chrome readable over the desktop at every tint level.
     pub const fn shell_opacity(tint: f32) -> f32 {
         opacity_from_floor(SHELL_OPACITY_FLOOR, tint)
     }
 
-    pub(crate) const fn appkit_shell_opacity(tint: f32) -> f32 {
-        opacity_from_floor(APPKIT_SHELL_OPACITY_FLOOR, tint)
+    pub const fn appkit_shell_opacity(tint: f32, dark: bool) -> f32 {
+        let floor = if dark {
+            APPKIT_SHELL_OPACITY_FLOOR_DARK
+        } else {
+            APPKIT_SHELL_OPACITY_FLOOR_LIGHT
+        };
+        opacity_from_floor(floor, tint)
     }
 
     const fn opacity_from_floor(floor: f32, tint: f32) -> f32 {
@@ -1668,6 +1681,31 @@ mod tests {
             assert!((0.0..=1.0).contains(&tint));
             assert!(tint > previous);
             previous = tint;
+        }
+    }
+
+    #[test]
+    fn appkit_shell_opacity_matches_gpui_effective_transmission() {
+        use octarium_domain::settings::material::MaterialIntensity;
+        for (dark, backdrop_alpha) in [(false, 0.48_f32), (true, 0.40_f32)] {
+            let mut previous = -1.0;
+            for percent in 0..=100 {
+                let tint = super::material::shell_tint(MaterialIntensity::new(percent).unwrap());
+                let appkit = super::material::appkit_shell_opacity(tint, dark);
+                let gpui = super::material::shell_opacity(tint);
+                assert!((0.0..=1.0).contains(&appkit));
+                assert!(appkit > previous, "dark={dark} percent={percent}");
+                previous = appkit;
+                if percent == 100 {
+                    assert_eq!(appkit, 1.0);
+                }
+                let appkit_transmission = (1.0 - backdrop_alpha) * (1.0 - appkit);
+                let gpui_transmission = 1.0 - gpui;
+                assert!(
+                    (appkit_transmission - gpui_transmission).abs() <= 1e-5,
+                    "dark={dark} percent={percent}: appkit_tx={appkit_transmission} gpui_tx={gpui_transmission}"
+                );
+            }
         }
     }
 

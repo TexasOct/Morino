@@ -139,7 +139,7 @@ pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
         .macos_backdrop(move || {
             (appkit && mode.get() == SurfaceMode::Vibrancy).then(|| {
                 let mut backdrop = MacOsBackdrop::default();
-                backdrop.material = MacOsBackdropMaterial::UnderWindowBackground;
+                backdrop.material = MacOsBackdropMaterial::HudWindow;
                 backdrop.blending = MacOsBackdropBlending::BehindWindow;
                 backdrop.state = MacOsBackdropState::Active;
                 backdrop
@@ -147,10 +147,10 @@ pub(crate) fn shell_background(host: Host, mode: Memo<SurfaceMode>) -> View {
         })
         .bg(fill)
         .bg_linear(deg(162.0))
-        .gradient_from(style::shell_sky_top(appkit))
+        .gradient_from(style::shell_sky_top())
         .gradient_via(AdaptiveColor::TRANSPARENT)
         .gradient_via_position(percentage(0.55))
-        .gradient_to(style::shell_sky_bottom(appkit))
+        .gradient_to(style::shell_sky_bottom())
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -278,12 +278,41 @@ mod tests {
         let shell = app.labels["Shell material"];
         let content = app.labels["Card material"];
         let alpha = |app: &Harness| app.styles[&shell].background_color.0 & 0xff;
+        let expected_byte = |percent: u8, dark: bool| {
+            let a = octarium_ui_kit::design::material::appkit_shell_opacity(
+                percent as f32 / 100.0,
+                dark,
+            );
+            nsh_core::Color::from(nsh_core::color::rgb(0).to_hsla().alpha(a)).0 & 0xff
+        };
         for dark in [false, true] {
+            let backdrop_alpha = if dark { 0.40_f32 } else { 0.48_f32 };
+            app.core.set_appearance(if dark {
+                nsh_core::platform::Appearance::Dark
+            } else {
+                nsh_core::platform::Appearance::Light
+            });
             app.core
                 .set_environment(environment(WindowMode::Normal, dark));
             app.settle();
             app.press("Allow transparency");
-            for (percent, expected) in [(0, 117), (37, 168), (72, 216), (88, 238), (100, 255)] {
+            let cases = if dark {
+                [(0, 77), (37, 143), (72, 205), (88, 234), (100, 255)]
+            } else {
+                [(0, 49), (37, 125), (72, 197), (88, 230), (100, 255)]
+            };
+            for (percent, expected) in cases {
+                assert_eq!(expected, expected_byte(percent, dark));
+                let gpui_alpha =
+                    octarium_ui_kit::design::material::shell_opacity(percent as f32 / 100.0);
+                let appkit_alpha = octarium_ui_kit::design::material::appkit_shell_opacity(
+                    percent as f32 / 100.0,
+                    dark,
+                );
+                assert!(
+                    ((1.0 - backdrop_alpha) * (1.0 - appkit_alpha) - (1.0 - gpui_alpha)).abs()
+                        <= 1e-5
+                );
                 app.press(&format!("{percent}% frosting"));
                 let workspace_alpha = |app: &Harness| {
                     app.styles[&app.labels["Workspace material"]]
@@ -350,7 +379,6 @@ mod tests {
         let shell = app.labels["Shell material"];
         let content = app.labels["Card material"];
         let alpha = |app: &Harness| app.styles[&shell].background_color.0 & 0xff;
-        let material_alpha = 216;
         assert_eq!(
             alpha(&app),
             255,
@@ -358,7 +386,12 @@ mod tests {
         );
         assert!(app.styles[&shell].macos_backdrop.is_none());
 
-        for dark in [false, true] {
+        for (dark, material_alpha) in [(false, 197), (true, 205)] {
+            app.core.set_appearance(if dark {
+                nsh_core::platform::Appearance::Dark
+            } else {
+                nsh_core::platform::Appearance::Light
+            });
             app.core
                 .set_environment(environment(WindowMode::Normal, dark));
             app.settle();
@@ -371,7 +404,7 @@ mod tests {
                 .expect("AppKit shell backdrop");
             assert_eq!(
                 backdrop.material,
-                nsh_core::MacOsBackdropMaterial::UnderWindowBackground
+                nsh_core::MacOsBackdropMaterial::HudWindow
             );
             assert_eq!(
                 backdrop.blending,

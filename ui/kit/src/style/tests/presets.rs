@@ -116,7 +116,7 @@ fn PresetFixture() -> impl IntoElement {
                 .label("Surface card")
                 .bg(surface_fill(SurfaceRole::Card)),
         )
-        .child(view().label("Sky top").bg(shell_sky_top(false)))
+        .child(view().label("Sky top").bg(shell_sky_top()))
         .child(view().label("Status danger").bg(color(ColorRole::Danger)))
         .child(view().label("Selection").bg(color(ColorRole::Selection)))
         .child(

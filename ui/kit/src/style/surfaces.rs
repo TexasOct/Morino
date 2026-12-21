@@ -249,13 +249,13 @@ fn resolved(
         });
         let pair = palette_for(super::preset::current_preset(), mode, role, intensity);
         let [light, dark] = if border { pair.edge } else { pair.fill };
-        let color = |mut paint: Paint| {
+        let color = |mut paint: Paint, dark: bool| {
             if appkit_shell && mode == SurfaceMode::Vibrancy {
-                paint.alpha = crate::design::material::appkit_shell_opacity(intensity);
+                paint.alpha = crate::design::material::appkit_shell_opacity(intensity, dark);
             }
             hsla(paint)
         };
-        AdaptiveColor::new(color(light), color(dark))
+        AdaptiveColor::new(color(light, false), color(dark, true))
     }
 }
 
@@ -282,19 +282,18 @@ enum SkyStop {
     Bottom,
 }
 
-pub fn shell_sky_top(appkit_shell: bool) -> impl Fn() -> AdaptiveColor + 'static {
-    shell_sky_stop(SkyStop::Top, 0.42, 0.45, appkit_shell)
+pub fn shell_sky_top() -> impl Fn() -> AdaptiveColor + 'static {
+    shell_sky_stop(SkyStop::Top, 0.42, 0.45)
 }
 
-pub fn shell_sky_bottom(appkit_shell: bool) -> impl Fn() -> AdaptiveColor + 'static {
-    shell_sky_stop(SkyStop::Bottom, 0.52, 0.48, appkit_shell)
+pub fn shell_sky_bottom() -> impl Fn() -> AdaptiveColor + 'static {
+    shell_sky_stop(SkyStop::Bottom, 0.52, 0.48)
 }
 
 fn shell_sky_stop(
     stop: SkyStop,
     light_alpha: f32,
     dark_alpha: f32,
-    appkit_shell: bool,
 ) -> impl Fn() -> AdaptiveColor + 'static {
     let material = use_context::<ShellMaterial>();
     move || {
@@ -304,12 +303,9 @@ fn shell_sky_stop(
         let intensity = material.as_ref().map_or(0.72, |m| {
             crate::design::material::shell_tint(m.intensity.get())
         });
-        let scale = match (mode, appkit_shell) {
-            (SurfaceMode::Solid, _) => 1.0,
-            (SurfaceMode::Vibrancy, true) => {
-                crate::design::material::appkit_shell_opacity(intensity)
-            }
-            (SurfaceMode::Vibrancy, false) => crate::design::material::shell_opacity(intensity),
+        let scale = match mode {
+            SurfaceMode::Solid => 1.0,
+            SurfaceMode::Vibrancy => crate::design::material::shell_opacity(intensity),
         };
         let sp = crate::design::surface_palette(super::preset::current_preset());
         let pair = match stop {

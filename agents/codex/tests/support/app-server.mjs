@@ -8,7 +8,7 @@ const mode = startupWarning ? "rich" : requestedMode;
 const readOnly = mode.includes("read-only");
 const send = value => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (request, result) => send({ id: request.id, result });
-let initialized = false, thread = false, turn, turnCount = 0, selectedModel="fixture-model",effort="medium",name=null;
+let initialized = false, thread = false, turn, turnCount = 0, steerCount = 0, selectedModel="fixture-model",effort="medium",name=null;
 let history = [], stateFile, effectiveSandbox, selectedStartPolicy = null;
 const remember = (turnId, item) => { history.push({ turnId, item, completedAtMs: Date.now() }); fs.writeFileSync(stateFile, JSON.stringify({history,turnCount})); };
 const loadHistory = () => {
@@ -166,6 +166,14 @@ for await (const line of read) {
     reply(request, {
       data: [{ cwd: request.params?.cwds?.[0] ?? process.cwd(), skills, errors: [] }],
     });
+  } else if (request.method === "turn/steer") {
+    assert.ok(thread); assert.equal(request.params.threadId, "native-thread");
+    assert.ok(turn); assert.equal(request.params.expectedTurnId, turn);
+    const notify = (method, params) => send({ method, params: { threadId: "native-thread", ...params } });
+    const user = { id: `steer-${++steerCount}`, type: "userMessage", content: request.params.input };
+    remember(turn, user);
+    notify("item/completed", { turnId: turn, item: user, completedAtMs: 2 });
+    reply(request, { turnId: turn });
   } else if (request.method === "turn/start") {
     assert.ok(thread); assert.equal(request.params.threadId, "native-thread");
     if (mode === "malformed") { process.stdout.write("not-json\n"); continue; }

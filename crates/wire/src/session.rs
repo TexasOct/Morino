@@ -78,11 +78,14 @@ impl From<WirePromptMode> for api::commands::PromptMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WireQueueItemAction {
     Edit,
+    ReplaceText { text: String },
     Delete,
     Priority,
+    MoveUp,
+    MoveDown,
     SendNow,
     Resume,
 }
@@ -91,8 +94,11 @@ impl From<api::commands::QueueItemAction> for WireQueueItemAction {
     fn from(value: api::commands::QueueItemAction) -> Self {
         match value {
             api::commands::QueueItemAction::Edit => Self::Edit,
+            api::commands::QueueItemAction::ReplaceText { text } => Self::ReplaceText { text },
             api::commands::QueueItemAction::Delete => Self::Delete,
             api::commands::QueueItemAction::Priority => Self::Priority,
+            api::commands::QueueItemAction::MoveUp => Self::MoveUp,
+            api::commands::QueueItemAction::MoveDown => Self::MoveDown,
             api::commands::QueueItemAction::SendNow => Self::SendNow,
             api::commands::QueueItemAction::Resume => Self::Resume,
         }
@@ -103,8 +109,11 @@ impl From<WireQueueItemAction> for api::commands::QueueItemAction {
     fn from(value: WireQueueItemAction) -> Self {
         match value {
             WireQueueItemAction::Edit => Self::Edit,
+            WireQueueItemAction::ReplaceText { text } => Self::ReplaceText { text },
             WireQueueItemAction::Delete => Self::Delete,
             WireQueueItemAction::Priority => Self::Priority,
+            WireQueueItemAction::MoveUp => Self::MoveUp,
+            WireQueueItemAction::MoveDown => Self::MoveDown,
             WireQueueItemAction::SendNow => Self::SendNow,
             WireQueueItemAction::Resume => Self::Resume,
         }
@@ -1247,7 +1256,7 @@ impl TryFrom<&api::commands::QueueItemReceipt> for WireQueueItemReceipt {
             operation: (&value.operation).into(),
             lease: (&value.lease).into(),
             item: WireQueueItemId::try_from(&value.item)?,
-            action: value.action.into(),
+            action: value.action.clone().into(),
             disposition: value.disposition.into(),
             recovery: value.recovery.iter().map(Into::into).collect(),
             error: value.error.as_ref().map(Into::into),
@@ -1264,7 +1273,7 @@ impl TryFrom<WireQueueItemReceipt> for api::commands::QueueItemReceipt {
             operation: value.operation.to_api()?,
             lease: value.lease.to_api()?,
             item: value.item.try_into()?,
-            action: value.action.into(),
+            action: value.action.clone().into(),
             disposition: value.disposition.into(),
             recovery: value.recovery.into_iter().map(Into::into).collect(),
             error: value.error.map(|error| error.to_api()),

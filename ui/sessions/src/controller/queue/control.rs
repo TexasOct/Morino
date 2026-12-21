@@ -48,8 +48,13 @@ pub struct StopIntent {
     pub submission: u64,
     pub target: StopTarget,
 }
+pub struct ClearIntent {
+    pub submission: u64,
+    pub target: StopTarget,
+}
 struct Original {
     target: StopTarget,
+    clear_only: bool,
     handle: RequestHandle<CommandResult>,
     terminal: bool,
     blocked: bool,
@@ -73,8 +78,18 @@ impl Stops {
             self.originals
                 .iter()
                 .rev()
-                .find(|original| original.target.lease == target.lease)
+                .find(|original| !original.clear_only && original.target.lease == target.lease)
         });
+        let clear_feedback: Vec<_> = target
+            .as_ref()
+            .into_iter()
+            .flat_map(|target| {
+                self.originals
+                    .iter()
+                    .filter(|o| o.clear_only && o.target.lease == target.lease)
+                    .flat_map(|o| o.feedback.iter().cloned())
+            })
+            .collect();
         let visible =
             snapshot.runtime.blocks_archive() && snapshot.runtime != RuntimeState::Starting;
         StopView {
@@ -95,6 +110,7 @@ impl Stops {
                         )),
                     )
                 })
+                .chain(clear_feedback)
                 .collect(),
         }
         .valid_target()
@@ -118,6 +134,7 @@ impl Stops {
         let valid = valid_request(handle.id(), &intent.target.lease.service);
         self.originals.push(Original {
             target: intent.target,
+            clear_only: false,
             handle,
             terminal: false,
             blocked: true,
@@ -133,6 +150,52 @@ impl Stops {
             receipt: None,
             validated_clear: None,
             restored: false,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn submit_clear(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: ClearIntent,
+    ) -> Result<(), String> {
+        let target = StopTarget::from_snapshot(&backend.identity(), snapshot)
+            .ok_or_else(|| "Clear was not submitted: no active runtime target.".to_owned())?;
+        if target != intent.target
+            || snapshot.transition_prepared
+            || matches!(
+                snapshot.runtime,
+                RuntimeState::Starting | RuntimeState::Stopping
+            )
+            || snapshot.queue.is_empty()
+        {
+            return Err("Clear was not submitted: queue or runtime changed.".into());
+        }
+        let handle = backend
+            .command(Command::ClearQueue {
+                lease: intent.target.lease.clone(),
+            })
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
+        let valid = valid_request(handle.id(), &intent.target.lease.service);
+        self.originals.push(Original {
+            target: intent.target,
+            clear_only: true,
+            handle,
+            terminal: false,
+            blocked: true,
+            feedback: (!valid).then(|| {
+                (
+                    UiText::verbatim(
+                        "Clear request identity is invalid. Outcome unknown; no replay.",
+                    ),
+                    FeedbackLevel::Warning,
+                )
+            }),
+            ambiguous_restore: false,
+            receipt: None,
+            validated_clear: None,
+            restored: true,
         });
         Ok(())
     }
@@ -168,7 +231,25 @@ impl Stops {
                 Ok(CommandResult::QueueControlled(receipt))
                     if correlated
                         && receipt.request == *original.handle.id()
+                        && receipt.kind == QueueControlKind::ClearQueue
+                        && original.clear_only
+                        && receipt.lease == original.target.lease
+                        && valid_request(&receipt.operation, service) =>
+                {
+                    original.blocked = receipt
+                        .clear
+                        .as_ref()
+                        .err()
+                        .is_some_and(|error| uncertain(error.code));
+                    original.feedback = phase_feedback(receipt.clear.as_ref().err(), None);
+                    original.restored = true;
+                    original.receipt = Some(CommandResult::QueueControlled(receipt));
+                }
+                Ok(CommandResult::QueueControlled(receipt))
+                    if correlated
+                        && receipt.request == *original.handle.id()
                         && receipt.kind == QueueControlKind::StopWork
+                        && !original.clear_only
                         && receipt.lease == original.target.lease
                         && valid_request(&receipt.operation, service) =>
                 {
@@ -449,6 +530,7 @@ mod tests {
                     lease: lease.clone(),
                     incarnation: 2,
                 },
+                clear_only: false,
                 handle,
                 terminal: false,
                 blocked: true,

@@ -1222,7 +1222,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
         let (key, lease, ids) = queued(&mut h);
         let subscription = h.backend.handle().snapshot_subscribe(vec![], None).unwrap();
         let before = h.command_count("prompt");
-        let command = begin(&mut h, &lease, &ids[2], action);
+        let command = begin(&mut h, &lease, &ids[2], action.clone());
         assert!(snapshot(&mut h, &key).queue.iter().all(|p| !p.mutable));
         clear(&mut h, &key, &lease);
         let count = if action == QueueItemAction::Priority {
@@ -1879,4 +1879,145 @@ fn typed_item_stop_abort_failure_is_retained_with_exact_recovery() {
         receipt(&command).error.as_ref().unwrap().code,
         ErrorCode::Rejected
     );
+}
+
+#[test]
+fn replace_text_edits_in_place_preserving_slot_and_images_and_rejects_empty() {
+    let mut h = harness();
+    let (key, lease, ids) = queued(&mut h);
+    let command = begin(
+        &mut h,
+        &lease,
+        &ids[1],
+        QueueItemAction::ReplaceText {
+            text: "  edited middle  ".into(),
+        },
+    );
+    clear(&mut h, &key, &lease);
+    let mut texts = Vec::new();
+    for (index, expected_id) in ids.iter().enumerate() {
+        let replay = h.issued("prompt");
+        let wire = h
+            .trace
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .find(|(_, id, _)| id == &replay)
+            .unwrap()
+            .2
+            .clone();
+        texts.push(wire["message"].as_str().unwrap().to_owned());
+        assert_eq!(
+            wire["images"][0],
+            serde_json::json!({"type":"image","data":"YWJj","mimeType":"image/png"})
+        );
+        h.reply(
+            &key,
+            lease.generation,
+            &replay,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        let inventory = h.worker.state.services.runtime.queue_inventory(&lease);
+        assert_eq!(inventory.len(), index + 1);
+        assert_eq!(inventory[index].0, *expected_id);
+    }
+    let result = receipt(&command);
+    assert_eq!(result.disposition, QueueItemDisposition::Applied);
+    assert!(result.recovery.is_empty());
+    assert_eq!(texts, ["same", "edited middle", "same"]);
+
+    // Reject whitespace-only text when the queued item has no images.
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "typed-items-empty-check");
+    h.settle_attached_settings(&key);
+    let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
+    let first = h.issued("prompt");
+    h.reply(&key, lease.generation, &first, true, None);
+    let api = h.backend.handle();
+    let send = api
+        .command(Command::PromptWithImages {
+            session: key.clone(),
+            text: "plain".into(),
+            images: vec![],
+            mode: PromptMode::FollowUp,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    h.drain_runtime();
+    assert!(matches!(
+        send.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
+    ));
+    let request = h.issued("prompt");
+    h.reply(
+        &key,
+        lease.generation,
+        &request,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    update(
+        &mut h,
+        &key,
+        lease.generation,
+        serde_json::json!({"type":"queue_update","steering":[],"followUp":["plain"]}),
+    );
+    let item = snapshot(&mut h, &key).queue[0].item.clone();
+    let refused = api
+        .command(Command::ChangeQueueItem {
+            lease,
+            item,
+            action: QueueItemAction::ReplaceText { text: "   ".into() },
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        refused.try_poll().unwrap(),
+        RequestPoll::Ready(Err(e)) if e.code == ErrorCode::InvalidInput
+    ));
+}
+
+#[test]
+fn move_up_and_move_down_reorder_within_lane_and_refuse_boundaries() {
+    let mut h = harness();
+    let (key, lease, ids) = queued(&mut h);
+    let api = h.backend.handle();
+    for (item, action) in [
+        (&ids[0], QueueItemAction::MoveUp),
+        (&ids[0], QueueItemAction::MoveDown),
+        (&ids[1], QueueItemAction::MoveUp),
+        (&ids[2], QueueItemAction::MoveDown),
+    ] {
+        let refused = api
+            .command(Command::ChangeQueueItem {
+                lease: lease.clone(),
+                item: item.clone(),
+                action,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(
+            refused.try_poll().unwrap(),
+            RequestPoll::Ready(Err(e)) if e.code == ErrorCode::StaleRevision
+        ));
+    }
+    let move_up = begin(&mut h, &lease, &ids[2], QueueItemAction::MoveUp);
+    clear(&mut h, &key, &lease);
+    let expected = [ids[0].clone(), ids[2].clone(), ids[1].clone()];
+    for (index, expected_id) in expected.iter().enumerate() {
+        let replay = h.issued("prompt");
+        h.reply(
+            &key,
+            lease.generation,
+            &replay,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        let inventory = h.worker.state.services.runtime.queue_inventory(&lease);
+        assert_eq!(inventory.len(), index + 1);
+        assert_eq!(inventory[index].0, *expected_id);
+    }
+    assert_eq!(receipt(&move_up).disposition, QueueItemDisposition::Applied);
 }

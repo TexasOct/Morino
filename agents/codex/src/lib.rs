@@ -140,4 +140,5 @@ pub(crate) fn capabilities() -> AgentCapabilities {
         .with(Capability::Approvals)
         .with(Capability::SessionOptions)
         .with(Capability::ExtensionUi)
+        .with(Capability::QueueSteering)
 }

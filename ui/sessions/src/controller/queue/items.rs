@@ -24,12 +24,19 @@ pub struct QueueCard {
     pub resume: bool,
     pub priority: bool,
     pub send_now: bool,
+    pub can_move_up: bool,
+    pub can_move_down: bool,
 }
 #[derive(Clone, PartialEq)]
 pub struct QueueView {
     pub target: Option<StopTarget>,
     pub cards: Vec<QueueCard>,
     pub paused: bool,
+    pub pause_reason: Option<octarium_domain::session::queue::QueuePauseReason>,
+    pub resumable: bool,
+    pub clearable: bool,
+    pub busy: bool,
+    pub mutating_item: Option<QueueItemId>,
     pub steering: bool,
     pub status: UiText,
 }
@@ -45,6 +52,11 @@ impl Default for QueueView {
             target: None,
             cards: Vec::new(),
             paused: false,
+            pause_reason: None,
+            resumable: false,
+            clearable: false,
+            busy: false,
+            mutating_item: None,
             steering: false,
             status: UiText::verbatim(""),
         }
@@ -56,10 +68,15 @@ impl QueueView {
             && self.cards.iter().any(|card| {
                 card.item == intent.item
                     && card.mutable
-                    && match intent.action {
+                    && match &intent.action {
                         QueueItemAction::Resume => card.resume,
                         QueueItemAction::Priority => card.priority,
                         QueueItemAction::SendNow => card.send_now,
+                        QueueItemAction::MoveUp => card.can_move_up,
+                        QueueItemAction::MoveDown => card.can_move_down,
+                        QueueItemAction::ReplaceText { text } => {
+                            !text.trim().is_empty() || card.image_count > 0
+                        }
                         QueueItemAction::Edit | QueueItemAction::Delete => true,
                     }
             })
@@ -126,13 +143,14 @@ impl Items {
             .any(|o| o.blocked || !o.restored)
             || awaiting_snapshot;
         let capabilities = snapshot.input_capabilities.unwrap_or_default();
-        let paused = snapshot.queue_state.is_some_and(|s| s.pause.is_some());
-        let resumable = capabilities.queue_resume
+        let pause_reason = snapshot.queue_state.and_then(|s| s.pause);
+        let paused = pause_reason.is_some();
+        let can_resume_cap = capabilities.queue_resume
             && !snapshot.settings.pending
             && snapshot.settings.operation.is_none()
             && snapshot.settings.failure.is_none()
             && snapshot.settings.confirmed_lease.as_ref() == target.as_ref().map(|t| &t.lease);
-        let cards = snapshot
+        let cards: Vec<QueueCard> = snapshot
             .queue
             .iter()
             .enumerate()
@@ -148,6 +166,12 @@ impl Items {
                         snapshot.runtime,
                         RuntimeState::Starting | RuntimeState::Stopping
                     );
+                let has_prev = snapshot.queue[..index]
+                    .iter()
+                    .any(|other| other.mode == card.mode);
+                let has_next = snapshot.queue[index + 1..]
+                    .iter()
+                    .any(|other| other.mode == card.mode);
                 QueueCard {
                     item: card.item.clone(),
                     mode: card.mode,
@@ -156,15 +180,31 @@ impl Items {
                     mutable,
                     priority: mutable
                         && (capabilities.queue_steering || capabilities.queue_follow_up),
-                    send_now: mutable && (!paused || resumable),
-                    resume: mutable && index == 0 && paused && resumable,
+                    send_now: mutable && (!paused || can_resume_cap),
+                    resume: mutable && index == 0 && paused && can_resume_cap,
+                    can_move_up: mutable && has_prev,
+                    can_move_down: mutable && has_next,
                 }
             })
             .collect();
+        let resumable = paused && can_resume_cap && cards.first().is_some_and(|c| c.mutable);
+        let clearable = !cards.is_empty()
+            && !blocked
+            && target.is_some()
+            && !snapshot.transition_prepared
+            && !matches!(
+                snapshot.runtime,
+                RuntimeState::Starting | RuntimeState::Stopping
+            );
         QueueView {
             target,
             cards,
             paused,
+            pause_reason,
+            resumable,
+            clearable,
+            busy: blocked,
+            mutating_item: original.filter(|_| blocked).map(|o| o.item.clone()),
             steering: capabilities.queue_steering,
             status: original
                 .map(|o| o.status.clone())
@@ -230,7 +270,7 @@ impl Items {
             .command(Command::ChangeQueueItem {
                 lease: intent.target.lease.clone(),
                 item: intent.item.clone(),
-                action: intent.action,
+                action: intent.action.clone(),
             })
             .map_err(|e| e.to_string())?;
         self.originals.push(Original {
@@ -456,7 +496,7 @@ mod tests {
                 .submit(
                     &(backend.clone() as BackendHandle),
                     &snapshot,
-                    intent(&snapshot, &backend.service, &item, action),
+                    intent(&snapshot, &backend.service, &item, action.clone()),
                 )
                 .unwrap();
             let request = backend.try_next().unwrap();
@@ -1040,7 +1080,7 @@ mod tests {
                     .submit_at(
                         &(backend.clone() as BackendHandle),
                         snapshot,
-                        intent(snapshot, &backend.service, &item, action),
+                        intent(snapshot, &backend.service, &item, action.clone()),
                         None,
                     )
                     .unwrap();

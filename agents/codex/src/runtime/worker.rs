@@ -1644,6 +1644,22 @@ impl Worker {
         } else {
             match pending.completion.operation {
                 SessionOperation::Prompt => {
+                    let is_steer = matches!(
+                        &pending.requested,
+                        Some(SessionIntent::Prompt {
+                            delivery: octarium_agent_protocol::PromptDelivery::Steer,
+                            ..
+                        })
+                    );
+                    if is_steer {
+                        protocol::token(&frame["result"]["turnId"])
+                            .or_else(|| protocol::token(&frame["result"]["turn"]["id"]))
+                            .ok_or("missing accepted Codex turn ID")?;
+                        pending
+                            .completion
+                            .finish(Ok(ResponsePayload::Prompt { queued: false }));
+                        return Ok(());
+                    }
                     protocol::token(&frame["result"]["turn"]["id"])
                         .ok_or("missing accepted Codex turn ID")?;
                     // The correlated receipt must precede every visible first-turn event.
@@ -2117,6 +2133,21 @@ impl Worker {
                 ))
             }
             SessionIntent::Abort if projection.turn.is_none() => Some(Ok(ResponsePayload::Ack)),
+            SessionIntent::Prompt {
+                delivery: octarium_agent_protocol::PromptDelivery::Steer,
+                ..
+            } if projection.turn.is_none()
+                || self
+                    .pending
+                    .values()
+                    .any(|p| p.completion.operation == SessionOperation::Prompt) =>
+            {
+                Some(Err("Codex turn is not active for steering".into()))
+            }
+            SessionIntent::Prompt {
+                delivery: octarium_agent_protocol::PromptDelivery::Steer,
+                ..
+            } => None,
             SessionIntent::Prompt { .. }
                 if projection.turn.is_some()
                     || self
@@ -2141,16 +2172,27 @@ impl Worker {
             return Ok(());
         }
         let (method, params) = match command.intent {
-            SessionIntent::Prompt { text, images, .. } => {
+            SessionIntent::Prompt {
+                text,
+                images,
+                delivery,
+            } => {
                 let mut input = vec![json!({"type":"text","text":text})];
                 if let Some((name, path)) = self.matched_skill(&text) {
                     input.push(json!({"type":"skill","name":name,"path":path}));
                 }
                 input.extend(images.iter().map(|image|json!({"type":"image","url":format!("data:{};base64,{}",image.mime_type,image.data)})));
-                (
-                    "turn/start",
-                    json!({"threadId":projection.thread,"input":input}),
-                )
+                if delivery == octarium_agent_protocol::PromptDelivery::Steer {
+                    (
+                        "turn/steer",
+                        json!({"threadId":projection.thread,"expectedTurnId":projection.turn,"input":input}),
+                    )
+                } else {
+                    (
+                        "turn/start",
+                        json!({"threadId":projection.thread,"input":input}),
+                    )
+                }
             }
             SessionIntent::DiscoverCommands => (
                 "skills/list",

@@ -805,7 +805,7 @@ impl TryFrom<&api::Command> for WireCommand {
             } => Self::ChangeQueueItem {
                 lease: WireRuntimeLease::from(lease),
                 item: WireQueueItemId::try_from(item)?,
-                action: (*action).into(),
+                action: action.clone().into(),
             },
             api::Command::StopWork { lease } => Self::StopWork {
                 lease: WireRuntimeLease::from(lease),

@@ -1,10 +1,14 @@
 //! Compact authoritative queue stack. Keys/receipts and commands stay worker-owned.
 use nsh_core::prelude::*;
-use octarium_api::commands::QueueItemAction;
+use octarium_api::{commands::QueueItemAction, identity::QueueItemId};
+use octarium_domain::session::queue::QueuePauseReason;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone, button, icon_button},
     design::FeedbackLevel,
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+    input::{text_field, yield_keyboard_on_focus},
+    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
+    surface::spinner,
 };
 
 use super::{Translations, tr};
@@ -18,7 +22,20 @@ struct Capture {
     target: Option<StopTarget>,
     card: QueueCard,
     steering: bool,
+    row_count: usize,
     ordinal: usize,
+    mutating: bool,
+}
+
+fn pause_message(reason: Option<QueuePauseReason>) -> MessageId {
+    match reason {
+        Some(QueuePauseReason::TurnFailed) => MessageId::SessionQueuePausedFailed,
+        Some(QueuePauseReason::SettingsChanged) => MessageId::SessionQueuePausedSettingsChanged,
+        Some(QueuePauseReason::Cancelled) => MessageId::SessionQueuePausedCancelled,
+        Some(QueuePauseReason::InputRefused) => MessageId::SessionQueuePausedRefused,
+        Some(QueuePauseReason::Stopped) => MessageId::SessionQueuePausedStopped,
+        None => MessageId::SessionQueuePaused,
+    }
 }
 
 fn viewport_height(available: f32) -> f32 {
@@ -36,6 +53,8 @@ type Notice = (UiText, FeedbackLevel);
 fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
     let mut result = Vec::new();
     // Pending/applied receipts are ordinary delivery progress, not feedback.
+    // Pause state is rendered inline inside the queue card with actionable
+    // Resume/Clear controls, so it never double-fires a toast.
     let queue_level = match &row.queue.status {
         UiText::Message {
             id: MessageId::SessionQueueRefused,
@@ -53,12 +72,6 @@ fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
     if let Some(level) = queue_level {
         result.push((row.queue.status.clone(), level));
     }
-    if row.queue.paused {
-        result.push((
-            UiText::message(MessageId::SessionQueuePaused),
-            FeedbackLevel::Warning,
-        ));
-    }
     if !row.recovery_status.is_empty() {
         result.push((UiText::verbatim(&row.recovery_status), FeedbackLevel::Info));
     }
@@ -68,32 +81,63 @@ fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
     }
     result
 }
+
 pub(super) fn status(
     state: Composer,
     available_height: Signal<f32>,
     copy: Translations,
 ) -> impl IntoElement {
     let current = state.current();
+    let active_key = computed(move || current.get().map(|row| row.key.clone()));
+    let editing: Signal<Option<(QueueItemId, String)>> = signal(None);
+    let expanded: Signal<Option<QueueItemId>> = signal(None);
+    let composing_edit = signal(false);
+    effect(move || {
+        let _ = active_key.get();
+        editing.set(None);
+        expanded.set(None);
+        composing_edit.set(false);
+    });
     let rows = computed(move || {
         current
             .get()
             .map(|row| {
+                let row_count = row.queue.cards.len();
                 row.queue
                     .cards
                     .iter()
                     .cloned()
                     .enumerate()
-                    .map(|(i, card)| Capture {
-                        target: row.queue.target.clone(),
-                        card,
-                        steering: row.queue.steering,
-                        ordinal: i + 1,
+                    .map(|(i, card)| {
+                        let mutating = row
+                            .queue
+                            .mutating_item
+                            .as_ref()
+                            .is_some_and(|id| id == &card.item);
+                        Capture {
+                            target: row.queue.target.clone(),
+                            card,
+                            steering: row.queue.steering,
+                            row_count,
+                            ordinal: i + 1,
+                            mutating,
+                        }
                     })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default()
     });
     let paused = computed(move || current.get().is_some_and(|row| row.queue.paused));
+    let pause_reason = computed(move || current.get().and_then(|row| row.queue.pause_reason));
+    let resumable = computed(move || current.get().is_some_and(|row| row.queue.resumable));
+    let clearable = computed(move || current.get().is_some_and(|row| row.queue.clearable));
+    let head_target = computed(move || {
+        current.get().and_then(|row| {
+            let target = row.queue.target.clone()?;
+            let head = row.queue.cards.first()?.item.clone();
+            Some((target, head))
+        })
+    });
     let notify = use_context::<super::ComposerFeedback>();
     let last: std::cell::RefCell<Option<(octarium_api::SessionKey, Vec<Notice>)>> =
         std::cell::RefCell::new(None);
@@ -121,7 +165,66 @@ pub(super) fn status(
         }
         *last.borrow_mut() = next;
     });
+
+    let resume_state = state.clone();
+    let clear_header_state = state.clone();
+    let clear_banner_state = state.clone();
     let render = state;
+
+    let clear_button = move |clear_state: Composer, test_id: &'static str| {
+        let gate = clear_state.clone();
+        let avail_gate = clear_state.clone();
+        let on_press_state = clear_state;
+        button(ButtonTone::Ghost, ButtonSize::Compact)
+            .test_id(test_id)
+            .flex_none()
+            .h(px(22.0))
+            .min_h(px(22.0))
+            .px(px(space::XS))
+            .gap(px(space::XXS))
+            .accessibility_label(move || {
+                Some(tr(copy, MessageId::SessionQueueClearAccessibility, &[]).into())
+            })
+            .disabled_style(move |s| {
+                let avail_gate = avail_gate.clone();
+                s.opacity(move || {
+                    let unavailable = avail_gate
+                        .current()
+                        .get()
+                        .and_then(|row| row.queue.target.clone())
+                        .is_none_or(|target| avail_gate.clear_queue_unavailable(&target));
+                    style::availability_opacity(unavailable, 1.0)
+                })
+            })
+            .disabled(move || {
+                gate.current()
+                    .get()
+                    .and_then(|row| row.queue.target.clone())
+                    .is_none_or(|target| gate.clear_queue_disabled(&target))
+            })
+            .on_press(move || {
+                if let Some(target) = on_press_state
+                    .current()
+                    .get_untracked()
+                    .and_then(|row| row.queue.target.clone())
+                {
+                    on_press_state.clear_queue(target);
+                }
+            })
+            .child(
+                style::icon("trash")
+                    .w(px(dimension::COMPACT_ICON))
+                    .h(px(dimension::COMPACT_ICON))
+                    .text_color(style::color(ColorRole::Muted))
+                    .accessibility_elements_hidden(true),
+            )
+            .child(
+                text(move || tr(copy, MessageId::SessionQueueClear, &[]))
+                    .modern_type(typography::COMPOSER_HINT)
+                    .text_color(style::color(ColorRole::Muted)),
+            )
+    };
+
     view()
         .test_id("session-queue-card")
         .flex_col()
@@ -136,30 +239,171 @@ pub(super) fn status(
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
+        .child(
+            view()
+                .test_id("session-queue-header")
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .min_w(px(0.0))
+                .pl(px(space::SM))
+                .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .min_w(px(0.0))
+                        .child(
+                            style::icon("list")
+                                .w(px(dimension::COMPACT_ICON))
+                                .h(px(dimension::COMPACT_ICON))
+                                .text_color(style::color(ColorRole::Quiet))
+                                .accessibility_elements_hidden(true),
+                        )
+                        .child(
+                            text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
+                                .modern_type(typography::COMPOSER_HINT)
+                                .font_weight(weight::MEDIUM)
+                                .text_color(style::color(ColorRole::Muted)),
+                        )
+                        .child(
+                            text(move || rows.with(Vec::len).to_string())
+                                .modern_type(typography::COMPOSER_HINT)
+                                .tabular_nums()
+                                .text_color(style::color(ColorRole::Quiet)),
+                        ),
+                )
+                .child(when(
+                    move || !paused.get() && clearable.get(),
+                    move || clear_button(clear_header_state.clone(), "session-queue-clear"),
+                )),
+        )
         .child(when(
             move || paused.get(),
             move || {
+                let resume_gate = resume_state.clone();
+                let resume_avail = resume_state.clone();
+                let resume_run = resume_state.clone();
                 view()
+                    .test_id("session-queue-pause-banner")
                     .flex_row()
                     .items_center()
-                    .gap(px(space::XS + space::XXS))
-                    .px(px(space::SM))
+                    .justify_between()
+                    .gap(px(space::SM))
+                    .pl(px(space::SM))
+                    .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
                     .py(px(space::XS))
                     .rounded(px(style::shape::CONTROL))
                     .bg(style::tint(ColorRole::Warning, 0.12))
                     .child(
-                        style::icon("alert-circle")
-                            .w(px(dimension::COMPACT_ICON))
-                            .h(px(dimension::COMPACT_ICON))
-                            .text_color(style::color(ColorRole::Warning))
-                            .accessibility_elements_hidden(true),
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap(px(space::XS + space::XXS))
+                            .child(
+                                style::icon("alert-circle")
+                                    .w(px(dimension::COMPACT_ICON))
+                                    .h(px(dimension::COMPACT_ICON))
+                                    .flex_none()
+                                    .text_color(style::color(ColorRole::Warning))
+                                    .accessibility_elements_hidden(true),
+                            )
+                            .child(
+                                text(move || tr(copy, pause_message(pause_reason.get()), &[]))
+                                    .modern_type(typography::COMPOSER_HINT)
+                                    .text_color(style::color(ColorRole::Body))
+                                    .min_w(px(0.0))
+                                    .truncate(),
+                            ),
                     )
                     .child(
-                        text(move || tr(copy, MessageId::SessionQueuePaused, &[]))
-                            .modern_type(typography::COMPOSER_HINT)
-                            .text_color(style::color(ColorRole::Body))
-                            .min_w(px(0.0))
-                            .truncate(),
+                        view()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(space::XS))
+                            .child(when(
+                                move || resumable.get(),
+                                move || {
+                                    let resume_gate = resume_gate.clone();
+                                    let resume_avail = resume_avail.clone();
+                                    let resume_run = resume_run.clone();
+                                    button(ButtonTone::AccentSoft, ButtonSize::Compact)
+                                        .test_id("session-queue-resume")
+                                        .flex_none()
+                                        .h(px(22.0))
+                                        .min_h(px(22.0))
+                                        .px(px(space::SM))
+                                        .gap(px(space::XXS))
+                                        .accessibility_label(move || {
+                                            Some(tr(copy, MessageId::SessionQueueResume, &[]).into())
+                                        })
+                                        .disabled_style(move |s| {
+                                            let resume_avail = resume_avail.clone();
+                                            s.opacity(move || {
+                                                let unavailable = head_target
+                                                    .get()
+                                                    .is_none_or(|(target, head)| {
+                                                        resume_avail.queue_unavailable(
+                                                            &target,
+                                                            &head,
+                                                            &QueueItemAction::Resume,
+                                                        )
+                                                    });
+                                                style::availability_opacity(unavailable, 1.0)
+                                            })
+                                        })
+                                        .disabled(move || {
+                                            head_target.get().is_none_or(|(target, head)| {
+                                                resume_gate.queue_disabled(
+                                                    &target,
+                                                    &head,
+                                                    &QueueItemAction::Resume,
+                                                )
+                                            })
+                                        })
+                                        .on_press(move || {
+                                            if let Some((target, head)) =
+                                                head_target.get_untracked()
+                                            {
+                                                resume_run.change_queue_item(
+                                                    target,
+                                                    head,
+                                                    QueueItemAction::Resume,
+                                                );
+                                            }
+                                        })
+                                        .child(
+                                            style::icon("play")
+                                                .w(px(dimension::COMPACT_ICON))
+                                                .h(px(dimension::COMPACT_ICON))
+                                                .accessibility_elements_hidden(true),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                tr(copy, MessageId::SessionQueueResume, &[])
+                                            })
+                                            .modern_type(typography::COMPOSER_HINT)
+                                            .font_weight(weight::MEDIUM),
+                                        )
+                                },
+                            ))
+                            .child(when(
+                                move || clearable.get(),
+                                {
+                                    let clear_banner_state = clear_banner_state.clone();
+                                    move || {
+                                        clear_button(
+                                            clear_banner_state.clone(),
+                                            "session-queue-pause-clear",
+                                        )
+                                    }
+                                },
+                            )),
                     )
             },
         ))
@@ -194,6 +438,35 @@ pub(super) fn status(
                             },
                             move |capture, _| {
                                 let initial = capture.get_untracked();
+                                let row_id = initial.card.item.clone();
+                                let row_id_edit = row_id.clone();
+                                let row_id_expand = row_id.clone();
+                                let row_id_toggle = row_id.clone();
+                                let is_editing = computed(move || {
+                                    editing
+                                        .with(|slot| slot.as_ref().is_some_and(|(id, _)| id == &row_id_edit))
+                                });
+                                let is_expanded = computed(move || {
+                                    expanded
+                                        .with(|slot| slot.as_ref().is_some_and(|id| id == &row_id_expand))
+                                });
+                                let row_render = render.clone();
+                                let save_render = render.clone();
+                                let save_submit = render.clone();
+                                let start_edit_capture = initial.clone();
+                                let save_capture = initial.clone();
+                                let submit_capture = initial.clone();
+                                let row_id_save = row_id.clone();
+                                let row_id_submit = row_id.clone();
+                                let row_id_draft = row_id.clone();
+                                let row_id_change = row_id.clone();
+                                let row_id_save_disabled = row_id.clone();
+                                let row_id_save_avail = row_id.clone();
+                                let save_gate = render.clone();
+                                let save_avail = render.clone();
+                                let save_capture_disabled = initial.clone();
+                                let save_capture_avail = initial.clone();
+
                                 view()
                                     .flex_row()
                                     .items_center()
@@ -212,169 +485,492 @@ pub(super) fn status(
                                     .child(
                                         text(move || capture.get().ordinal.to_string())
                                             .modern_type(typography::COMPOSER_HINT)
+                                            .tabular_nums()
                                             .text_color(style::color(ColorRole::Quiet))
                                             .text_center()
                                             .w(px(space::LG))
                                             .mr(px(space::XS))
                                             .flex_none(),
                                     )
-                                    .child(
-                                        view()
-                                            .flex_none()
-                                            .px(px(space::XS + space::XXS))
-                                            .py(px(1.0))
-                                            .mr(px(space::XS))
-                                            .rounded_full()
-                                            .bg(move || {
-                                                if matches!(
-                                                    capture.get().card.mode,
-                                                    octarium_api::commands::PromptMode::Steer
-                                                ) {
-                                                    style::tint(ColorRole::Accent, 0.14)
-                                                        .into()
-                                                } else {
-                                                    style::wash_surface()
-                                                }
-                                            })
-                                            .child(
-                                                text(move || {
-                                                    let steer = matches!(
-                                                        capture.get().card.mode,
-                                                        octarium_api::commands::PromptMode::Steer
-                                                    );
-                                                    tr(
-                                                        copy,
-                                                        if steer {
-                                                            MessageId::SessionSteer
-                                                        } else {
-                                                            MessageId::SessionFollowUp
-                                                        },
-                                                        &[],
-                                                    )
-                                                })
-                                                .modern_type(typography::COMPOSER_HINT)
-                                                .text_color(move || {
-                                                    style::color(
-                                                        if matches!(
-                                                            capture.get().card.mode,
-                                                            octarium_api::commands::PromptMode::Steer
-                                                        ) {
-                                                            ColorRole::Accent
-                                                        } else {
-                                                            ColorRole::Muted
-                                                        },
-                                                    )
-                                                }),
-                                    )
-                                    )
-                                    .child(
-                                        text(move || capture.get().card.text)
-                                            .modern_type(typography::COMPOSER_PICKER)
-                                            .text_color(style::color(ColorRole::Body))
-                                            .mr(px(space::XS))
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .truncate(),
-                                    )
                                     .child(when(
-                                        move || capture.get().card.image_count > 0,
+                                        move || {
+                                            matches!(
+                                                capture.get().card.mode,
+                                                octarium_api::commands::PromptMode::Steer
+                                            )
+                                        },
                                         move || {
                                             view()
-                                                .flex_row()
-                                                .items_center()
                                                 .flex_none()
-                                                .gap(px(space::XXS))
+                                                .px(px(space::XS + space::XXS))
+                                                .py(px(1.0))
                                                 .mr(px(space::XS))
-                                                .text_color(style::color(ColorRole::Muted))
-                                                .child(
-                                                    style::icon("image")
-                                                        .w(px(dimension::COMPOSER_PICKER_ICON))
-                                                        .h(px(dimension::COMPOSER_PICKER_ICON)),
-                                                )
+                                                .rounded_full()
+                                                .bg(style::tint(ColorRole::Accent, 0.14))
                                                 .child(
                                                     text(move || {
-                                                        capture.get().card.image_count.to_string()
+                                                        tr(copy, MessageId::SessionSteer, &[])
                                                     })
-                                                    .modern_type(typography::SECONDARY),
+                                                    .modern_type(typography::COMPOSER_HINT)
+                                                    .text_color(style::color(ColorRole::Accent)),
                                                 )
                                         },
                                     ))
-                                    .child(
-                                        action(
-                                            render.clone(),
-                                            initial.clone(),
-                                            QueueItemAction::Edit,
-                                            MessageId::SessionQueueEdit,
-                                            copy,
-                                        )
-                                        .style_when(
-                                            move || !capture.get().card.mutable,
-                                            |s| s.hidden(),
-                                        ),
-                                    )
-                                    .child(
-                                        action(
-                                            render.clone(),
-                                            initial.clone(),
-                                            QueueItemAction::Delete,
-                                            MessageId::SessionQueueDelete,
-                                            copy,
-                                        )
-                                        .style_when(
-                                            move || !capture.get().card.mutable,
-                                            |s| s.hidden(),
-                                        ),
-                                    )
-                                    .child(
-                                        action(
-                                            render.clone(),
-                                            initial.clone(),
-                                            QueueItemAction::SendNow,
-                                            MessageId::SessionQueueSendNow,
-                                            copy,
-                                        )
-                                        .style_when(
-                                            move || !capture.get().card.send_now,
-                                            |s| s.hidden(),
-                                        ),
-                                    )
-                                    .child(
-                                        action(
-                                            render.clone(),
-                                            initial.clone(),
-                                            QueueItemAction::Priority,
-                                            if initial.steering {
-                                                MessageId::SessionQueuePriority
-                                            } else {
-                                                MessageId::SessionQueueFollowUpPriority
-                                            },
-                                            copy,
-                                        )
-                                        .style_when(
-                                            move || !capture.get().card.priority,
-                                            |s| s.hidden(),
-                                        ),
-                                    )
-                                    .child(
-                                        action(
-                                            render.clone(),
-                                            initial,
-                                            QueueItemAction::Resume,
-                                            MessageId::SessionQueueResume,
-                                            copy,
-                                        )
-                                        .style_when(
-                                            move || !capture.get().card.resume,
-                                            |s| s.hidden(),
-                                        ),
-                                    )
                                     .child(when(
-                                        move || !capture.get().card.mutable,
+                                        move || !is_editing.get(),
                                         move || {
-                                            style::icon("pause")
-                                                .w(px(dimension::COMPOSER_PICKER_ICON))
-                                                .h(px(dimension::COMPOSER_PICKER_ICON))
-                                                .text_color(style::color(ColorRole::Muted))
+                                            let expand_label = move || {
+                                                tr(
+                                                    copy,
+                                                    if is_expanded.get() {
+                                                        MessageId::SessionQueueCollapse
+                                                    } else {
+                                                        MessageId::SessionQueueExpand
+                                                    },
+                                                    &[],
+                                                )
+                                            };
+                                            let toggle_id = row_id_toggle.clone();
+                                            let start_edit_capture = start_edit_capture.clone();
+                                            let row_render = row_render.clone();
+                                            let initial = initial.clone();
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .gap(px(space::XXS))
+                                                .child(
+                                                    nsh_base::button()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .items_start()
+                                                        .justify_center()
+                                                        .accessibility_label(move || {
+                                                            Some(expand_label().into())
+                                                        })
+                                                        .tooltip(octarium_ui_kit::menu::tooltip(
+                                                            move || capture.get().card.text,
+                                                        ))
+                                                        .on_press(move || {
+                                                            expanded.update(|slot| {
+                                                                if slot.as_ref() == Some(&toggle_id)
+                                                                {
+                                                                    *slot = None;
+                                                                } else {
+                                                                    *slot = Some(toggle_id.clone());
+                                                                }
+                                                            });
+                                                        })
+                                                        .child(
+                                                            text(move || capture.get().card.text)
+                                                                .modern_type(
+                                                                    typography::COMPOSER_PICKER,
+                                                                )
+                                                                .text_color(style::color(
+                                                                    ColorRole::Body,
+                                                                ))
+                                                                .w_full()
+                                                                .min_w(px(0.0))
+                                                                .style_when(
+                                                                    move || !is_expanded.get(),
+                                                                    |s| s.truncate(),
+                                                                ),
+                                                        ),
+                                                )
+                                                .child(when(
+                                                    move || capture.get().card.image_count > 0,
+                                                    move || {
+                                                        view()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .flex_none()
+                                                            .gap(px(space::XXS))
+                                                            .mr(px(space::XS))
+                                                            .text_color(style::color(
+                                                                ColorRole::Muted,
+                                                            ))
+                                                            .child(
+                                                                style::icon("image")
+                                                                    .w(px(
+                                                                        dimension::COMPOSER_PICKER_ICON,
+                                                                    ))
+                                                                    .h(px(
+                                                                        dimension::COMPOSER_PICKER_ICON,
+                                                                    )),
+                                                            )
+                                                            .child(
+                                                                text(move || {
+                                                                    capture
+                                                                        .get()
+                                                                        .card
+                                                                        .image_count
+                                                                        .to_string()
+                                                                })
+                                                                .modern_type(typography::SECONDARY),
+                                                            )
+                                                    },
+                                                ))
+                                                .child(when(
+                                                    move || capture.get().mutating,
+                                                    move || {
+                                                        view()
+                                                            .flex_none()
+                                                            .pr(px(space::XXS))
+                                                            .text_color(style::color(
+                                                                ColorRole::Accent,
+                                                            ))
+                                                            .child(spinner(12.0))
+                                                    },
+                                                ))
+                                                .child(
+                                                    action(
+                                                        row_render.clone(),
+                                                        initial.clone(),
+                                                        QueueItemAction::SendNow,
+                                                        MessageId::SessionQueueSteerNow,
+                                                        copy,
+                                                    )
+                                                    .style_when(
+                                                        move || {
+                                                            let c = capture.get();
+                                                            !c.steering || !c.card.send_now
+                                                        },
+                                                        |s| s.hidden(),
+                                                    ),
+                                                )
+                                                .child(
+                                                    action(
+                                                        row_render.clone(),
+                                                        initial.clone(),
+                                                        QueueItemAction::MoveUp,
+                                                        MessageId::SessionQueueMoveUp,
+                                                        copy,
+                                                    )
+                                                    .style_when(
+                                                        move || {
+                                                            let c = capture.get();
+                                                            c.row_count <= 1 || !c.card.can_move_up
+                                                        },
+                                                        |s| s.hidden(),
+                                                    ),
+                                                )
+                                                .child(
+                                                    action(
+                                                        row_render.clone(),
+                                                        initial.clone(),
+                                                        QueueItemAction::MoveDown,
+                                                        MessageId::SessionQueueMoveDown,
+                                                        copy,
+                                                    )
+                                                    .style_when(
+                                                        move || {
+                                                            let c = capture.get();
+                                                            c.row_count <= 1
+                                                                || !c.card.can_move_down
+                                                        },
+                                                        |s| s.hidden(),
+                                                    ),
+                                                )
+                                                .child(
+                                                    view()
+                                                        .flex_none()
+                                                        .tooltip(octarium_ui_kit::menu::tooltip(
+                                                            move || {
+                                                                tr(
+                                                                    copy,
+                                                                    MessageId::SessionQueueEdit,
+                                                                    &[],
+                                                                )
+                                                            },
+                                                        ))
+                                                        .child(
+                                                            icon_button(
+                                                                ButtonTone::Ghost,
+                                                                ButtonSize::Compact,
+                                                                "pencil",
+                                                            )
+                                                            .w(px(
+                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
+                                                            ))
+                                                            .h(px(
+                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
+                                                            ))
+                                                            .accessibility_label(move || {
+                                                                Some(
+                                                                    tr(
+                                                                        copy,
+                                                                        MessageId::SessionQueueEdit,
+                                                                        &[],
+                                                                    )
+                                                                    .into(),
+                                                                )
+                                                            })
+                                                            .disabled_style(move |s| {
+                                                                s.opacity(move || {
+                                                                    let unavailable = !capture
+                                                                        .get()
+                                                                        .card
+                                                                        .mutable;
+                                                                    style::availability_opacity(
+                                                                        unavailable,
+                                                                        1.0,
+                                                                    )
+                                                                })
+                                                            })
+                                                            .disabled(move || {
+                                                                !capture.get().card.mutable
+                                                            })
+                                                            .on_press(move || {
+                                                                let card =
+                                                                    capture.get_untracked().card;
+                                                                if card.mutable {
+                                                                    composing_edit.set(false);
+                                                                    editing.set(Some((
+                                                                        start_edit_capture
+                                                                            .card
+                                                                            .item
+                                                                            .clone(),
+                                                                        card.text,
+                                                                    )));
+                                                                }
+                                                            }),
+                                                        ),
+                                                )
+                                                .child(action(
+                                                    row_render.clone(),
+                                                    initial.clone(),
+                                                    QueueItemAction::Delete,
+                                                    MessageId::SessionQueueDelete,
+                                                    copy,
+                                                ))
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || is_editing.get(),
+                                        move || {
+                                            let save_render = save_render.clone();
+                                            let save_submit = save_submit.clone();
+                                            let save_gate = save_gate.clone();
+                                            let save_avail = save_avail.clone();
+                                            let save_capture_disabled =
+                                                save_capture_disabled.clone();
+                                            let save_capture_avail = save_capture_avail.clone();
+                                            let row_id_value = row_id_draft.clone();
+                                            let row_id_input_change = row_id_change.clone();
+                                            let save_id = row_id_save.clone();
+                                            let submit_id = row_id_submit.clone();
+                                            let save_dis_id = row_id_save_disabled.clone();
+                                            let save_av_id = row_id_save_avail.clone();
+                                            let save_target_opt = save_capture.target.clone();
+                                            let submit_target_opt = submit_capture.target.clone();
+                                            let orig_text = capture.get_untracked().card.text;
+                                            let orig_text_submit = orig_text.clone();
+                                            let image_count =
+                                                capture.get_untracked().card.image_count;
+                                            let save_disabled = move || {
+                                                let draft = editing.with(|slot| {
+                                                    slot.as_ref()
+                                                        .filter(|(id, _)| id == &save_dis_id)
+                                                        .map(|(_, text)| text.clone())
+                                                        .unwrap_or_default()
+                                                });
+                                                if draft.trim().is_empty() && image_count == 0 {
+                                                    return true;
+                                                }
+                                                let action = QueueItemAction::ReplaceText {
+                                                    text: draft,
+                                                };
+                                                save_capture_disabled
+                                                    .target
+                                                    .as_ref()
+                                                    .is_none_or(|target| {
+                                                        save_gate.queue_disabled(
+                                                            target,
+                                                            &save_capture_disabled.card.item,
+                                                            &action,
+                                                        )
+                                                    })
+                                            };
+                                            let save_unavailable = move || {
+                                                let draft = editing.with(|slot| {
+                                                    slot.as_ref()
+                                                        .filter(|(id, _)| id == &save_av_id)
+                                                        .map(|(_, text)| text.clone())
+                                                        .unwrap_or_default()
+                                                });
+                                                if draft.trim().is_empty() && image_count == 0 {
+                                                    return true;
+                                                }
+                                                let action = QueueItemAction::ReplaceText {
+                                                    text: draft,
+                                                };
+                                                save_capture_avail
+                                                    .target
+                                                    .as_ref()
+                                                    .is_none_or(|target| {
+                                                        save_avail.queue_unavailable(
+                                                            target,
+                                                            &save_capture_avail.card.item,
+                                                            &action,
+                                                        )
+                                                    })
+                                            };
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .gap(px(space::XXS))
+                                                .child(
+                                                    yield_keyboard_on_focus(
+                                                        text_field()
+                                                            .test_id("session-queue-edit-input")
+                                                            .flex_1()
+                                                            .min_w(px(0.0))
+                                                            .min_h(px(
+                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
+                                                            ))
+                                                            .h(px(
+                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
+                                                            ))
+                                                            .auto_focus(true)
+                                                            .submit_behavior(SubmitBehavior::Submit)
+                                                            .placeholder(move || {
+                                                                tr(
+                                                                    copy,
+                                                                    MessageId::SessionQueueEditPlaceholder,
+                                                                    &[],
+                                                                )
+                                                            })
+                                                            .value(move || {
+                                                                editing.with(|slot| {
+                                                                    slot.as_ref()
+                                                                        .filter(|(id, _)| {
+                                                                            id == &row_id_value
+                                                                        })
+                                                                        .map(|(_, text)| {
+                                                                            text.clone()
+                                                                        })
+                                                                        .unwrap_or_default()
+                                                                })
+                                                            })
+                                                            .on_composition_change(
+                                                                move |value: &Composition| {
+                                                                    composing_edit
+                                                                        .set(value.composing);
+                                                                },
+                                                            )
+                                                            .on_change(move |value: &str| {
+                                                                editing.set(Some((
+                                                                    row_id_input_change.clone(),
+                                                                    value.to_owned(),
+                                                                )));
+                                                            })
+                                                            .on_submit(move |value: &str| {
+                                                                if composing_edit.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let trimmed = value.trim();
+                                                                if trimmed.is_empty()
+                                                                    && image_count == 0
+                                                                {
+                                                                    return;
+                                                                }
+                                                                if trimmed != orig_text_submit.trim()
+                                                                    && let Some(target) =
+                                                                        submit_target_opt.clone()
+                                                                {
+                                                                    save_submit.change_queue_item(
+                                                                        target,
+                                                                        submit_id.clone(),
+                                                                        QueueItemAction::ReplaceText {
+                                                                            text: trimmed.to_owned(),
+                                                                        },
+                                                                    );
+                                                                }
+                                                                editing.set(None);
+                                                            }),
+                                                    ),
+                                                )
+                                                .child(
+                                                    icon_button(
+                                                        ButtonTone::AccentSoft,
+                                                        ButtonSize::Compact,
+                                                        "check",
+                                                    )
+                                                    .test_id("session-queue-edit-save")
+                                                    .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                                                    .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                                                    .accessibility_label(move || {
+                                                        Some(
+                                                            tr(
+                                                                copy,
+                                                                MessageId::SessionQueueEditSave,
+                                                                &[],
+                                                            )
+                                                            .into(),
+                                                        )
+                                                    })
+                                                    .disabled_style(move |s| {
+                                                        s.opacity(move || {
+                                                            style::availability_opacity(
+                                                                save_unavailable(),
+                                                                1.0,
+                                                            )
+                                                        })
+                                                    })
+                                                    .disabled(save_disabled)
+                                                    .on_press(move || {
+                                                        let draft = editing.with_untracked(|slot| {
+                                                            slot.as_ref()
+                                                                .filter(|(id, _)| id == &save_id)
+                                                                .map(|(_, text)| text.clone())
+                                                                .unwrap_or_default()
+                                                        });
+                                                        let trimmed = draft.trim();
+                                                        if trimmed.is_empty() && image_count == 0 {
+                                                            return;
+                                                        }
+                                                        if trimmed != orig_text.trim()
+                                                            && let Some(target) =
+                                                                save_target_opt.clone()
+                                                        {
+                                                            save_render.change_queue_item(
+                                                                target,
+                                                                save_id.clone(),
+                                                                QueueItemAction::ReplaceText {
+                                                                    text: trimmed.to_owned(),
+                                                                },
+                                                            );
+                                                        }
+                                                        editing.set(None);
+                                                    }),
+                                                )
+                                                .child(
+                                                    icon_button(
+                                                        ButtonTone::Ghost,
+                                                        ButtonSize::Compact,
+                                                        "close",
+                                                    )
+                                                    .test_id("session-queue-edit-cancel")
+                                                    .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                                                    .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                                                    .accessibility_label(move || {
+                                                        Some(
+                                                            tr(
+                                                                copy,
+                                                                MessageId::SessionQueueEditCancel,
+                                                                &[],
+                                                            )
+                                                            .into(),
+                                                        )
+                                                    })
+                                                    .on_press(move || {
+                                                        composing_edit.set(false);
+                                                        editing.set(None);
+                                                    }),
+                                                )
                                         },
                                     ))
                             },
@@ -383,6 +979,7 @@ pub(super) fn status(
         )
         .style_when(move || rows.with(Vec::is_empty), |s| s.hidden())
 }
+
 fn action(
     state: Composer,
     capture: Capture,
@@ -394,50 +991,59 @@ fn action(
     let enabled = capture.clone();
     let avail_gate = state.clone();
     let avail_capture = capture.clone();
+    let disabled_action = action.clone();
+    let avail_action = action.clone();
     let tone = match action {
-        QueueItemAction::SendNow => octarium_ui_kit::button::ButtonTone::AccentSoft,
-        QueueItemAction::Delete => octarium_ui_kit::button::ButtonTone::DangerSoft,
-        _ => octarium_ui_kit::button::ButtonTone::Ghost,
+        QueueItemAction::SendNow => ButtonTone::AccentSoft,
+        QueueItemAction::Delete => ButtonTone::DangerSoft,
+        _ => ButtonTone::Ghost,
+    };
+    let icon_name = match action {
+        QueueItemAction::Edit => "pencil",
+        QueueItemAction::Delete => "trash",
+        QueueItemAction::Priority => "arrow-up",
+        QueueItemAction::MoveUp => "chevron-up",
+        QueueItemAction::MoveDown => "chevron-down",
+        QueueItemAction::SendNow => "arrow-right",
+        QueueItemAction::Resume => "play",
+        QueueItemAction::ReplaceText { .. } => "check",
     };
     view()
         .flex_none()
         .tooltip(octarium_ui_kit::menu::tooltip(move || tr(copy, label, &[])))
         .child(
-            octarium_ui_kit::button::icon_button(
-                tone,
-                octarium_ui_kit::button::ButtonSize::Compact,
-                match action {
-                    QueueItemAction::Edit => "pencil",
-                    QueueItemAction::Delete => "trash",
-                    QueueItemAction::Priority => "arrow-up",
-                    QueueItemAction::SendNow => "arrow-right",
-                    QueueItemAction::Resume => "refresh-cw",
-                },
-            )
-            .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-            .accessibility_label(move || Some(tr(copy, label, &[]).into()))
-            .disabled_style(move |s| {
-                s.opacity(move || {
-                    style::availability_opacity(
-                        avail_capture.target.as_ref().is_none_or(|target| {
-                            avail_gate.queue_unavailable(target, &avail_capture.card.item, action)
-                        }),
-                        1.0,
-                    )
+            icon_button(tone, ButtonSize::Compact, icon_name)
+                .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                .accessibility_label(move || Some(tr(copy, label, &[]).into()))
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(
+                            avail_capture.target.as_ref().is_none_or(|target| {
+                                avail_gate.queue_unavailable(
+                                    target,
+                                    &avail_capture.card.item,
+                                    &avail_action,
+                                )
+                            }),
+                            1.0,
+                        )
+                    })
                 })
-            })
-            .disabled(move || {
-                enabled
-                    .target
-                    .as_ref()
-                    .is_none_or(|target| gate.queue_disabled(target, &enabled.card.item, action))
-            })
-            .on_press(move || {
-                if let Some(target) = &capture.target {
-                    state.change_queue_item(target.clone(), capture.card.item.clone(), action);
-                }
-            }),
+                .disabled(move || {
+                    enabled.target.as_ref().is_none_or(|target| {
+                        gate.queue_disabled(target, &enabled.card.item, &disabled_action)
+                    })
+                })
+                .on_press(move || {
+                    if let Some(target) = &capture.target {
+                        state.change_queue_item(
+                            target.clone(),
+                            capture.card.item.clone(),
+                            action.clone(),
+                        );
+                    }
+                }),
         )
 }
 
@@ -937,6 +1543,8 @@ mod tests {
                 resume: sequence == 1,
                 priority: true,
                 send_now: true,
+                can_move_up: sequence > 1,
+                can_move_down: sequence < 2,
             })
             .collect();
         if let Some(count) = STACK_COUNT.get() {
@@ -949,6 +1557,8 @@ mod tests {
                         std::num::NonZeroU64::new(i as u64).unwrap(),
                     );
                     card.resume = false;
+                    card.can_move_up = i > 1;
+                    card.can_move_down = i < count;
                     card.text = if i == 1 {
                         String::new()
                     } else {
@@ -958,6 +1568,7 @@ mod tests {
                 })
                 .collect();
         }
+        row.queue.clearable = !row.queue.cards.is_empty();
         let model = signal_with(
             ComposerModel {
                 request: 1,
@@ -1254,20 +1865,27 @@ mod tests {
         core.mount_root(&Root::new::<Fixture>(|| ()));
         let mut host = None;
         let mut edit = vec![];
-        let mut priority = vec![];
+        let mut move_up = vec![];
+        let mut steer_now = vec![];
         for item in core.commit().unwrap().items {
             if let MountItem::ViewProps { id, props } = item {
                 match props.accessibility.label.as_deref() {
                     Some("engine action") => host = Some(id),
                     Some("Edit queued message") => edit.push(id),
-                    Some("Move to the front of the follow-up queue") => priority.push(id),
+                    Some("Move up") => move_up.push(id),
+                    Some("Steer now") => steer_now.push(id),
                     _ => {}
                 }
             }
         }
         assert_eq!(edit.len(), 2);
-        assert_eq!(priority.len(), 2);
-        priority.sort_by(|a, b| {
+        assert_eq!(move_up.len(), 2);
+        assert_eq!(
+            steer_now.len(),
+            2,
+            "hidden on non-steering agent rows via style"
+        );
+        move_up.sort_by(|a, b| {
             core.measure(*a)
                 .unwrap()
                 .page
@@ -1301,7 +1919,7 @@ mod tests {
             });
             assert!(adopted.permission_source().is_some());
         });
-        core.component_event(priority[1], EventKind::Press, &EventPayload::None);
+        core.component_event(move_up[1], EventKind::Press, &EventPayload::None);
         core.commit();
         assert_eq!(port.0.borrow().len(), 1);
         assert_eq!(
@@ -1309,14 +1927,14 @@ mod tests {
             2,
             "equal captions do not alias"
         );
-        assert_eq!(port.0.borrow()[0].action, QueueItemAction::Priority);
+        assert_eq!(port.0.borrow()[0].action, QueueItemAction::MoveUp);
         action(&mut core, host.unwrap(), move || {
             assert_eq!(
                 model.with(|m| m.sessions[0].composer.text.clone()),
                 "unsent draft"
             )
         });
-        core.component_event(priority[1], EventKind::Press, &EventPayload::None);
+        core.component_event(move_up[1], EventKind::Press, &EventPayload::None);
         core.commit();
         assert_eq!(
             port.0.borrow().len(),
@@ -1334,14 +1952,133 @@ mod tests {
             model.update(|m| {
                 for c in &mut m.sessions[0].queue.cards {
                     c.mutable = false;
+                    c.can_move_up = false;
+                    c.can_move_down = false;
                 }
             });
         });
         core.component_event(edit[0], EventKind::Press, &EventPayload::None);
         core.commit();
-        // No extra command is observable in the already captured port; disabled state
-        // is revalidated by Composer even if an old physical event was queued.
         assert_eq!(observed_port.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn pause_banner_displays_reason_and_inline_resume_clear_without_duplicate_toast() {
+        TOASTS.with(|toasts| toasts.borrow_mut().clear());
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(420.0), Points(600.0)));
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let mut mount = StackMount::default();
+        mount.collect(&mut core);
+        let (composer, model, port) = FIXTURE.take().unwrap();
+        ACTION.set(Some(Box::new(move || {
+            let proposal = composer.editor_proposal().unwrap();
+            composer.editor_event(&EditorEvent {
+                kind: EditorKind::Adopted,
+                request_id: Some(proposal.request.request_id),
+                source: Some(proposal.source),
+                authority_request: Some(proposal.authority_request),
+                current: EditorSnapshot {
+                    text: proposal.request.text,
+                    selection: Selection::default(),
+                    editable: proposal.request.editable,
+                },
+                marked: false,
+            });
+            model.update(|m| {
+                m.sessions[0].queue.paused = true;
+                m.sessions[0].queue.pause_reason = Some(QueuePauseReason::TurnFailed);
+                m.sessions[0].queue.resumable = true;
+                m.sessions[0].queue.clearable = true;
+            });
+        })));
+        core.component_event(mount.host, EventKind::Press, &EventPayload::None);
+        mount.collect(&mut core);
+        assert!(
+            TOASTS.with(|t| t.borrow().is_empty()),
+            "paused banner must not double-fire a toast"
+        );
+        assert!(
+            mount
+                .texts
+                .values()
+                .any(|t| t == "Previous turn failed. Queue paused."),
+            "pause banner shows exact reason: {:?}",
+            mount.texts.values().collect::<Vec<_>>()
+        );
+        let resume_id = *mount
+            .labels
+            .iter()
+            .find(|(_, label)| label.as_str() == "Resume")
+            .expect("inline Resume button")
+            .0;
+        core.component_event(resume_id, EventKind::Press, &EventPayload::None);
+        core.commit();
+        assert_eq!(port.0.borrow().len(), 1);
+        assert_eq!(port.0.borrow()[0].action, QueueItemAction::Resume);
+    }
+
+    #[test]
+    fn inline_edit_replaces_text_in_place_without_touching_main_draft() {
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(420.0), Points(600.0)));
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let mut mount = StackMount::default();
+        mount.collect(&mut core);
+        let (composer, _model, port) = FIXTURE.take().unwrap();
+        *port.2.borrow_mut() = None; // panic if main draft edit() is ever called
+        action(&mut core, mount.host, move || {
+            let proposal = composer.editor_proposal().unwrap();
+            composer.editor_event(&EditorEvent {
+                kind: EditorKind::Adopted,
+                request_id: Some(proposal.request.request_id),
+                source: Some(proposal.source),
+                authority_request: Some(proposal.authority_request),
+                current: EditorSnapshot {
+                    text: proposal.request.text,
+                    selection: Selection::default(),
+                    editable: proposal.request.editable,
+                },
+                marked: false,
+            });
+        });
+        mount.collect(&mut core);
+        let edit_btn = mount.edits[0];
+        core.component_event(edit_btn, EventKind::Press, &EventPayload::None);
+        mount.collect(&mut core);
+        let input_id = mount
+            .test_ids
+            .iter()
+            .find(|(_, name)| name.as_str() == "session-queue-edit-input")
+            .expect("inline edit input mounted")
+            .0;
+        let save_id = *mount
+            .labels
+            .iter()
+            .find(|(_, label)| label.as_str() == "Save")
+            .expect("inline Save button")
+            .0;
+        core.input_changed(*input_id, "updated in place", 1);
+        assert!(core.component_event(
+            *input_id,
+            EventKind::ChangeText,
+            &EventPayload::Text {
+                text: "updated in place".into(),
+                count: 1,
+            }
+        ));
+        mount.collect(&mut core);
+        core.component_event(save_id, EventKind::Press, &EventPayload::None);
+        mount.collect(&mut core);
+        assert_eq!(port.0.borrow().len(), 1);
+        assert_eq!(
+            port.0.borrow()[0].action,
+            QueueItemAction::ReplaceText {
+                text: "updated in place".into(),
+            }
+        );
     }
 
     #[derive(Default)]
@@ -1352,6 +2089,7 @@ mod tests {
         viewport: Option<nsh_core::NodeId>,
         host: nsh_core::NodeId,
         labels: std::collections::HashMap<nsh_core::NodeId, String>,
+        test_ids: std::collections::HashMap<nsh_core::NodeId, String>,
         indicators: std::collections::HashMap<nsh_core::NodeId, bool>,
         scrolling: std::collections::HashMap<nsh_core::NodeId, bool>,
         content: std::collections::HashMap<nsh_core::NodeId, Size<Points>>,
@@ -1376,8 +2114,10 @@ mod tests {
                                     [
                                         "Edit queued message",
                                         "Delete queued message",
-                                        "Move to the front of the follow-up queue",
-                                        "Continue queue",
+                                        "Move up",
+                                        "Move down",
+                                        "Steer now",
+                                        "Resume",
                                     ]
                                     .contains(&label)
                                 })
@@ -1386,6 +2126,9 @@ mod tests {
                             }
                             if props.test_id.as_deref() == Some("session-queue-viewport") {
                                 self.viewport = Some(id);
+                            }
+                            if let Some(test_id) = props.test_id.clone() {
+                                self.test_ids.insert(id, test_id.to_string());
                             }
                             if let Some(label) = props.accessibility.label.clone() {
                                 self.labels.insert(id, label.to_string());
@@ -1412,6 +2155,7 @@ mod tests {
                         }
                         MountItem::Remove { id } => {
                             self.labels.remove(&id);
+                            self.test_ids.remove(&id);
                             self.texts.remove(&id);
                             self.edits.retain(|key| *key != id);
                         }
@@ -1542,7 +2286,7 @@ mod tests {
                     "all queue controls remain keyboard stops"
                 );
                 for (id, label) in &mount.labels {
-                    if label == "Move to the front of the follow-up queue" {
+                    if label == "Delete queued message" {
                         let button = core.measure(*id).unwrap();
                         let inset = right - (button.page.x.0 + button.frame.size.width.0);
                         assert!(
@@ -1604,7 +2348,8 @@ mod tests {
                         "actions remain inside narrow bar"
                     );
                     let wrapper = mount.parents[id];
-                    let bar = mount.parents.get(&wrapper).copied().unwrap_or(wrapper);
+                    let display = mount.parents.get(&wrapper).copied().unwrap_or(wrapper);
+                    let bar = mount.parents.get(&display).copied().unwrap_or(display);
                     let ordinal = (index + 1).to_string();
                     assert!(
                         mount

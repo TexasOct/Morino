@@ -89,6 +89,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "paperclip" => "outline/paperclip.svg",
     "pause" => "outline/player-pause.svg",
     "pencil" => "outline/pencil.svg",
+    "play" => "outline/player-play.svg",
     "plus" => "outline/plus.svg",
     "refresh-cw" => "outline/refresh.svg",
     "replace" => "outline/replace.svg",

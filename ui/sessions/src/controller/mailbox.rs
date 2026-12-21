@@ -87,6 +87,7 @@ enum Command {
     Decide(u64, DecisionIntent),
     RespondExtension(u64, ExtensionIntent),
     StopWork(u64, StopIntent),
+    ClearQueue(u64, crate::controller::ClearIntent),
     ChangeQueueItem(u64, QueueIntent),
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
@@ -116,6 +117,7 @@ impl Command {
             Command::Decide(_, intent) => &intent.target.session,
             Command::RespondExtension(_, intent) => &intent.target.session,
             Command::StopWork(_, intent) => &intent.target.lease.session,
+            Command::ClearQueue(_, intent) => &intent.target.lease.session,
             Command::ChangeQueueItem(_, intent) => &intent.target.lease.session,
             Command::DiscoverCommands(_, intent) => &intent.target.session,
             Command::InspectChild(_, intent) => &intent.scope.lease.session,
@@ -502,6 +504,16 @@ impl SessionPort for SessionMailbox {
         self.commands
             .try_send(Command::ChangeQueueItem(request, intent))
             .map_err(|_| "Queue action was not admitted; try again".into())
+    }
+
+    fn clear_queue(
+        &self,
+        request: u64,
+        intent: crate::controller::ClearIntent,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::ClearQueue(request, intent))
+            .map_err(|_| "Clear queue was not admitted; try again".into())
     }
 
     fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {
@@ -996,6 +1008,7 @@ impl SessionInbox {
                 | Command::Decide(request, _)
                 | Command::RespondExtension(request, _)
                 | Command::StopWork(request, _)
+                | Command::ClearQueue(request, _)
                 | Command::ChangeQueueItem(request, _)
                 | Command::InspectChild(request, _)
                 | Command::LoadOlder(request, _, _, _)
@@ -1012,7 +1025,11 @@ impl SessionInbox {
             else {
                 match command {
                     Command::Send(_, intent) => session.feedback(&intent.key, "Delivery was not submitted because the connection changed. Review the current draft before sending.".into()),
-                    Command::ChangeQueueItem(_, _) => outcome.fail("Queue action was not submitted because the connection changed.".into()),
+                    Command::ChangeQueueItem(_, _) | Command::ClearQueue(_, _) => {
+                        outcome.fail(
+                            "Queue action was not submitted because the connection changed.".into(),
+                        )
+                    }
                     Command::StopWork(_, _) => outcome.fail("Stop was not submitted because the connection changed.".into()),
                     Command::Decide(_, _) => outcome.fail("Permission response was not submitted because the connection changed. Review the latest request.".into()),
                     Command::RespondExtension(_, _) => outcome.fail("Extension response was not submitted because the connection changed. Review the latest question.".into()),
@@ -1162,6 +1179,21 @@ impl SessionInbox {
                         .and_then(|snapshot| {
                             session.change_queue_item_at(backend, snapshot, intent, cursor_revision)
                         });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::ClearQueue(_, intent) => {
+                    if self.pinned(&intent.target.lease.session) {
+                        outcome.fail(
+                            "Queue action was not submitted during native composition.".into(),
+                        );
+                        continue;
+                    }
+                    let result = snapshots
+                        .get(&intent.target.lease.session)
+                        .ok_or_else(|| "Queue session is no longer observed".into())
+                        .and_then(|snapshot| session.clear_queue(backend, snapshot, intent));
                     if let Err(error) = result {
                         outcome.fail(error);
                     }
@@ -1621,6 +1653,9 @@ impl SessionInbox {
                 session.acknowledge_submission(&intent.key, intent.submission);
             }
             Command::ChangeQueueItem(_, intent) => {
+                self.watermarks.queue = self.watermarks.queue.max(intent.submission);
+            }
+            Command::ClearQueue(_, intent) => {
                 self.watermarks.queue = self.watermarks.queue.max(intent.submission);
             }
             Command::StopWork(_, intent) => {
@@ -2190,7 +2225,7 @@ mod tests {
                 submission,
                 target: target.clone(),
                 item: item.clone(),
-                action,
+                action: action.clone(),
             };
             let backend: BackendHandle = f.backend.clone();
             // A stale request is acknowledged only as a processed click, never admitted.
@@ -2268,7 +2303,7 @@ mod tests {
                     operation: request.completion.id().clone(),
                     lease,
                     item,
-                    action,
+                    action: action.clone(),
                     disposition: QueueItemDisposition::Applied,
                     recovery: vec![],
                     error: None,

@@ -1260,7 +1260,7 @@ impl Composer {
         &self,
         target: &crate::controller::StopTarget,
         item: &octarium_api::identity::QueueItemId,
-        action: octarium_api::commands::QueueItemAction,
+        action: &octarium_api::commands::QueueItemAction,
     ) -> bool {
         self.attachment_add_source().is_none()
             || !self.edits.with(Vec::is_empty)
@@ -1271,7 +1271,7 @@ impl Composer {
                         submission: 0,
                         target: target.clone(),
                         item: item.clone(),
-                        action,
+                        action: action.clone(),
                     })
                 })
             })
@@ -1281,7 +1281,7 @@ impl Composer {
         &self,
         target: &crate::controller::StopTarget,
         item: &octarium_api::identity::QueueItemId,
-        action: octarium_api::commands::QueueItemAction,
+        action: &octarium_api::commands::QueueItemAction,
     ) -> bool {
         self.permission_source().is_none() || self.queue_unavailable(target, item, action)
     }
@@ -1340,7 +1340,7 @@ impl Composer {
         item: octarium_api::identity::QueueItemId,
         action: octarium_api::commands::QueueItemAction,
     ) {
-        if self.queue_disabled(&target, &item, action) {
+        if self.queue_disabled(&target, &item, &action) {
             return;
         }
         let Some(port) = &self.port else {
@@ -1357,6 +1357,40 @@ impl Composer {
                 item,
                 action,
             },
+        ) {
+            Ok(()) => self.awaiting_queue.set(Some(submission)),
+            Err(error) => self.model.update(|m| m.set_error(error)),
+        }
+    }
+
+    pub fn clear_queue_unavailable(&self, target: &crate::controller::StopTarget) -> bool {
+        self.attachment_add_source().is_none()
+            || !self.edits.with(Vec::is_empty)
+            || self.awaiting_queue.get().is_some()
+            || self.current.with(|current| {
+                current.as_ref().is_none_or(|row| {
+                    !row.queue.clearable || row.queue.target.as_ref() != Some(target)
+                })
+            })
+    }
+
+    pub fn clear_queue_disabled(&self, target: &crate::controller::StopTarget) -> bool {
+        self.permission_source().is_none() || self.clear_queue_unavailable(target)
+    }
+
+    pub fn clear_queue(&self, target: crate::controller::StopTarget) {
+        if self.clear_queue_disabled(&target) {
+            return;
+        }
+        let Some(port) = &self.port else {
+            return;
+        };
+        let Some(submission) = self.sequencer.next_after(0) else {
+            return;
+        };
+        match port.clear_queue(
+            self.model.with(|m| m.request()),
+            crate::controller::ClearIntent { submission, target },
         ) {
             Ok(()) => self.awaiting_queue.set(Some(submission)),
             Err(error) => self.model.update(|m| m.set_error(error)),
@@ -1943,6 +1977,8 @@ mod tests {
                 resume: true,
                 priority: true,
                 send_now: true,
+                can_move_up: false,
+                can_move_down: false,
             });
             let settings = std::sync::Arc::make_mut(&mut row.session_settings);
             settings.target = Some(target);
@@ -2073,7 +2109,7 @@ mod tests {
                     (
                         "queue_disabled",
                         Box::new(|| {
-                            assert!(!c.queue_disabled(&target, &item, QueueItemAction::Delete))
+                            assert!(!c.queue_disabled(&target, &item, &QueueItemAction::Delete))
                         }),
                     ),
                     (
@@ -2233,7 +2269,7 @@ mod tests {
                 let settings = computed(move || read.session_settings_disabled(&intent));
                 let read = c.clone();
                 let queue =
-                    computed(move || read.queue_disabled(&target, &item, QueueItemAction::Delete));
+                    computed(move || read.queue_disabled(&target, &item, &QueueItemAction::Delete));
                 let read = c.clone();
                 let attachment = computed(move || read.attachment_remove_disabled());
                 let read = c.clone();

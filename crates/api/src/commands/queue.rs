@@ -25,11 +25,16 @@ pub enum QueueControlKind {
     StopWork,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QueueItemAction {
     Edit,
+    ReplaceText {
+        text: String,
+    },
     Delete,
     Priority,
+    MoveUp,
+    MoveDown,
     /// Promote this exact item to the head of the pending queue and dispatch
     /// at the next available boundary: at the next steering boundary for
     /// steering-capable agents while a turn is active, otherwise at the next

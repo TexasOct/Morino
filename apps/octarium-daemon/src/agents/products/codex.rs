@@ -26,7 +26,7 @@ impl AgentProfile for Profile {
         })
     }
     fn capabilities(&self) -> AgentCapabilities {
-        follow_up::capabilities(AgentCapabilities::none())
+        follow_up::capabilities_with_steering(AgentCapabilities::none())
             .with(Capability::StreamingDeltas)
             .with(Capability::UsageReporting)
             .with(Capability::SavedHistory)
@@ -55,7 +55,7 @@ impl AgentFactory for Factory {
             Some(runtime) => host.with_runtime(runtime.clone()),
             None => host,
         };
-        follow_up::wrap(host, CodexHost::validate_prompt, |turn| {
+        follow_up::wrap_with_steering(host, CodexHost::validate_prompt, |turn| {
             turn["turn"]["status"] == "failed"
         })
     }

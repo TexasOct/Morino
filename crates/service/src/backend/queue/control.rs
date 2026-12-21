@@ -687,7 +687,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 } => self.begin_item_mutation(
                     lease.clone(),
                     item.clone(),
-                    *action,
+                    action.clone(),
                     completion.clone(),
                     *deadline,
                 ),
@@ -761,6 +761,52 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )
             .into());
         };
+        if let Some((_, target)) = owned.iter().find(|(id, _)| id == &item) {
+            let mut ordered = Vec::new();
+            for mode in [DraftMode::Steer, DraftMode::FollowUp] {
+                ordered.extend(owned.iter().filter(|(_, p)| p.slot == mode));
+            }
+            let pos = ordered
+                .iter()
+                .position(|(id, _)| id == &item)
+                .expect("validated queue item");
+            match &action {
+                QueueItemAction::ReplaceText { text } => {
+                    if text.trim().is_empty() && target.images.is_empty() {
+                        return Err(queue_error(
+                            &lease.session,
+                            ErrorCode::InvalidInput,
+                            "edited queue item cannot be empty",
+                        )
+                        .into());
+                    }
+                }
+                QueueItemAction::MoveUp => {
+                    if !ordered[..pos].iter().any(|(_, p)| p.slot == target.slot) {
+                        return Err(queue_error(
+                            &lease.session,
+                            ErrorCode::StaleRevision,
+                            "queue item is already first in its lane",
+                        )
+                        .into());
+                    }
+                }
+                QueueItemAction::MoveDown => {
+                    if !ordered[pos + 1..]
+                        .iter()
+                        .any(|(_, p)| p.slot == target.slot)
+                    {
+                        return Err(queue_error(
+                            &lease.session,
+                            ErrorCode::StaleRevision,
+                            "queue item is already last in its lane",
+                        )
+                        .into());
+                    }
+                }
+                _ => {}
+            }
+        }
         let paused = self.state.sessions.sessions[&lease.session.session]
             .queue_state()
             .is_some_and(|state| state.pause.is_some());
@@ -1416,12 +1462,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         if let Some(index) = ordered.iter().position(|(id, _)| id == &item.item) {
             let (_, mut target) = ordered.remove(index);
-            match item.action {
+            match &item.action {
                 QueueItemAction::Edit => {
                     item.returned_ids.push(item.item.clone());
                     item.recovery.push(payload(target));
                 }
+                QueueItemAction::ReplaceText { text } => {
+                    target.text = text.trim().to_owned();
+                    ordered.insert(index, (item.item.clone(), target));
+                }
                 QueueItemAction::Delete => {}
+                QueueItemAction::MoveUp => {
+                    let destination = ordered[..index]
+                        .iter()
+                        .rposition(|(_, p)| p.slot == target.slot)
+                        .unwrap_or(index);
+                    ordered.insert(destination, (item.item.clone(), target));
+                }
+                QueueItemAction::MoveDown => {
+                    let destination = ordered[index..]
+                        .iter()
+                        .position(|(_, p)| p.slot == target.slot)
+                        .map_or(index, |offset| index + offset + 1);
+                    ordered.insert(destination, (item.item.clone(), target));
+                }
                 QueueItemAction::Priority => {
                     let steering = self
                         .state
@@ -1814,7 +1878,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         operation: slot.operation.clone(),
                         lease: slot.lease.clone(),
                         item: item.item.clone(),
-                        action: item.action,
+                        action: item.action.clone(),
                         disposition: if stopped {
                             QueueItemDisposition::Stopped
                         } else if item.error.is_some()

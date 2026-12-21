@@ -308,6 +308,14 @@ impl SessionPort for SessionsHandle {
         self.mailbox.change_queue_item(request, intent)
     }
 
+    fn clear_queue(
+        &self,
+        request: u64,
+        intent: crate::controller::ClearIntent,
+    ) -> Result<(), String> {
+        self.mailbox.clear_queue(request, intent)
+    }
+
     fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {
         self.mailbox.stop_work(request, intent)
     }

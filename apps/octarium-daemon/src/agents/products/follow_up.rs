@@ -29,15 +29,37 @@ pub(super) fn capabilities(base: AgentCapabilities) -> AgentCapabilities {
         .with(Capability::QueueResume)
 }
 
+pub(super) fn capabilities_with_steering(base: AgentCapabilities) -> AgentCapabilities {
+    capabilities(base).with(Capability::QueueSteering)
+}
+
 pub(super) fn wrap(
     native: impl AgentRuntimeHost + 'static,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
     failed: fn(&serde_json::Value) -> bool,
 ) -> Box<dyn AgentRuntimeHost> {
+    wrap_inner(native, validate, failed, false)
+}
+
+pub(super) fn wrap_with_steering(
+    native: impl AgentRuntimeHost + 'static,
+    validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
+    failed: fn(&serde_json::Value) -> bool,
+) -> Box<dyn AgentRuntimeHost> {
+    wrap_inner(native, validate, failed, true)
+}
+
+fn wrap_inner(
+    native: impl AgentRuntimeHost + 'static,
+    validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
+    failed: fn(&serde_json::Value) -> bool,
+    supports_steering: bool,
+) -> Box<dyn AgentRuntimeHost> {
     Box::new(Host {
         native: Box::new(native),
         validate,
         failed,
+        supports_steering,
         wake: None,
         runs: HashMap::new(),
     })
@@ -47,6 +69,7 @@ struct Host {
     native: Box<dyn AgentRuntimeHost>,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
     failed: fn(&serde_json::Value) -> bool,
+    supports_steering: bool,
     wake: Option<AgentWake>,
     runs: HashMap<SessionId, Run>,
 }
@@ -54,7 +77,8 @@ struct Host {
 #[derive(Default)]
 struct Run {
     generation: u64,
-    inputs: Inputs<Option<u64>>,
+    // `.0` is the confirmed settings revision; `.1` marks a Steer-lane item.
+    inputs: Inputs<(Option<u64>, bool)>,
     revision: Option<u64>,
     active: bool,
     accepting: Option<Receipt>,
@@ -68,10 +92,19 @@ struct Run {
 
 impl Run {
     fn publish(&mut self) {
+        let mut steering = Vec::new();
+        let mut follow_up = Vec::new();
+        for entry in self.inputs.entries() {
+            if entry.revision.1 {
+                steering.push(entry.text.clone());
+            } else {
+                follow_up.push(entry.text.clone());
+            }
+        }
         self.events
             .push(AgentEvent::Session(SessionEvent::QueueUpdate {
-                steering: vec![],
-                follow_up: self.inputs.captions(),
+                steering,
+                follow_up,
             }));
     }
 
@@ -111,33 +144,50 @@ impl Run {
             SessionIntent::Prompt {
                 text,
                 images,
-                delivery: PromptDelivery::FollowUp,
+                delivery: delivery @ (PromptDelivery::FollowUp | PromptDelivery::Steer),
             } => {
+                let is_steer = delivery == PromptDelivery::Steer;
                 let revision = match original {
-                    Some(old) => self
-                        .inputs
-                        .replay_revision(old, &text, &images)
-                        .ok_or(AgentCommandError::InvalidCommand)?,
+                    Some(old) => {
+                        self.inputs
+                            .replay_revision(old, &text, &images)
+                            .ok_or(AgentCommandError::InvalidCommand)?
+                            .0
+                    }
                     None => self.revision,
                 };
                 self.inputs.push(
-                    Pending::new(receipt.clone(), text, images, revision),
+                    Pending::new(receipt.clone(), text, images, (revision, is_steer)),
                     original,
                     id,
                 )?;
                 ResponsePayload::Prompt { queued: true }
             }
             SessionIntent::ClearQueue if control && original.is_none() => {
+                let mut steering = Vec::new();
+                let mut follow_up = Vec::new();
+                for entry in self.inputs.entries() {
+                    if entry.revision.1 {
+                        steering.push(entry.text.clone());
+                    } else {
+                        follow_up.push(entry.text.clone());
+                    }
+                }
+                let _ = self.inputs.clear();
                 ResponsePayload::ClearedQueue(ClearedQueue {
-                    steering: vec![],
-                    follow_up: self.inputs.clear(),
+                    steering,
+                    follow_up,
                 })
             }
             SessionIntent::ResumeQueue if control && original.is_none() => {
+                let next_rev = self.revision;
                 self.inputs
                     .gate
                     .clone()
-                    .with_selection(self.revision, || self.inputs.resume(self.revision))
+                    .with_selection(next_rev, || {
+                        self.inputs
+                            .resume_with(|(_, is_steer)| (next_rev, is_steer))
+                    })
                     .ok_or(AgentCommandError::InvalidCommand)?;
                 self.pause(None);
                 ResponsePayload::Ack
@@ -198,29 +248,44 @@ impl Run {
     }
 
     fn dispatch(&mut self, id: &SessionId, native: &mut dyn AgentRuntimeHost) {
-        if self.stopping || self.busy() || self.inputs.held() || self.inputs.pause.is_some() {
+        if self.stopping || self.inputs.held() || self.inputs.pause.is_some() {
             return;
         }
         let Some(head) = self.inputs.head() else {
             return;
         };
-        if head.revision != self.revision {
+        let (head_revision, is_steer) = head.revision;
+        if is_steer {
+            if self.accepting.is_some() {
+                return;
+            }
+        } else if self.busy() {
+            return;
+        }
+        if head_revision != self.revision {
             self.pause(Some(QueuePauseReason::SettingsChanged));
             return;
         }
+        let delivery = if is_steer && self.active {
+            PromptDelivery::Steer
+        } else {
+            PromptDelivery::Now
+        };
         let intent = SessionIntent::Prompt {
             text: head.text.clone(),
             images: head.images.clone(),
-            delivery: PromptDelivery::Now,
+            delivery,
         };
         let result = self
             .inputs
             .gate
-            .with_selection(head.revision, || native.send(id, intent));
+            .with_selection(head_revision, || native.send(id, intent));
         match result {
             Some(Ok(receipt)) => {
                 self.accepting = Some(receipt);
-                self.active = true;
+                if delivery == PromptDelivery::Now {
+                    self.active = true;
+                }
                 self.events.push(AgentEvent::PromptDispatched {
                     receipt: self.inputs.dispatched().receipt,
                 });
@@ -359,6 +424,28 @@ impl AgentRuntimeHost for Host {
                 run.submit(id, intent, None)
             }
             SessionIntent::Prompt {
+                delivery: PromptDelivery::Steer,
+                ..
+            } => {
+                if !self.supports_steering {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                intent.validate_command_target(AgentCapabilities::none())?;
+                (self.validate)(&intent)?;
+                if run.active
+                    && run.accepting.is_none()
+                    && !run.inputs.held()
+                    && run.inputs.pause.is_none()
+                    && run.inputs.is_empty()
+                {
+                    let receipt = self.native.send(id, intent)?;
+                    run.accepting = Some(receipt.clone());
+                    Ok(receipt)
+                } else {
+                    run.submit(id, intent, None)
+                }
+            }
+            SessionIntent::Prompt {
                 delivery: PromptDelivery::Now,
                 ..
             } => {
@@ -477,6 +564,16 @@ impl QueueCustody for Host {
         original: &Receipt,
         intent: SessionIntent,
     ) -> Result<Receipt, AgentCommandError> {
+        if matches!(
+            &intent,
+            SessionIntent::Prompt {
+                delivery: PromptDelivery::Steer,
+                ..
+            }
+        ) && !self.supports_steering
+        {
+            return Err(AgentCommandError::InvalidCommand);
+        }
         self.run(id, generation)
             .filter(|r| !r.stopping)
             .ok_or(AgentCommandError::InvalidCommand)?
@@ -844,15 +941,15 @@ mod tests {
                     matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueItemChanged(r))) if r.action == QueueItemAction::SendNow && r.disposition == QueueItemDisposition::Applied && r.error.is_none()),
                     "{outcome:?}"
                 );
-                let reordered = await_snapshot(&handle, &session, |s| {
-                    s.queue.len() == 2
-                        && s.queue.iter().all(|q| q.mutable)
-                        && s.queue[0].text == "next"
+                let steered = await_snapshot(&handle, &session, |s| {
+                    users(s) == ["first", "next"]
+                        && s.queue.len() == 1
+                        && s.queue[0].text == "with attachment"
+                        && s.queue[0].image_count == 1
+                        && s.queue[0].mutable
                 });
-                assert_eq!(reordered.queue[0].text, "next");
-                assert_eq!(reordered.queue[1].text, "with attachment");
-                assert_eq!(reordered.queue[0].image_count, 0);
-                assert_eq!(reordered.queue[1].image_count, 1);
+                assert_eq!(steered.queue[0].text, "with attachment");
+                assert_eq!(steered.queue[0].image_count, 1);
                 expected = vec!["first", "next", "with attachment"];
             }
             if mode == "active" {

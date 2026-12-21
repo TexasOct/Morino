@@ -15,7 +15,7 @@ use super::custody::{Custody, SessionHandle};
 pub(super) mod control;
 pub(super) mod items;
 pub(super) mod recovery;
-pub use control::{StopIntent, StopTarget, StopView};
+pub use control::{ClearIntent, StopIntent, StopTarget, StopView};
 pub use items::{QueueCard, QueueIntent, QueueView};
 
 impl Custody {
@@ -90,6 +90,15 @@ impl SessionHandle {
         self.with(|owner| owner.items.view_at(snapshot, service, cursor_revision))
             .unwrap_or_else(|_| super::queue_view_from_snapshot(snapshot))
     }
+    pub fn clear_queue(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: ClearIntent,
+    ) -> Result<(), String> {
+        self.with(|owner| owner.stops.submit_clear(backend, snapshot, intent))?
+    }
+
     pub fn stop(
         &mut self,
         backend: &BackendHandle,

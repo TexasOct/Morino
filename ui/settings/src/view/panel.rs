@@ -1479,7 +1479,7 @@ mod tests {
                         MountItem::ViewProps { id, props }
                             if props.accessibility.label.as_ref().is_some_and(|label| {
                                 [
-                                    "Teal", "Cyan", "Blue", "Indigo", "Violet", "Rose", "Amber",
+                                    "Original", "Blue", "Indigo", "Violet", "Rose", "Amber",
                                     "Green",
                                 ]
                                 .contains(&label.as_ref())
@@ -1839,8 +1839,8 @@ mod tests {
                     MountItem::ViewProps { id, props } => {
                         if let Some(label) = props.accessibility.label
                             && [
-                                "Light", "Teal", "Cyan", "Blue", "Indigo", "Violet", "Rose",
-                                "Amber", "Green",
+                                "Light", "Original", "Blue", "Indigo", "Violet", "Rose", "Amber",
+                                "Green",
                             ]
                             .contains(&label.as_ref())
                         {
@@ -1850,7 +1850,7 @@ mod tests {
                     _ => {}
                 }
             }
-            assert_eq!(cards.len(), 9);
+            assert_eq!(cards.len(), 8);
             for card in cards.keys() {
                 let frame = frames[card];
                 for (child, parent) in &parents {

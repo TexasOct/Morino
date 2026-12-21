@@ -9,7 +9,7 @@ fn adaptive(role: ColorRole, preset: ThemePreset) -> AdaptiveColor {
 #[test]
 fn all_presets_project_accents_and_surfaces_without_recoloring_text_or_status() {
     for preset in ThemePreset::ALL {
-        let palette = preset.palette();
+        let palette = crate::design::preset_palette(preset);
         for (role, light, dark) in [
             (ColorRole::Accent, palette.light[0], palette.dark[0]),
             (
@@ -69,7 +69,7 @@ fn all_presets_project_accents_and_surfaces_without_recoloring_text_or_status() 
 
 #[component]
 fn PresetFixture() -> impl IntoElement {
-    let selected = signal(ThemePreset::Teal);
+    let selected = signal(ThemePreset::Original);
     install_preset(computed(move || selected.get()));
     effect(move || {
         let expected = adaptive(ColorRole::Accent, selected.get());
@@ -126,8 +126,8 @@ fn PresetFixture() -> impl IntoElement {
         )
         .child(
             nsh_base::button()
-                .accessibility_label("Teal")
-                .on_press(move || selected.set(ThemePreset::Teal)),
+                .accessibility_label("Original")
+                .on_press(move || selected.set(ThemePreset::Original)),
         )
 }
 
@@ -139,7 +139,7 @@ fn preset_changes_update_direct_closure_and_token_bindings_without_remounts() {
     );
     core.set_components(nsh_base::registry());
     core.set_appearance(nsh_core::platform::Appearance::Light);
-    core.set_tokens(tokens_for_preset(Some(ThemePreset::Teal)));
+    core.set_tokens(tokens_for_preset(Some(ThemePreset::Original)));
     core.mount_root(&Root::new::<PresetFixture>(|| ()));
     let mut labels = HashMap::new();
     let mut styles = HashMap::new();
@@ -226,10 +226,10 @@ fn preset_changes_update_direct_closure_and_token_bindings_without_remounts() {
             "Sky top {preset:?} dark={dark}"
         );
     };
-    assert_palette(&styles, ThemePreset::Teal, false);
+    assert_palette(&styles, ThemePreset::Original, false);
     for (label, preset, dark) in [
         ("Amber", ThemePreset::Amber, false),
-        ("Teal", ThemePreset::Teal, true),
+        ("Original", ThemePreset::Original, true),
     ] {
         assert!(core.component_event(
             labels[label],
@@ -311,7 +311,7 @@ fn local_startup_answer_barrier_waits_for_queued_tokens_without_a_seeded_host() 
         !core.has_due_answers(),
         "after_answer assertion should drain on commit"
     );
-    let expected_accent = adaptive(ColorRole::Accent, ThemePreset::Teal);
+    let expected_accent = adaptive(ColorRole::Accent, ThemePreset::Original);
     assert_eq!(core.tokens().color("primary"), Some(expected_accent));
     assert_eq!(
         styles[&labels["Token accent"]].background_color,

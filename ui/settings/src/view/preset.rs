@@ -29,13 +29,13 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
     let copy = panel.copy;
     let blocked = panel.interaction_blocked();
     let label = caption(value);
+    let palette = octarium_ui_kit::design::preset_palette(value);
     style::selectable_card()
         // NSH flex_none preserves the previous zero basis; reset it first.
         .flex_auto()
         .flex_none()
-        .w(px(dimension::SETTINGS_SWATCH_OPTION))
         .min_w(px(dimension::SETTINGS_SWATCH_OPTION))
-        .px(px(0.0))
+        .px(px(2.0))
         .py(px(space::XS))
         // A swatch is a circular choice, not a rectangular selectable card.
         .border(px(0.0))
@@ -70,11 +70,15 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                         .justify_center()
                         .rounded(px(dimension::SETTINGS_SWATCH))
                         .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .bg(pair(value.palette().light[0], value.palette().dark[0]))
+                        .border_color(style::color(if palette.swatch_strong_border {
+                            ColorRole::InputBorder
+                        } else {
+                            ColorRole::SoftBorder
+                        }))
+                        .bg(pair(palette.swatch[0], palette.swatch[1]))
                         .child(
                             style::icon("check")
-                                .text_color(style::color(ColorRole::OnAccent))
+                                .text_color(pair(palette.swatch_ink[0], palette.swatch_ink[1]))
                                 .style_when(
                                     move || feedback.get().preferences.theme_preset != value,
                                     |s| s.opacity(0.0),
@@ -92,8 +96,7 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
 
 fn caption(value: ThemePreset) -> T {
     match value {
-        ThemePreset::Teal => T::ThemePresetTeal,
-        ThemePreset::Cyan => T::ThemePresetCyan,
+        ThemePreset::Original => T::ThemePresetOriginal,
         ThemePreset::Blue => T::ThemePresetBlue,
         ThemePreset::Indigo => T::ThemePresetIndigo,
         ThemePreset::Violet => T::ThemePresetViolet,

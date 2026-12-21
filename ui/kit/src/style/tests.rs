@@ -821,7 +821,7 @@ fn kit_primitives_and_presets_resolve_cleanly() {
     owner.dispose();
 
     for preset in ThemePreset::ALL {
-        let palette = preset.palette();
+        let palette = crate::design::preset_palette(preset);
         let rgb = |hex: &str| u32::from_str_radix(&hex[1..], 16).unwrap();
         let link = crate::style::preset::pair(ColorRole::Link, Some(preset));
         assert_eq!(link.light, rgb(palette.light[0]));

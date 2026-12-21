@@ -1276,7 +1276,7 @@ fn applied_preferences_round_trip_through_the_client_document() {
 
     let update = ClientPreferences::new(
         AppearancePreference::Light,
-        ThemePreset::Cyan,
+        ThemePreset::Original,
         Some("en-US".into()),
     );
     store.apply(&update).unwrap();
@@ -1293,7 +1293,7 @@ fn applied_preferences_round_trip_through_the_client_document() {
     let raw = fs::read_to_string(&client_path).unwrap();
     assert!(raw.contains("\"version\": 4"));
     assert!(raw.contains("\"generation\": \"gen-one\""));
-    assert!(raw.contains("\"themePreset\": \"cyan\""));
+    assert!(raw.contains("\"themePreset\": \"original\""));
 }
 
 #[test]

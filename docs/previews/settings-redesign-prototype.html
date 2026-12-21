@@ -2547,7 +2547,7 @@ kbd.kbd-pop {
                 <span class="row-label">外观模式</span>
                 <div class="mode-grid" role="radiogroup" aria-label="外观模式" id="modeGrid"></div>
               </div>
-              <div class="row" data-row-keywords="主题色 强调色 color preset accent teal cyan blue indigo violet rose amber green 蓝绿 青 蓝 靛蓝 紫罗兰 玫瑰 琥珀 绿">
+              <div class="row" data-row-keywords="主题色 强调色 color preset accent original blue indigo violet rose amber green 原色 白 黑 蓝 靛蓝 紫罗兰 玫瑰 琥珀 绿">
                 <span class="row-label">主题色</span>
                 <div class="swatch-grid" role="radiogroup" aria-label="主题色" id="swatchGrid"></div>
               </div>
@@ -2806,15 +2806,12 @@ kbd.kbd-pop {
      Official Morino Theme Presets (from ui/kit/src/design.rs & appearance.rs)
      ======================================================================== */
   const PRESETS = {
-    teal: {
-      name: '蓝绿色',
-      light: { accent: '#006A6A', hover: '#005D5D', onAccent: '#ffffff', soft: '#DCEAEA', skyTop: '#c1e5e3', shell: '#cfeceb', skyWarm: '#f3efe2', pane: '#f5fbfa', chrome: '#f2fafa', card: '#ebf6f5', inset: '#eaf4f4', hoverBg: '#e5f2f1', raised: '#dceeed', selected: '#f8fdfd', ink: '26, 66, 64' },
-      dark:  { accent: '#4FD8D8', hover: '#6EE4E3', onAccent: '#003737', soft: '#233D41', skyTop: '#2a504e', shell: '#23413f', skyWarm: '#343a35', pane: '#1a2c2b', chrome: '#263e3d', card: '#223837', inset: '#213534', hoverBg: '#2a4241', raised: '#35504e', selected: '#466362', ink: '216, 250, 248' }
-    },
-    cyan: {
-      name: '青色',
-      light: { accent: '#006781', hover: '#005A72', onAccent: '#ffffff', soft: '#DCE9ED', skyTop: '#c1dee7', shell: '#cfe7ee', skyWarm: '#f4eee1', pane: '#f5fafb', chrome: '#f2f9fb', card: '#ebf4f6', inset: '#e9f2f5', hoverBg: '#e5f0f3', raised: '#dceaee', selected: '#f7fcfe', ink: '24, 58, 68' },
-      dark:  { accent: '#55D6F5', hover: '#73E0FB', onAccent: '#003543', soft: '#243C46', skyTop: '#294951', shell: '#223b41', skyWarm: '#333b37', pane: '#1a282c', chrome: '#263a3f', card: '#213339', inset: '#203136', hoverBg: '#293d43', raised: '#344a50', selected: '#455d64', ink: '215, 243, 251' }
+    original: {
+      name: '原色',
+      swatch: '#FFFFFF',
+      swatchInk: '#141416',
+      light: { accent: '#1C1C1E', hover: '#2C2C2E', onAccent: '#ffffff', soft: '#E8E8EC', skyTop: '#e6e6e8', shell: '#ebebed', skyWarm: '#f3f2f0', pane: '#fafafa', chrome: '#f6f6f7', card: '#f0f0f2', inset: '#efeff1', hoverBg: '#eaeaed', raised: '#e2e2e6', selected: '#ffffff', ink: '24, 24, 27' },
+      dark:  { accent: '#F2F2F5', hover: '#FFFFFF', onAccent: '#141416', soft: '#2E2E33', skyTop: '#222225', shell: '#1b1b1e', skyWarm: '#242426', pane: '#141416', chrome: '#232326', card: '#1e1e21', inset: '#1a1a1d', hoverBg: '#262629', raised: '#2f2f33', selected: '#3a3a3f', ink: '240, 240, 242' }
     },
     blue: {
       name: '蓝色',
@@ -3147,9 +3144,12 @@ kbd.kbd-pop {
     const theme = effectiveTheme();
     $('#swatchGrid').innerHTML = Object.entries(PRESETS).map(([id, def]) => {
       const t = def[theme];
+      const bg = def.swatch || t.accent;
+      const fg = def.swatchInk || t.onAccent;
+      const ring = def.swatch ? 'border:1px solid rgba(128,128,136,0.45);' : '';
       return `
         <button type="button" class="swatch" role="radio" data-preset="${id}" aria-checked="${state.preset === id}" aria-label="${def.name}" style="--swatch-color:${t.accent}">
-          <span class="swatch-circle" style="background:${t.accent};color:${t.onAccent}">
+          <span class="swatch-circle" style="background:${bg};color:${fg};${ring}">
             <svg class="ico"><use href="#i-check"/></svg>
           </span>
           <span class="swatch-name">${def.name}</span>

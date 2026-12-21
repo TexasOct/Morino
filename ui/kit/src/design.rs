@@ -229,51 +229,140 @@ const fn cp(light: u32, dark: u32) -> ColorPair {
     ColorPair { light, dark }
 }
 
+/// The accent and swatch values one [`octarium_domain::settings::appearance::ThemePreset`]
+/// contributes in light and dark.
+///
+/// Light order is `[primary, hover, active, container, on-container]`; dark order is
+/// `[primary, hover, active, on-primary, container, on-container]`. Containers are
+/// opaque sRGB mixes of the primary over the Quiet pane (12% light, 17% dark) and
+/// foregrounds keep each preset's readable primary identity. The table is embedded,
+/// never computed at render time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PresetPalette {
+    pub label: &'static str,
+    pub seed: u32,
+    pub light: [&'static str; 5],
+    pub dark: [&'static str; 6],
+    /// Swatch circle fill `[light, dark]`.
+    pub swatch: [&'static str; 2],
+    /// Swatch check icon ink `[light, dark]`.
+    pub swatch_ink: [&'static str; 2],
+    /// Whether the swatch circle needs `ColorRole::InputBorder` to stand out on light surfaces.
+    pub swatch_strong_border: bool,
+}
+
+pub const PRESET_PALETTES: [PresetPalette; 7] = [
+    PresetPalette {
+        label: "Original",
+        seed: 0x1C1C1E,
+        light: ["#1C1C1E", "#2C2C2E", "#111113", "#E8E8EC", "#1C1C1E"],
+        dark: [
+            "#F2F2F5", "#FFFFFF", "#DCDCE0", "#141416", "#2E2E33", "#F2F2F5",
+        ],
+        swatch: ["#FFFFFF", "#FFFFFF"],
+        swatch_ink: ["#1C1C1E", "#141416"],
+        swatch_strong_border: true,
+    },
+    PresetPalette {
+        label: "Blue",
+        seed: 0x405F91,
+        light: ["#405F91", "#345481", "#284873", "#E4E8EF", "#405F91"],
+        dark: [
+            "#AAC7FF", "#BDD3FF", "#D0DEFF", "#0A305F", "#323A48", "#AAC7FF",
+        ],
+        swatch: ["#405F91", "#AAC7FF"],
+        swatch_ink: ["#FFFFFF", "#0A305F"],
+        swatch_strong_border: false,
+    },
+    PresetPalette {
+        label: "Indigo",
+        seed: 0x505F79,
+        light: ["#505F79", "#44536C", "#38475F", "#E6E8EC", "#505F79"],
+        dark: [
+            "#B9C7E4", "#C8D3EB", "#D6DFF1", "#223147", "#353A43", "#B9C7E4",
+        ],
+        swatch: ["#505F79", "#B9C7E4"],
+        swatch_ink: ["#FFFFFF", "#223147"],
+        swatch_strong_border: false,
+    },
+    PresetPalette {
+        label: "Violet",
+        seed: 0x6750A4,
+        light: ["#6750A4", "#5B4597", "#4F378A", "#E8E6F1", "#6750A4"],
+        dark: [
+            "#CFBCFF", "#DAC9FF", "#E5D6FF", "#381E72", "#393848", "#CFBCFF",
+        ],
+        swatch: ["#6750A4", "#CFBCFF"],
+        swatch_ink: ["#FFFFFF", "#381E72"],
+        swatch_strong_border: false,
+    },
+    PresetPalette {
+        label: "Rose",
+        seed: 0x8C4A60,
+        light: ["#8C4A60", "#7D3F54", "#703448", "#EDE6E9", "#8C4A60"],
+        dark: [
+            "#FFB0CB", "#FFC1D2", "#FFD0DD", "#541D32", "#41363F", "#FFB0CB",
+        ],
+        swatch: ["#8C4A60", "#FFB0CB"],
+        swatch_ink: ["#FFFFFF", "#541D32"],
+        swatch_strong_border: false,
+    },
+    PresetPalette {
+        label: "Amber",
+        seed: 0x8B5000,
+        light: ["#8B5000", "#7B4600", "#693C00", "#EDE6DE", "#8B5000"],
+        dark: [
+            "#FFB86E", "#FFC685", "#FFD39D", "#4A2800", "#41372F", "#FFB86E",
+        ],
+        swatch: ["#8B5000", "#FFB86E"],
+        swatch_ink: ["#FFFFFF", "#4A2800"],
+        swatch_strong_border: false,
+    },
+    PresetPalette {
+        label: "Green",
+        seed: 0x386A20,
+        light: ["#386A20", "#2E5E17", "#25520F", "#E3EAE2", "#386A20"],
+        dark: [
+            "#9CD67D", "#ADE18E", "#BEEBA0", "#143800", "#303C31", "#9CD67D",
+        ],
+        swatch: ["#386A20", "#9CD67D"],
+        swatch_ink: ["#FFFFFF", "#143800"],
+        swatch_strong_border: false,
+    },
+];
+
+/// Resolves the accent and swatch palette for `preset`.
+pub const fn preset_palette(
+    preset: octarium_domain::settings::appearance::ThemePreset,
+) -> &'static PresetPalette {
+    &PRESET_PALETTES[preset as usize]
+}
+
 /// Resolves the coherent surface palette for `preset` (`None` uses the default Blue preset).
 pub(crate) const fn surface_palette(
     preset: Option<octarium_domain::settings::appearance::ThemePreset>,
 ) -> SurfacePalette {
     use octarium_domain::settings::appearance::ThemePreset;
     match preset {
-        Some(ThemePreset::Teal) => SurfacePalette {
-            sky_top: cp(0xc1e5e3, 0x2a504e),
-            shell: cp(0xcfeceb, 0x23413f),
-            sky_warm: cp(0xf3efe2, 0x343a35),
-            pane: cp(0xf5fbfa, 0x1a2c2b),
-            pane_vib: cp(0xf7fdfc, 0x192c2b),
-            chrome: cp(0xf2fafa, 0x263e3d),
-            tool_group: cp(0xeef7f7, 0x203332),
-            card: cp(0xebf6f5, 0x223837),
-            inset: cp(0xeaf4f4, 0x213534),
-            hover: cp(0xe5f2f1, 0x2a4241),
-            raised: cp(0xdceeed, 0x35504e),
-            selected_row: cp(0xf8fdfd, 0x466362),
-            input_active: cp(0xffffff, 0x354b4a),
-            input_inactive: cp(0xf7fdfc, 0x2c4140),
-            composer_border: cp(0xd2e7e6, 0x476665),
-            window_edge: cp(0xc5e1df, 0x365655),
-            user_message: cp(0xb5e1df, 0x316360),
-            ink: cp(0x1a4240, 0xd8faf8),
-        },
-        Some(ThemePreset::Cyan) => SurfacePalette {
-            sky_top: cp(0xc1dee7, 0x294951),
-            shell: cp(0xcfe7ee, 0x223b41),
-            sky_warm: cp(0xf4eee1, 0x333b37),
-            pane: cp(0xf5fafb, 0x1a282c),
-            pane_vib: cp(0xf7fbfd, 0x18282c),
-            chrome: cp(0xf2f9fb, 0x263a3f),
-            tool_group: cp(0xeef6f8, 0x1f2f34),
-            card: cp(0xebf4f6, 0x213339),
-            inset: cp(0xe9f2f5, 0x203136),
-            hover: cp(0xe5f0f3, 0x293d43),
-            raised: cp(0xdceaee, 0x344a50),
-            selected_row: cp(0xf7fcfe, 0x455d64),
-            input_active: cp(0xffffff, 0x34464b),
-            input_inactive: cp(0xf7fbfd, 0x2c3d41),
-            composer_border: cp(0xd2e3e8, 0x466067),
-            window_edge: cp(0xc4dce2, 0x355057),
-            user_message: cp(0xb3d8e3, 0x335f6b),
-            ink: cp(0x183a44, 0xd7f3fb),
+        Some(ThemePreset::Original) => SurfacePalette {
+            sky_top: cp(0xe6e6e8, 0x222225),
+            shell: cp(0xebebed, 0x1b1b1e),
+            sky_warm: cp(0xf3f2f0, 0x242426),
+            pane: cp(0xfafafa, 0x141416),
+            pane_vib: cp(0xfcfcfc, 0x151517),
+            chrome: cp(0xf6f6f7, 0x232326),
+            tool_group: cp(0xf2f2f4, 0x1c1c1f),
+            card: cp(0xf0f0f2, 0x1e1e21),
+            inset: cp(0xefeff1, 0x1a1a1d),
+            hover: cp(0xeaeaed, 0x262629),
+            raised: cp(0xe2e2e6, 0x2f2f33),
+            selected_row: cp(0xffffff, 0x3a3a3f),
+            input_active: cp(0xffffff, 0x2b2b2f),
+            input_inactive: cp(0xf7f7f8, 0x232326),
+            composer_border: cp(0xdadade, 0x3e3e43),
+            window_edge: cp(0xd2d2d6, 0x2c2c30),
+            user_message: cp(0xe4e4e7, 0x333338),
+            ink: cp(0x18181b, 0xf0f0f2),
         },
         Some(ThemePreset::Blue) | None => SurfacePalette {
             sky_top: cp(0xbed7e8, 0x284154),
@@ -2009,5 +2098,72 @@ mod tests {
             super::surface_palette(None),
             super::surface_palette(Some(ThemePreset::Blue))
         );
+    }
+
+    #[test]
+    fn preset_palettes_cover_every_identity_in_declared_order() {
+        use octarium_domain::settings::appearance::ThemePreset;
+
+        assert_eq!(super::PRESET_PALETTES.len(), ThemePreset::ALL.len());
+        let labels: Vec<&str> = super::PRESET_PALETTES
+            .iter()
+            .map(|preset| preset.label)
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Original", "Blue", "Indigo", "Violet", "Rose", "Amber", "Green"
+            ]
+        );
+        for (index, preset) in ThemePreset::ALL.into_iter().enumerate() {
+            assert_eq!(super::preset_palette(preset).label, labels[index]);
+        }
+    }
+
+    #[test]
+    fn every_seed_equals_its_light_primary() {
+        for palette in super::PRESET_PALETTES {
+            assert_eq!(
+                format!("#{:06X}", palette.seed),
+                palette.light[0],
+                "{} seed must match its light primary",
+                palette.label
+            );
+        }
+    }
+
+    #[test]
+    fn preset_accent_values_are_complete_hex_colors() {
+        for palette in super::PRESET_PALETTES {
+            for color in palette
+                .light
+                .iter()
+                .chain(palette.dark.iter())
+                .chain(palette.swatch.iter())
+                .chain(palette.swatch_ink.iter())
+            {
+                assert!(
+                    color.starts_with('#'),
+                    "{} has a non-hex colour",
+                    palette.label
+                );
+                assert_eq!(
+                    color.len(),
+                    7,
+                    "{} colour {color} is not opaque #RRGGBB",
+                    palette.label
+                );
+                assert!(
+                    color[1..].chars().all(|c| c.is_ascii_hexdigit()),
+                    "{} colour {color} has non-hex digits",
+                    palette.label
+                );
+            }
+            assert_ne!(
+                palette.light[0], palette.dark[0],
+                "{} needs distinct light/dark primaries",
+                palette.label
+            );
+        }
     }
 }

@@ -105,9 +105,7 @@ impl AgentPicker {
             .rev()
             .find(|original| original.intent.target.session == snapshot.key);
         AgentView {
-            enabled: target.is_some()
-                && !snapshot.transition_prepared
-                && original.is_none_or(|original| original.retryable),
+            enabled: target.is_some() && original.is_none_or(|original| original.retryable),
             target,
             control: snapshot.settings.controls.agent.clone(),
             status: original

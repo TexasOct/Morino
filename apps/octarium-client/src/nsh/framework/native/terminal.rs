@@ -1072,24 +1072,23 @@ impl NativeView for Terminal {
             self.grid.setNeedsDisplay(true);
             return;
         }
-        if name != FRAME_PROP || value.is_none_or(serde_json::Value::is_null) {
+        if name != FRAME_PROP {
             return;
         }
-        let result = value
-            .cloned()
-            .ok_or("Missing terminal frame notification".to_string())
-            .and_then(|value| {
-                serde_json::from_value::<octarium_ui_terminal::view::mailbox::Notice>(value)
-                    .map_err(|error| error.to_string())
-            })
-            .map(|notice| {
-                self.grid.ivars().notice.set(Some(notice));
-                if self.grid.ivars().display_active.get() {
-                    octarium_ui_terminal::view::mailbox::resolve(notice)
-                } else {
-                    None
-                }
-            });
+        let Some(value) = value.filter(|value| !value.is_null()) else {
+            return;
+        };
+        let result =
+            serde_json::from_value::<octarium_ui_terminal::view::mailbox::Notice>(value.clone())
+                .map_err(|error| error.to_string())
+                .map(|notice| {
+                    self.grid.ivars().notice.set(Some(notice));
+                    if self.grid.ivars().display_active.get() {
+                        octarium_ui_terminal::view::mailbox::resolve(notice)
+                    } else {
+                        None
+                    }
+                });
         // A notification from a retired mount has no authority to resurrect it.
         let result = match result {
             Ok(Some(frame)) => Ok(frame),

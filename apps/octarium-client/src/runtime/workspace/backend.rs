@@ -103,10 +103,10 @@ impl BackendOwner {
         &mut self,
         service: Option<&ServiceId>,
     ) -> MemberUpdate {
-        let Some(lane) = service
-            .and(self.link.control().ok())
-            .map(ClientControl::client)
-            .filter(|lane| lane.closed_reason().is_none())
+        let lane = self.link.control().ok().map(ClientControl::client);
+        let Some((service, lane)) = service
+            .zip(lane)
+            .filter(|(_, lane)| lane.closed_reason().is_none())
         else {
             self.members = None;
             return MemberUpdate::Unavailable;
@@ -122,9 +122,7 @@ impl BackendOwner {
                 }
             };
         }
-        if let Some(service) = service
-            && self.next_members.is_some_and(|next| next <= Instant::now())
-        {
+        if self.next_members.is_some_and(|next| next <= Instant::now()) {
             self.next_members = None;
             self.members = lane.register_members(service).ok();
             if self.members.is_none() {

@@ -469,15 +469,14 @@ impl Updates {
         true
     }
 
-    fn active_check_config(&self, nightly: bool) -> Result<nsh_updater::Config, CheckError> {
-        let runtime = self.0.runtime.as_ref().ok_or(CheckError::Invalid)?;
+    fn active_check_config(
+        base: &nsh_updater::Config,
+        nightly: bool,
+    ) -> Result<nsh_updater::Config, CheckError> {
         let mut cfg = if nightly {
-            runtime
-                .base
-                .channel("nightly")
-                .map_err(|_| CheckError::Invalid)?
+            base.channel("nightly").map_err(|_| CheckError::Invalid)?
         } else {
-            runtime.base.clone()
+            base.clone()
         };
         // A stable build (`0.1.0` without prerelease) has higher SemVer precedence
         // than `0.1.0-nightly.<stamp>`; overriding comparison baseline lets users
@@ -490,7 +489,7 @@ impl Updates {
 
     fn fetch(&self, nightly: bool) -> Result<(Option<Candidate>, DateTime<Utc>), CheckError> {
         let runtime = self.0.runtime.as_ref().ok_or(CheckError::Invalid)?;
-        let cfg = self.active_check_config(nightly)?;
+        let cfg = Self::active_check_config(&runtime.base, nightly)?;
         let manifest_url = cfg.manifest_url();
         let manifest_bytes = (runtime.fetch)(&manifest_url, transport::MAX_MANIFEST_BYTES)?;
         let sig_bytes = match cfg.signature_url() {

@@ -149,14 +149,9 @@ impl ReconciliationLedger {
         let total = self
             .bytes
             .checked_add(bytes)
-            .filter(|n| *n <= MAX_RESERVED_BYTES);
-        if self.entries.len() >= MAX_RESERVATIONS || total.is_none() {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "queue recovery capacity reached",
-            ));
-        }
-        self.bytes = total.expect("validated budget");
+            .filter(|n| *n <= MAX_RESERVED_BYTES && self.entries.len() < MAX_RESERVATIONS)
+            .ok_or_else(|| BackendError::new(ErrorCode::Busy, "queue recovery capacity reached"))?;
+        self.bytes = total;
         self.entries.insert(
             owner,
             Reservation {

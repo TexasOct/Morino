@@ -171,12 +171,6 @@ impl Presentation {
                 continue;
             }
             let covered = canonical
-                .filter(|_| {
-                    !matches!(
-                        metadata.role,
-                        MessageRole::ToolResult | MessageRole::BashExecution
-                    )
-                })
                 .map(|canonical| {
                     draft
                         .blocks

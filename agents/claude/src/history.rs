@@ -79,13 +79,13 @@ fn context_tokens(usage: &Value) -> Option<u64> {
     (sum > 0).then_some(sum)
 }
 
-fn is_tool_result(content: &Value) -> bool {
-    content.as_array().is_some_and(|items| {
-        !items.is_empty()
-            && items
-                .iter()
-                .all(|item| item["type"].as_str() == Some("tool_result"))
-    })
+fn tool_results(content: &Value) -> Option<&[Value]> {
+    let items = content.as_array()?;
+    (!items.is_empty()
+        && items
+            .iter()
+            .all(|item| item["type"].as_str() == Some("tool_result")))
+    .then_some(items.as_slice())
 }
 
 pub(crate) fn collect_tool_uses(
@@ -146,11 +146,10 @@ pub(crate) fn record_entries(
     let parent = token(&raw["parentUuid"]).map(str::to_owned);
     let timestamp = token(&raw["timestamp"]).map(str::to_owned);
     let sidechain = raw["isSidechain"].as_bool().unwrap_or(false);
-    if kind_name == "user" && is_tool_result(&raw["message"]["content"]) {
+    if kind_name == "user"
+        && let Some(items) = tool_results(&raw["message"]["content"])
+    {
         let Some(uuid) = id else {
-            return Vec::new();
-        };
-        let Some(items) = raw["message"]["content"].as_array() else {
             return Vec::new();
         };
         let mut entries = Vec::with_capacity(items.len());
@@ -443,7 +442,7 @@ pub(crate) fn facts(path: &Path, cap: usize) -> Result<Facts, AgentCatalogError>
             continue;
         }
         let content = &raw["message"]["content"];
-        if is_tool_result(content) {
+        if tool_results(content).is_some() {
             continue;
         }
         let text = blocks(content)

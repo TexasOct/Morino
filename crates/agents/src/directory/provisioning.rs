@@ -116,7 +116,7 @@ impl CachedCatalog {
         }
         if let Some(level) = &settings.thinking {
             let level = ThinkingLevel::from(level.as_str());
-            if !level.is_known() || !levels.contains(&level) {
+            if !levels.contains(&level) {
                 return Err(unavailable(
                     "Requested thinking level is not in the cached model policy",
                 ));

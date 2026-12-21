@@ -198,20 +198,12 @@ impl FrameLayoutDocument {
                         persisted
                     })
                     .collect();
-                let selected = pane
-                    .selected
-                    .as_ref()
-                    .filter(|selected| {
-                        items
-                            .iter()
-                            .any(|item| item.kind == selected.kind && item.key == selected.key)
-                    })
-                    .and_then(|selected| {
-                        items
-                            .iter()
-                            .find(|item| item.kind == selected.kind && item.key == selected.key)
-                            .cloned()
-                    });
+                let selected = pane.selected.as_ref().and_then(|selected| {
+                    items
+                        .iter()
+                        .find(|item| item.kind == selected.kind && item.key == selected.key)
+                        .cloned()
+                });
                 PaneSnapshot {
                     leaf_id: *leaf,
                     items,

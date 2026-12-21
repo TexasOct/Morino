@@ -1304,9 +1304,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     item.recovery.push(payload(flight));
                     item.error = Some(rejection());
                     self.finish_queue_control(slot);
-                } else if !queued {
-                    // An accepted immediate prompt is never eligible for replay.
-                    self.advance_item_replay(slot);
                 } else {
                     self.advance_item_replay(slot);
                 }

@@ -1225,10 +1225,7 @@ impl DaemonPool {
         }) else {
             return false;
         };
-        let Some(service) = &sec.cached.service else {
-            return false;
-        };
-        model.registry_service = Some(service.clone());
+        model.registry_service = sec.cached.service.clone();
         model.registry_version = sec.cached.version.clone();
         model.projects = sec.cached.projects.clone();
         model.workspaces = sec.cached.workspaces.clone();

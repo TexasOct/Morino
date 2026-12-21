@@ -512,10 +512,6 @@ impl WorkspaceRegistryAdapter {
         }
         let published = crate::persistence::read_generation(&self.paths, &activation)
             .map_err(migration_error)?;
-        published
-            .client_state
-            .validate_against_registry(&published.backend_state)
-            .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error.to_string()))?;
         Ok(published.backend_state)
     }
 }

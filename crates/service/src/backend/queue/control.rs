@@ -45,6 +45,8 @@ pub(in crate::backend) struct PendingQueueAdmission {
     deadline: Instant,
 }
 
+type QueueInventory = Vec<(QueueItemId, AcceptedPrompt)>;
+
 struct ItemMutation {
     item: QueueItemId,
     action: QueueItemAction,
@@ -55,7 +57,7 @@ struct ItemMutation {
     error: Option<BackendError>,
     stopped_unsent: Vec<(QueueItemId, QueuePayload)>,
     returned_ids: Vec<QueueItemId>,
-    originals: Vec<(QueueItemId, AcceptedPrompt)>,
+    originals: QueueInventory,
     replayed_ids: Vec<QueueItemId>,
     resume_flight: bool,
     resume_after: bool,
@@ -89,8 +91,11 @@ fn inventory_matches_payloads<'a>(
     [(DraftMode::Steer, steering), (DraftMode::FollowUp, follow)]
         .into_iter()
         .all(|(slot, texts)| {
-            let items: Vec<_> = owned.clone().filter(|p| p.slot == slot).collect();
-            items.len() == texts.len() && items.iter().zip(texts).all(|(p, t)| p.text.trim() == t)
+            owned
+                .clone()
+                .filter(|prompt| prompt.slot == slot)
+                .map(|prompt| prompt.text.trim())
+                .eq(texts.iter().map(String::as_str))
         })
 }
 
@@ -414,15 +419,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         cards
     }
     pub(in crate::backend) fn queue_items_mutable(&self, key: &SessionKey) -> bool {
-        self.try_queue_items_mutable(key).unwrap_or(false)
+        self.mutable_queue_inventory(key)
+            .is_ok_and(|inventory| inventory.is_some())
     }
 
-    fn try_queue_items_mutable(&self, key: &SessionKey) -> Result<bool, BackendError> {
+    fn mutable_queue_inventory(
+        &self,
+        key: &SessionKey,
+    ) -> Result<Option<QueueInventory>, BackendError> {
         let Some(lease) = self.state.services.runtime.lease(&key.session) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(resource) = self.state.sessions.get(&key.session) else {
-            return Ok(false);
+            return Ok(None);
         };
         let c = resource.conversation();
         let available = !self
@@ -435,7 +444,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             && resource.settings.operation.is_none()
             && self.state.services.runtime.queue_item_ready(&key.session);
         if !available {
-            return Ok(false);
+            return Ok(None);
         }
         self.queue_lifecycle(
             &lease,
@@ -446,12 +455,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get(&key.session)
                 .copied(),
         )?;
-        Ok(inventory_matches(
-            &self.state.services.runtime.queue_inventory(&lease),
-            &c.steering_queue,
-            &c.follow_up_queue,
-        ))
+        let owned = self.state.services.runtime.queue_inventory(&lease);
+        Ok(inventory_matches(&owned, &c.steering_queue, &c.follow_up_queue).then_some(owned))
     }
+
     pub(in crate::backend) fn pending_queue_outcome(
         &self,
         request: &RequestId,
@@ -738,25 +745,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 queue_error(&lease.session, ErrorCode::Busy, "queue mutation pending").into(),
             );
         }
-        let owned = self.state.services.runtime.queue_inventory(&lease);
-        let c = self
-            .state
-            .sessions
-            .sessions
-            .get(&lease.session.session)
-            .expect("validated session")
-            .conversation();
-        if !self.try_queue_items_mutable(&lease.session)?
-            || !owned.iter().any(|(id, _)| id == &item)
-            || !inventory_matches(&owned, &c.steering_queue, &c.follow_up_queue)
-        {
+        let Some(owned) = self
+            .mutable_queue_inventory(&lease.session)?
+            .filter(|owned| owned.iter().any(|(id, _)| id == &item))
+        else {
             return Err(queue_error(
                 &lease.session,
                 ErrorCode::StaleRevision,
                 "queue inventory or target changed",
             )
             .into());
-        }
+        };
         let paused = self.state.sessions.sessions[&lease.session.session]
             .queue_state()
             .is_some_and(|state| state.pause.is_some());
@@ -811,8 +810,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .into());
             }
         }
-        let resume_after = action == QueueItemAction::Resume
-            || (action == QueueItemAction::SendNow && paused);
+        let resume_after =
+            action == QueueItemAction::Resume || (action == QueueItemAction::SendNow && paused);
         self.begin_queue_control(
             lease.clone(),
             QueueControlKind::ClearQueue,

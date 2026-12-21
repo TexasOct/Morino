@@ -8,8 +8,8 @@ use std::{
 
 use anyhow::{Context, Result};
 use octarium_protocol::{
-    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, FrameKind, OperationRequest, OperationResult,
-    Outcome, decode_payload, deserialize, encode_payload,
+    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, FrameHeader, FrameKind, HEADER_BYTES,
+    OperationRequest, OperationResult, Outcome, decode_payload, deserialize, encode_payload,
 };
 use octarium_transport::{Session, Transport, TransportError};
 use octarium_wire::{
@@ -188,7 +188,7 @@ impl Routing {
                 }
                 chunks = self.route(chunks, None).await?;
             } else {
-                chunks = self.route(chunks, Some(frame)).await?;
+                chunks = self.route(chunks, Some((header, frame))).await?;
             }
         }
     }
@@ -196,7 +196,7 @@ impl Routing {
     async fn route(
         &self,
         mut chunks: ChunkAssembler,
-        frame: Option<Vec<u8>>,
+        frame: Option<(FrameHeader, Vec<u8>)>,
     ) -> Result<ChunkAssembler> {
         let routing = self.clone();
         let (chunks, stream) = self
@@ -206,10 +206,15 @@ impl Routing {
                 if !routing.writer.is_closed() {
                     let immediate = routing.writer.without_wait();
                     upload::expire_uploads(&mut chunks, &immediate);
-                    if let Some(frame) = frame
+                    if let Some((header, frame)) = frame
                         && !immediate.is_closed()
                     {
-                        stream = routing.route_frame(&mut chunks, &frame, &immediate)?;
+                        stream = routing.route_frame(
+                            &mut chunks,
+                            header,
+                            &frame[HEADER_BYTES..],
+                            &immediate,
+                        )?;
                     }
                 }
                 Ok((chunks, stream))
@@ -241,10 +246,10 @@ impl Routing {
     fn route_frame(
         &self,
         chunks: &mut ChunkAssembler,
-        frame: &[u8],
+        header: FrameHeader,
+        payload: &[u8],
         immediate: &Writer,
     ) -> Result<Option<OperationRequest>> {
-        let (header, payload) = decode_payload(frame, &self.session.limits)?;
         let request = match header.kind {
             FrameKind::Request => Some(deserialize(payload)?),
             FrameKind::Chunk => {

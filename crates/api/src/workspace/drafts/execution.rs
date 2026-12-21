@@ -34,8 +34,18 @@ impl WorkspaceDraftReservation {
         proposal: &WorkspaceDraftProposal,
     ) -> Result<(), BackendError> {
         crate::workspace::provisioning::validate_original(intent, &proposal.session)?;
-        if proposal.operation != intent.operation
-            || self.revision == 0
+        if proposal.operation != intent.operation {
+            return Err(invalid("invalid client reservation correlation"));
+        }
+        self.validate_destination(intent, proposal)
+    }
+
+    pub(super) fn validate_destination(
+        &self,
+        intent: &WorkspaceDraftIntent,
+        proposal: &WorkspaceDraftProposal,
+    ) -> Result<(), BackendError> {
+        if self.revision == 0
             || self.membership_epoch != self.revision
             || self.destination.workspace.backend != intent.target.backend
             || self.destination.workspace.workspace != proposal.workspace

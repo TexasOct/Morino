@@ -347,18 +347,19 @@ impl WorkspaceDraft {
             if proposal.operation != intent.operation {
                 return Err(invalid("workspace draft proposal changed its original"));
             }
-            crate::workspace::provisioning::validate_original(intent, &proposal.session)?;
-        }
-        if let Some(reservation) = &self.reservation {
-            let intent = self
-                .intent
-                .as_ref()
-                .ok_or_else(|| invalid("client reservation has no frozen original"))?;
-            let proposal = self
-                .provisioning
-                .as_ref()
-                .ok_or_else(|| invalid("client reservation has no proposal"))?;
-            reservation.validate_against(intent, proposal)?;
+            crate::workspace::provisioning::validate_reservation_identity(
+                &intent.target,
+                &proposal.session,
+            )?;
+            if let Some(reservation) = &self.reservation {
+                reservation.validate_destination(intent, proposal)?;
+            }
+        } else if self.reservation.is_some() {
+            return Err(invalid(if self.intent.is_none() {
+                "client reservation has no frozen original"
+            } else {
+                "client reservation has no proposal"
+            }));
         }
         if let Some(execution) = &self.execution {
             let reservation = self

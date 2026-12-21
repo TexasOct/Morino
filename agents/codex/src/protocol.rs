@@ -170,6 +170,17 @@ impl Projection {
         })
     }
     pub(crate) fn commit(&mut self, record: &Value) -> Result<Vec<SessionEntry>, String> {
+        let observed = self.observed_file_output(record)?;
+        let tool = crate::tools::CompletedTool::parse(&record["item"])?
+            .map(|tool| tool.with_output(observed));
+        self.commit_projected(record, tool.as_ref())
+    }
+
+    fn commit_projected(
+        &mut self,
+        record: &Value,
+        tool: Option<&crate::tools::CompletedTool>,
+    ) -> Result<Vec<SessionEntry>, String> {
         let turn = token(&record["turnId"])
             .ok_or("Codex history record has no turn identity")?
             .to_owned();
@@ -195,8 +206,7 @@ impl Projection {
         }
         let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?.len();
         let tool_id = crate::tools::key(&self.thread, &turn, &id);
-        let observed = self.observed_file_output(record)?;
-        let mut messages = crate::tools::messages(item, &tool_id, observed)
+        let mut messages = crate::tools::project_messages(item, &tool_id, tool)
             .unwrap_or_else(|| vec![normalize(item)]);
         if let Some(terminal) = record.get(OBSERVED_TERMINAL) {
             let interaction_turn = token(&terminal["turnId"]).ok_or("missing terminal turn")?;
@@ -425,10 +435,13 @@ impl Projection {
                 // Admit it directly as completion rather than injecting a
                 // Running tool merely because it arrived on the start path.
                 // Partial output alone is never terminal evidence.
-                let completed = method == "item/completed"
-                    || item["type"] == "functionCallOutput"
-                    || (item.get("status").is_some()
-                        && crate::tools::completed_presentation(item).is_some());
+                let explicit = method == "item/completed" || item["type"] == "functionCallOutput";
+                let inferred = if !explicit && item.get("status").is_some() {
+                    crate::tools::CompletedTool::parse(item).ok().flatten()
+                } else {
+                    None
+                };
+                let completed = explicit || inferred.is_some();
                 if completed {
                     self.validate_pending_tool_progress_kind(&key, item)?;
                 } else {
@@ -478,16 +491,10 @@ impl Projection {
                     if self.items.len() >= 1024 {
                         return Err("Codex active item capacity exceeded".into());
                     }
-                    if let Some(event) =
+                    if let Some(start) =
                         crate::tools::started(item, &crate::tools::key(&self.thread, &turn, &id))
                     {
-                        events.push(event);
-                        events.extend(crate::tools::annotations(
-                            item,
-                            &crate::tools::key(&self.thread, &turn, &id),
-                            None,
-                            false,
-                        ));
+                        events.extend(start);
                     }
                     self.active_bytes += bytes * 2;
                     self.item_starts.push((key.clone(), item.clone()));
@@ -512,7 +519,11 @@ impl Projection {
                     {
                         return Err("Codex item completion kind differs from its start".into());
                     }
-                    crate::tools::validate_terminal(item)?;
+                    let tool = if explicit {
+                        crate::tools::CompletedTool::parse(item)?
+                    } else {
+                        inferred
+                    };
                     // Progress is an observation, not part of the terminal
                     // native item. Retain only file execution text; the final
                     // item's diff supersedes earlier patch snapshots.
@@ -540,10 +551,11 @@ impl Projection {
                         record[OBSERVED_COMMAND_PROCESS] = json!(process);
                     }
                     let observed = self.observed_file_output(&record)?;
+                    let tool = tool.map(|tool| tool.with_output(observed));
                     // Admit all retained evidence atomically before consuming
                     // active state; a history-capacity refusal must not discard
                     // the only copy of observed execution output.
-                    let entries = self.commit(&record)?;
+                    let entries = self.commit_projected(&record, tool.as_ref())?;
                     let terminal = self.terminals.remove(&key);
                     if let Some(terminal) = &terminal {
                         self.active_bytes = self.active_bytes.saturating_sub(
@@ -605,17 +617,9 @@ impl Projection {
                         self.streaming = None;
                         events.push(SessionEvent::MessageEnd { message });
                     }
-                    if let Some(event) = crate::tools::ended(
-                        item,
-                        &crate::tools::key(&self.thread, &turn, &id),
-                        observed,
-                    ) {
-                        let mut annotations = crate::tools::annotations(
-                            item,
-                            &crate::tools::key(&self.thread, &turn, &id),
-                            observed,
-                            true,
-                        );
+                    if let Some(tool) = tool {
+                        let mut annotations =
+                            tool.events(item, &crate::tools::key(&self.thread, &turn, &id));
                         if let Some(terminal) = &terminal {
                             for annotation in &mut annotations {
                                 if let SessionEvent::ToolPresentationUpdated {
@@ -627,7 +631,6 @@ impl Projection {
                             }
                         }
                         events.extend(annotations);
-                        events.push(event);
                     }
                     if item["type"] == "contextCompaction" {
                         self.selection.is_compacting = Some(

@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{
-    limits::{Limits, LimitsError, negotiate},
+    limits::{Limits, LimitsError, intersect},
     version::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible},
     wire_schema::{WireSchemaRange, WireSchemaRefusal},
 };
@@ -173,7 +173,8 @@ impl Ready {
             .map_err(Refusal::invalid_request)?;
         self.limits.validate().map_err(invalid_request)?;
         self.server.check_display_metadata()?;
-        negotiate(*client, self.limits).map_err(invalid_request)
+        client.validate().map_err(invalid_request)?;
+        Ok(intersect(*client, self.limits))
     }
 
     /// The highest payload schema both peers can decode.

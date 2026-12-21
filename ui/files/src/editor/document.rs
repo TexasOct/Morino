@@ -469,8 +469,7 @@ impl Document {
                     );
                     return None;
                 }
-                if draft.file_id != self.file || draft.workspace_id != self.key.workspace.workspace
-                {
+                if draft.file_id != self.file {
                     self.resource
                         .finish_load(generation, Err(FileOperationError::Denied));
                     return None;

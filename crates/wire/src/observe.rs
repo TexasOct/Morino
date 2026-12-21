@@ -323,29 +323,27 @@ impl Receiver {
             WireDelivery::Resync { reason } => Delivery::Resync(*reason),
             WireDelivery::Closed { reason } => Delivery::Closed(*reason),
         };
-        self.state
-            .check(&stream, &interest, delivery)
-            .map_err(invalid)?;
-        let next = match event.delivery {
-            WireDelivery::Baseline { opened, value, .. } => {
-                if opened.to_api()? != self.state.open().request {
-                    return Err(WireBackendError::invalid(
-                        "baseline answers a different Open",
-                    ));
-                }
-                Some(value.decode(&stream, &interest)?)
-            }
-            WireDelivery::Change {
-                base,
-                cursor,
-                value,
-            } => Some(value.apply(&stream, &interest, self.value.as_ref(), base, cursor)?),
-            WireDelivery::Resync { .. } | WireDelivery::Closed { .. } => None,
-        };
-        self.state
-            .advance(&stream, &interest, delivery)
-            .map_err(invalid)?;
-        self.value = next;
+        let current = self.value.as_ref();
+        self.value = self
+            .state
+            .advance_with(&stream, &interest, delivery, |open| {
+                Ok::<_, WireBackendError>(match event.delivery {
+                    WireDelivery::Baseline { opened, value, .. } => {
+                        if opened.to_api()? != open.request {
+                            return Err(WireBackendError::invalid(
+                                "baseline answers a different Open",
+                            ));
+                        }
+                        Some(value.decode(&stream, &interest)?)
+                    }
+                    WireDelivery::Change {
+                        base,
+                        cursor,
+                        value,
+                    } => Some(value.apply(&stream, &interest, current, base, cursor)?),
+                    WireDelivery::Resync { .. } | WireDelivery::Closed { .. } => None,
+                })
+            })?;
         Ok(())
     }
 
@@ -363,6 +361,12 @@ impl Receiver {
 
 fn invalid(error: octarium_api::observe::ObservationError) -> WireBackendError {
     WireBackendError::invalid(error.to_string())
+}
+
+impl From<octarium_api::observe::ObservationError> for WireBackendError {
+    fn from(error: octarium_api::observe::ObservationError) -> Self {
+        invalid(error)
+    }
 }
 
 impl TryFrom<&Baseline> for WireBaseline {
@@ -567,8 +571,8 @@ fn validate_session(
     // `pending_history_updates`, marking those unconfirmed entries as
     // `CanonicalEntryKind::Unknown` in `history_entries`.
     let exceeds_limit = snapshot.conversation.timeline.len() as u64 > limit.get();
-    let provisional_tail = snapshot.reading_window.is_some()
-        && starts_at_provisional_boundary(&snapshot.conversation);
+    let provisional_tail =
+        snapshot.reading_window.is_some() && starts_at_provisional_boundary(&snapshot.conversation);
     if snapshot.key != *session
         || snapshot.summary.id != session.session
         || (exceeds_limit && !provisional_tail)

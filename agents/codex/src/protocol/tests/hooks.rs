@@ -300,26 +300,40 @@ fn hook_capacity_refusal_preserves_all_active_observations() {
 fn native_tool_status_is_not_inferred_from_missing_or_future_payload_fields() {
     for status in [Value::Null, json!("future"), json!("inProgress")] {
         let item = json!({"type":"commandExecution","status":status,"command":"fixture"});
-        assert!(crate::tools::ended(&item, "id", None).is_none());
+        assert!(crate::tools::CompletedTool::parse(&item).is_err());
         assert!(crate::tools::messages(&item, "id", None).is_none());
     }
     let item = json!({"type":"webSearch","query":"fixture"});
     assert_eq!(crate::tools::presentation(&item).state, None);
     assert!(
-        matches!(crate::tools::annotations(&item, "id", None, false).as_slice(),
-        [SessionEvent::ToolPresentationUpdated { presentation, .. }, SessionEvent::ToolOutputUpdated { final_output: false, .. }]
+        matches!(crate::tools::started(&item, "id").unwrap().as_slice(),
+        [SessionEvent::ToolStart { .. }, SessionEvent::ToolPresentationUpdated { presentation, .. }, SessionEvent::ToolOutputUpdated { final_output: false, .. }]
         if presentation.state == Some(ActivityState::Running))
     );
     assert!(matches!(
-        crate::tools::ended(&item, "id", None),
-        Some(SessionEvent::ToolEnd {
-            state: ActivityState::Succeeded,
-            ..
-        })
+        crate::tools::CompletedTool::parse(&item)
+            .unwrap()
+            .unwrap()
+            .events(&item, "id"),
+        [
+            SessionEvent::ToolPresentationUpdated { .. },
+            SessionEvent::ToolOutputUpdated {
+                final_output: true,
+                ..
+            },
+            SessionEvent::ToolEnd {
+                state: ActivityState::Succeeded,
+                ..
+            }
+        ]
     ));
     let mut future = item;
     future["status"] = json!("future");
-    assert!(crate::tools::ended(&future, "id", None).is_none());
+    assert!(
+        crate::tools::CompletedTool::parse(&future)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

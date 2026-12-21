@@ -164,15 +164,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         token: PreparationToken,
     ) -> Result<QueryResult, BackendError> {
         self.validate_release_token(&token)?;
-        self.validate_workspace_capture(token.sequence)?;
-        let preparation = self
-            .state
-            .lifecycle
-            .workspace_releases
-            .get(&token.sequence)
-            .ok_or_else(|| {
-                BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
-            })?;
+        let preparation = self.validate_workspace_capture(token.sequence)?;
         Ok(QueryResult::ReleaseValidated(ReleasePreparation {
             token,
             leases: preparation.leases.clone(),
@@ -187,15 +179,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         leases: Vec<RuntimeLease>,
     ) -> Result<CommandResult, BackendError> {
         self.validate_release_token(&token)?;
-        self.validate_workspace_capture(token.sequence)?;
-        let preparation = self
-            .state
-            .lifecycle
-            .workspace_releases
-            .get(&token.sequence)
-            .ok_or_else(|| {
-                BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
-            })?;
+        let preparation = self.validate_workspace_capture(token.sequence)?;
         if preparation.leases != leases {
             return Err(BackendError::new(
                 ErrorCode::StaleGeneration,

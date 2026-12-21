@@ -235,7 +235,12 @@ fn check_u16(field: LimitField, value: u16, ceiling: u16) -> Result<(), LimitsEr
 pub fn negotiate(client: Limits, server: Limits) -> Result<Limits, LimitsError> {
     client.validate()?;
     server.validate()?;
-    Ok(Limits {
+    Ok(intersect(client, server))
+}
+
+/// Compute the agreed limits after both offers have passed validation.
+pub(super) fn intersect(client: Limits, server: Limits) -> Limits {
+    Limits {
         max_control_frame: client.max_control_frame.min(server.max_control_frame),
         max_bulk_frame: client.max_bulk_frame.min(server.max_bulk_frame),
         max_chunked_bytes: client.max_chunked_bytes.min(server.max_chunked_bytes),
@@ -244,7 +249,7 @@ pub fn negotiate(client: Limits, server: Limits) -> Result<Limits, LimitsError> 
         max_replay_events: client.max_replay_events.min(server.max_replay_events),
         max_subscriptions: client.max_subscriptions.min(server.max_subscriptions),
         max_request_history: client.max_request_history.min(server.max_request_history),
-    })
+    }
 }
 
 #[cfg(test)]

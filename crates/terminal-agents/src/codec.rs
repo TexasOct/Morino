@@ -178,9 +178,6 @@ impl Codec {
             // Full native state repairs gaps and explicitly selects the TUI's
             // session. Unlike a handshake it carries work and every pending wait.
             if let Some(seq) = frame.seq {
-                if self.sequence.is_some_and(|last| seq <= last) {
-                    return result;
-                }
                 self.sequence = Some(seq);
             }
             if !self.connected {
@@ -209,9 +206,6 @@ impl Codec {
             return result;
         }
         if let Some(seq) = frame.seq {
-            if self.sequence.is_some_and(|last| seq <= last) {
-                return result;
-            }
             if self.sequence.is_some_and(|last| seq != last + 1) {
                 self.sequence = Some(seq);
                 result.push(O::Lost);

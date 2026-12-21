@@ -266,8 +266,21 @@ impl StreamState {
         interest: &Interest,
         delivery: Delivery,
     ) -> Result<(), ObservationError> {
-        self.status = self.check(stream, interest, delivery)?;
-        Ok(())
+        self.advance_with(stream, interest, delivery, |_| Ok(()))
+    }
+
+    /// Check the delivery before decoding, and commit its cursor only on success.
+    pub fn advance_with<T, E: From<ObservationError>>(
+        &mut self,
+        stream: &StreamId,
+        interest: &Interest,
+        delivery: Delivery,
+        apply: impl FnOnce(&Open) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let next = self.check(stream, interest, delivery)?;
+        let value = apply(&self.open)?;
+        self.status = next;
+        Ok(value)
     }
 }
 

@@ -112,9 +112,6 @@ pub fn plan_generation(
         }],
     };
     client_state
-        .validate(&backend_state)
-        .map_err(MigrationError::ClientValidation)?;
-    client_state
         .validate_against_registry(&backend_state)
         .map_err(MigrationError::ClientValidation)?;
     Ok(PublishedGeneration {

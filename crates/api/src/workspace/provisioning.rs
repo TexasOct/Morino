@@ -82,6 +82,15 @@ pub(crate) fn validate_input_parts(
     payload: &WorkspaceDraftPayload,
     session: &SessionId,
 ) -> Result<(), BackendError> {
+    validate_reservation_identity(target, session)?;
+    validate_target(target)?;
+    validate_payload(payload)
+}
+
+pub(super) fn validate_reservation_identity(
+    target: &WorkspaceDraftTarget,
+    session: &SessionId,
+) -> Result<(), BackendError> {
     // Match durable registry identities, not editable labels. Whitespace in a
     // session identity is significant, as it is in the original registry.
     if !crate::identity::is_durable_session_id(session)
@@ -94,8 +103,7 @@ pub(crate) fn validate_input_parts(
             "invalid reservation session or agent identity",
         ));
     }
-    validate_target(target)?;
-    validate_payload(payload)
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

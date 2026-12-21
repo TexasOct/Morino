@@ -50,7 +50,6 @@ impl Projection {
     // do not certify a terminal turn or establish authority to resume it.
     fn commit_completed_record(&mut self, record: &Value) -> Result<(), String> {
         let item = &record["item"];
-        crate::tools::validate_terminal(item)?;
         if !matches!(item["type"].as_str(), Some("userMessage"))
             && !matches!(
                 item["status"].as_str(),
@@ -60,6 +59,7 @@ impl Projection {
         {
             // Status-less items (including prose and web search) can be present
             // in a failed/interrupted turn without having completed themselves.
+            crate::tools::validate_terminal(item)?;
             return Err("Codex history item has no recorded completion evidence".into());
         }
         self.commit(record)?;

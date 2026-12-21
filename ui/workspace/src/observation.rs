@@ -80,7 +80,6 @@ impl WorkspaceObserver {
         let snapshot = subscription.snapshot;
         validate_snapshot(&snapshot, &self.service, &self.workspace)
             .map_err(|detail| BackendError::new(ErrorCode::InvalidInput, detail))?;
-        self.service.validate_service(&snapshot.cursor.service)?;
         if self
             .cursor
             .as_ref()

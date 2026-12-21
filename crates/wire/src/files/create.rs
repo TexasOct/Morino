@@ -102,16 +102,20 @@ pub struct WireFileOperationAuthority {
 }
 impl WireFileOperationAuthority {
     pub fn to_api(&self) -> Result<operations::FileOperationAuthority, WireBackendError> {
-        let value = operations::FileOperationAuthority {
-            service_epoch: self.service_epoch,
-            root: self.root.into(),
-            parent: self.parent.into(),
-            parent_relative: self.parent_relative.clone(),
-        };
+        let value = self.decode();
         value
             .validate()
             .map_err(|error| WireBackendError::from(&error))?;
         Ok(value)
+    }
+
+    fn decode(&self) -> operations::FileOperationAuthority {
+        operations::FileOperationAuthority {
+            service_epoch: self.service_epoch,
+            root: self.root.into(),
+            parent: self.parent.into(),
+            parent_relative: self.parent_relative.clone(),
+        }
     }
 }
 impl From<&operations::FileOperationAuthority> for WireFileOperationAuthority {
@@ -157,16 +161,20 @@ pub struct WireFileOperationIntent {
 }
 impl WireFileOperationIntent {
     pub fn to_api(&self) -> Result<operations::FileOperationIntent, WireBackendError> {
-        let value = operations::FileOperationIntent {
-            key: self.key.to_api()?,
-            authority: self.authority.to_api()?,
-            kind: self.kind.into(),
-            name: self.name.clone(),
-        };
+        let value = self.decode()?;
         value
             .validate()
             .map_err(|error| WireBackendError::from(&error))?;
         Ok(value)
+    }
+
+    fn decode(&self) -> Result<operations::FileOperationIntent, WireBackendError> {
+        Ok(operations::FileOperationIntent {
+            key: self.key.to_api()?,
+            authority: self.authority.decode(),
+            kind: self.kind.into(),
+            name: self.name.clone(),
+        })
     }
 }
 impl From<&operations::FileOperationIntent> for WireFileOperationIntent {
@@ -257,7 +265,7 @@ impl WireFileOperationRecord {
             }
         };
         let value = operations::FileOperationRecord {
-            intent: self.intent.to_api()?,
+            intent: self.intent.decode()?,
             revision: self.revision,
             status,
         };
@@ -574,6 +582,27 @@ mod tests {
             *bad.pointer_mut(path).unwrap() = value;
             assert!(serde_json::from_value::<WireFileCreateRequest>(bad).is_err());
         }
+    }
+
+    #[test]
+    fn nested_record_rejects_invalid_authority_and_intent_at_the_public_boundary() {
+        let record = operations::FileOperationRecord {
+            intent: intent(),
+            revision: 1,
+            status: operations::FileOperationStatus::Prepared,
+        };
+        let mut wire = WireFileOperationRecord::from(&record);
+        wire.intent.authority.service_epoch = 0;
+        wire.intent.name = "../invalid".into();
+        let authority_error = wire.intent.authority.to_api().unwrap_err();
+        assert_eq!(wire.intent.to_api().unwrap_err(), authority_error);
+        assert_eq!(wire.to_api().unwrap_err(), authority_error);
+
+        wire.intent.authority.service_epoch = record.intent.authority.service_epoch;
+        assert_eq!(
+            wire.to_api().unwrap_err(),
+            wire.intent.to_api().unwrap_err()
+        );
     }
 
     #[test]

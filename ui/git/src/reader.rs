@@ -1449,10 +1449,14 @@ impl GitReader {
         observation: GitObservation<GitSnapshot>,
     ) -> Result<(), String> {
         self.validate_observation(scope, &observation)?;
+        self.install_observation(observation);
+        Ok(())
+    }
+
+    fn install_observation(&mut self, observation: GitObservation<GitSnapshot>) {
         self.view.log_offset = 0;
         self.view.log_has_older = observation.value.log.len() >= LOG_PAGE;
         self.view.snapshot = Some(Arc::new(observation));
-        Ok(())
     }
 
     /// The controller service that produced the accepted facts. A workspace
@@ -1543,7 +1547,8 @@ impl GitReader {
             }
             GitLogPage::Older { skip, count } => {
                 let Some(previous) = self.view.snapshot.as_ref() else {
-                    return self.apply_observation(scope, incoming);
+                    self.install_observation(incoming);
+                    return Ok(());
                 };
                 if previous.value.status.head.oid != incoming.value.status.head.oid {
                     self.submit(GitIntent {
@@ -1599,7 +1604,8 @@ impl GitReader {
             }
             GitLogPage::Newer { skip, count } => {
                 let Some(previous) = self.view.snapshot.as_ref() else {
-                    return self.apply_observation(scope, incoming);
+                    self.install_observation(incoming);
+                    return Ok(());
                 };
                 if previous.value.status.head.oid != incoming.value.status.head.oid {
                     self.submit(GitIntent {

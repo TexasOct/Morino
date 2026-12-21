@@ -402,6 +402,17 @@ fn reply_correlates_operation_destination_and_settings() {
 }
 
 #[test]
+fn invalid_original_is_rejected_before_a_malformed_destination() {
+    let mut wire = record();
+    let client = provisioning::WorkspaceProvisioningClient::parse("octarium-daemon").unwrap();
+    wire.original.intent.source_revision = 0;
+    let expected = wire.original.to_api(client.clone()).unwrap_err();
+    assert_eq!(wire.to_api(client.clone()).unwrap_err(), expected);
+    wire.destination.workspace.workspace.clear();
+    assert_eq!(wire.to_api(client).unwrap_err(), expected);
+}
+
+#[test]
 fn record_conversion_uses_the_daemon_client_and_preserves_correlation() {
     let wire = record();
     let daemon = provisioning::WorkspaceProvisioningClient::parse("octarium-daemon").unwrap();

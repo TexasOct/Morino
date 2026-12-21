@@ -397,12 +397,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 workspace,
                 expected_revision,
                 name,
-            } => {
-                self.validate_workspace(&workspace)?;
-                self.registry_command(|registry| {
-                    registry.rename_workspace(&workspace.workspace, expected_revision, name)
-                })
-            }
+            } => self.registry_command(|registry| {
+                registry.rename_workspace(&workspace.workspace, expected_revision, name)
+            }),
             Command::RemoveWorkspace { workspace } => {
                 self.registry_command(|registry| registry.remove_workspace(&workspace.workspace))
             }

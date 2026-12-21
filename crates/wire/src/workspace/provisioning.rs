@@ -346,17 +346,24 @@ impl WireWorkspaceReservationOriginal {
         &self,
         client: api::workspace::provisioning::WorkspaceProvisioningClient,
     ) -> Result<api::workspace::provisioning::WorkspaceReservationRequest, WireBackendError> {
-        let request = api::workspace::provisioning::WorkspaceReservationRequest {
+        let request = self.decode(client)?;
+        request
+            .validate()
+            .map_err(|error| WireBackendError::from(&error))?;
+        Ok(request)
+    }
+
+    fn decode(
+        &self,
+        client: api::workspace::provisioning::WorkspaceProvisioningClient,
+    ) -> Result<api::workspace::provisioning::WorkspaceReservationRequest, WireBackendError> {
+        Ok(api::workspace::provisioning::WorkspaceReservationRequest {
             client,
             intent: self.intent.to_api()?,
             workspace: WorkspaceId::parse(&self.workspace)
                 .map_err(|error| WireBackendError::invalid(error.to_string()))?,
             session: SessionId::new(&self.session),
-        };
-        request
-            .validate()
-            .map_err(|error| WireBackendError::from(&error))?;
-        Ok(request)
+        })
     }
 }
 impl From<&api::workspace::provisioning::WorkspaceReservationRequest>
@@ -394,11 +401,22 @@ impl WireWorkspaceReservationRecord {
         &self,
         client: api::workspace::provisioning::WorkspaceProvisioningClient,
     ) -> Result<api::workspace::provisioning::WorkspaceReservationRecord, WireBackendError> {
+        let original = self.original.decode(client)?;
+        let destination = match self.destination.to_api() {
+            Ok(destination) => destination,
+            Err(error) => {
+                // Report invalid original input before a malformed destination.
+                original
+                    .validate()
+                    .map_err(|error| WireBackendError::from(&error))?;
+                return Err(error);
+            }
+        };
         let record = api::workspace::provisioning::WorkspaceReservationRecord {
-            original: self.original.to_api(client)?,
+            original,
             state: self.state.into(),
             revision: self.revision,
-            destination: self.destination.to_api()?,
+            destination,
             membership_epoch: self.membership_epoch,
             effective_agent: self.effective_agent.clone(),
             effective_settings: self.effective_settings.to_api(),

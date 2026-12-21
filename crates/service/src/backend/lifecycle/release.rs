@@ -7,7 +7,9 @@ use octarium_api::{
     requests::{RequestPhase, RetainedOutcome},
 };
 
-use crate::backend::{LocalBackendWorker, queue::completion::CommandCompletion};
+use crate::backend::{
+    LocalBackendWorker, queue::completion::CommandCompletion, state::WorkspaceReleasePreparation,
+};
 use crate::domain::SessionId;
 use crate::domain::SessionSummary;
 use crate::sessions::service::CaptureAttemptError;
@@ -396,16 +398,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn validate_workspace_capture(
         &self,
         sequence: u64,
-    ) -> Result<(), BackendError> {
-        self.validate_workspace_runtime_capture(sequence)?;
-        let authority = &self.state.lifecycle.workspace_releases[&sequence].registry;
+    ) -> Result<&WorkspaceReleasePreparation, BackendError> {
+        let preparation = self.validate_workspace_runtime_capture(sequence)?;
         self.state
             .services
             .registry
-            .with_release_authority(authority, || Ok(()))
+            .with_release_authority(&preparation.registry, || Ok(()))?;
+        Ok(preparation)
     }
 
-    fn validate_workspace_runtime_capture(&self, sequence: u64) -> Result<(), BackendError> {
+    fn validate_workspace_runtime_capture(
+        &self,
+        sequence: u64,
+    ) -> Result<&WorkspaceReleasePreparation, BackendError> {
         let preparation = self
             .state
             .lifecycle
@@ -429,7 +434,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         for capture in &preparation.captures {
             self.validate_release_capture(capture)?;
         }
-        Ok(())
+        Ok(preparation)
     }
 
     pub(in crate::backend) fn pending_release_outcome(

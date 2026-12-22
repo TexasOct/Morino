@@ -28,6 +28,10 @@ pub enum Interest {
         workspace: WorkspaceKey,
         scope: GitScope,
     },
+    SurfaceState {
+        backend: BackendId,
+        form_factor: octarium_domain::workspace::ClientFormFactor,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -40,7 +44,7 @@ pub enum GitScope {
 impl Interest {
     pub fn backend(&self) -> &BackendId {
         match self {
-            Self::MemberSummaries { backend } => backend,
+            Self::MemberSummaries { backend } | Self::SurfaceState { backend, .. } => backend,
             Self::SessionDetail { session, .. } => &session.workspace.backend,
             Self::FilesDirectory { workspace, .. } | Self::GitOverview { workspace, .. } => {
                 &workspace.backend

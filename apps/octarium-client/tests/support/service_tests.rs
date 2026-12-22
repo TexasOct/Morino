@@ -298,6 +298,15 @@ impl Connection {
     ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
         self.0.edit_daemon_profiles(revision, change.into_runtime())
     }
+
+    /// Queue a non-blocking `surface.mutate.v1` mutation for `backend`.
+    pub fn send_surface_mutation(
+        &self,
+        backend: &octarium_api::BackendId,
+        mutation: octarium_wire::surface::WireSurfaceMutation,
+    ) -> bool {
+        self.0.send_surface_mutation(backend, mutation)
+    }
 }
 
 impl crate::RemoteWorkspace {
@@ -386,7 +395,38 @@ impl SessionDetail {
     }
 }
 
+pub struct SurfaceObserver(crate::ipc::surface::SurfaceStream);
+
+impl SurfaceObserver {
+    #[allow(clippy::result_unit_err)]
+    pub fn poll(&mut self) -> Result<Option<octarium_wire::surface::WireSurfaceSnapshot>, ()> {
+        self.0.poll()
+    }
+}
+
 impl crate::RemoteClient {
+    pub fn observe_surface(
+        self: &Arc<Self>,
+        service: &ServiceId,
+        form_factor: octarium_domain::workspace::ClientFormFactor,
+    ) -> Result<SurfaceObserver, octarium_ui_core::ipc::request::RequestError> {
+        self.register_surface(service, form_factor)
+            .map(SurfaceObserver)
+    }
+
+    pub fn mutate_surface(
+        &self,
+        mutation: octarium_wire::surface::WireSurfaceMutation,
+    ) -> Result<
+        octarium_wire::surface::WireSurfaceMutateReply,
+        octarium_ui_core::ipc::request::RequestError,
+    > {
+        crate::async_runtime::block_on(crate::ipc::surface::mutate_surface(
+            self.requests(),
+            mutation,
+        ))
+    }
+
     pub fn pty_lane(&self) -> octarium_ui_terminal::daemon::PtyLane {
         self.shared_resource(|requests, connector| {
             octarium_ui_terminal::daemon::PtyLane::new(requests.clone(), connector)

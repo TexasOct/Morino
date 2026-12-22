@@ -13,6 +13,7 @@ store: generations, activation manifest, S2 backend shards, and recovery.
 | `persistence/split_store/` | generation directory, activation, initialization, S2 backend sharding, finalization, write lock, coordinators |
 | `persistence/state/` | `BackendState` and S2 backend shards (`registry`, `bindings`, `naming`) |
 | `persistence/validation.rs` | shared scalar bounds and predicates for durable backend authority documents |
+| `persistence/surface_state.rs` | atomic persistence and initial seeding for `surface/surface-state-v1.json` |
 | `persistence/file_operations/` | file-create original-operations journal |
 | `persistence/durable_history.rs` | disposable `redb`-backed append-only indexed history store for runtime-history sessions |
 | `workspaces/` | project/workspace registry, mount, restore, switch |

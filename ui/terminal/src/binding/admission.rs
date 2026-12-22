@@ -11,7 +11,7 @@ use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_domain::workspace::WorkspaceTerminalId;
 
-use super::{Binding, Registry, SavedTerminal};
+use super::{Binding, Registry, SavedTerminal, retained::LiveTerminals};
 use crate::{controller::TerminalScope, daemon::PtyOpener};
 
 /// Facts and PTY authority from the binding's acquired workspace owner.
@@ -49,6 +49,7 @@ pub struct Admission<'a, O> {
     request: &'a AtomicU64,
     slot: &'a Mutex<Option<Binding<Arc<O>>>>,
     registry: &'a Mutex<Registry<Arc<O>>>,
+    live_terminals: &'a Mutex<Option<LiveTerminals>>,
 }
 
 impl<'a, O: BindingOwner> Admission<'a, O> {
@@ -56,11 +57,13 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         request: &'a AtomicU64,
         slot: &'a Mutex<Option<Binding<Arc<O>>>>,
         registry: &'a Mutex<Registry<Arc<O>>>,
+        live_terminals: &'a Mutex<Option<LiveTerminals>>,
     ) -> Self {
         Self {
             request,
             slot,
             registry,
+            live_terminals,
         }
     }
 
@@ -126,10 +129,18 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
     }
 
     pub fn create(&self, agent: Option<TerminalAgentKind>) -> Result<Binding<Arc<O>>, String> {
-        self.with_authority(None, |registry, current, opener| {
+        let binding = self.with_authority(None, |registry, current, opener| {
             Self::check_owner(&current.owner)?;
             registry.create(current, opener, agent)
-        })
+        })?;
+        if let Ok(mut live) = self.live_terminals.try_lock()
+            && let Some(entry) = live.as_mut()
+            && &entry.workspace == binding.scope.workspace()
+            && entry.service == binding.control_service
+        {
+            entry.identities.insert(binding.scope.terminal().clone());
+        }
+        Ok(binding)
     }
 
     /// An interactive open launches after the host accepts placement. Neither
@@ -289,10 +300,7 @@ mod tests {
             backend: backend.clone(),
             epoch: 1,
         };
-        let new_service = ServiceId {
-            backend,
-            epoch: 2,
-        };
+        let new_service = ServiceId { backend, epoch: 2 };
         let root = std::path::PathBuf::from("/workspace");
         let old_live = Arc::new(AtomicBool::new(false));
         let new_live = Arc::new(AtomicBool::new(true));
@@ -350,11 +358,8 @@ mod tests {
                 Ok(Box::new(CloseablePty))
             }
         }
-        let closed_scope = TerminalScope::new(
-            workspace.clone(),
-            root.clone(),
-            WorkspaceTerminalId::new(),
-        );
+        let closed_scope =
+            TerminalScope::new(workspace.clone(), root.clone(), WorkspaceTerminalId::new());
         let closed_ctrl = TerminalController::start().unwrap();
         closed_ctrl
             .launch(102, closed_scope.clone(), Arc::new(CloseableOpener))

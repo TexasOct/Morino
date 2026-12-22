@@ -26,10 +26,12 @@ fn terminal(workspace: WorkspaceKey, service: ServiceId) -> Terminal {
             replay: replay::Replay::default(),
             programs: program_status::ProgramStatus::default(),
             status: WirePtyStatus::Running,
+            last_title: None,
             finished: None,
         }),
         worker: Mutex::new(None),
         agent: Mutex::new(None),
+        surface: None,
     }
 }
 

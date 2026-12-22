@@ -39,6 +39,7 @@ pub mod pairing;
 pub mod pty;
 pub mod registry;
 pub mod session;
+pub mod surface;
 pub mod workspace;
 
 use error::{WireBackendError, WireErrorCode};

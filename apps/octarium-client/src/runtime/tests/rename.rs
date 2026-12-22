@@ -190,6 +190,7 @@ impl Harness {
             registry_refreshes: Default::default(),
             projects: mpsc::sync_channel(1).0,
             workspace_lanes: worker.workspace_lanes.clone(),
+            surface_mutations: worker.surface_mutations.clone(),
         };
         Self {
             worker,

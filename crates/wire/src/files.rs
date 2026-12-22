@@ -1,9 +1,7 @@
 //! File vocabulary: read, preview and the conflict-checked save contract.
 
 use octarium_api as api;
-use octarium_api::files::{
-    DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch,
-};
+use octarium_api::files::{DirectoryEntry, EditableText, Preview, SaveTarget, WorkspaceFileMatch};
 use octarium_domain::files::FileFingerprint as DomainFingerprint;
 use octarium_domain::files::{FileFingerprint, LineEnding};
 

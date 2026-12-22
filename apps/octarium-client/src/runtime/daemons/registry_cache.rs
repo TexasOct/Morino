@@ -17,7 +17,7 @@ use octarium_api::{
 use octarium_ui_core::runtime::activity::{ClientActivityMode, PlatformSyncPolicy};
 use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
 
-use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate};
+use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate, SurfaceUpdate};
 
 #[derive(Default)]
 pub(super) struct CachedRegistry {
@@ -30,6 +30,9 @@ pub(super) struct CachedRegistry {
     pub(super) member_backend: Option<BackendId>,
     pub(super) member_feed: MemberFeedState,
     pub(super) member_activity: HashMap<WorkspaceKey, WorkspaceActivity>,
+    pub(super) surface_snapshot:
+        Option<std::sync::Arc<octarium_wire::surface::WireSurfaceSnapshot>>,
+    pub(super) surface_supported: bool,
     next_registry_refresh: Option<Instant>,
     registry_refresh: Option<JoinHandle<Result<(ServiceId, RegistrySnapshot), ()>>>,
 }
@@ -112,6 +115,8 @@ impl CachedRegistry {
         self.cancel_registry_refresh();
         self.mark_members_stale();
         self.populated_workspaces.clear();
+        self.surface_snapshot = None;
+        self.surface_supported = false;
         self.service = None;
     }
 
@@ -140,6 +145,34 @@ impl CachedRegistry {
                     self.member_feed != MemberFeedState::Live || self.member_activity != next;
                 self.member_feed = MemberFeedState::Live;
                 self.member_activity = next;
+                changed
+            }
+        }
+    }
+
+    pub(super) fn poll_surface(&mut self, owner: &mut BackendOwner, connected: bool) -> bool {
+        let supported = connected && owner.supports_surface_sync();
+        let mut changed = self.surface_supported != supported;
+        self.surface_supported = supported;
+        if !supported {
+            if self.surface_snapshot.take().is_some() {
+                changed = true;
+            }
+            return changed;
+        }
+        let service = self.service.as_ref().filter(|_| connected);
+        match owner.poll_surface(service) {
+            SurfaceUpdate::Unchanged => changed,
+            SurfaceUpdate::Unavailable => changed,
+            SurfaceUpdate::Snapshot(next) => {
+                let replace = self
+                    .surface_snapshot
+                    .as_deref()
+                    .is_none_or(|current| current.revision != next.revision || current != &next);
+                if replace {
+                    self.surface_snapshot = Some(std::sync::Arc::new(next));
+                    changed = true;
+                }
                 changed
             }
         }

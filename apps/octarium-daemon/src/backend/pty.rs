@@ -84,6 +84,7 @@ struct Output {
     replay: replay::Replay,
     programs: program_status::ProgramStatus,
     status: WirePtyStatus,
+    last_title: Option<String>,
     finished: Option<Instant>,
 }
 
@@ -105,6 +106,7 @@ struct Terminal {
     resize_notify: Arc<Notify>,
     worker: Mutex<Option<Worker>>,
     agent: Mutex<Option<octarium_host::TerminalAgentReporter>>,
+    surface: Option<super::surface::SurfaceService>,
 }
 
 #[derive(Default)]
@@ -119,6 +121,7 @@ pub struct PtyService {
     state: Mutex<State>,
     resume_root: Option<PathBuf>,
     container: Option<process_supervisor::container::client::ContainerClient>,
+    surface: Mutex<Option<super::surface::SurfaceService>>,
 }
 
 impl PtyService {
@@ -130,7 +133,12 @@ impl PtyService {
             resume_root: Some(resume_root),
             container,
             state: Mutex::default(),
+            surface: Mutex::default(),
         }
+    }
+
+    pub(crate) fn set_surface(&self, surface: super::surface::SurfaceService) {
+        *self.surface.lock_or_recover() = Some(surface);
     }
 
     pub(crate) fn is_supervised(&self) -> bool {
@@ -243,10 +251,12 @@ impl PtyService {
                 replay: replay::Replay::default(),
                 programs: program_status::ProgramStatus::default(),
                 status: WirePtyStatus::Starting,
+                last_title: None,
                 finished: None,
             }),
             worker: Mutex::new(None),
             agent: Mutex::new(None),
+            surface: self.surface.lock_or_recover().clone(),
         });
         let owned = terminal.clone();
         let worker = if let Some(client) = self.container.clone() {
@@ -609,7 +619,15 @@ impl PtyService {
         terminal.close();
         // The client may retire the tab only after the child and adapter
         // configuration have been cleaned up, not merely signalled.
-        terminal.join_until(Instant::now() + Duration::from_secs(4))
+        let result = terminal.join_until(Instant::now() + Duration::from_secs(4));
+        if result.is_ok()
+            && let Some(surface) = self.surface.lock_or_recover().clone()
+            && let Some(raw_id) = &terminal.identity
+            && let Ok(term_id) = octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+        {
+            surface.on_terminal_closed(&terminal.workspace, &term_id);
+        }
+        result
     }
     pub(crate) fn has_workspace_terminals(&self, workspace: &WorkspaceKey) -> bool {
         self.state
@@ -783,10 +801,12 @@ impl PtyService {
                     replay: replay::Replay::default(),
                     programs: program_status::ProgramStatus::default(),
                     status: WirePtyStatus::Starting,
+                    last_title: None,
                     finished: None,
                 }),
                 worker: Mutex::new(None),
                 agent: Mutex::new(None),
+                surface: self.surface.lock_or_recover().clone(),
             });
             let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
             let worker = supervised::adopt_worker(
@@ -1172,7 +1192,27 @@ fn finish(owned: &Terminal, outcome: Outcome) {
     }
     output.programs.foreground_ended();
     output.finished = Some(Instant::now());
+    let exited_status = (!owned.closing.load(Ordering::Acquire)).then(|| match &output.status {
+        WirePtyStatus::Exited { code } => {
+            octarium_domain::workspace::SyncedTerminalStatus::Exited { code: *code }
+        }
+        WirePtyStatus::Failed { detail } => {
+            octarium_domain::workspace::SyncedTerminalStatus::Failed {
+                detail: detail.clone(),
+            }
+        }
+        WirePtyStatus::Starting | WirePtyStatus::Running => {
+            octarium_domain::workspace::SyncedTerminalStatus::Exited { code: 0 }
+        }
+    });
     drop(output);
+    if let Some(status) = exited_status
+        && let Some(surface) = &owned.surface
+        && let Some(raw_id) = &owned.identity
+        && let Ok(term_id) = octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+    {
+        surface.on_terminal_exited(&owned.workspace, &term_id, status);
+    }
     owned.output_changed();
 }
 
@@ -1736,6 +1776,7 @@ async fn drive(
                 && !eof
                 && poll_read_burst(&mut master, cx, &mut eof, &mut drained, |filled| {
                     published.clear();
+                    let mut title_update = None;
                     let mut output = terminal.output.lock_or_recover();
                     live_osc.feed(filled, &mut published, |event| match event {
                         live_osc::Event::StatusQuery => {
@@ -1747,6 +1788,16 @@ async fn drive(
                         live_osc::Event::StatusReport(body) => output.programs.update(body),
                         live_osc::Event::ShellPrompt => output.programs.foreground_ended(),
                         live_osc::Event::Reset => output.programs.reset(),
+                        live_osc::Event::WindowTitle(body) => {
+                            let decoded = String::from_utf8_lossy(body);
+                            let title = replay::sanitize_title(&decoded);
+                            if !title.is_empty()
+                                && output.last_title.as_deref() != Some(title.as_str())
+                            {
+                                output.last_title = Some(title.clone());
+                                title_update = Some(title);
+                            }
+                        }
                         live_osc::Event::ResumeReport(body) => {
                             if stopping.is_none()
                                 && exited.is_none()
@@ -1768,6 +1819,14 @@ async fn drive(
                     });
                     output.append(&published);
                     drop(output);
+                    if let Some(title) = title_update
+                        && let Some(surface) = &terminal.surface
+                        && let Some(raw_id) = &terminal.identity
+                        && let Ok(term_id) =
+                            octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+                    {
+                        surface.on_terminal_title(&terminal.workspace, &term_id, title);
+                    }
                     terminal.output_changed();
                 })?
             {

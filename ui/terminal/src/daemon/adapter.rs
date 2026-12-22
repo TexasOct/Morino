@@ -20,6 +20,13 @@ struct Managed {
     restore: Option<octarium_domain::workspace::TerminalAgentRestore>,
 }
 
+/// Read-only attachment capability used for restored or reconnected tabs.
+/// Missing processes yield `no_process` instead of spawning a replacement PTY.
+struct AttachExisting {
+    opener: PtyOpener,
+    agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+}
+
 impl PtyOpener {
     pub fn managed(
         self,
@@ -31,6 +38,58 @@ impl PtyOpener {
             kind,
             restore,
         })
+    }
+
+    pub fn attach_existing(
+        self,
+        agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+    ) -> std::sync::Arc<dyn PtyOpen> {
+        std::sync::Arc::new(AttachExisting {
+            opener: self,
+            agent,
+        })
+    }
+}
+
+impl PtyOpen for AttachExisting {
+    fn open_terminal(
+        &self,
+        _size: TerminalSize,
+        terminal: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, String> {
+        self.opener
+            .lookup_existing(terminal, self.agent)
+            .map(|remote| Box::new(remote) as Box<dyn Pty>)
+            .map_err(|error| error.to_string())
+    }
+    fn open_classified(
+        &self,
+        _size: TerminalSize,
+        terminal: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, TerminalStartError> {
+        self.opener
+            .lookup_existing(terminal, self.agent)
+            .map(|remote| Box::new(remote) as Box<dyn Pty>)
+            .map_err(|error| {
+                if error.code == octarium_api::ErrorCode::NotFound {
+                    TerminalStartError::no_process(
+                        "The terminal process was closed and is no longer active on the daemon."
+                            .into(),
+                    )
+                } else {
+                    TerminalStartError::new("openpty", "unavailable", error.to_string())
+                }
+            })
+    }
+    fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
+        PtyOpen::attach(&self.opener, terminal)
+    }
+    fn stage_image(
+        &self,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Result<String, octarium_api::BackendError> {
+        PtyOpener::stage_image(&self.opener, mime_type, bytes)
     }
 }
 

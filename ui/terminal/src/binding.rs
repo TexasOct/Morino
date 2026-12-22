@@ -25,6 +25,17 @@ use crate::{
 static BINDING: AtomicU64 = AtomicU64::new(1 << 63);
 static INCARNATION: AtomicU64 = AtomicU64::new(1);
 
+/// Deterministic internal mount key derived from a canonical `WorkspaceTerminalId`.
+/// Sets bit 62 and clears bit 63 so it stays disjoint from small test ids and `BINDING`.
+pub(crate) fn stable_mount_key(id: &WorkspaceTerminalId) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in id.as_str().as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    (hash & ((1_u64 << 62) - 1)) | (1_u64 << 62)
+}
+
 mod admission;
 mod closing;
 mod retained;
@@ -208,6 +219,22 @@ impl<O: Clone> Registry<O> {
         self.bindings.get(&request).cloned()
     }
 
+    pub fn binding_by_terminal(&self, id: &WorkspaceTerminalId) -> Option<Binding<O>> {
+        self.bindings
+            .values()
+            .find(|binding| {
+                !binding.retired.load(Ordering::Acquire) && binding.scope.terminal() == id
+            })
+            .cloned()
+    }
+
+    pub fn retire_binding(&mut self, request: u64) {
+        if let Some(binding) = self.bindings.get(&request) {
+            binding.retired.store(true, Ordering::Release);
+        }
+        self.prune_retired();
+    }
+
     pub fn current(&self, workspace: &WorkspaceKey) -> Option<&Binding<O>> {
         self.bindings.get(self.current.get(workspace)?)
     }
@@ -236,6 +263,7 @@ impl<O: Clone> Registry<O> {
             WorkspaceTerminalId::new(),
             agent.map(|kind| (kind, None)),
             None,
+            false,
         )
     }
 
@@ -288,6 +316,7 @@ impl<O: Clone> Registry<O> {
             saved.id().clone(),
             agent,
             Some(binding_request),
+            true,
         )
     }
 
@@ -298,6 +327,7 @@ impl<O: Clone> Registry<O> {
         id: WorkspaceTerminalId,
         agent: Option<(TerminalAgentKind, Option<TerminalAgentRestore>)>,
         request: Option<u64>,
+        attach_only: bool,
     ) -> Result<Binding<O>, String> {
         let request = match request {
             Some(request) => {
@@ -307,16 +337,35 @@ impl<O: Clone> Registry<O> {
                 BINDING.fetch_max(request.saturating_add(1), Ordering::Relaxed);
                 request
             }
-            None => BINDING.fetch_add(1, Ordering::Relaxed),
+            None => {
+                let stable = stable_mount_key(&id);
+                if !self.bindings.contains_key(&stable) {
+                    stable
+                } else {
+                    BINDING.fetch_add(1, Ordering::Relaxed)
+                }
+            }
         };
         let (opener, agent_intent) = match agent {
             Some((kind, restore)) => {
                 let intent = restore
                     .clone()
                     .unwrap_or_else(|| TerminalAgentRestore::new(kind));
-                (opener.managed(kind, restore), Some(intent))
+                let opener = if attach_only {
+                    opener.attach_existing(Some(kind))
+                } else {
+                    opener.managed(kind, restore)
+                };
+                (opener, Some(intent))
             }
-            None => (Arc::new(opener) as PtyOpener, None),
+            None => {
+                let opener = if attach_only {
+                    opener.attach_existing(None)
+                } else {
+                    Arc::new(opener) as PtyOpener
+                };
+                (opener, None)
+            }
         };
         let binding = Binding {
             request,
@@ -405,12 +454,12 @@ impl<O: Clone> Registry<O> {
             };
             let saved = old.saved();
             let (opener, agent_intent) = match saved {
-                SavedTerminal::Shell(_) => (Arc::new(make_opener()) as PtyOpener, None),
+                SavedTerminal::Shell(_) => (make_opener().attach_existing(None), None),
                 SavedTerminal::Managed { restore, .. } => {
                     let Some(kind) = restore.kind() else {
                         continue;
                     };
-                    (make_opener().managed(kind, Some(restore.clone())), Some(restore))
+                    (make_opener().attach_existing(Some(kind)), Some(restore))
                 }
             };
             let replacement = Binding {

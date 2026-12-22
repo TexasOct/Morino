@@ -761,6 +761,8 @@ pub struct Instance {
     pub drag_policy: DragPolicy,
     pub close_weight: i32,
     pub instance: Box<dyn PanelInstance>,
+    /// Monotonic activation sequence for MRU focus fallback.
+    pub last_active_seq: u64,
     /// Facts at the last lifecycle dispatch, to emit only transitions.
     pub last_facts: InstanceFacts,
 }
@@ -902,6 +904,7 @@ pub struct FrameState {
     frame_facts: Rc<RefCell<FrameProjectionFacts>>,
     open_panels: Rc<RefCell<HashMap<ResourceKey, OpenPanelSummary>>>,
     facts_counter: u64,
+    activation_seq: u64,
     facts_version: Stored<Signal<u64>>,
     stages: Vec<StageState>,
     active_stage: StageId,
@@ -939,6 +942,7 @@ impl FrameState {
             frame_facts: Rc::new(RefCell::new(FrameProjectionFacts::default())),
             open_panels: Rc::new(RefCell::new(HashMap::new())),
             facts_counter: 0,
+            activation_seq: 0,
             facts_version: stored(signal(0)),
             stages: vec![StageState::single(0, 0)],
             active_stage: 0,
@@ -1510,15 +1514,27 @@ impl FrameState {
             .unwrap_or_else(|| stage.leaf_rects.clone());
         let hidden_leaf = self.drag_hidden_leaf();
         let active_stage_id = self.active_stage;
-        let current = self.current_stage();
-        let active = current.active_leaf;
+        let active = self.current_stage().active_leaf;
         let maximized = matches!(stage.single_pane, SinglePaneReason::Maximized(_));
         let compact = self.snapshot.compact.get();
         let visible_leaf = stage.single_pane.leaf();
-        let active_resource = current
+        let active_resource = self
+            .current_stage()
             .panes
             .get(&active)
             .and_then(|pane| pane.selected.clone());
+        let previous_active = self.frame_facts.borrow().active_resource.clone();
+        if let Some(res) = &active_resource
+            && let Some(key) = self
+                .instance_for_resource(res)
+                .map(|instance| instance.key.clone())
+            && let Some(instance) = self.instances.get_mut(&key)
+            && (previous_active.as_ref() != Some(res) || instance.last_active_seq == 0)
+        {
+            self.activation_seq = self.activation_seq.saturating_add(1);
+            instance.last_active_seq = self.activation_seq;
+        }
+        let current = self.current_stage();
         let mut placements: Vec<(ResourceKey, LeafId)> = Vec::new();
         let mut stage_placements: Vec<ResourceStagePlacement> = Vec::new();
         for (stage_index, stage_entry) in self.stages.iter().enumerate() {
@@ -1998,6 +2014,7 @@ impl FrameState {
                         drag_policy,
                         close_weight: descriptor.close_order_weight,
                         instance,
+                        last_active_seq: 0,
                         last_facts: InstanceFacts::default(),
                     },
                 );
@@ -2041,6 +2058,7 @@ impl FrameState {
                             drag_policy,
                             close_weight: descriptor.close_order_weight,
                             instance,
+                            last_active_seq: 0,
                             last_facts: InstanceFacts::default(),
                         },
                     );
@@ -2502,10 +2520,48 @@ impl FrameState {
         self.ensure_primary_except(leaf, None)
     }
 
+    /// Return the selected tiling resource of the active stage's active leaf.
+    pub fn active_tiling_resource(&self) -> Option<ResourceKey> {
+        let current = self.current_stage();
+        current
+            .panes
+            .get(&current.active_leaf)
+            .and_then(|pane| pane.selected.clone())
+    }
+
+    /// Stage one persisted label before incrementally mounting a resource.
+    pub fn set_persisted_label(&mut self, resource: ResourceKey, label: String) {
+        if label.len() <= crate::frame::persistence::MAX_PERSISTED_LABEL_BYTES {
+            self.persisted_labels.insert(resource, label);
+        }
+    }
+
+    /// Seed the MRU activation sequence for an existing resource from external sync.
+    pub fn set_resource_activity_seq(&mut self, resource: &ResourceKey, seq: u64) {
+        self.activation_seq = self.activation_seq.max(seq);
+        for instance in self.instances.values_mut() {
+            if &instance.key.resource == resource {
+                instance.last_active_seq = seq;
+            }
+        }
+    }
+
     fn ensure_primary_except(
         &mut self,
         leaf: LeafId,
         closed: Option<&ResourceKey>,
+    ) -> Result<Option<InstanceKey>, FrameError> {
+        let mut excluded = HashSet::new();
+        if let Some(resource) = closed {
+            excluded.insert(resource.clone());
+        }
+        self.ensure_primary_except_set(leaf, &excluded)
+    }
+
+    fn ensure_primary_except_set(
+        &mut self,
+        leaf: LeafId,
+        closed: &HashSet<ResourceKey>,
     ) -> Result<Option<InstanceKey>, FrameError> {
         if self.pane(leaf).is_none_or(|pane| !pane.items.is_empty()) {
             return Ok(None);
@@ -2527,7 +2583,7 @@ impl FrameState {
         else {
             return Ok(None);
         };
-        if Some(&resource) == closed || self.instance_for_resource(&resource).is_some() {
+        if closed.contains(&resource) || self.instance_for_resource(&resource).is_some() {
             return Ok(None);
         }
         let _ = self.focus_leaf(leaf);
@@ -2858,6 +2914,7 @@ impl FrameState {
                     drag_policy,
                     close_weight: 100,
                     instance,
+                    last_active_seq: 0,
                     last_facts: InstanceFacts::default(),
                 },
             );
@@ -3102,16 +3159,191 @@ impl FrameState {
     /// Remove every panel bound to `resource` without invoking `begin_close`
     /// or prompting. Idempotent when the panel has already left the frame.
     pub fn retire_resource(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
+        self.retire_resources(std::slice::from_ref(resource))
+    }
+
+    /// Atomically remove every panel bound to any resource in `resources`
+    /// without invoking `begin_close` or prompting, relocating focus once by
+    /// MRU (`last_active_seq`) to avoid intermediate focus thrashing.
+    pub fn retire_resources(&mut self, resources: &[ResourceKey]) -> Result<(), FrameError> {
+        self.retire_resources_inner(resources, true)
+    }
+
+    /// Atomically remove every panel bound to any resource in `resources`
+    /// without auto-opening a primary candidate when the workspace becomes empty.
+    pub fn retire_resources_without_primary(
+        &mut self,
+        resources: &[ResourceKey],
+    ) -> Result<(), FrameError> {
+        self.retire_resources_inner(resources, false)
+    }
+
+    fn retire_resources_inner(
+        &mut self,
+        resources: &[ResourceKey],
+        ensure_primary_when_empty: bool,
+    ) -> Result<(), FrameError> {
+        let retired_set: HashSet<ResourceKey> = resources.iter().cloned().collect();
+        if retired_set.is_empty() {
+            return Ok(());
+        }
         let keys: Vec<InstanceKey> = self
             .instances
             .values()
-            .filter(|instance| &instance.key.resource == resource)
+            .filter(|instance| retired_set.contains(&instance.key.resource))
             .map(|instance| instance.key.clone())
             .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let was_active_retired = {
+            let current = self.current_stage();
+            current
+                .panes
+                .get(&current.active_leaf)
+                .and_then(|pane| pane.selected.as_ref())
+                .is_some_and(|selected| retired_set.contains(selected))
+        };
+        let mut affected_leaves: HashSet<LeafId> = HashSet::new();
+        let mut close_drawer_needed = false;
         for key in keys {
             self.close_queue.retire_target(&key);
-            self.remove_instance(&key);
+            let Some(instance) = self.instances.remove(&key) else {
+                continue;
+            };
+            instance.instance.on_lifecycle(LifecycleEvent::Disposed);
+            if let Some(pane) = self.pane_mut(instance.leaf) {
+                pane.items.retain(|item| item != &instance.key.resource);
+                if pane.selected.as_ref() == Some(&instance.key.resource) {
+                    pane.selected = None;
+                }
+            }
+            if instance.slot == SurfaceSlot::RightDrawer
+                && self.drawer.active == Some(instance.kind)
+            {
+                close_drawer_needed = true;
+            }
+            if self.main_page.as_ref() == Some(&key) {
+                self.main_page = None;
+            }
+            if instance.slot == SurfaceSlot::Tiling {
+                affected_leaves.insert(instance.leaf);
+            }
         }
+        if close_drawer_needed {
+            self.drawer.active = None;
+            self.drawer.docked_open = false;
+            self.drawer.overlay_open = false;
+            self.drawer.closing = false;
+            self.drawer.reveal = 1.0;
+            self.drawer.close_seq = self.drawer.close_seq.wrapping_add(1);
+            self.remove_all_drawer_instances();
+        }
+        // Pick MRU selection for any non-empty affected tiling pane whose selected tab was retired.
+        for leaf in &affected_leaves {
+            let needs_selected = self
+                .pane(*leaf)
+                .is_some_and(|pane| !pane.items.is_empty() && pane.selected.is_none());
+            if !needs_selected {
+                continue;
+            }
+            let best = self.pane(*leaf).and_then(|pane| {
+                pane.items
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(pos, res)| {
+                        let seq = self
+                            .instance_for_resource(res)
+                            .map_or(0, |inst| inst.last_active_seq);
+                        (seq, *pos)
+                    })
+                    .map(|(_, res)| res.clone())
+            });
+            if let Some(pane) = self.pane_mut(*leaf) {
+                pane.selected = best;
+            }
+        }
+        // Collapse emptied tiling leaves/stages without intermediate sync_facts calls.
+        let mut sorted_leaves: Vec<LeafId> = affected_leaves.into_iter().collect();
+        sorted_leaves.sort_unstable();
+        for leaf in sorted_leaves {
+            let Some(stage_idx) = self.stage_index_for_leaf(leaf) else {
+                continue;
+            };
+            if self.stages[stage_idx]
+                .panes
+                .get(&leaf)
+                .is_none_or(|pane| !pane.items.is_empty())
+            {
+                continue;
+            }
+            if self.stages[stage_idx].panes.len() <= 1 {
+                if self.stages.len() <= 1 {
+                    continue;
+                }
+                let removed = self.stages.remove(stage_idx);
+                if self.active_stage == removed.id {
+                    let fallback_idx = stage_idx.min(self.stages.len() - 1);
+                    self.active_stage = self.stages[fallback_idx].id;
+                }
+                continue;
+            }
+            let stage = &mut self.stages[stage_idx];
+            if let Some(tiling) = stage.tiling.without_leaf(leaf) {
+                stage.tiling = tiling;
+                stage.panes.remove(&leaf);
+                if stage.active_leaf == leaf {
+                    stage.active_leaf = stage.panes.keys().next().copied().unwrap_or(0);
+                }
+                if stage.maximized_leaf == Some(leaf) || stage.panes.len() <= 1 {
+                    stage.maximized_leaf = None;
+                }
+            }
+        }
+        let active_has_selection = {
+            let current = self.current_stage();
+            current
+                .panes
+                .get(&current.active_leaf)
+                .and_then(|pane| pane.selected.as_ref())
+                .is_some()
+        };
+        if was_active_retired || !active_has_selection {
+            let target = self
+                .instances
+                .values()
+                .filter(|inst| inst.slot == SurfaceSlot::Tiling)
+                .filter_map(|inst| {
+                    let stage_idx = self.stage_index_for_leaf(inst.leaf)?;
+                    Some((
+                        inst.last_active_seq,
+                        stage_idx,
+                        inst.leaf,
+                        inst.key.resource.clone(),
+                    ))
+                })
+                .max_by(|a, b| {
+                    a.0.cmp(&b.0)
+                        .then_with(|| a.1.cmp(&b.1))
+                        .then_with(|| a.2.cmp(&b.2))
+                        .then_with(|| a.3.cmp(&b.3))
+                });
+            if let Some((_, stage_idx, leaf, resource)) = target {
+                let stage = &mut self.stages[stage_idx];
+                if stage.maximized_leaf.is_some_and(|max| max != leaf) {
+                    stage.maximized_leaf = None;
+                }
+                if let Some(pane) = stage.panes.get_mut(&leaf) {
+                    pane.select(&resource);
+                }
+                stage.active_leaf = leaf;
+                self.active_stage = stage.id;
+            } else if ensure_primary_when_empty {
+                let leaf = self.active_leaf();
+                let _ = self.ensure_primary_except_set(leaf, &retired_set);
+            }
+        }
+        self.sync_facts();
         Ok(())
     }
 
@@ -3191,23 +3423,61 @@ impl FrameState {
 
     /// Apply every command plugins queued since the last drain.
     pub fn drain_commands(&mut self) -> Vec<Result<(), FrameError>> {
+        self.drain_commands_with_navigation().0
+    }
+
+    /// Apply queued commands while coalescing consecutive background retirement
+    /// commands into a single atomic pass. Returns `(results, has_user_command)`.
+    pub fn drain_commands_with_navigation(&mut self) -> (Vec<Result<(), FrameError>>, bool) {
         let mut results = Vec::new();
+        let mut has_user_command = false;
         for _ in 0..16 {
             let queued: Vec<QueuedCommand> = self.commands.borrow_mut().drain(..).collect();
             if queued.is_empty() {
                 break;
             }
+            let mut retire_batch: Vec<ResourceKey> = Vec::new();
+            let mut retire_count = 0_usize;
             for queued in queued {
                 if let Some(source) = &queued.source
                     && !self.instances.contains_key(source)
                 {
                     continue;
                 }
-                results.push(self.apply_command(queued.source.as_ref(), queued.command));
+                match queued.command {
+                    HostCommand::RetirePanel(resource) => {
+                        retire_batch.push(resource);
+                        retire_count += 1;
+                    }
+                    HostCommand::RetirePanels(resources) => {
+                        retire_batch.extend(resources);
+                        retire_count += 1;
+                    }
+                    command => {
+                        if !retire_batch.is_empty() {
+                            let res = self.retire_resources(&retire_batch);
+                            retire_batch.clear();
+                            for _ in 0..retire_count {
+                                results.push(res.clone());
+                            }
+                            retire_count = 0;
+                        }
+                        if !command.is_background_sync() {
+                            has_user_command = true;
+                        }
+                        results.push(self.apply_command(queued.source.as_ref(), command));
+                    }
+                }
+            }
+            if !retire_batch.is_empty() {
+                let res = self.retire_resources(&retire_batch);
+                for _ in 0..retire_count {
+                    results.push(res.clone());
+                }
             }
         }
         self.sync_facts();
-        results
+        (results, has_user_command)
     }
 
     pub fn apply_command(
@@ -3246,6 +3516,7 @@ impl FrameState {
             HostCommand::ContentFocus(resource) => self.content_focus(&resource),
             HostCommand::ClosePanel(resource) => self.request_close_resource(&resource),
             HostCommand::RetirePanel(resource) => self.retire_resource(&resource),
+            HostCommand::RetirePanels(resources) => self.retire_resources(&resources),
             HostCommand::SplitLeaf { leaf, axis } => self.split_leaf(leaf, axis).map(|_| ()),
             HostCommand::ToggleMaximizeLeaf(leaf) => {
                 self.toggle_maximize(leaf);
@@ -3491,6 +3762,7 @@ impl FrameState {
                 drag_policy,
                 close_weight: descriptor.close_order_weight,
                 instance,
+                last_active_seq: 0,
                 last_facts: InstanceFacts::default(),
             },
         );

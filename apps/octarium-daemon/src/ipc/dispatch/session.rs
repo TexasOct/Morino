@@ -317,6 +317,33 @@ impl CommandObservation {
                     &self.command,
                     &result,
                 );
+                let surface = &self.inflight.state.surface;
+                match &result {
+                    CommandResult::SessionOpened(key) | CommandResult::SessionCreated(key) => {
+                        surface.on_session_opened(key, None, true);
+                    }
+                    CommandResult::SessionClosePrepared { token, session, .. } => {
+                        surface.on_session_close_prepared(token.clone(), session.clone());
+                    }
+                    _ => match &self.command {
+                        Command::CancelSessionClose { token } => {
+                            surface.on_session_close_cancelled(token);
+                        }
+                        Command::CommitSessionClose { token } => {
+                            surface.on_session_closed_by_token(token);
+                        }
+                        Command::ArchiveSession { session, .. } => {
+                            surface.on_session_closed(session);
+                        }
+                        Command::RenameSession { session, name, .. } => {
+                            surface.on_session_renamed(session, name.clone());
+                        }
+                        Command::SetSessionTitle { session, name } => {
+                            surface.on_session_renamed(session, name.clone().unwrap_or_default());
+                        }
+                        _ => {}
+                    },
+                }
                 if let Err(error) =
                     receipts::project(&mut result, self.pending.id(), &self.external)
                 {

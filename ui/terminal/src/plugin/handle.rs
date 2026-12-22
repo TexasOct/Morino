@@ -79,6 +79,23 @@ impl<O: BindingOwner> TerminalHandle<O> {
         self.admission().retained(request)
     }
 
+    pub fn binding_by_terminal(&self, id: &WorkspaceTerminalId) -> Option<Binding<Arc<O>>> {
+        self.retained.binding_by_terminal(id)
+    }
+
+    pub fn retire_binding(&self, request: u64) {
+        self.retained.retire_binding(request);
+    }
+
+    pub fn authoritative_live_terminals(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+    ) -> Option<std::collections::HashSet<WorkspaceTerminalId>> {
+        self.retained
+            .authoritative_live_terminals(workspace, service)
+    }
+
     pub fn current(&self) -> Option<Binding<Arc<O>>> {
         self.admission().current()
     }

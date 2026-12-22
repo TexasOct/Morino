@@ -119,6 +119,7 @@ struct Worker {
     project_roots: Receiver<workspace::AddProject>,
     pub(in crate::runtime) workspace_runtime: Option<WorkspaceRuntime>,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
+    surface_mutations: Arc<crate::ipc::surface::SurfaceMutationSender>,
     /// Where the app publishes its locale; read once per tick.
     locale: Arc<Mutex<SupportedLocale>>,
     locale_applied: SupportedLocale,

@@ -29,7 +29,7 @@ impl SavedTerminal {
         }
     }
 
-    pub(super) fn id(&self) -> &WorkspaceTerminalId {
+    pub(crate) fn id(&self) -> &WorkspaceTerminalId {
         match self {
             Self::Shell(id) | Self::Managed { id, .. } => id,
         }

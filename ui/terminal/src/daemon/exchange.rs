@@ -4,12 +4,12 @@ use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
     pty::{
-        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
+        OPERATION_PTY_CLOSE, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
         OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, OPERATION_PTY_READ,
         OPERATION_PTY_RESIZE, OPERATION_PTY_STAGE_IMAGE, WirePtyAgent, WirePtyAgentKind,
-        WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput, WirePtyOutputAttach,
-        WirePtyOutputGrant, WirePtyRead, WirePtyResize, WirePtySize, WirePtyStageImage,
-        WirePtyStagedImage, WirePtyTarget,
+        WirePtyListReply, WirePtyListRequest, WirePtyLookup, WirePtyMapping, WirePtyOpen,
+        WirePtyOutput, WirePtyOutputAttach, WirePtyOutputGrant, WirePtyRead, WirePtyResize,
+        WirePtySize, WirePtyStageImage, WirePtyStagedImage, WirePtyTarget,
     },
 };
 
@@ -29,6 +29,19 @@ pub fn stage_image(
             workspace: WireWorkspaceKey::from(workspace),
             mime_type: mime_type.to_owned(),
             bytes_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        })?,
+    )
+}
+
+pub fn list(
+    requests: &Requests,
+    workspace: &WorkspaceKey,
+) -> Result<WirePtyListReply, RequestError> {
+    requests.call(
+        OPERATION_PTY_LIST,
+        encode(WirePtyListRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(workspace),
         })?,
     )
 }

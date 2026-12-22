@@ -8,6 +8,7 @@ mod connect;
 mod control;
 mod dial;
 pub mod remote;
+pub(crate) mod surface;
 
 pub use backend::{RemoteBackend, RemoteWorkspace};
 pub use connect::{BusinessConnection, BusinessConnector};

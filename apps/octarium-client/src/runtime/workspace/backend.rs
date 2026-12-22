@@ -26,11 +26,21 @@ pub(in crate::runtime) enum MemberUpdate {
     Inventory(HashMap<WorkspaceKey, WorkspaceActivity>),
 }
 
+pub(in crate::runtime) enum SurfaceUpdate {
+    Unchanged,
+    Unavailable,
+    Snapshot(octarium_wire::surface::WireSurfaceSnapshot),
+}
+
 pub(crate) struct BackendOwner {
     link: DaemonLink,
     client_directory: PathBuf,
     members: Option<octarium_ui_workspace::workspace::Members>,
     next_members: Option<std::time::Instant>,
+    surface: Option<crate::ipc::surface::SurfaceStream>,
+    next_surface: Option<std::time::Instant>,
+    surface_supported: bool,
+    form_factor: octarium_domain::workspace::ClientFormFactor,
 }
 
 impl BackendOwner {
@@ -52,6 +62,10 @@ impl BackendOwner {
             client_directory,
             members: None,
             next_members: None,
+            surface: None,
+            next_surface: None,
+            surface_supported: false,
+            form_factor: crate::ipc::surface::client_form_factor(),
         }
     }
 
@@ -63,6 +77,9 @@ impl BackendOwner {
     pub(crate) fn disconnect(&mut self) {
         self.members = None;
         self.next_members = None;
+        self.surface = None;
+        self.next_surface = None;
+        self.surface_supported = false;
         self.link.disconnect();
     }
 
@@ -84,6 +101,12 @@ impl BackendOwner {
             .registry_snapshot_at(service)
             .map_err(Failure::from)?;
         self.next_members = Some(std::time::Instant::now());
+        self.surface_supported = self.link.control().ok().is_some_and(|control| {
+            crate::ipc::surface::daemon_supports_surface_sync(control.bootstrap())
+        });
+        if self.surface_supported {
+            self.next_surface = Some(std::time::Instant::now());
+        }
         Ok(registry)
     }
 
@@ -130,6 +153,49 @@ impl BackendOwner {
             }
         }
         MemberUpdate::Unchanged
+    }
+
+    pub(in crate::runtime) fn supports_surface_sync(&self) -> bool {
+        self.surface_supported
+    }
+
+    /// Poll this owner's `observe.surface` stream on its original control lane.
+    pub(in crate::runtime) fn poll_surface(
+        &mut self,
+        service: Option<&ServiceId>,
+    ) -> SurfaceUpdate {
+        if !self.surface_supported {
+            self.surface = None;
+            self.next_surface = None;
+            return SurfaceUpdate::Unavailable;
+        }
+        let lane = self.link.control().ok().map(ClientControl::client);
+        let Some((service, lane)) = service
+            .zip(lane)
+            .filter(|(_, lane)| lane.closed_reason().is_none())
+        else {
+            self.surface = None;
+            return SurfaceUpdate::Unavailable;
+        };
+        if let Some(stream) = &mut self.surface {
+            return match stream.poll() {
+                Ok(None) => SurfaceUpdate::Unchanged,
+                Ok(Some(snapshot)) => SurfaceUpdate::Snapshot(snapshot),
+                Err(()) => {
+                    self.surface = None;
+                    self.next_surface = Some(Instant::now() + Duration::from_secs(1));
+                    SurfaceUpdate::Unavailable
+                }
+            };
+        }
+        if self.next_surface.is_some_and(|next| next <= Instant::now()) {
+            self.next_surface = None;
+            self.surface = lane.register_surface(service, self.form_factor).ok();
+            if self.surface.is_none() {
+                self.next_surface = Some(Instant::now() + Duration::from_secs(2));
+            }
+        }
+        SurfaceUpdate::Unchanged
     }
 
     pub(crate) fn control(&self) -> Result<&ClientControl, &'static str> {

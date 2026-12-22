@@ -63,8 +63,10 @@ Settled（默认）
 `SessionOpenSource` 三态：`Discovered(SessionSummary)`（必须是本 workspace 发现到的候选，
 staged provenance 缺失或被改动就拒绝，不会"当新会话打开"）、`Pathless`、`SavedFile(path)`。
 
-会话 key 保留注册时的原始空白，显示名是另一回事：`RenameSession` 需要
+`SessionKey` 保留注册时的原始空白，显示名是另一回事：`RenameSession` 需要
 `expected_service` 与 `expected_opening_incarnation`，防止把重命名打到别的进程世代上。
+
+会话的打开、创建、关闭（Prepare/Cancel/Commit）、归档与重命名由 daemon 侧钩子同步到 `SurfaceService`。客户端拒绝从本地缓存或预热快照复活已不在权威快照中的会话标签；离线或快照未就绪时，会话关闭路径拒绝静默删除本地条目。
 
 ## 输入与队列
 

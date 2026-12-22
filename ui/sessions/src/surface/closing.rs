@@ -38,7 +38,24 @@ impl SessionBinding {
         prompt: bool,
     ) -> Result<Option<Box<dyn CloseJob>>, String> {
         let Some(captured) = self.identity(key) else {
-            // A restored, parked tab has no live session to tear down.
+            if self.handle.is_none() {
+                return Ok(None);
+            }
+            let scope = self.scope.get_untracked();
+            let snapshot_ready = self
+                .window
+                .store
+                .with_untracked(|store| store.snapshot_ready);
+            if scope.workspace.as_ref() == Some(&key.workspace)
+                && (scope.service.is_none() || !snapshot_ready)
+            {
+                return Err(
+                    "Workspace is offline or still syncing; reconnect before closing this session"
+                        .into(),
+                );
+            }
+            // Authoritative snapshot already omits this session, or tab belongs
+            // to an unselected stale scope.
             return Ok(None);
         };
         let job = SessionClose {

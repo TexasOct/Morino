@@ -190,6 +190,14 @@ pub(super) fn install_effects(
         if active_scope.borrow().as_deref() != Some(id.as_str()) {
             return;
         }
+        if let Ok(ws) = serde_json::from_str::<WorkspaceKey>(&id)
+            && current.link.model.with_untracked(|m| {
+                m.surface_sync_backends.contains(&ws.backend)
+                    && m.surface_snapshots.contains_key(&ws.backend)
+            })
+        {
+            return;
+        }
         let resources = candidate.get();
         if resources.is_empty() {
             return;
@@ -317,6 +325,7 @@ pub(super) fn install_effects(
     });
 
     install_startup_workspace_navigation(shell, initial_active_workspace);
+    super::surface_sync::install_surface_sync(shell, scope, restored_revision.read_only());
 }
 
 fn install_startup_workspace_navigation(

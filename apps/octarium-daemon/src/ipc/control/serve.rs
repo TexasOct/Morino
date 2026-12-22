@@ -337,6 +337,7 @@ impl Routing {
                     | octarium_wire::lifecycle::OPERATION_UNSUBSCRIBE
                     | octarium_wire::observe::OPERATION_OBSERVE_SESSION_DETAIL
                     | octarium_wire::observe::OPERATION_OBSERVE_MEMBERS
+                    | octarium_wire::surface::OPERATION_OBSERVE_SURFACE
                     | octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW
                     | octarium_wire::files::OPERATION_FILES_TREE
             ) {

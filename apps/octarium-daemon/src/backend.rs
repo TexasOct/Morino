@@ -6,3 +6,4 @@ pub(crate) mod host_paths;
 pub(crate) mod provisioning;
 pub(crate) mod pty;
 pub(crate) mod state;
+pub(crate) mod surface;

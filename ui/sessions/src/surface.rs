@@ -382,13 +382,24 @@ impl PanelProvider for SessionProvider {
         let Some(session_key) = identity::session(resource) else {
             return false;
         };
-        let Some(scope_raw) = workspace_scope else {
-            return true;
-        };
-        let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw) else {
+        if let Some(scope_raw) = workspace_scope {
+            let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw) else {
+                return false;
+            };
+            if session_key.workspace != target_ws {
+                return false;
+            }
+        }
+        if let Some(state) = self.state.get()
+            && state.scope.get_untracked().workspace.as_ref() == Some(&session_key.workspace)
+            && state
+                .window
+                .store
+                .with_untracked(|store| store.snapshot_ready && store.row(&session_key).is_none())
+        {
             return false;
-        };
-        session_key.workspace == target_ws
+        }
+        true
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
@@ -465,6 +476,7 @@ impl PanelProvider for SessionProvider {
                     .with(|store| store.snapshot_ready && store.row(&session_key).is_none());
                 if missing_in_authoritative_snapshot {
                     retired.set(true);
+                    binding.invalidate_visited_session(&session_key);
                     bridge.dispatch(HostCommand::RetirePanel(res.clone()));
                 }
             });

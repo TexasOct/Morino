@@ -106,6 +106,9 @@ pub enum ProjectOrderIntent {
         before: Option<WorkspaceKey>,
         visible: Vec<WorkspaceKey>,
     },
+    /// Apply an authoritative peer ordering for the given members first while
+    /// preserving any unseen saved siblings (such as archived workspaces).
+    Replace { members: Vec<WorkspaceKey> },
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +123,9 @@ pub enum ProjectListOrderIntent {
         before: Option<ProjectKey>,
         visible: Vec<ProjectKey>,
     },
+    /// Apply an authoritative peer ordering for the given projects first while
+    /// preserving any unseen saved siblings.
+    Replace { members: Vec<ProjectKey> },
 }
 
 #[derive(Clone, Debug)]
@@ -451,6 +457,31 @@ impl Document {
                         };
                         value.workspaces.insert(destination, moved.workspace);
                     }
+                    ProjectOrderIntent::Replace { members } => {
+                        let allowed = self.order_members(&project, &members)?;
+                        if self.workspace_order.iter().any(|(other, order)| {
+                            other.backend == project.backend
+                                && other != &project
+                                && order.value.workspaces.iter().any(|id| allowed.contains(id))
+                        }) {
+                            return Err(invalid("foreign project member"));
+                        }
+                        let mut next: Vec<WorkspaceId> = Vec::with_capacity(
+                            members.len().saturating_add(value.workspaces.len()),
+                        );
+                        let mut seen = HashSet::new();
+                        for key in members {
+                            if seen.insert(key.workspace.clone()) {
+                                next.push(key.workspace);
+                            }
+                        }
+                        for id in value.workspaces.drain(..) {
+                            if seen.insert(id.clone()) {
+                                next.push(id);
+                            }
+                        }
+                        value.workspaces = next;
+                    }
                 }
                 if original == value {
                     return Ok(Vec::new());
@@ -518,6 +549,23 @@ impl Document {
                             None => value.projects.len(),
                         };
                         value.projects.insert(destination, moved.project);
+                    }
+                    ProjectListOrderIntent::Replace { members } => {
+                        let _allowed = self.project_list_members(&backend, &members)?;
+                        let mut next: Vec<ProjectId> =
+                            Vec::with_capacity(members.len().saturating_add(value.projects.len()));
+                        let mut seen = HashSet::new();
+                        for key in members {
+                            if seen.insert(key.project.clone()) {
+                                next.push(key.project);
+                            }
+                        }
+                        for id in value.projects.drain(..) {
+                            if seen.insert(id.clone()) {
+                                next.push(id);
+                            }
+                        }
+                        value.projects = next;
                     }
                 }
                 if original == value {

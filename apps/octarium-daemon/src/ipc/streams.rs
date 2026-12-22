@@ -21,6 +21,7 @@ mod git_overview;
 mod members;
 mod session_detail;
 mod subscription;
+mod surface;
 pub(crate) mod task;
 
 #[cfg(test)]
@@ -115,6 +116,10 @@ impl StreamRegistry {
             }
             octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW => {
                 git_overview::open(state, origin, request, writer, self);
+                None
+            }
+            octarium_wire::surface::OPERATION_OBSERVE_SURFACE => {
+                surface::open(state, request, writer, self);
                 None
             }
             octarium_wire::files::OPERATION_FILES_TREE => {

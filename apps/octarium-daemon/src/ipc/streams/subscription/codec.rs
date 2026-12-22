@@ -79,6 +79,7 @@ pub(super) fn event_requested(
         WireSubscriptionEventBody::MemberObservation { .. }
         | WireSubscriptionEventBody::GitOverviewObservation { .. }
         | WireSubscriptionEventBody::SessionDetailObservation { .. }
+        | WireSubscriptionEventBody::SurfaceSnapshot(_)
         | WireSubscriptionEventBody::FileDirectoryChanged { .. }
         | WireSubscriptionEventBody::FileDirectoryPatched { .. } => false,
         WireSubscriptionEventBody::RegistryChanged { .. } => {

@@ -103,13 +103,13 @@ Dock 是纯展示状态的持久化：
 
 规则：
 
-- 布局是**客户端拥有的**状态，写在 `client-state`：项目/工作区排序、Dock 与导航快照、
-  文件语言覆盖。daemon 不解释它的视觉含义。
+- 当 daemon 宣告 `workspace.surface_sync.v1` 时，五类平铺标签（`session`、`terminal`、`file`、`git`、`browser`）的存在集合、标题、实时状态与权威焦点（`active_tab` 与 `last_active_seq`）由 daemon `SurfaceService` 统一持有并通过 `observe.surface` 广播。客户端本地缓存中已不在权威集合内的标签一律退休且不再复活；全部关闭后工作区收敛为空态（`selected = None`），不自动补开默认标签。
+- 工作区内布局（分屏树、比例、面板标签顺序、最大化叶子、Drawer）与侧边栏项目/工作区排序按编译期 `ClientFormFactor` 严格隔离为 `Desktop` 与 `Mobile` 两个桶；桌面端缩窄为 `compact` 宽度仍属于 `Desktop` 桶。离线或连接未宣告 `workspace.surface_sync.v1` 的旧 daemon 时，客户端安全降级到本机 V2 布局与 Phase 1 attach-only 保护。
 - 面板载荷里的资源用 key 引用，不复制资源内容。资源消失时保留面板并记录
   `UnavailableResourceReason`，不静默丢弃用户布局。
 - 恢复时只恢复仍然存在的资源；恢复不是"重新执行"，不重放任何业务操作。
 - 切换时先呈现目标分栏布局。目标工作区的首份快照通过服务和工作区身份校验后，呈现可交互的 Dock。各分栏独立恢复当前选中的会话并加载历史。未选中的标签保留在 Dock，选中时按需恢复。
-- 内置浏览器和其他 Dock 标签一样可拖拽、分栏。客户端按 Workspace 保存标签 ID、位置和最后成功打开的 HTTP(S) 地址，不保存地址栏草稿、浏览历史或 Cookie 到布局，也不会将布局或地址上传到 daemon。切换标签或移动到另一分栏后会重新挂载网页，从保存的地址打开。
+- 内置浏览器和其他 Dock 标签一样可拖拽、分栏。客户端按 Workspace 保存标签 ID、位置和最后成功打开的 HTTP(S) 地址；在支持 `workspace.surface_sync.v1` 的 daemon 上，浏览器标签的开闭、当前 HTTP(S) URL 与 `page_title` 会跨端同步（地址栏草稿、浏览历史和 Cookie 仍不上传）。切换标签或移动到另一分栏后会重新挂载网页，从保存或同步的地址打开。
 
 ### 工作区浏览器链接
 

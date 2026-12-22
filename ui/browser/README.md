@@ -10,7 +10,7 @@ links modal.
 | --- | --- |
 | `plugin.rs` | plugin exports and `tests` submodule |
 | `ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `octarium-ui-core::ipc` |
-| `window.rs` | `BrowserWindowState` (`urls` map), `BrowserScope`, and the narrow `BrowserHost` trait |
+| `window.rs` | `BrowserWindowState` (`urls`, `titles`, `remote_loads`, and local navigation callback), `BrowserScope`, and the narrow `BrowserApi` surface |
 | `tab.rs` | `KIND_ID`, `REQUIRES_BACKEND`, `build_tab`, `merge_key`, and `Tab` (`BrowserTab`) metadata for dock tabs |
 | `view.rs` | `BrowserFeedback` toast callback context and view module exports |
 | `view/browser.rs` | dock browser toolbar and embedded webview mount (`mount`) |

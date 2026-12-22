@@ -18,6 +18,8 @@ $HOME/.morino/
         workspace_naming.json      工作区命名修订与已定稿状态
   sessions/                 agent 原生会话记录（按 agent 产品布局）
   worktrees/                daemon 分配的隔离 checkout（owner-only）
+  surface/
+    surface-state-v1.json   daemon 权威的五类平铺标签、焦点、端型隔离布局与侧栏排序
   client/                   客户端全局数据：偏好（`client-state-v4.json`）、`client-drafts/`
                             （按 backend/workspace/session 隔离的 redb 文件草稿）、
                             daemon 注册（`daemon-profiles-v1.json`）、
@@ -54,6 +56,7 @@ daemon 的后端状态与客户端的 `client-state-v4.json` 彻底解耦，各�
 | 文档 | 写入者 | 内容 |
 | --- | --- | --- |
 | `backend-registry/bindings/naming` | daemon | S2 分片：项目与工作区定义、会话绑定、原生会话身份、命名修订、读游标 |
+| `surface/surface-state-v1.json` | daemon | `SurfaceService` 权威状态：工作区五类已打开标签、焦点与 MRU、以及按 `Desktop`/`Mobile` 隔离的布局与侧栏排序 |
 | `client-state` | 客户端 | 外观、字体、语言、快捷键、语法主题、Dock 快照、导航 |
 | `client-drafts` | 客户端 | 每个工作区一份草稿命名空间，SHA-256 摘要分目录 |
 | `client/shell/storage.json` | 客户端 | 主窗口位置、大小与模式，左侧抽屉宽度、会话分区高度与显隐 |
@@ -89,6 +92,7 @@ daemon 的后端状态与客户端的 `client-state-v4.json` 彻底解耦，各�
 | generation 目录不完整 | 不采用；manifest 仍指向旧 generation |
 | `backend_id` 不匹配 | 拒绝 hydrate，报告身份冲突而不是复用旧文档 |
 | 后端分片版本不匹配或损坏 | 拒绝打开，不猜测或静默降级 |
+| `surface/surface-state-v1.json` 缺失 | 首次启动从 `BackendState::open_sessions` 与活跃 PTY 种子化，不从客户端本地缓存回填已关闭标签 |
 | 进程崩溃 | 单实例锁随进程消失；未提交的 generation 不会被采用 |
 | 草稿写入中断 | 草稿按工作区隔离，读取时忽略不完整条目 |
 

@@ -121,6 +121,8 @@ impl Connection {
         let worker_locale = locale.clone();
         let workspace_lanes = Arc::new(WorkspaceOwner::default());
         let worker_workspace_lanes = workspace_lanes.clone();
+        let surface_mutations = Arc::new(crate::ipc::surface::SurfaceMutationSender::default());
+        let worker_surface_mutations = surface_mutations.clone();
         let (panes, pane_intents) = mpsc::sync_channel(16);
         let (projects, project_roots) = mpsc::sync_channel(2);
         let worker_notify = Arc::new(tokio::sync::Notify::new());
@@ -184,6 +186,7 @@ impl Connection {
                 project_roots,
                 workspace_runtime: Some(workspace_runtime),
                 workspace_lanes: worker_workspace_lanes,
+                surface_mutations: worker_surface_mutations,
                 locale: worker_locale,
                 locale_applied: SupportedLocale::default(),
                 presentation: worker_presentation,
@@ -200,6 +203,7 @@ impl Connection {
             worker_notify,
             presentation,
             workspace_lanes,
+            surface_mutations,
             actions,
             latest,
             request,
@@ -715,10 +719,12 @@ impl Worker {
             return;
         }
         self.last_revalidate = Some(now);
+        self.model.revalidate_seq = self.model.revalidate_seq.wrapping_add(1);
         self.daemons.schedule_all_registry_refresh_now();
         self.dispatch_worker_event(octarium_ui_core::runtime::worker::WorkerEvent::Revalidate {
             reason,
         });
+        self.publish();
     }
 
     fn handle_power_woke(&mut self, reason: octarium_ui_core::runtime::activity::RevalidateReason) {

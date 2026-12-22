@@ -229,9 +229,10 @@ impl BrowserChrome {
             .w(px(ButtonSize::Compact.height()))
             .h(px(height))
             .p(px(0.0))
-            .style_when(move || !in_header && touch(), |s| {
-                s.size(px(dimension::MOBILE_TOUCH))
-            })
+            .style_when(
+                move || !in_header && touch(),
+                |s| s.size(px(dimension::MOBILE_TOUCH)),
+            )
             .accessibility_label(move || {
                 Some(
                     tr(
@@ -421,6 +422,8 @@ impl BrowserChrome {
         let links = use_context::<links::Links>();
         let key = (workspace, self.id.clone());
         let urls = self.host.browser_window().urls;
+        let titles = self.host.browser_window().titles;
+        let remote_loads = self.host.browser_window().remote_loads;
         let web = super::surface::Surface::new();
         *self.surface.borrow_mut() = Some(web);
         self.has_dev_tools.set(web.has_dev_tools());
@@ -428,6 +431,32 @@ impl BrowserChrome {
         spawn(async move {
             available.try_set(Some(web.available().await));
         });
+        let suppress_echo_url: Rc<RefCell<Option<BrowserUrl>>> = Rc::new(RefCell::new(None));
+        {
+            let remote_key = key.clone();
+            let last_remote_seq = std::cell::Cell::new(
+                remote_loads
+                    .with_untracked(|loads| loads.get(&remote_key).map_or(0, |(seq, _)| *seq)),
+            );
+            let remote_address = self.address;
+            let remote_edited = self.edited;
+            let remote_suppress = suppress_echo_url.clone();
+            effect(move || {
+                let Some((seq, url)) = remote_loads.with(|loads| loads.get(&remote_key).cloned())
+                else {
+                    return;
+                };
+                if seq <= last_remote_seq.get() {
+                    return;
+                }
+                last_remote_seq.set(seq);
+                if !remote_edited.get_untracked() {
+                    remote_address.set(url.as_str().to_owned());
+                }
+                *remote_suppress.borrow_mut() = Some(url.clone());
+                web.load(&url);
+            });
+        }
         let occlusion = use_context::<Occlusion>();
         let interactive = self.interactive;
         let covered = move || !interactive.get() || occlusion.is_some_and(Occlusion::modal);
@@ -455,9 +484,8 @@ impl BrowserChrome {
         let toolbar_width = self.pane_width;
         let has_dev_tools = self.has_dev_tools;
         let stacked = move || {
-            let count = 3.0
-                + u8::from(links.is_some()) as f32
-                + u8::from(has_dev_tools.get()) as f32;
+            let count =
+                3.0 + u8::from(links.is_some()) as f32 + u8::from(has_dev_tools.get()) as f32;
             let size = if touch() {
                 dimension::MOBILE_TOUCH
             } else {
@@ -555,29 +583,102 @@ impl BrowserChrome {
                         },
                         {
                             let current = current_for_event.clone();
+                            let nav_host = host_save.clone();
+                            let nav_key = key.clone();
+                            let nav_suppress = suppress_echo_url.clone();
                             move |n: &WebNavigation| {
                                 if current() {
                                     if n.loading {
                                         stopped.set(false);
                                     }
                                     nav.set(n.clone());
+                                    let parsed_url = BrowserUrl::parse(&n.url);
+                                    let page_title = (!n.title.trim().is_empty())
+                                        .then(|| n.title.trim().to_owned());
+                                    let mut url_changed = false;
+                                    let mut title_changed = false;
+                                    if let Some(url) = &parsed_url
+                                        && nav_host.should_save_url(&nav_key.1)
+                                        && urls.with_untracked(|map| map.get(&nav_key) != Some(url))
+                                    {
+                                        urls.update(|map| {
+                                            map.insert(nav_key.clone(), url.clone());
+                                        });
+                                        url_changed = true;
+                                    }
+                                    if let Some(title) = &page_title
+                                        && titles
+                                            .with_untracked(|map| map.get(&nav_key) != Some(title))
+                                    {
+                                        titles.update(|map| {
+                                            map.insert(nav_key.clone(), title.clone());
+                                        });
+                                        title_changed = true;
+                                    }
+                                    let suppressed = parsed_url
+                                        .as_ref()
+                                        .zip(nav_suppress.borrow().as_ref())
+                                        .is_some_and(|(actual, expected)| actual == expected);
+                                    if suppressed && !n.loading {
+                                        *nav_suppress.borrow_mut() = None;
+                                    }
+                                    if (url_changed || title_changed) && !suppressed {
+                                        nav_host.browser_window().notify_local_nav(
+                                            nav_key.0.clone(),
+                                            nav_key.1.clone(),
+                                            parsed_url,
+                                            page_title,
+                                        );
+                                    }
                                 }
                             }
                         },
-                        move |n: &WebNavigation| {
-                            if !current_for_event() {
-                                return;
-                            }
-                            if let Some(url) = BrowserUrl::parse(&n.url) {
-                                if !edited.get_untracked() {
-                                    address.set(url.as_str().to_owned());
+                        {
+                            let load_suppress = suppress_echo_url.clone();
+                            move |n: &WebNavigation| {
+                                if !current_for_event() {
+                                    return;
                                 }
-                                if host_save.should_save_url(&key.1)
-                                    && urls.with_untracked(|urls| urls.get(&key) != Some(&url))
+                                let parsed_url = BrowserUrl::parse(&n.url);
+                                let page_title =
+                                    (!n.title.trim().is_empty()).then(|| n.title.trim().to_owned());
+                                let mut url_changed = false;
+                                let mut title_changed = false;
+                                if let Some(url) = &parsed_url {
+                                    if !edited.get_untracked() {
+                                        address.set(url.as_str().to_owned());
+                                    }
+                                    if host_save.should_save_url(&key.1)
+                                        && urls.with_untracked(|urls| urls.get(&key) != Some(url))
+                                    {
+                                        urls.update(|urls| {
+                                            urls.insert(key.clone(), url.clone());
+                                        });
+                                        url_changed = true;
+                                    }
+                                }
+                                if let Some(title) = &page_title
+                                    && titles.with_untracked(|map| map.get(&key) != Some(title))
                                 {
-                                    urls.update(|urls| {
-                                        urls.insert(key.clone(), url);
+                                    titles.update(|map| {
+                                        map.insert(key.clone(), title.clone());
                                     });
+                                    title_changed = true;
+                                }
+                                let suppressed = parsed_url
+                                    .as_ref()
+                                    .zip(load_suppress.borrow().as_ref())
+                                    .is_some_and(|(actual, expected)| actual == expected);
+                                if suppressed {
+                                    *load_suppress.borrow_mut() = None;
+                                }
+                                if (url_changed || title_changed) && !suppressed {
+                                    host_save.browser_window().notify_local_nav(
+                                        key.0.clone(),
+                                        key.1.clone(),
+                                        parsed_url,
+                                        page_title,
+                                    );
                                 }
                             }
                         },

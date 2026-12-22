@@ -182,6 +182,30 @@ impl PtyOpener {
             }
         })
     }
+    /// List daemon-known active PTY summaries for this workspace without
+    /// spawning or mutating process state.
+    pub fn list_terminals(&self) -> Result<Vec<octarium_wire::pty::WirePtySummary>, BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
+        let reply = pty::list(&self.lane.requests, &self.workspace).map_err(request_failed)?;
+        if !octarium_wire::schema_is_supported(reply.schema) {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "PTY list schema mismatch",
+            ));
+        }
+        Ok(reply.terminals)
+    }
+    /// Attach to an existing daemon terminal strictly via lookup; never falls
+    /// through to `pty.open` or `pty.resume`.
+    pub fn lookup_existing(
+        &self,
+        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+    ) -> Result<RemotePty, BackendError> {
+        self.lookup_terminal(terminal, agent.map(Into::into))
+    }
     fn lookup_terminal(
         &self,
         terminal: &octarium_domain::workspace::WorkspaceTerminalId,

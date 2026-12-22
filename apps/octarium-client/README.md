@@ -18,7 +18,7 @@ crate; its graph excludes the backend execution crates.
 | [`composition/`](src/composition.rs) | L5 plugin-catalog installation (`plugins.rs`), connection draft service adapters (`services.rs`), and business-agnostic `RpcRouter` + `WorkspaceRequestLane` bridge (`daemon_bridge.rs`) |
 | [`persistence/`](src/persistence.rs) | client-local bootstrap and persistence: Schema V2 `SurfaceLayoutStore` (`layout.rs`) and local preferences/syntax/draft adapters (`preferences.rs`) |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
-| `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
+| `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), `observe.surface`/`surface.mutate.v1` (`surface.rs`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
 | `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection.rs`) over [`octarium-ui-core`](../../ui/core/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |

@@ -16,6 +16,7 @@ PTY over the protocol.
 | `backend/host/` | `Host`, `StoreLock`, lifecycle |
 | `backend/state/` | `DaemonState` |
 | `backend/files/`, `backend/git/`, `backend/pty/` | backend-facing adapters |
+| `backend/surface.rs` | daemon-authoritative `SurfaceService` (`surface-state-v1.json`, `observe.surface`, `surface.mutate.v1`) |
 | `backend/provisioning.rs` | workspace draft reservations |
 | `agents/` | built-in agent products (Pi, Codex, Claude Code, Codex ACP, Antigravity ACP) and fixtures |
 | `agents/products/follow_up.rs` | Per-generation follow-up queue for native Codex and Claude Code, including dispatch holds, pause and resume |

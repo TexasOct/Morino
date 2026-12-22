@@ -69,6 +69,7 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::files::OPERATION_FILE_ACCESS => {
             crate::backend::files::answer(state, origin, request)
         }
+        octarium_wire::surface::OPERATION_SURFACE_MUTATE => state.surface.answer_mutate(request),
         octarium_wire::git::OPERATION_GIT_BEGIN
         | octarium_wire::git::OPERATION_GIT_RUN
         | octarium_wire::git::OPERATION_GIT_CANCEL

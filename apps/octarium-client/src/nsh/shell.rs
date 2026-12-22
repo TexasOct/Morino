@@ -10,11 +10,12 @@ pub(in crate::nsh) mod material;
 pub(in crate::nsh) mod notifications;
 pub(in crate::nsh) mod overlays;
 pub(in crate::nsh) mod shortcuts;
+pub(in crate::nsh) mod surface_sync;
 pub(in crate::nsh) mod titlebar;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -410,15 +411,10 @@ impl ShellState {
     }
 
     pub fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
+        if query.trim().is_empty() {
             return Vec::new();
         }
         let mut entries = self.frame.borrow().state().search_entries(query);
-        let mut seen: HashSet<(WorkspaceKey, ResourceKey)> = entries
-            .iter()
-            .map(|entry| (entry.workspace.clone(), entry.resource.clone()))
-            .collect();
 
         let workspace_titles: HashMap<WorkspaceKey, (String, String)> =
             self.link.model.with_untracked(|m| {
@@ -436,48 +432,6 @@ impl ShellState {
             }
         }
 
-        let layouts = self.layouts.borrow();
-        let frame = self.frame.borrow();
-        let state = frame.state();
-        for (scope_str, doc) in layouts.iter() {
-            let Ok(ws_key) = serde_json::from_str::<WorkspaceKey>(scope_str) else {
-                continue;
-            };
-            let Some((ws_title, project_title)) = workspace_titles.get(&ws_key) else {
-                continue;
-            };
-            for pane in &doc.panes {
-                for persisted in &pane.items {
-                    let Some(kind) = state.registry().static_kind(&persisted.kind) else {
-                        continue;
-                    };
-                    let resource = persisted.to_resource(kind);
-                    if seen.contains(&(ws_key.clone(), resource.clone())) {
-                        continue;
-                    }
-                    let Some(title) =
-                        state.persisted_resource_title(&resource, persisted.label.as_deref())
-                    else {
-                        continue;
-                    };
-                    if !title.to_lowercase().contains(&needle)
-                        && !resource.key.to_lowercase().contains(&needle)
-                    {
-                        continue;
-                    }
-                    let icon = state.registry().descriptor(kind).and_then(|d| d.icon);
-                    seen.insert((ws_key.clone(), resource.clone()));
-                    entries.push(SearchEntry {
-                        workspace: ws_key.clone(),
-                        resource,
-                        title,
-                        subtitle: Some(format!("{project_title} · {ws_title}")),
-                        icon,
-                        status: octarium_ui_kit::style::StatusLight::Normal,
-                    });
-                }
-            }
-        }
         entries
     }
 

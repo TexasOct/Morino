@@ -4580,7 +4580,9 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
         }"#;
         assert_eq!(
             FrameLayoutDocument::from_json(legacy_json),
-            Err(crate::frame::PersistError::InvalidDocument("malformed json"))
+            Err(crate::frame::PersistError::InvalidDocument(
+                "malformed json"
+            ))
         );
 
         // 2. Three-pane nested tree + ratios + maximized_leaf + tucked_tabs + drawer.width round-trip.
@@ -7330,5 +7332,83 @@ fn retire_panel_removes_panel_and_clears_close_prompt_without_begin_close() {
         frame
             .apply_command(None, HostCommand::RetirePanel(resource))
             .unwrap();
+    });
+}
+
+#[test]
+fn retire_resources_relocates_focus_by_mru_and_coalesces_background_commands() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let a = ResourceKey::new("mock.close.a", "a");
+        let b = ResourceKey::new("mock.close.a", "b");
+        let c = ResourceKey::new("mock.close.a", "c");
+        let d = ResourceKey::new("mock.close.a", "d");
+        for res in [&a, &b, &c, &d] {
+            frame
+                .open_panel(SurfaceSlot::Tiling, res.clone(), PlacementHint::ActivePane)
+                .unwrap();
+        }
+        // Visit b most recently before focusing d, so MRU order is d > b > c > a.
+        frame.focus_resource(&a).unwrap();
+        frame.focus_resource(&c).unwrap();
+        frame.focus_resource(&b).unwrap();
+        frame.focus_resource(&d).unwrap();
+
+        let sink = frame.command_sink();
+        sink(HostCommand::RetirePanel(d.clone()));
+        sink(HostCommand::RetirePanel(c.clone()));
+        let (results, has_user_command) = frame.drain_commands_with_navigation();
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(Result::is_ok));
+        assert!(!has_user_command, "peer retirements are background sync");
+        let active = frame.pane(frame.active_leaf()).unwrap().selected.clone();
+        assert_eq!(active, Some(b.clone()), "must relocate to MRU tab b");
+
+        // User command marks navigation explicitly.
+        sink(HostCommand::FocusPanel(a.clone()));
+        let (_, has_user_command) = frame.drain_commands_with_navigation();
+        assert!(has_user_command);
+
+        // Retiring all panels on a registry without a primary leaves the pane defocused.
+        let mut no_primary = PluginRegistry::new();
+        no_primary
+            .register_provider(Rc::new(provider(
+                &recorder,
+                "mock.close.a",
+                SurfaceSlot::Tiling,
+                MountMode::Inline,
+            )))
+            .unwrap();
+        let mut empty_frame = FrameState::new(
+            no_primary,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        for res in [&a, &b] {
+            empty_frame
+                .open_panel(SurfaceSlot::Tiling, res.clone(), PlacementHint::ActivePane)
+                .unwrap();
+        }
+        empty_frame.command_sink()(HostCommand::RetirePanels(vec![a, b]));
+        let (results, has_user_command) = empty_frame.drain_commands_with_navigation();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_ok());
+        assert!(!has_user_command);
+        assert_eq!(
+            empty_frame
+                .pane(empty_frame.active_leaf())
+                .unwrap()
+                .selected,
+            None
+        );
     });
 }

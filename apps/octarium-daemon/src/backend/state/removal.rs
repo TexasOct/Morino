@@ -402,6 +402,9 @@ impl DaemonState {
                 deadline,
             })
             .map_err(|failure| WireBackendError::from(&failure.error))?;
+        for removed in &receipt.removed {
+            self.surface.on_workspace_removed(&removed.id);
+        }
         Ok(WireRegistryRemovalReceipt {
             schema: octarium_wire::WIRE_SCHEMA_VERSION,
             backend: octarium_wire::ids::WireBackendId::from_api(&receipt.backend_id),

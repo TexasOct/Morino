@@ -699,11 +699,31 @@ pub fn answer(
         WorkspaceService::for_workspace(root, workspace.workspace.clone())
             .map_err(|e| read_failure(e.to_string()))
     };
+    let renamed_from = match &payload.operation {
+        WireFileOperation::Rename { path, .. } => relative_file_id(path.clone()).ok(),
+        _ => None,
+    };
+    let deleted_file = match &payload.operation {
+        WireFileOperation::Delete { path } => relative_file_id(path.clone()).ok(),
+        _ => None,
+    };
+    let outcome = state
+        .files
+        .run(origin, &workspace, service, payload.operation);
+    match (&outcome, renamed_from, deleted_file) {
+        (Ok(WireFileValue::Renamed { path }), Some(old_id), _) => {
+            if let Ok(new_id) = relative_file_id(path.clone()) {
+                state.surface.on_file_renamed(&workspace, &old_id, &new_id);
+            }
+        }
+        (Ok(WireFileValue::Deleted), _, Some(file_id)) => {
+            state.surface.on_file_deleted(&workspace, &file_id);
+        }
+        _ => {}
+    }
     completed(&WireFileReply {
         schema: WIRE_SCHEMA_VERSION,
         workspace: payload.workspace,
-        outcome: state
-            .files
-            .run(origin, &workspace, service, payload.operation),
+        outcome,
     })
 }

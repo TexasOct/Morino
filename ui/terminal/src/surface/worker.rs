@@ -11,7 +11,7 @@ use nsh_core::prelude::{
     Memo, Signal, SignalEquals, Stored, computed, effect, signal, signal_with, stored,
 };
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_domain::workspace::TerminalAgentKind;
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 use octarium_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
@@ -51,6 +51,17 @@ pub(super) trait TerminalBackend: 'static {
         saved: SavedTerminal,
     ) -> Result<Option<BindingView>, String>;
     fn binding(&self, request: u64) -> Option<BindingView>;
+    fn binding_by_terminal(&self, _id: &WorkspaceTerminalId) -> Option<BindingView> {
+        None
+    }
+    fn retire_binding(&self, _request: u64) {}
+    fn authoritative_live_terminals(
+        &self,
+        _workspace: &WorkspaceKey,
+        _service: &ServiceId,
+    ) -> Option<HashSet<WorkspaceTerminalId>> {
+        None
+    }
     fn active_bindings(&self) -> Vec<BindingView>;
     fn close_state(&self, request: u64) -> Option<TerminalState>;
     fn unopened(&self, request: u64) -> bool;
@@ -98,6 +109,22 @@ impl<O: BindingOwner + 'static> TerminalBackend for TerminalHandle<O> {
     fn binding(&self, request: u64) -> Option<BindingView> {
         self.retained(request)
             .map(|binding| BindingView::from(&binding))
+    }
+
+    fn binding_by_terminal(&self, id: &WorkspaceTerminalId) -> Option<BindingView> {
+        TerminalHandle::binding_by_terminal(self, id).map(|binding| BindingView::from(&binding))
+    }
+
+    fn retire_binding(&self, request: u64) {
+        TerminalHandle::retire_binding(self, request);
+    }
+
+    fn authoritative_live_terminals(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+    ) -> Option<HashSet<WorkspaceTerminalId>> {
+        TerminalHandle::authoritative_live_terminals(self, workspace, service)
     }
 
     fn active_bindings(&self) -> Vec<BindingView> {
@@ -322,11 +349,12 @@ impl TerminalBinding {
         };
         let binding = backend.create(agent)?;
         let request = binding.request;
+        let resource_key = binding.scope.terminal().as_str().to_owned();
         self.binding_version
             .update(|version| *version = version.wrapping_add(1));
         host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
-            resource: ResourceKey::new(TERMINAL_KIND, request.to_string()),
+            resource: ResourceKey::new(TERMINAL_KIND, resource_key),
             placement,
         });
         Ok(request)

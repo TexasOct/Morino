@@ -6,6 +6,7 @@ mod identity;
 mod layout;
 mod registry;
 mod restore;
+mod surface;
 mod terminal;
 
 pub use browser::{
@@ -36,4 +37,12 @@ pub use registry::{
     ProjectMetadata, WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming,
 };
 pub use restore::{RestorePathError, RestoredPathStatus, WorkspaceRestoreResolver};
+pub use surface::{
+    ClientFormFactor, DesktopLayoutSnapshot, DesktopPaneSnapshot, DesktopSplitAxis,
+    DesktopStageSnapshot, DesktopTilingNode, DrawerLayoutSnapshot, FormFactorBucket,
+    FormFactorWorkspaceLayout, MAX_SURFACE_STATE_BYTES, MAX_SYNCED_TABS_PER_WORKSPACE,
+    MobileLayoutSnapshot, SURFACE_STATE_SCHEMA_VERSION, SidebarOrderState, SurfaceStateDocument,
+    SyncedTabKey, SyncedTabPayload, SyncedTabRecord, SyncedTerminalStatus, WorkspaceFocusState,
+    WorkspaceTabsState,
+};
 pub use terminal::{TerminalAgentKind, TerminalAgentRestore};

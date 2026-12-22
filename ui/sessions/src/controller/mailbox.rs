@@ -77,7 +77,6 @@ impl Edit {
 
 enum Command {
     Focus(u64, SessionKey),
-    Restore(u64, ServiceId, SessionKey),
     NewAgentSession(u64, Box<AgentIntent>),
     SessionSettings(u64, Box<SettingsSubmission>),
     RemoveAttachment(RemoveAttachment),
@@ -105,9 +104,7 @@ impl Command {
     /// The row whose controller views a command can change.
     fn key(&self) -> &SessionKey {
         match self {
-            Command::Focus(_, key) | Command::Restore(_, _, key) | Command::Bound(_, key, _, _) => {
-                key
-            }
+            Command::Focus(_, key) | Command::Bound(_, key, _, _) => key,
             Command::NewAgentSession(_, intent) => &intent.target.session,
             Command::SessionSettings(_, intent) => &intent.target.session,
             Command::RemoveAttachment(intent) => &intent.key,
@@ -157,7 +154,6 @@ pub struct SessionInboxInit {
     commands: Receiver<Command>,
     creations: Receiver<CreateSession>,
     viewports: PendingViewports,
-    restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     logger: Option<Logger>,
     wake: Option<octarium_api::Wake>,
 }
@@ -194,8 +190,6 @@ impl SessionInboxInit {
             watermarks: Watermarks::default(),
             dirty: HashSet::new(),
             all_dirty: false,
-            restored: HashMap::new(),
-            restore_queued: self.restore_queued,
             history: HistoryPager::default()
                 .with_logger(self.logger)
                 .with_wake(self.wake),
@@ -215,7 +209,6 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
     let (commands, received) = mpsc::sync_channel(COMMANDS);
     let (creations, creation_intents) = mpsc::sync_channel(1);
     let viewports = PendingViewports::default();
-    let restore_queued = Arc::new(Mutex::new(HashMap::new()));
     (
         SessionMailbox {
             closed: AtomicBool::new(false),
@@ -228,7 +221,6 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             creations,
             creation_sequence: Mutex::new(0),
             viewports: viewports.clone(),
-            restore_queued: restore_queued.clone(),
         },
         SessionInboxInit {
             edits,
@@ -238,7 +230,6 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             commands: received,
             creations: creation_intents,
             viewports,
-            restore_queued,
             logger: None,
             wake: None,
         },
@@ -258,7 +249,6 @@ pub struct SessionMailbox {
     creations: SyncSender<CreateSession>,
     creation_sequence: Mutex<u64>,
     viewports: PendingViewports,
-    restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
 }
 
 impl SessionMailbox {
@@ -298,23 +288,6 @@ impl SessionMailbox {
         self.commands
             .try_send(Command::Focus(request, key))
             .map_err(|_| "Session worker is busy; select again".into())
-    }
-
-    /// Re-admit a saved logical tab after workspace/service replacement.
-    /// The original Open receipt stays with the composer, never with the UI.
-    pub fn restore(&self, request: u64, service: ServiceId, key: SessionKey) -> Result<(), String> {
-        let mut queued = self
-            .restore_queued
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if queued.get(&key) == Some(&(request, service.clone())) {
-            return Ok(());
-        }
-        self.commands
-            .try_send(Command::Restore(request, service.clone(), key.clone()))
-            .map_err(|_| "Session worker is busy; restoration deferred".to_owned())?;
-        queued.insert(key, (request, service));
-        Ok(())
     }
 
     /// Request the next older saved-history page for a retained session. The
@@ -637,10 +610,6 @@ pub struct SessionInbox {
     /// since the last projection. Source keys arrive through `Projection`.
     dirty: HashSet<SessionKey>,
     all_dirty: bool,
-    // One automatic attempt per session per full service identity, including
-    // failures. Normal explicit Focus remains the user's retry path.
-    restored: HashMap<SessionKey, ServiceId>,
-    restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     history: super::history::HistoryPager,
     // Aggregate snapshots authorize commands, but never supply reading or inspection evidence.
     reading_details: HashMap<SessionKey, Arc<SessionSnapshot>>,
@@ -656,35 +625,6 @@ pub struct CreateSession {
 impl SessionInbox {
     pub fn take_creation(&self) -> Option<CreateSession> {
         self.creations.try_recv().ok()
-    }
-
-    /// Re-admit a selected saved tab under the worker's current workspace
-    /// observation. Acquisition and dock reconciliation share one attempt per
-    /// service and the same composer-owned Open receipt.
-    pub(super) fn restore_session(
-        &mut self,
-        session: &mut SessionHandle,
-        admission: &Admission<'_>,
-        request: u64,
-        service: &ServiceId,
-        key: SessionKey,
-    ) -> Result<bool, String> {
-        let Some(backend) = admission.backend.filter(|backend| {
-            request == admission.request
-                && request == admission.published
-                && backend.identity() == *service
-        }) else {
-            return Ok(false);
-        };
-        if self.restored.get(&key) == Some(service)
-            || admission.snapshots.contains_key(&key)
-            || (admission.project)(&key.workspace).is_none()
-        {
-            return Ok(false);
-        }
-        self.restored.insert(key.clone(), service.clone());
-        session.focus(backend, &key)?;
-        Ok(true)
     }
 
     pub fn update_detail_reading(
@@ -989,20 +929,10 @@ impl SessionInbox {
                 }
                 continue;
             }
-            // A queue marker is not an admission receipt. Release it even if
-            // the observation is temporarily unavailable, so reconciliation
-            // can retry the same request/service after publication catches up.
-            if let Command::Restore(request, service, key) = &command {
-                let mut queued = self.restore_queued.lock_or_recover();
-                if queued.get(key) == Some(&(*request, service.clone())) {
-                    queued.remove(key);
-                }
-            }
             let request = match &command {
                 Command::SessionSettings(request, _)
                 | Command::NewAgentSession(request, _)
                 | Command::Focus(request, _)
-                | Command::Restore(request, _, _)
                 | Command::Send(request, _)
                 | Command::QueueMode(request, _, _)
                 | Command::Decide(request, _)
@@ -1090,13 +1020,6 @@ impl SessionInbox {
                     }
                 }
                 Command::Focus(..) => {}
-                Command::Restore(_, service, key) => {
-                    if let Err(error) =
-                        self.restore_session(session, &admission, request, &service, key)
-                    {
-                        outcome.fail(error);
-                    }
-                }
                 Command::SessionSettings(_, intent) => {
                     if self.composing(&intent.target.session) {
                         outcome.fail("Settings are unavailable during composition".into());
@@ -1820,126 +1743,26 @@ mod tests {
     }
 
     #[test]
-    fn saved_tab_restores_without_a_snapshot_once_per_service() {
-        use octarium_api::{BackendError, RequestHandle, SessionDraft, SessionDraftPersistence};
-        struct Memory(ServiceId);
-        impl Memory {
-            fn ready(
-                &self,
-                draft: SessionDraft,
-            ) -> Result<RequestHandle<SessionDraft>, BackendError> {
-                let (queue, receiver) = octarium_api::requests::RequestQueue::bounded(
-                    self.0.clone(),
-                    std::num::NonZeroUsize::new(1).unwrap(),
-                );
-                let handle = queue.submit(draft)?;
-                let admitted = receiver.try_recv().unwrap();
-                assert!(admitted.completion.begin_execution()?);
-                admitted.completion.complete(Ok(admitted.payload))?;
-                Ok(handle)
-            }
-        }
-        impl SessionDraftPersistence for Memory {
-            fn load(&self, _: SessionKey) -> Result<RequestHandle<SessionDraft>, BackendError> {
-                self.ready(SessionDraft::default())
-            }
-            fn commit(
-                &self,
-                _: SessionKey,
-                revision: u64,
-                drafts: octarium_domain::ConversationDrafts,
-                imported: Vec<octarium_api::QueueRecoveryKey>,
-            ) -> Result<RequestHandle<SessionDraft>, BackendError> {
-                self.ready(SessionDraft::new(revision + 1, drafts, imported))
-            }
-        }
+    fn focus_for_missing_snapshot_row_never_opens_session() {
         let mut f = Fixture::new();
-        let store = Arc::new(Memory(f.backend.service.clone()));
-        let mut factory = Some(DraftFactory::new(move |_| Ok(store.clone())));
-        let mut owner = SessionController::observe_workspace(
-            f.backend.clone(),
-            f.backend.workspace.clone(),
-            None,
-        )
-        .unwrap();
-        let mut handle = owner.inherit_custody(&mut [], &mut factory).unwrap();
         f.snapshots.clear();
-        let key = f.backend.session("saved");
+        let key = f.backend.session("missing");
+        f.mailbox.focus(1, key).unwrap();
         let backend: BackendHandle = f.backend.clone();
-        // Publication lag consumes the queue entry, not restoration authority.
-        f.mailbox
-            .restore(1, f.backend.service.clone(), key.clone())
-            .unwrap();
-        f.inbox.dispatch(
-            &mut handle,
-            Admission {
-                request: 1,
-                published: 0,
-                backend: Some(&backend),
-                owner: Some(&mut owner),
-                snapshots: &f.snapshots,
-                project: &|_| None,
-            },
-        );
-        assert!(f.backend.try_next().is_none());
-        // Repeated reconciliation while rows are absent submits one original.
-        f.mailbox
-            .restore(1, f.backend.service.clone(), key.clone())
-            .unwrap();
-        f.mailbox
-            .restore(1, f.backend.service.clone(), key.clone())
-            .unwrap();
         let project = f.project.clone();
         let outcome = f.inbox.dispatch(
-            &mut handle,
+            &mut f.handle,
             Admission {
                 request: 1,
                 published: 1,
                 backend: Some(&backend),
-                owner: Some(&mut owner),
+                owner: Some(&mut f.owner),
                 snapshots: &f.snapshots,
                 project: &|_| Some(project.clone()),
             },
         );
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
-        let admitted = f
-            .backend
-            .try_next()
-            .expect("restore admits Open without a row");
-        assert!(
-            matches!(&admitted.payload, octarium_api::Command::OpenSession { session } if session == &key)
-        );
-        admitted
-            .completion
-            .complete(Ok(octarium_api::CommandResult::SessionOpened(key.clone())))
-            .unwrap();
-        owner.poll_draft_receipts();
-        // A new UI request in the same service must not replay the original.
-        f.mailbox
-            .restore(2, f.backend.service.clone(), key)
-            .unwrap();
-        f.inbox.dispatch(
-            &mut handle,
-            Admission {
-                request: 2,
-                published: 2,
-                backend: Some(&backend),
-                owner: Some(&mut owner),
-                snapshots: &f.snapshots,
-                project: &|_| Some(project.clone()),
-            },
-        );
         assert!(f.backend.try_next().is_none());
-    }
-
-    #[test]
-    fn stale_saved_tab_restore_cannot_open_in_a_replacement_workspace() {
-        let mut f = Fixture::new();
-        f.snapshots.clear();
-        f.mailbox
-            .restore(2, f.backend.service.clone(), f.backend.session("saved"))
-            .unwrap();
-        f.dispatch_stale();
     }
 
     #[test]

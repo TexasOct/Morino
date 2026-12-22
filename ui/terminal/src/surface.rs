@@ -42,6 +42,68 @@ use crate::{
 /// The panel kind.
 pub const TERMINAL_KIND: &str = "terminal";
 
+/// Daemon-synced metadata for one terminal tab (live OSC title, agent kind, status).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncedTerminalInfo {
+    pub title: String,
+    pub osc_title: Option<String>,
+    pub agent_kind: Option<TerminalAgentKind>,
+    pub status: octarium_domain::workspace::SyncedTerminalStatus,
+}
+
+/// Frame-level table of daemon-synced terminal metadata keyed by `(workspace, terminal_id)`.
+#[derive(Clone)]
+pub struct SyncedTerminalMetadata {
+    pub entries: Signal<HashMap<(WorkspaceKey, WorkspaceTerminalId), SyncedTerminalInfo>>,
+}
+
+impl Default for SyncedTerminalMetadata {
+    fn default() -> Self {
+        Self {
+            entries: signal(HashMap::new()),
+        }
+    }
+}
+
+impl SyncedTerminalMetadata {
+    pub fn get(
+        &self,
+        workspace: &WorkspaceKey,
+        terminal: &WorkspaceTerminalId,
+    ) -> Option<SyncedTerminalInfo> {
+        self.entries
+            .with(|map| map.get(&(workspace.clone(), terminal.clone())).cloned())
+    }
+
+    pub fn set_workspace_entries(
+        &self,
+        workspace: &WorkspaceKey,
+        entries: HashMap<WorkspaceTerminalId, SyncedTerminalInfo>,
+    ) {
+        let mut next = self.entries.get_untracked();
+        let before = next.clone();
+        next.retain(|(ws, _), _| ws != workspace);
+        for (id, info) in entries {
+            next.insert((workspace.clone(), id), info);
+        }
+        if next != before {
+            self.entries.set(next);
+        }
+    }
+}
+
+/// Encode a canonical persisted terminal label for incrementally mounted remote tabs.
+pub fn encode_saved_terminal_label(
+    workspace: &WorkspaceKey,
+    terminal: &WorkspaceTerminalId,
+    agent: Option<TerminalAgentKind>,
+) -> Option<String> {
+    encode_saved_terminal(
+        workspace,
+        SavedTerminal::from_parts(terminal.clone(), agent.map(TerminalAgentRestore::new)),
+    )
+}
+
 /// Persisted terminal tab identity: enough to rebuild its binding and resume
 /// its shell or managed agent after a restart.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -77,10 +139,29 @@ fn encode_saved_terminal(workspace: &WorkspaceKey, saved: SavedTerminal) -> Opti
     .ok()
 }
 
+/// Resolve either a legacy numeric resource key or a canonical
+/// `WorkspaceTerminalId` resource key into `(internal_mount_request, Option<WorkspaceTerminalId>)`.
+/// Checks `u64` first because `WorkspaceTerminalId::parse` accepts numeric strings.
+fn resolve_terminal_resource(
+    key: &str,
+    backend: Option<&dyn worker::TerminalBackend>,
+) -> Option<(u64, Option<WorkspaceTerminalId>)> {
+    if let Ok(request) = key.parse::<u64>() {
+        return Some((request, None));
+    }
+    let id = WorkspaceTerminalId::parse(key).ok()?;
+    let request = backend
+        .and_then(|backend| backend.binding_by_terminal(&id))
+        .map(|binding| binding.request)
+        .unwrap_or_else(|| crate::binding::stable_mount_key(&id));
+    Some((request, Some(id)))
+}
+
 /// Installs the Terminal panel.
 #[derive(Default)]
 pub struct TerminalPlugin {
     state: SharedState,
+    synced: SyncedTerminalMetadata,
 }
 
 impl TerminalPlugin {
@@ -95,9 +176,14 @@ impl OctariumPlugin for TerminalPlugin {
     }
 
     fn register(&self, registry: &mut PluginRegistry) {
+        let synced = Rc::new(self.synced.clone());
+        registry.on_frame_ready(move |host| {
+            host.services().register(synced.clone());
+        });
         registry
             .register_provider(Rc::new(TerminalProvider {
                 state: self.state.clone(),
+                synced: self.synced.clone(),
             }))
             .expect("the terminal kind is registered once");
     }
@@ -105,6 +191,7 @@ impl OctariumPlugin for TerminalPlugin {
 
 struct TerminalProvider {
     state: SharedState,
+    synced: SyncedTerminalMetadata,
 }
 
 impl PanelProvider for TerminalProvider {
@@ -206,10 +293,11 @@ impl PanelProvider for TerminalProvider {
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
-        let request = resource.key.parse::<u64>().unwrap_or_default();
+        let state = shared_state(&self.state);
+        let (request, resource_terminal_id) =
+            resolve_terminal_resource(&resource.key, state.backend.as_deref()).unwrap_or((0, None));
         let saved_label = host.saved_label().map(str::to_owned);
         let restored = restored_terminal(saved_label.as_deref());
-        let state = shared_state(&self.state);
 
         // The IME guard follows the native composition pin for this window.
         let composing = state.mounts.composing();
@@ -231,9 +319,27 @@ impl PanelProvider for TerminalProvider {
         let binding_version = state.binding_version;
         let intent_state = state.clone();
         let copy = host.snapshot.locale;
+        let synced_meta = self.synced.clone();
+        let synced_id = resource_terminal_id.clone();
+        let synced_restored_ws = restored.as_ref().map(|entry| entry.workspace.clone());
+        let synced_host_ws = host.snapshot.workspace_id;
         let labels = computed(move || {
             let _ = binding_version.get();
-            let agent_kind = intent_state
+            let synced_info = synced_id.as_ref().and_then(|id| {
+                let ws = intent_state
+                    .backend
+                    .as_ref()
+                    .and_then(|backend| backend.binding(request))
+                    .map(|binding| binding.scope.workspace().clone())
+                    .or_else(|| synced_restored_ws.clone())
+                    .or_else(|| {
+                        synced_host_ws
+                            .get()
+                            .and_then(|raw| serde_json::from_str::<WorkspaceKey>(&raw).ok())
+                    })?;
+                synced_meta.get(&ws, id)
+            });
+            let local_agent_kind = intent_state
                 .backend
                 .as_ref()
                 .and_then(|backend| backend.binding(request))
@@ -243,13 +349,33 @@ impl PanelProvider for TerminalProvider {
                         .as_ref()
                         .and_then(|restore| restore.kind())
                 });
+            let agent_kind = local_agent_kind.or_else(|| synced_info.as_ref()?.agent_kind);
             projections.with(|map| {
-                TerminalTab {
-                    projection: map.get(&request).cloned(),
+                let projection = map.get(&request).cloned();
+                let has_local_projection = projection.is_some();
+                let mut label = TerminalTab {
+                    projection,
                     agent_kind,
                     copy: Some(copy),
                 }
-                .labels()
+                .labels();
+                if !has_local_projection && let Some(info) = synced_info {
+                    let remote_title = info
+                        .osc_title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| {
+                            let trimmed = info.title.trim();
+                            (!trimmed.is_empty()).then_some(trimmed)
+                        });
+                    if let Some(remote_title) = remote_title {
+                        label.title = remote_title.to_owned();
+                        label.close_title = remote_title.to_owned();
+                        label.accessibility = remote_title.to_owned();
+                    }
+                }
+                label
             })
         });
         let title = computed(move || labels.with(|l| l.title.clone()));
@@ -275,11 +401,102 @@ impl PanelProvider for TerminalProvider {
                 reading_state.set_reading(request, is_reading);
             });
         }
+        if state.backend.is_some() {
+            let retire_state = state.clone();
+            let retire_host = host.clone();
+            let retire_resource = resource.clone();
+            let retire_restored = restored.clone();
+            let retire_terminal_id = resource_terminal_id.clone();
+            let retired_once = Rc::new(Cell::new(false));
+            let retire_guard = Rc::downgrade(&reading_guard);
+            effect(move || {
+                let Some(guard) = retire_guard.upgrade() else {
+                    return;
+                };
+                if !guard.get() || retired_once.get() {
+                    return;
+                }
+                let _ = retire_state.binding_version.get();
+                let scope = retire_state.scope.get();
+                if !retire_host.snapshot.connected.get() {
+                    return;
+                }
+                let Some(backend) = retire_state.backend.as_deref() else {
+                    return;
+                };
+                let live_binding = backend.binding(request);
+                // Case 1: attach-only lookup proved the daemon PTY no longer exists.
+                if live_binding
+                    .as_ref()
+                    .and_then(|binding| binding.controller.latest())
+                    .is_some_and(|view| {
+                        view.state == crate::controller::TerminalState::Failed && view.no_process
+                    })
+                {
+                    retired_once.set(true);
+                    backend.retire_binding(request);
+                    retire_state.close_activity(request);
+                    retire_host.dispatch(HostCommand::RetirePanel(retire_resource.clone()));
+                    return;
+                }
+                // Case 2: authoritative `pty.list.v1` omits this terminal.
+                let Some(service) = scope.service.as_ref() else {
+                    return;
+                };
+                let target_ws = live_binding
+                    .as_ref()
+                    .map(|binding| binding.scope.workspace())
+                    .or_else(|| retire_restored.as_ref().map(|entry| &entry.workspace))
+                    .or(scope.workspace.as_ref());
+                let Some(workspace) = target_ws else {
+                    return;
+                };
+                if scope.workspace.as_ref() != Some(workspace) {
+                    return;
+                }
+                if live_binding.as_ref().is_some_and(|binding| {
+                    binding.scope.workspace() == workspace
+                        && binding.controller.latest().is_some_and(|view| {
+                            matches!(
+                                view.state,
+                                crate::controller::TerminalState::Launching
+                                    | crate::controller::TerminalState::Running
+                                    | crate::controller::TerminalState::Exited
+                            )
+                        })
+                }) {
+                    return;
+                }
+                let terminal_id = live_binding
+                    .as_ref()
+                    .map(|binding| binding.scope.terminal().clone())
+                    .or_else(|| {
+                        retire_restored
+                            .as_ref()
+                            .map(|entry| entry.saved.id().clone())
+                    })
+                    .or_else(|| retire_terminal_id.clone());
+                let Some(terminal_id) = terminal_id else {
+                    return;
+                };
+                if backend
+                    .authoritative_live_terminals(workspace, service)
+                    .is_some_and(|live_set| !live_set.contains(&terminal_id))
+                {
+                    retired_once.set(true);
+                    backend.retire_binding(request);
+                    retire_state.close_activity(request);
+                    retire_host.dispatch(HostCommand::RetirePanel(retire_resource.clone()));
+                }
+            });
+        }
 
         Box::new(TerminalInstance {
             request,
             saved_label,
             restored,
+            resource_terminal_id,
+            synced: self.synced.clone(),
             state,
             host,
             title,
@@ -314,10 +531,11 @@ impl PanelProvider for TerminalProvider {
         workspace_scope: Option<&str>,
         label: Option<&str>,
     ) -> bool {
-        let Ok(request) = resource.key.parse::<u64>() else {
+        let backend = self.state.get().and_then(|state| state.backend.as_deref());
+        let Some((request, terminal_id)) = resolve_terminal_resource(&resource.key, backend) else {
             return false;
         };
-        if let Some(backend) = self.state.get().and_then(|state| state.backend.as_ref())
+        if let Some(backend) = backend
             && let Some(binding) = backend.binding(request)
         {
             if let Some(scope_raw) = workspace_scope
@@ -330,6 +548,11 @@ impl PanelProvider for TerminalProvider {
         let Some(restored) = restored_terminal(label) else {
             return false;
         };
+        if let Some(id) = terminal_id
+            && restored.saved.id() != &id
+        {
+            return false;
+        }
         if let Some(scope_raw) = workspace_scope {
             match serde_json::from_str::<WorkspaceKey>(scope_raw) {
                 Ok(target_ws) => restored.workspace == target_ws,
@@ -345,6 +568,8 @@ struct TerminalInstance {
     request: u64,
     saved_label: Option<String>,
     restored: Option<RestoredTerminal>,
+    resource_terminal_id: Option<WorkspaceTerminalId>,
+    synced: SyncedTerminalMetadata,
     state: Rc<TerminalBinding>,
     host: HostBridge,
     title: Memo<String>,
@@ -381,7 +606,9 @@ impl PanelInstance for TerminalInstance {
             SignalEquals::Never,
         );
         let restored = self.restored.clone();
-        if state.backend.is_some() || restored.is_some() {
+        let resource_terminal_id = self.resource_terminal_id.clone();
+        let synced = self.synced.clone();
+        if state.backend.is_some() || restored.is_some() || resource_terminal_id.is_some() {
             let watch_state = state.clone();
             let last_restore: Rc<RefCell<Option<(u64, octarium_api::ServiceId)>>> =
                 Rc::new(RefCell::new(None));
@@ -409,10 +636,22 @@ impl PanelInstance for TerminalInstance {
                 if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
                     return;
                 }
-                let Some(restored) = &restored else {
+                let scope = watch_state.scope.get();
+                let effective_restored = restored.clone().or_else(|| {
+                    let id = resource_terminal_id.clone()?;
+                    let workspace = scope.workspace.clone()?;
+                    let synced_agent = synced.get(&workspace, &id).and_then(|info| info.agent_kind);
+                    Some(RestoredTerminal {
+                        workspace,
+                        saved: SavedTerminal::from_parts(
+                            id,
+                            synced_agent.map(TerminalAgentRestore::new),
+                        ),
+                    })
+                });
+                let Some(restored) = effective_restored else {
                     return;
                 };
-                let scope = watch_state.scope.get();
                 if scope.workspace.as_ref() != Some(&restored.workspace) {
                     return;
                 }
@@ -759,7 +998,12 @@ impl PanelInstance for TerminalInstance {
     fn handle_action(&self, action: &str, payload: &serde_json::Value) {
         match action {
             "focus" | "select" => {
-                if let Some(request) = payload.as_u64() {
+                if let Some(key) = payload.as_str() {
+                    self.host.dispatch(HostCommand::FocusPanel(ResourceKey::new(
+                        TERMINAL_KIND,
+                        key.to_owned(),
+                    )));
+                } else if let Some(request) = payload.as_u64() {
                     self.host.dispatch(HostCommand::FocusPanel(ResourceKey::new(
                         TERMINAL_KIND,
                         request.to_string(),

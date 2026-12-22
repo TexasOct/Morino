@@ -3,6 +3,7 @@ mod durable_history;
 mod file_operations;
 mod split_store;
 mod state;
+mod surface_state;
 mod validation;
 
 pub use octarium_client_store::{
@@ -44,6 +45,10 @@ pub use state::backend_state::{
     WorkspaceUserTextCandidate, backend_state_from_shards, decode_backend_state,
     decode_bindings_shard, decode_naming_shard, decode_registry_shard, shards_from_backend_state,
     workspace_user_text_candidate,
+};
+pub use surface_state::{
+    SURFACE_DIR_NAME, SURFACE_STATE_FILE_NAME, SurfaceStoreError, load_surface_state,
+    save_surface_state_atomic, seed_surface_state, surface_state_path,
 };
 pub use validation::MAX_METADATA_BYTES;
 

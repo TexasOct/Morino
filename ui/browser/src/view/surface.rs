@@ -95,15 +95,25 @@ impl Surface {
                         "unavailable" => unavailable(""),
                         "error" => error(""),
                         "navigation" => navigation(&WebNavigation {
+                            url: event.data["url"].as_str().unwrap_or_default().to_owned(),
+                            title: event.data["title"].as_str().unwrap_or_default().to_owned(),
                             loading: event.data["loading"].as_bool() == Some(true),
                             can_go_back: event.data["canGoBack"].as_bool() == Some(true),
                             can_go_forward: event.data["canGoForward"].as_bool() == Some(true),
-                            ..Default::default()
                         }),
                         "loaded" => {
                             if let Some(url) = event.data.as_str() {
                                 loaded(&WebNavigation {
                                     url: url.to_owned(),
+                                    ..Default::default()
+                                });
+                            } else if let Some(url) = event.data["url"].as_str() {
+                                loaded(&WebNavigation {
+                                    url: url.to_owned(),
+                                    title: event.data["title"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned(),
                                     ..Default::default()
                                 });
                             }

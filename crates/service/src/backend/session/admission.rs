@@ -341,6 +341,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         } else {
             self.state.sessions.opening.native.remove(&key.session);
         }
+        self.state
+            .services
+            .registry
+            .mark_session_open(&key.workspace.workspace, &key.session)?;
         if let AgentAdmission::Fresh(epoch) = admission {
             self.state.services.runtime.open_fresh(
                 key.workspace.clone(),
@@ -376,11 +380,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.services.catalog.merge_discovered([summary]);
         self.register_opening(key, draft_agent_editable);
         self.publish_session(&key.session)?;
-        let _ = self
-            .state
-            .services
-            .registry
-            .mark_session_open(&key.workspace.workspace, &key.session);
         Ok(true)
     }
 

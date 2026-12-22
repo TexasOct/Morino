@@ -71,6 +71,9 @@ impl UserPaths {
     pub fn client(&self) -> &Path {
         &self.client
     }
+    pub fn surface(&self) -> PathBuf {
+        self.data.join("surface")
+    }
     pub fn runtime(&self) -> PathBuf {
         self.data.join("run")
     }

@@ -29,6 +29,7 @@ pub fn build<O: BindingOwner + Send + Sync + 'static>(
     let feature = TerminalFeature {
         retained,
         request: env.request.clone(),
+        live_dirty: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     (handle, feature)
 }

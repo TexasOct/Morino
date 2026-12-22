@@ -225,6 +225,10 @@ impl WorkspaceRegistryAdapter {
             && &self.backend_key.backend_id == backend
     }
 
+    pub fn backend_state_snapshot(&self) -> Result<BackendState, BackendError> {
+        self.with_current_state(Clone::clone)
+    }
+
     pub fn snapshot(&self) -> RegistrySnapshot {
         let state = self.state.lock_or_recover();
         RegistrySnapshot {

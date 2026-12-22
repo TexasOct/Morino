@@ -93,6 +93,7 @@ pub struct DaemonState {
     pub(crate) git: GitService,
     pub(crate) pty: PtyService,
     pub(crate) files: super::files::FileService,
+    pub(crate) surface: super::surface::SurfaceService,
     file_operations: octarium_store::persistence::FileOperationJournal,
     stopping: AtomicBool,
     in_flight: AtomicUsize,
@@ -188,10 +189,17 @@ impl DaemonState {
             owner.paths().root().join("daemon-file-operations-v1"),
             owner.backend_id().clone(),
         );
+        let seed_state = owner.registry().backend_state_snapshot().ok();
+        let surface = super::surface::SurfaceService::open(
+            octarium_store::persistence::surface_state_path(owner.paths().root()),
+            owner.backend_id().clone(),
+            seed_state.as_ref(),
+        );
         let pty = PtyService::with_resume_root_and_container(
             owner.paths().root().join("daemon-pty-resume-v1"),
             container,
         );
+        pty.set_surface(surface.clone());
         Self {
             local_tls: None,
             remote_tls: None,
@@ -213,6 +221,7 @@ impl DaemonState {
             git: GitService::default(),
             pty,
             files: super::files::FileService::default(),
+            surface,
             file_operations,
             stopping: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -1113,14 +1122,21 @@ impl DaemonState {
             admission,
         };
         let service = slot.handle.identity();
+        let agent_kind = agent.request.as_ref().map(|req| req.kind.into());
         let id = self.pty.open(
             workspace.clone(),
             service.clone(),
             root,
             size,
-            identity,
+            identity.clone(),
             agent,
         )?;
+        if let Some(raw_id) = &identity
+            && let Ok(term_id) = octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+        {
+            self.surface
+                .on_terminal_opened(&workspace, term_id, agent_kind);
+        }
         self.pty.mapping(&workspace, &service, id)
     }
 
@@ -1487,6 +1503,7 @@ impl DaemonState {
     /// Drain and release the owned backend.
     pub fn shutdown(&self) -> Result<(), WireBackendError> {
         self.begin_shutdown();
+        self.surface.shutdown();
         self.quiesce(Duration::from_secs(5));
         if self.pty.is_supervised() {
             self.pty

@@ -90,10 +90,23 @@ impl<O: SessionsWorkspaceOwner> SessionsPrewarms<O> {
         workspace: &WorkspaceKey,
         service: &ServiceId,
     ) -> Option<(SessionController, Details)> {
-        self.entries
-            .take(workspace, service)
-            .filter(|entry| !entry.is_settled())
-            .map(|entry| (entry.sessions, entry.details))
+        let mut entry = self.entries.take(workspace, service)?;
+        if entry.is_settled() {
+            entry.cancel();
+            return None;
+        }
+        entry.sessions.poll();
+        let obs = entry.sessions.workspace_observation();
+        if obs.closed
+            || obs.released
+            || obs.refreshing
+            || obs.error.is_some()
+            || entry.owner.is_invalidated()
+        {
+            entry.cancel();
+            return None;
+        }
+        Some((entry.sessions, entry.details))
     }
 
     pub(super) fn warm_readings_mut(&mut self) -> &mut WarmReadings {

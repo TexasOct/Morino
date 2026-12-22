@@ -728,7 +728,7 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
-    fn with_current_state<T>(
+    pub(super) fn with_current_state<T>(
         &self,
         read: impl FnOnce(&BackendState) -> T,
     ) -> Result<T, BackendError> {

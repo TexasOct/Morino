@@ -163,6 +163,10 @@ pub struct Snapshot {
     pub member_activity:
         Arc<HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>>,
     pub populated_workspaces: Arc<std::collections::HashSet<WorkspaceKey>>,
+    pub surface_snapshots:
+        Arc<HashMap<BackendId, Arc<octarium_wire::surface::WireSurfaceSnapshot>>>,
+    pub surface_sync_backends: Arc<std::collections::HashSet<BackendId>>,
+    pub revalidate_seq: u64,
     pub archive: ArchiveView,
     pub registry_version: Option<RegistryVersion>,
     pub status: Status,
@@ -235,6 +239,9 @@ impl Snapshot {
             registry_service: None,
             member_activity: Default::default(),
             populated_workspaces: Default::default(),
+            surface_snapshots: Default::default(),
+            surface_sync_backends: Default::default(),
+            revalidate_seq: 0,
             registry_request: None,
             registry_version: None,
             archive: Default::default(),

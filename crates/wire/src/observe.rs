@@ -60,6 +60,10 @@ pub enum WireInterest {
         workspace: WireWorkspaceKey,
         scope: GitScope,
     },
+    SurfaceState {
+        backend: WireBackendId,
+        form_factor: octarium_domain::workspace::ClientFormFactor,
+    },
 }
 
 impl TryFrom<&Interest> for WireInterest {
@@ -91,6 +95,13 @@ impl TryFrom<&Interest> for WireInterest {
                 workspace: workspace.into(),
                 scope: *scope,
             },
+            Interest::SurfaceState {
+                backend,
+                form_factor,
+            } => Self::SurfaceState {
+                backend: WireBackendId::from_api(backend),
+                form_factor: *form_factor,
+            },
         })
     }
 }
@@ -121,6 +132,13 @@ impl WireInterest {
             Self::GitOverview { workspace, scope } => Interest::GitOverview {
                 workspace: workspace.to_api()?,
                 scope: *scope,
+            },
+            Self::SurfaceState {
+                backend,
+                form_factor,
+            } => Interest::SurfaceState {
+                backend: backend.to_api()?,
+                form_factor: *form_factor,
             },
         };
         value.validate().map_err(invalid)?;

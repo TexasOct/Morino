@@ -189,6 +189,7 @@ impl UpdateKind {
             WireSubscriptionEventBody::MemberObservation { .. }
             | WireSubscriptionEventBody::GitOverviewObservation { .. }
             | WireSubscriptionEventBody::SessionDetailObservation { .. }
+            | WireSubscriptionEventBody::SurfaceSnapshot(_)
             | WireSubscriptionEventBody::WorkspaceReleased { .. }
             | WireSubscriptionEventBody::FileDirectoryChanged { .. }
             | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Self::Other,

@@ -249,35 +249,53 @@ impl SessionBinding {
             return;
         }
         let copy = *self.locale.borrow();
-        let summaries: Vec<CachedSessionSummary> = self.window.store.with_untracked(|store| {
-            store
-                .rows
-                .iter()
-                .filter(|row| row.key.workspace == *workspace)
-                .map(|row| {
-                    let tab = SessionTab {
-                        facts: store.tab_facts(&row.key, None),
-                        state: Some(row.state.clone()),
-                        copy,
-                    };
-                    let status = self
-                        .activity
-                        .try_with(|sig| sig.with_untracked(|l| l.indicator(&row.key).status))
-                        .unwrap_or(StatusLight::Normal);
-                    CachedSessionSummary {
-                        key: row.key.clone(),
-                        title: tab.title(),
-                        status,
-                    }
-                })
-                .collect()
-        });
+        let (snapshot_ready, summaries): (bool, Vec<CachedSessionSummary>) =
+            self.window.store.with_untracked(|store| {
+                if !store.snapshot_ready {
+                    return (false, Vec::new());
+                }
+                let rows = store
+                    .rows
+                    .iter()
+                    .filter(|row| row.key.workspace == *workspace)
+                    .map(|row| {
+                        let tab = SessionTab {
+                            facts: store.tab_facts(&row.key, None),
+                            state: Some(row.state.clone()),
+                            copy,
+                        };
+                        let status = self
+                            .activity
+                            .try_with(|sig| sig.with_untracked(|l| l.indicator(&row.key).status))
+                            .unwrap_or(StatusLight::Normal);
+                        CachedSessionSummary {
+                            key: row.key.clone(),
+                            title: tab.title(),
+                            status,
+                        }
+                    })
+                    .collect();
+                (true, rows)
+            });
+        if !snapshot_ready {
+            return;
+        }
         if summaries.is_empty() {
             self.visited_sessions.borrow_mut().remove(workspace);
         } else {
             self.visited_sessions
                 .borrow_mut()
                 .insert(workspace.clone(), summaries);
+        }
+    }
+
+    pub(super) fn invalidate_visited_session(&self, key: &SessionKey) {
+        let mut visited = self.visited_sessions.borrow_mut();
+        if let Some(entries) = visited.get_mut(&key.workspace) {
+            entries.retain(|entry| &entry.key != key);
+            if entries.is_empty() {
+                visited.remove(&key.workspace);
+            }
         }
     }
 

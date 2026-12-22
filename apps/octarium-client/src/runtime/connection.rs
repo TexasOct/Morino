@@ -49,6 +49,8 @@ pub(crate) struct Connection {
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
     /// image and file readers resolve the owning daemon directly.
     pub(crate) workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
+    /// Non-blocking FIFO sender for `surface.mutate.v1` calls per backend.
+    pub(crate) surface_mutations: Arc<crate::ipc::surface::SurfaceMutationSender>,
 }
 
 /// The feature handles one connection owns, named explicitly.
@@ -121,5 +123,13 @@ impl Connection {
 
     pub(crate) fn install_presentation_store(&self, store: octarium_ui_core::store::ClientStore) {
         let _ = self.presentation.set(store);
+    }
+
+    pub(crate) fn send_surface_mutation(
+        &self,
+        backend: &octarium_api::BackendId,
+        mutation: octarium_wire::surface::WireSurfaceMutation,
+    ) -> bool {
+        self.surface_mutations.send(backend, mutation)
     }
 }

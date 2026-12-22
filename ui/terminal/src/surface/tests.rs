@@ -1127,3 +1127,167 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
     assert_eq!(decoded.workspace, ws_a);
     assert_eq!(decoded.saved.into_parts(), (terminal_id, None));
 }
+
+#[test]
+fn canonical_terminal_id_accepts_and_retires_when_missing_from_authoritative_list() {
+    use std::collections::HashSet;
+
+    use octarium_api::{BackendId, ServiceId};
+    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use octarium_ui_surface::plugin::HostCommand;
+
+    struct UnusedOpener;
+    impl crate::pty::PtyOpen for UnusedOpener {
+        fn open_terminal(
+            &self,
+            _: crate::runtime::TerminalSize,
+            _: &WorkspaceTerminalId,
+        ) -> Result<Box<dyn crate::pty::Pty>, String> {
+            Err("unused".into())
+        }
+        fn attach(&self, _: u64) -> Result<Box<dyn crate::pty::Pty>, String> {
+            Err("unused".into())
+        }
+    }
+
+    struct ListBackend {
+        view: crate::binding::BindingView,
+        live: RefCell<Option<HashSet<WorkspaceTerminalId>>>,
+        retired: RefCell<Vec<u64>>,
+    }
+
+    impl super::worker::TerminalBackend for ListBackend {
+        fn create(
+            &self,
+            _: Option<TerminalAgentKind>,
+        ) -> Result<crate::binding::BindingView, String> {
+            Err("unused".into())
+        }
+        fn launch_if_idle(&self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn saved(&self, _: u64) -> Option<crate::binding::SavedTerminal> {
+            None
+        }
+        fn restore(
+            &self,
+            _: u64,
+            _: u64,
+            _: &WorkspaceKey,
+            _: &ServiceId,
+            _: crate::binding::SavedTerminal,
+        ) -> Result<Option<crate::binding::BindingView>, String> {
+            Ok(None)
+        }
+        fn binding(&self, request: u64) -> Option<crate::binding::BindingView> {
+            (self.view.request == request).then(|| self.view.clone())
+        }
+        fn binding_by_terminal(
+            &self,
+            id: &WorkspaceTerminalId,
+        ) -> Option<crate::binding::BindingView> {
+            (self.view.scope.terminal() == id).then(|| self.view.clone())
+        }
+        fn retire_binding(&self, request: u64) {
+            self.retired.borrow_mut().push(request);
+        }
+        fn authoritative_live_terminals(
+            &self,
+            _: &WorkspaceKey,
+            _: &ServiceId,
+        ) -> Option<HashSet<WorkspaceTerminalId>> {
+            self.live.borrow().clone()
+        }
+        fn active_bindings(&self) -> Vec<crate::binding::BindingView> {
+            vec![self.view.clone()]
+        }
+        fn close_state(&self, _: u64) -> Option<TerminalState> {
+            None
+        }
+        fn unopened(&self, _: u64) -> bool {
+            false
+        }
+        fn admit_close(&self, _: u64, _: bool) -> Result<Option<Box<dyn CloseJob>>, String> {
+            Ok(None)
+        }
+    }
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+    let backend_id = BackendId::parse("backend").unwrap();
+    let workspace = WorkspaceKey {
+        backend: backend_id.clone(),
+        workspace: WorkspaceId::parse("ws-term-sync").unwrap(),
+    };
+    let service = ServiceId {
+        backend: backend_id,
+        epoch: 1,
+    };
+    let live_id = WorkspaceTerminalId::new();
+    let other_id = WorkspaceTerminalId::new();
+    let req = crate::binding::stable_mount_key(&live_id);
+    let ctrl = crate::controller::TerminalController::start().unwrap();
+    let view = crate::binding::BindingView {
+        request: req,
+        incarnation: 1,
+        authority_request: 1,
+        controller: ctrl,
+        scope: crate::controller::TerminalScope::new(
+            workspace.clone(),
+            std::path::PathBuf::from("/tmp/term"),
+            live_id.clone(),
+        ),
+        opener: std::sync::Arc::new(UnusedOpener),
+        agent_intent: None,
+    };
+    let list_backend = Rc::new(ListBackend {
+        view,
+        live: RefCell::new(Some(HashSet::from([live_id.clone()]))),
+        retired: RefCell::new(Vec::new()),
+    });
+    let plugin = TerminalPlugin::new();
+    let binding = super::worker::TerminalBinding::new(Some(list_backend.clone()));
+    binding.scope.set(ScopeStamp {
+        request: 1,
+        service: Some(service),
+        workspace: Some(workspace.clone()),
+    });
+    assert!(plugin.state.set(binding.clone()).is_ok());
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(TERMINAL_KIND).unwrap();
+
+    let ws_json = serde_json::to_string(&workspace).unwrap();
+    let resource = ResourceKey::new(TERMINAL_KIND, live_id.as_str());
+    let label =
+        super::encode_saved_terminal(&workspace, crate::binding::SavedTerminal::Shell(live_id))
+            .unwrap();
+    let mismatched_label =
+        super::encode_saved_terminal(&workspace, crate::binding::SavedTerminal::Shell(other_id))
+            .unwrap();
+    assert!(provider.accepts_persisted(&resource, Some(&ws_json), Some(&label)));
+    assert!(!provider.accepts_persisted(
+        &ResourceKey::new(TERMINAL_KIND, WorkspaceTerminalId::new().as_str()),
+        Some(&ws_json),
+        Some(&mismatched_label),
+    ));
+
+    let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = commands.clone();
+    let mut host_snap = snapshot();
+    host_snap.connected = nsh_core::prelude::computed(|| true);
+    let host_bridge = HostBridge::new(
+        host_snap,
+        HostDependencies::new(Rc::new(move |cmd| sink.borrow_mut().push(cmd))),
+    );
+    let _inst = provider.instantiate(resource.clone(), host_bridge);
+    assert!(commands.borrow().is_empty());
+
+    // Authoritative list drops this idle terminal -> panel retires once.
+    *list_backend.live.borrow_mut() = Some(HashSet::new());
+    binding.binding_version.update(|v| *v += 1);
+    assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
+    assert_eq!(*list_backend.retired.borrow(), vec![req]);
+}

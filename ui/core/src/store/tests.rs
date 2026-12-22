@@ -415,6 +415,114 @@ fn project_list_order_validates_anchors_preserves_survivors_and_persists() {
     // Note: schema-2 presentation fields `projectOrder`/`fileViews` default on decode.
 }
 
+#[test]
+fn order_replace_applies_remote_order_preserves_unseen_and_rejects_foreign_keys() {
+    let mut doc = Document::default();
+    let local = BackendId::parse("local").unwrap();
+    let remote = BackendId::parse("remote").unwrap();
+    let p = project("/p");
+    let q = project("/q");
+    let a = workspace("local", "a");
+    let b = workspace("local", "b");
+    let c = workspace("local", "c");
+    let other_ws = workspace("local", "q");
+    let foreign_ws = workspace("remote", "x");
+    doc.reduce(Patch::Order {
+        project: p.clone(),
+        expected: Revision(0),
+        intent: ProjectOrderIntent::Reconcile {
+            members: vec![a.clone(), b.clone(), c.clone()],
+        },
+    })
+    .unwrap();
+    doc.reduce(Patch::Order {
+        project: q.clone(),
+        expected: Revision(0),
+        intent: ProjectOrderIntent::Reconcile {
+            members: vec![other_ws.clone()],
+        },
+    })
+    .unwrap();
+    let ws_sel = Selector::order(p.clone());
+    let ws_rev = read(&doc, &ws_sel).revision;
+    assert!(
+        doc.reduce(Patch::Order {
+            project: p.clone(),
+            expected: ws_rev,
+            intent: ProjectOrderIntent::Replace {
+                members: vec![b.clone(), foreign_ws],
+            },
+        })
+        .is_err()
+    );
+    assert!(
+        doc.reduce(Patch::Order {
+            project: p.clone(),
+            expected: ws_rev,
+            intent: ProjectOrderIntent::Replace {
+                members: vec![b.clone(), other_ws],
+            },
+        })
+        .is_err()
+    );
+    doc.reduce(Patch::Order {
+        project: p.clone(),
+        expected: ws_rev,
+        intent: ProjectOrderIntent::Replace {
+            members: vec![c.clone(), a.clone()],
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        read(&doc, &ws_sel).value.workspaces,
+        vec![c.workspace, a.workspace, b.workspace]
+    );
+
+    let p_a = project("/a");
+    let p_b = project("/b");
+    let p_c = project("/c");
+    let foreign_p = ProjectKey {
+        backend: remote,
+        project: p_b.project.clone(),
+    };
+    doc.reduce(Patch::ProjectOrder {
+        backend: local.clone(),
+        expected: Revision(0),
+        intent: ProjectListOrderIntent::Reconcile {
+            members: vec![p_a.clone(), p_b.clone(), p_c.clone()],
+        },
+    })
+    .unwrap();
+    let p_sel = Selector::project_order(local.clone());
+    let p_rev = read(&doc, &p_sel).revision;
+    assert!(
+        doc.reduce(Patch::ProjectOrder {
+            backend: local.clone(),
+            expected: p_rev,
+            intent: ProjectListOrderIntent::Replace {
+                members: vec![foreign_p],
+            },
+        })
+        .is_err()
+    );
+    doc.reduce(Patch::ProjectOrder {
+        backend: local,
+        expected: p_rev,
+        intent: ProjectListOrderIntent::Replace {
+            members: vec![p_c.clone(), p_a.clone()],
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        read(&doc, &p_sel).value.projects,
+        vec![
+            p_c.project.clone(),
+            p_a.project.clone(),
+            p_b.project.clone()
+        ]
+    );
+}
+
 #[cfg(unix)]
 mod disk {
     use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc, thread, time::Instant};

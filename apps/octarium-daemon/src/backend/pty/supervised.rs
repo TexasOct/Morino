@@ -628,6 +628,7 @@ async fn drive_stream(
                         ctx.raw_cursor = next;
                         let mut status_replies = Vec::new();
                         published.clear();
+                        let mut title_update = None;
                         {
                             let mut output = terminal.output.lock_or_recover();
                             if gap {
@@ -650,6 +651,16 @@ async fn drive_stream(
                                 live_osc::Event::Reset => {
                                     output.programs.reset();
                                 }
+                                live_osc::Event::WindowTitle(body) => {
+                                    let decoded = String::from_utf8_lossy(body);
+                                    let title = super::replay::sanitize_title(&decoded);
+                                    if !title.is_empty()
+                                        && output.last_title.as_deref() != Some(title.as_str())
+                                    {
+                                        output.last_title = Some(title.clone());
+                                        title_update = Some(title);
+                                    }
+                                }
                                 live_osc::Event::ResumeReport(body) => {
                                     if !terminal.closing.load(Ordering::Acquire)
                                         && !terminal.handoff.load(Ordering::Acquire)
@@ -669,6 +680,14 @@ async fn drive_stream(
                                 }
                             });
                             output.append(&published);
+                        }
+                        if let Some(title) = title_update
+                            && let Some(surface) = &terminal.surface
+                            && let Some(raw_id) = &terminal.identity
+                            && let Ok(term_id) =
+                                octarium_domain::workspace::WorkspaceTerminalId::parse(raw_id)
+                        {
+                            surface.on_terminal_title(&terminal.workspace, &term_id, title);
                         }
                         for reply in status_replies {
                             let _ = stream.write(&reply).await;

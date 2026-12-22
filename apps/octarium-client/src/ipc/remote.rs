@@ -564,6 +564,19 @@ impl RemoteClient {
         )
     }
 
+    pub(crate) fn register_surface(
+        self: &Arc<Self>,
+        service: &octarium_api::ServiceId,
+        form_factor: octarium_domain::workspace::ClientFormFactor,
+    ) -> Result<crate::ipc::surface::SurfaceStream, RequestError> {
+        crate::ipc::surface::SurfaceStream::open(
+            self.requests.clone(),
+            service,
+            form_factor,
+            self.clone(),
+        )
+    }
+
     /// Diagnostic liveness of this physical lane.
     pub fn link_health(&self) -> LinkHealthSnapshot {
         self.outbound.link_health()

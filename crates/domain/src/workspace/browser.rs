@@ -14,7 +14,7 @@ pub struct SharedBrowserLink {
     pub revision: u64,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct BrowserTabId(String);
 
@@ -49,7 +49,7 @@ impl<'de> Deserialize<'de> for BrowserTabId {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct BrowserUrl(String);
 

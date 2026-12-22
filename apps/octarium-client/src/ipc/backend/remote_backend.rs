@@ -461,7 +461,8 @@ pub(super) fn apply_event(
     match event {
         WireSubscriptionEventBody::MemberObservation { .. }
         | WireSubscriptionEventBody::GitOverviewObservation { .. }
-        | WireSubscriptionEventBody::SessionDetailObservation { .. } => Err(BackendError::new(
+        | WireSubscriptionEventBody::SessionDetailObservation { .. }
+        | WireSubscriptionEventBody::SurfaceSnapshot(_) => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "typed observation on a workspace subscription",
         )),

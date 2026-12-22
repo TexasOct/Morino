@@ -204,7 +204,11 @@ impl OctariumPlugin for BrowserPlugin {
     }
 
     fn register(&self, registry: &mut PluginRegistry) {
-        registry.on_frame_ready(register_links_rpc);
+        let shared = self.state.clone();
+        registry.on_frame_ready(move |host| {
+            host.services().register(Rc::new(shared_state(&shared)));
+            register_links_rpc(host);
+        });
         registry
             .register_provider(Rc::new(BrowserProvider {
                 state: self.state.clone(),
@@ -268,7 +272,20 @@ impl PanelProvider for BrowserProvider {
         let api = browser_api(state.clone(), &host);
 
         let copy: TabCopy = host.snapshot.locale;
-        let title: Memo<String> = computed(move || tab::title(copy));
+        let title_state = state.clone();
+        let title_workspace = workspace.clone();
+        let title_id = id.clone();
+        let title: Memo<String> = computed(move || {
+            if let Some(ws) = &title_workspace
+                && let Some(page_title) = title_state
+                    .titles
+                    .with(|titles| titles.get(&(ws.clone(), title_id.clone())).cloned())
+                && !page_title.trim().is_empty()
+            {
+                return page_title;
+            }
+            tab::title(copy)
+        });
         let chrome = view::browser::BrowserChrome::new(
             api,
             id.clone(),
@@ -336,6 +353,7 @@ impl PanelInstance for BrowserInstance {
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
         if let Some(workspace) = &self.workspace {
             self.state.remove_url(workspace, &self.id);
+            self.state.remove_title(workspace, &self.id);
         }
         Ok(None)
     }
@@ -427,6 +445,45 @@ mod tests {
 
         let resource = tab::resource(&id);
         assert_eq!(tab::tab_id(&resource), Some(id));
+    }
+
+    #[test]
+    fn apply_remote_state_updates_browser_tab_title_and_falls_back_when_cleared() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let mut registry = PluginRegistry::new();
+        let plugin = BrowserPlugin::new();
+        registry.install(&plugin).unwrap();
+        let ws = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("local").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("ws-1").unwrap(),
+        };
+        let ws_raw = serde_json::to_string(&ws).unwrap();
+        let mut snap = snapshot();
+        snap.workspace_id = computed(move || Some(ws_raw.clone()));
+        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+        let id = BrowserTabId::new();
+        let provider = registry.provider(BROWSER_KIND).unwrap();
+        let instance = provider.instantiate(tab::resource(&id), host);
+        let presentation = instance.tab_presentation().expect("browser tab");
+        let default_title = presentation.title.get();
+
+        let state = super::shared_state(&plugin.state);
+        state.apply_remote_state(
+            ws.clone(),
+            id.clone(),
+            octarium_domain::workspace::BrowserUrl::parse("https://example.com"),
+            Some("Example Docs".to_owned()),
+        );
+        assert_eq!(presentation.title.get(), "Example Docs");
+        assert_eq!(
+            state.url(&ws, &id),
+            octarium_domain::workspace::BrowserUrl::parse("https://example.com")
+        );
+
+        state.apply_remote_state(ws, id, None, None);
+        assert_eq!(presentation.title.get(), default_title);
     }
 
     #[component]

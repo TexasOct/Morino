@@ -53,6 +53,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         project_roots: mpsc::sync_channel(1).1,
         workspace_runtime: Some(workspace_runtime),
         workspace_lanes: Arc::default(),
+        surface_mutations: Arc::default(),
         locale: Arc::new(Mutex::new(SupportedLocale::default())),
         locale_applied: SupportedLocale::default(),
         presentation: Arc::default(),

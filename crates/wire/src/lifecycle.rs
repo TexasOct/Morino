@@ -416,6 +416,7 @@ pub enum WireSubscriptionEventBody {
     GitOverviewObservation {
         observation: Box<crate::observe::WireEvent>,
     },
+    SurfaceSnapshot(crate::surface::WireSurfaceSnapshot),
     FileDirectoryPatched {
         directory: crate::files::WireDirectoryInterest,
         change: crate::files::WireDirectoryChange,

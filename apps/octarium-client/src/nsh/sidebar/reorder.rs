@@ -274,6 +274,10 @@ impl WorkspaceOrder {
                 },
             })
             .map_err(|e| e.to_string())?;
+        crate::nsh::shell::surface_sync::publish_sidebar_order_for_workspace(
+            state,
+            &self.service.backend,
+        );
         Ok(true)
     }
 }
@@ -573,6 +577,10 @@ impl DragFlight {
                 },
             })
             .map_err(|e| e.to_string())?;
+        crate::nsh::shell::surface_sync::publish_sidebar_order_for_workspace(
+            state,
+            &service.backend,
+        );
         Ok(true)
     }
 }

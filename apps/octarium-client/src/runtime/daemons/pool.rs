@@ -54,6 +54,10 @@ pub(in crate::runtime) struct DaemonPool {
     pub(super) dials: Vec<SecondaryDial>,
     member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
     populated_workspaces: std::sync::Arc<std::collections::HashSet<WorkspaceKey>>,
+    surface_snapshots: std::sync::Arc<
+        HashMap<BackendId, std::sync::Arc<octarium_wire::surface::WireSurfaceSnapshot>>,
+    >,
+    surface_sync_backends: std::sync::Arc<std::collections::HashSet<BackendId>>,
     stopping: bool,
     dirty: bool,
 }
@@ -952,9 +956,11 @@ impl DaemonPool {
         self.settle_dials(primary, waker, &mut report);
         if !self.stopping {
             self.dirty |= self.primary_cached.poll_members(primary, primary_connected);
+            self.dirty |= self.primary_cached.poll_surface(primary, primary_connected);
             for sec in &mut self.secondary {
                 if let Some(owner) = &mut sec.owner {
                     self.dirty |= sec.cached.poll_members(owner, sec.connected);
+                    self.dirty |= sec.cached.poll_surface(owner, sec.connected);
                 }
             }
             if self.primary_cached.poll_registry(
@@ -1049,6 +1055,33 @@ impl DaemonPool {
             if *self.populated_workspaces != populated {
                 self.populated_workspaces = std::sync::Arc::new(populated);
             }
+            let mut next_surface_snapshots = HashMap::new();
+            let mut next_surface_backends = std::collections::HashSet::new();
+            if primary_connected
+                && self.primary_cached.surface_supported
+                && let Some(service) = &self.primary_cached.service
+            {
+                next_surface_backends.insert(service.backend.clone());
+                if let Some(snapshot) = &self.primary_cached.surface_snapshot {
+                    next_surface_snapshots.insert(service.backend.clone(), snapshot.clone());
+                }
+            }
+            for sec in self.secondary.iter().filter(|sec| sec.connected) {
+                if sec.cached.surface_supported
+                    && let Some(service) = &sec.cached.service
+                {
+                    next_surface_backends.insert(service.backend.clone());
+                    if let Some(snapshot) = &sec.cached.surface_snapshot {
+                        next_surface_snapshots.insert(service.backend.clone(), snapshot.clone());
+                    }
+                }
+            }
+            if *self.surface_snapshots != next_surface_snapshots {
+                self.surface_snapshots = std::sync::Arc::new(next_surface_snapshots);
+            }
+            if *self.surface_sync_backends != next_surface_backends {
+                self.surface_sync_backends = std::sync::Arc::new(next_surface_backends);
+            }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
             report.changed = true;
@@ -1059,6 +1092,14 @@ impl DaemonPool {
         }
         if !std::sync::Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {
             model.populated_workspaces = self.populated_workspaces.clone();
+            report.changed = true;
+        }
+        if !std::sync::Arc::ptr_eq(&self.surface_snapshots, &model.surface_snapshots) {
+            model.surface_snapshots = self.surface_snapshots.clone();
+            report.changed = true;
+        }
+        if !std::sync::Arc::ptr_eq(&self.surface_sync_backends, &model.surface_sync_backends) {
+            model.surface_sync_backends = self.surface_sync_backends.clone();
             report.changed = true;
         }
         report
@@ -1334,6 +1375,38 @@ impl DaemonPool {
                     backend: service.backend.clone(),
                     requests: control.client().requests().clone(),
                 });
+            }
+        }
+        entries
+    }
+
+    pub(in crate::runtime) fn surface_capable_requests(
+        &self,
+        primary: &BackendOwner,
+    ) -> Vec<(
+        BackendId,
+        std::sync::Arc<octarium_ui_core::ipc::request::Requests>,
+    )> {
+        let mut entries = Vec::new();
+        if primary.supports_surface_sync()
+            && let Some(service) = &self.primary_cached.service
+            && let Ok(control) = primary.control()
+            && control.client().closed_reason().is_none()
+        {
+            entries.push((service.backend.clone(), control.client().requests().clone()));
+        }
+        for sec in &self.secondary {
+            if sec.connected
+                && let Some(service) = &sec.cached.service
+                && let Some(owner) = &sec.owner
+                && owner.supports_surface_sync()
+                && let Ok(control) = owner.control()
+                && control.client().closed_reason().is_none()
+                && !entries
+                    .iter()
+                    .any(|(backend, _)| backend == &service.backend)
+            {
+                entries.push((service.backend.clone(), control.client().requests().clone()));
             }
         }
         entries

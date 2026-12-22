@@ -119,6 +119,8 @@ impl Worker {
             self.tasks.waker(),
         );
         let mut changed = report.changed;
+        self.surface_mutations
+            .sync_backends(self.daemons.surface_capable_requests(&self.backend));
         if let Some(health) = primary_health
             && health.wake_verified_seq > self.primary_wake_verified_seq
         {
@@ -174,6 +176,10 @@ impl Worker {
                 self.link_lost(reason);
                 changed = true;
             }
+        }
+        if !report.reconnected_secondary.is_empty() {
+            self.model.revalidate_seq = self.model.revalidate_seq.wrapping_add(1);
+            changed = true;
         }
         for backend in report.reconnected_secondary {
             if let Some(key) = self
@@ -309,6 +315,9 @@ impl Worker {
         let primary_hostname = self.backend.server_hostname().flatten();
         self.daemons
             .set_primary_connected(registry_service.clone(), &registry, primary_hostname);
+        if reconnecting {
+            self.model.revalidate_seq = self.model.revalidate_seq.wrapping_add(1);
+        }
         self.with_workspace_runtime(|worker, ws| {
             let scope_healthy = worker.scope_healthy();
             let mut turn = crate::runtime::lifecycle::WorkerTurn {

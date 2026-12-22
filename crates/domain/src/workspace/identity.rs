@@ -291,7 +291,7 @@ impl WorkspaceTabKey {
 }
 
 /// A terminal is scoped by its workspace, independently of its PTY process id.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct WorkspaceTerminalId(String);
 

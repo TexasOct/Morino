@@ -6,9 +6,9 @@ use octarium_sync::PoisonExt;
 
 use super::{
     CapturedRegistryRemoval, RegistryRemovalFailure, RegistryRemovalReceipt,
-    WorkspaceRegistryAdapter, backend_state_error, migration_error,
+    WorkspaceRegistryAdapter, backend_state_error,
 };
-use crate::persistence::BackendStateV2;
+use crate::persistence::BackendState;
 
 impl WorkspaceRegistryAdapter {
     /// Nonblocking UI capture of the current registry identity. Final durable
@@ -94,25 +94,6 @@ impl WorkspaceRegistryAdapter {
     pub fn remove_captured(
         &self,
         removal: CapturedRegistryRemoval,
-    ) -> Result<RegistryRemovalReceipt, RegistryRemovalFailure> {
-        self.remove_captured_inner(removal, false)
-    }
-
-    /// Daemon-only migration handoff: the connected client has already durably
-    /// retired its independent references. Retire the obsolete paired document
-    /// as well, under the same original registry fence, before deleting rows.
-    /// A failed backend write never restores references or retries the mutation.
-    pub fn remove_captured_after_client_handoff(
-        &self,
-        removal: CapturedRegistryRemoval,
-    ) -> Result<RegistryRemovalReceipt, RegistryRemovalFailure> {
-        self.remove_captured_inner(removal, true)
-    }
-
-    fn remove_captured_inner(
-        &self,
-        removal: CapturedRegistryRemoval,
-        client_handoff: bool,
     ) -> Result<RegistryRemovalReceipt, RegistryRemovalFailure> {
         let reject = |error| RegistryRemovalFailure {
             error,
@@ -220,66 +201,6 @@ impl WorkspaceRegistryAdapter {
                 Ok(())
             })
             .map_err(|error| reject(backend_state_error(error)))?;
-        // A later client update may have referenced an original row again.
-        // Never publish an invalid pair or erase those preferences here.
-        let activation = crate::persistence::load_activation(&self.paths)
-            .map_err(|error| reject(migration_error(error)))?
-            .ok_or_else(|| {
-                reject(BackendError::new(
-                    ErrorCode::NotFound,
-                    "no activation manifest",
-                ))
-            })?;
-        let mut published = crate::persistence::read_generation(&self.paths, &activation)
-            .map_err(|error| reject(migration_error(error)))?;
-        if client_handoff {
-            for entry in &mut published.client_state.backends {
-                if entry.backend_id == current.backend_id {
-                    entry.workspace_order.retain(|id| !ids.contains(id));
-                    entry.snapshots.retain(|id, _| !ids.contains(id));
-                    entry.file_languages.retain(|id, _| !ids.contains(id));
-                    if let Some(project) = &project {
-                        entry.project_order.retain(|id| id != &project.id);
-                    }
-                }
-            }
-            if published
-                .client_state
-                .active_workspace
-                .as_ref()
-                .is_some_and(|key| {
-                    key.backend == current.backend_id && ids.contains(&key.workspace)
-                })
-            {
-                published.client_state.active_workspace = None;
-            }
-            published
-                .client_state
-                .validate_against_registry(&current)
-                .map_err(|error| {
-                    reject(BackendError::new(
-                        ErrorCode::StaleRevision,
-                        error.to_string(),
-                    ))
-                })?;
-            crate::persistence::write_client_state_atomic(
-                &self.paths.client_state_path(&guard.generation),
-                &published.client_state,
-            )
-            .map_err(|error| RegistryRemovalFailure {
-                error: BackendError::new(ErrorCode::WriteFailed, error.to_string()),
-                effect_uncertain: true,
-            })?;
-        }
-        published
-            .client_state
-            .validate_against_registry(&current)
-            .map_err(|error| {
-                reject(BackendError::new(
-                    ErrorCode::StaleRevision,
-                    format!("client references changed after removal: {error}"),
-                ))
-            })?;
         if std::time::Instant::now() >= removal.deadline {
             return Err(reject(expired()));
         }
@@ -332,7 +253,7 @@ impl WorkspaceRegistryAdapter {
     fn with_release_registry<T>(
         &self,
         expected: Option<&octarium_api::commands::CapturedRegistryAuthority>,
-        read: impl FnOnce(&BackendStateV2) -> Result<T, BackendError>,
+        read: impl FnOnce(&BackendState) -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         let guard = self.state.try_lock().map_err(|error| match error {
             std::sync::TryLockError::WouldBlock => {

@@ -33,7 +33,6 @@ pub struct WireRegistryCommandRequest {
 /// version it cannot interpret instead of mis-decoding it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireQueryRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: crate::ids::WireWorkspaceKey,
     pub query: WireQuery,
@@ -42,7 +41,6 @@ pub struct WireQueryRequest {
 /// A command request. Same schema discipline as [`WireQueryRequest`].
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WireCommandRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: crate::ids::WireWorkspaceKey,
     pub command: WireCommand,
@@ -55,14 +53,10 @@ pub struct WireCommandRequest {
     pub recovery_grant: Option<u64>,
 }
 
-pub(super) fn current_schema() -> u32 {
-    crate::WIRE_SCHEMA_VERSION
-}
-
 impl WireQueryRequest {
     pub fn new(workspace: crate::ids::WireWorkspaceKey, query: WireQuery) -> Self {
         Self {
-            schema: current_schema(),
+            schema: crate::WIRE_SCHEMA_VERSION,
             workspace,
             query,
         }
@@ -72,7 +66,7 @@ impl WireQueryRequest {
 impl WireCommandRequest {
     pub fn new(workspace: crate::ids::WireWorkspaceKey, command: WireCommand) -> Self {
         Self {
-            schema: current_schema(),
+            schema: crate::WIRE_SCHEMA_VERSION,
             workspace,
             command,
             permission_grant: None,

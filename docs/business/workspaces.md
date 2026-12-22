@@ -71,7 +71,6 @@ checkout 路径。worktree 建在 daemon 数据目录下的私有目录里，名
 | `Placeholder` | 刚创建，还没有可用文本 |
 | `FirstUserText` | 由首个用户输入推导的自动名 |
 | `User` | 用户显式命名 |
-| `LegacyPreserved` | 旧文档迁移保留下来的名字 |
 
 自动命名是**独立 revision**（`WorkspaceNaming { revision, auto_name_settled }`）：命名收敛
 不会与成员关系写入互相拒绝。自动名一旦被用户改写就不再回退。
@@ -105,7 +104,7 @@ Dock 是纯展示状态的持久化：
 规则：
 
 - 布局是**客户端拥有的**状态，写在 `client-state`：项目/工作区排序、Dock 与导航快照、
-  文件语言覆盖。daemon 不解释它的视觉含义；旧 v3 Dock 快照在 store 里只做结构校验与迁移。
+  文件语言覆盖。daemon 不解释它的视觉含义。
 - 面板载荷里的资源用 key 引用，不复制资源内容。资源消失时保留面板并记录
   `UnavailableResourceReason`，不静默丢弃用户布局。
 - 恢复时只恢复仍然存在的资源；恢复不是"重新执行"，不重放任何业务操作。

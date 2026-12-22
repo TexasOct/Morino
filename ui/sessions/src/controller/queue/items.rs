@@ -382,10 +382,6 @@ impl Items {
             if composers.observe(&key.lease.session).is_err() {
                 continue;
             }
-            if composers.recovery_ambiguous(&key) {
-                o.status = UiText::message(MessageId::SessionQueueLegacyProof);
-                continue;
-            }
             changed |= if r.action == QueueItemAction::Edit
                 && r.error.is_none()
                 && r.disposition == octarium_api::commands::QueueItemDisposition::Applied
@@ -860,99 +856,6 @@ mod tests {
                 "no fabricated prompt after recovery"
             );
         }
-    }
-
-    #[test]
-    fn legacy_receipt_proof_retains_original_payload_and_reports_block_without_import_or_replay() {
-        use octarium_api::DraftScope;
-        use octarium_api::{QueueRecoveryKey, SessionDraft, commands::QueuePayload};
-        use octarium_domain::ConversationDrafts;
-
-        use crate::controller::SessionDraftStore;
-
-        let (backend, mut snapshot, item) = fixture();
-        let mut items = Items::default();
-        items
-            .submit(
-                &(backend.clone() as BackendHandle),
-                &snapshot,
-                intent(&snapshot, &backend.service, &item, QueueItemAction::Edit),
-            )
-            .unwrap();
-        let request = backend.try_next().unwrap();
-        let key = QueueRecoveryKey {
-            operation: request.completion.id().clone(),
-            lease: item.lease().clone(),
-        };
-        let directory = tempfile::tempdir().unwrap();
-        let store = SessionDraftStore::new(
-            directory.path(),
-            DraftScope::new(
-                snapshot.key.workspace.backend.clone(),
-                snapshot.key.workspace.workspace.clone(),
-            ),
-        );
-        let document = SessionDraft::new(
-            0,
-            ConversationDrafts {
-                prompt: "original caption".into(),
-                ..Default::default()
-            },
-            vec![key.clone()],
-        );
-        let saved = store.commit_document(&snapshot.key, document).unwrap();
-        let mut composers = Composers::without_persistence();
-        composers.insert_loaded_test_draft(
-            snapshot.key.clone(),
-            store.clone().start().unwrap(),
-            saved.clone(),
-        );
-        let payloads = vec![QueuePayload {
-            text: "retained returned content".into(),
-            images: vec![],
-            mode: PromptMode::FollowUp,
-        }];
-        request
-            .completion
-            .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
-                request: request.completion.id().clone(),
-                operation: key.operation.clone(),
-                lease: item.lease().clone(),
-                item: item.clone(),
-                action: QueueItemAction::Edit,
-                disposition: QueueItemDisposition::Applied,
-                recovery: payloads.clone(),
-                error: None,
-            })))
-            .unwrap();
-        items.tick();
-        snapshot.revision += 1;
-        let snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
-        for _ in 0..4 {
-            assert!(!items.restore(&mut composers, &snapshots, &|_| false));
-            composers.tick();
-            items.tick();
-        }
-        let view = items.view(&snapshot, Some(&backend.service));
-        assert!(!view.paused);
-        assert_eq!(
-            view.status,
-            UiText::message(MessageId::SessionQueueLegacyProof)
-        );
-        assert!(!view.cards[0].mutable);
-        assert!(!items.is_settled());
-        assert_eq!(
-            items.originals[0].receipt.as_ref().unwrap().recovery,
-            payloads
-        );
-        assert_eq!(
-            store.load(&snapshot.key).unwrap(),
-            saved,
-            "no import/commit of ambiguous bytes"
-        );
-        assert!(!composers.item_receipt_durable(&key));
-        assert!(!composers.recovery_durable(&key));
-        assert!(backend.try_next().is_none(), "no replay, send or ACK");
     }
 
     #[test]

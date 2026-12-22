@@ -19,7 +19,6 @@ use octarium_wire::{
         WireFileCreateRequest, WireFileCreateScope, WireFileCreateValue,
     },
     ids::{WireBackendId, WireServiceId},
-    registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };
 
 use crate::ipc::fixtures::ScriptedControl;
@@ -54,15 +53,7 @@ fn peer(
     feature: bool,
     operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
 ) -> ScriptedControl {
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: WireBackendId {
-            value: "settings-import".into(),
-        },
-        format: CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
-    ScriptedControl::with_registry(artifact, move |request| {
+    ScriptedControl::with_registry(move |request| {
         if request.name.as_str() == OPERATION_BOOTSTRAP {
             return Some(completed(bootstrap(feature)));
         }

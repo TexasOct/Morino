@@ -231,10 +231,6 @@ impl Recoveries {
                                 format!("Returned work retained; local draft unavailable: {error}");
                             continue;
                         }
-                        if composers.recovery_ambiguous(&transfer.key) {
-                            transfer.status = "Legacy import proof has ambiguous ownership. Returned work retained; no import or ACK.".into();
-                            continue;
-                        }
                         if !composers.recovery_durable(&transfer.key) {
                             changed |=
                                 composers.import_recovery(&transfer.key, payloads, snapshot, true);
@@ -769,76 +765,63 @@ mod tests {
             settle(&mut composers);
         }
         #[test]
-        fn failed_persistence_never_authorizes_ack_and_legacy_proof_is_not_late_proof() {
-            for legacy in [false, true] {
-                let (mut recoveries, key, receiver) = custody();
-                let (disk, disk_requests) = RequestQueue::bounded(
-                    key.lease.service.clone(),
-                    std::num::NonZeroUsize::new(8).unwrap(),
-                );
-                let mut composers = Composers::without_persistence();
-                let document = SessionDraft::new(
-                    1,
-                    ConversationDrafts {
-                        prompt: "original".into(),
-                        ..Default::default()
+        fn failed_persistence_never_authorizes_ack() {
+            let (mut recoveries, key, receiver) = custody();
+            let (disk, disk_requests) = RequestQueue::bounded(
+                key.lease.service.clone(),
+                std::num::NonZeroUsize::new(8).unwrap(),
+            );
+            let mut composers = Composers::without_persistence();
+            let document = SessionDraft::new(
+                1,
+                ConversationDrafts {
+                    prompt: "original".into(),
+                    ..Default::default()
+                },
+                vec![],
+            );
+            composers.insert_loaded_test_draft(
+                key.lease.session.clone(),
+                Arc::new(DraftPort { queue: disk }),
+                document,
+            );
+            let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
+                &key.lease.session,
+            ));
+            let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
+            recoveries.discover_key(&key);
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+            let request = receiver.try_recv().unwrap();
+            request.completion.begin_execution().unwrap();
+            request
+                .completion
+                .complete(Ok(CommandResult::QueueRecoveryClaimed {
+                    request: request.completion.id().clone(),
+                    key: key.clone(),
+                    claim: RequestId {
+                        service: key.lease.service.clone(),
+                        sequence: 98,
                     },
-                    if legacy { vec![key.clone()] } else { vec![] },
-                );
-                composers.insert_loaded_test_draft(
-                    key.lease.session.clone(),
-                    Arc::new(DraftPort { queue: disk }),
-                    document,
-                );
-                let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
-                    &key.lease.session,
-                ));
-                let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
-                recoveries.discover_key(&key);
+                    payloads: batch("late"),
+                }))
+                .unwrap();
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+            composers.tick();
+            let request = disk_requests.try_recv().unwrap();
+            request.completion.begin_execution().unwrap();
+            request
+                .completion
+                .complete(Err(octarium_api::BackendError::new(
+                    ErrorCode::WriteFailed,
+                    "disk refused",
+                )))
+                .unwrap();
+            composers.tick();
+            for _ in 0..3 {
                 recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-                let request = receiver.try_recv().unwrap();
-                request.completion.begin_execution().unwrap();
-                request
-                    .completion
-                    .complete(Ok(CommandResult::QueueRecoveryClaimed {
-                        request: request.completion.id().clone(),
-                        key: key.clone(),
-                        claim: RequestId {
-                            service: key.lease.service.clone(),
-                            sequence: 98,
-                        },
-                        payloads: batch("late"),
-                    }))
-                    .unwrap();
-                recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-                composers.tick();
-                if legacy {
-                    assert!(
-                        disk_requests.try_recv().is_err(),
-                        "ambiguous legacy proof must neither append nor commit"
-                    );
-                    assert!(composers.recovery_ambiguous(&key));
-                } else {
-                    let request = disk_requests.try_recv().unwrap();
-                    request.completion.begin_execution().unwrap();
-                    request
-                        .completion
-                        .complete(Err(octarium_api::BackendError::new(
-                            ErrorCode::WriteFailed,
-                            "disk refused",
-                        )))
-                        .unwrap();
-                    composers.tick();
-                }
-                for _ in 0..3 {
-                    recoveries.tick(&mut composers, &snapshots, &|_| false, false);
-                }
-                assert!(!composers.recovery_durable(&key));
-                assert!(
-                    receiver.try_recv().is_err(),
-                    "failed/ambiguous import must never ACK"
-                );
             }
+            assert!(!composers.recovery_durable(&key));
+            assert!(receiver.try_recv().is_err(), "failed import must never ACK");
         }
     }
 }

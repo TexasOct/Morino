@@ -215,7 +215,6 @@ fn p1_exit_reason_tracks_diagnostics_explicit_stop_and_intentional_close() {
 #[test]
 fn p1_healthy_runtime_is_reused_across_turns_and_retained_when_observers_detach() {
     let mut h = harness();
-    h.worker.inner.retain_until_explicit_close();
     let key = open_and_attach(&mut h, "reuse-retain");
     let g1 = h.worker.attached_generation(&key).unwrap();
     let starts_before = h.trace.lock().unwrap().start_calls;

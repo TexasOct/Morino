@@ -14,10 +14,10 @@ use octarium_domain::{
 use octarium_sync::PoisonExt;
 
 use super::WorkspaceRegistryAdapter;
-use crate::persistence::{BackendStateError, BackendStateV7};
+use crate::persistence::{BackendState, BackendStateError};
 
 fn active_browser_workspace(
-    state: &BackendStateV7,
+    state: &BackendState,
     workspace: &WorkspaceId,
 ) -> Result<(), BackendStateError> {
     let definition = state

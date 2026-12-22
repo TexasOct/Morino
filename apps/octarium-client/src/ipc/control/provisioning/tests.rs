@@ -41,15 +41,7 @@ fn peer_at(
     service: ServiceId,
     operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
 ) -> ScriptedControl {
-    let artifact = octarium_wire::registry::WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId {
-            value: "settings-import".into(),
-        },
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
-    ScriptedControl::with_registry_at(artifact, (&service).into(), operations)
+    ScriptedControl::with_registry_at((&service).into(), operations)
 }
 
 fn expected() -> ServiceId {

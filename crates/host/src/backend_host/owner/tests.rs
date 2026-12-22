@@ -8,10 +8,8 @@ use octarium_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
 use super::*;
 use crate::domain::SessionId;
 use crate::domain::workspace::ProjectId;
-use crate::domain::workspace::ProjectMetadata;
 use crate::domain::workspace::WorkspaceDefinition;
 use crate::domain::workspace::WorkspaceId;
-use crate::persistence::UiStateV3;
 use crate::runtime::RuntimeCommandError;
 use crate::runtime::RuntimeStatus;
 use crate::runtime::RuntimeStopOutcome;
@@ -98,43 +96,11 @@ fn fixture(
     Arc<AtomicUsize>,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let mut state = UiStateV3::default();
+    let paths = SplitStorePaths::new(dir.path());
     let ids = [
         WorkspaceId::parse("owner-a").unwrap(),
         WorkspaceId::parse("owner-b").unwrap(),
     ];
-    for (index, id) in ids.iter().enumerate() {
-        let root = dir.path().join(format!("project-{index}"));
-        std::fs::create_dir(&root).unwrap();
-        let project = ProjectId::from_persisted_path(&root).unwrap();
-        state.projects.insert(
-            project.clone(),
-            ProjectMetadata {
-                id: project.clone(),
-                display_name: format!("Project {index}"),
-                description: None,
-            },
-        );
-        state.project_order.push(project.clone());
-        state.workspaces.insert(
-            id.clone(),
-            WorkspaceDefinition {
-                id: id.clone(),
-                project_id: project,
-                checkout: None,
-                name: format!("Workspace {index}"),
-                session_ids: vec![],
-            },
-        );
-        state.workspace_order.push(id.clone());
-        state.snapshots.insert(
-            id.clone(),
-            crate::workspaces::dock::WorkspaceSnapshot::for_workspace(id.clone(), &root),
-        );
-    }
-    let store = UiMetadataStore::new(dir.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
     let count = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&count);
     let dependencies = RuntimeDependencies::new(
@@ -145,13 +111,30 @@ fn fixture(
         Arc::new(|_| panic!("acquisition cannot read SDK")),
     );
     let owner = LocalBackendOwner::open(
-        &store,
-        &drafts,
+        &paths,
         Some(dir.path().join("sessions")),
         dependencies,
         NonZeroUsize::new(capacity).unwrap(),
     )
     .unwrap();
+    let registry = owner.registry();
+    for (index, id) in ids.iter().enumerate() {
+        let root = dir.path().join(format!("project-{index}"));
+        std::fs::create_dir(&root).unwrap();
+        let project = ProjectId::from_persisted_path(&root).unwrap();
+        registry
+            .register_project(root, format!("Project {index}"), None)
+            .unwrap();
+        registry
+            .register_workspace(WorkspaceDefinition {
+                id: id.clone(),
+                project_id: project,
+                checkout: None,
+                name: format!("Workspace {index}"),
+                session_ids: vec![],
+            })
+            .unwrap();
+    }
     let keys = ids.map(|workspace| WorkspaceKey {
         backend: owner.backend_id().clone(),
         workspace,
@@ -308,15 +291,6 @@ fn reacquisition_keeps_both_original_services_and_hidden_requests() {
     let SlotState::Ready(host_b) = &owner.slots[&keys[1]].state else {
         panic!("ready slot lost");
     };
-    assert!(
-        host_b
-            .shared_registry
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .projects
-            .contains(&project)
-    );
     assert_eq!(
         host_b.session_root_override,
         Some(dir.path().join("sessions"))

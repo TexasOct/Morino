@@ -28,9 +28,6 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     pub(super) state: BackendState<A>,
     pub(super) command_rx: RequestReceiver<Command, CommandResult>,
     pub(super) query_rx: RequestReceiver<OwnedQuery, QueryResult>,
-    pub(super) retain_until_close: bool,
-    #[cfg(test)]
-    pub(super) settled_clock: Option<std::time::Instant>,
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -207,12 +204,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         });
     }
-    /// Application-owned scopes retain healthy processes through quiet turns.
-    /// Explicit release and physical retirement keep their existing authority.
-    pub fn retain_until_explicit_close(&mut self) {
-        self.retain_until_close = true;
-    }
-
     /// Advancess the service by one bounded step: apply completed start/stop
     /// lifecycle outcomes, claim one runtime poll batch, route its events
     /// through the owning retained resources, and republish changed session
@@ -664,11 +655,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.advance_releases(std::time::Instant::now());
         self.advance_queue_controls(std::time::Instant::now());
-        let processed = self.run_once();
-        if !self.retain_until_close {
-            self.tick_settled_idle(self.settled_now());
-        }
-        processed
+        self.run_once()
     }
 
     fn tick_session_recoveries(&mut self, now: std::time::Instant) {

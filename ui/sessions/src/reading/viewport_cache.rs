@@ -103,28 +103,18 @@ pub struct Cache {
 
 impl Cache {
     pub fn open_bookmarks(root: PathBuf) -> Self {
-        Self::open_document(root, true)
+        let store = PrivateBlobStore::new(root.join("session-bookmarks-v1"), BUDGET);
+        let bytes = store.load().ok().flatten();
+        Self {
+            store: Some(Arc::new(store)),
+            markers: true,
+            entries: decode(bytes.as_deref(), true),
+            ..Self::default()
+        }
     }
     /// Preview content that never reaches disk.
     pub fn memory() -> Self {
         Self::default()
-    }
-    fn open_document(root: PathBuf, markers: bool) -> Self {
-        let store = PrivateBlobStore::new(
-            root.join(if markers {
-                "session-bookmarks-v1"
-            } else {
-                "transcript-cache-v1"
-            }),
-            BUDGET,
-        );
-        let bytes = store.load().ok().flatten();
-        Self {
-            store: Some(Arc::new(store)),
-            markers,
-            entries: decode(bytes.as_deref(), markers),
-            ..Self::default()
-        }
     }
 
     pub fn get(&self, key: &SessionKey) -> Option<Arc<Excerpt>> {
@@ -351,15 +341,6 @@ fn fixture_preview(key: SessionKey, service: octarium_api::ServiceId, since: Ins
     }
 }
 
-/// Drop the retired content cache from earlier builds. Preview text is
-/// process-local now, so `transcript-cache-v1` holds only stale excerpts; the
-/// durable half lives in `session-bookmarks-v1` and contains no text.
-pub fn remove_legacy_excerpt_cache(root: &std::path::Path) {
-    // Best effort: a missing directory, a foreign owner or a transient IO error
-    // never blocks startup. Nothing but our own discarded cache is removed.
-    let _ = std::fs::remove_dir_all(root.join("transcript-cache-v1"));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,23 +365,5 @@ mod tests {
         assert!(captured.capture.as_ref() == preview.entry.capture.as_ref());
         assert_eq!(captured.source, preview.entry.source);
         assert!(cache.pending.is_empty());
-    }
-
-    #[test]
-    fn the_retired_excerpt_cache_is_removed_and_bookmarks_survive() {
-        let root = tempfile::tempdir().unwrap();
-        let legacy = root.path().join("transcript-cache-v1");
-        std::fs::create_dir_all(&legacy).unwrap();
-        std::fs::write(legacy.join("previews.json"), b"[]").unwrap();
-        let bookmarks = root.path().join("session-bookmarks-v1");
-        std::fs::create_dir_all(&bookmarks).unwrap();
-        std::fs::write(bookmarks.join("previews.json"), b"[]").unwrap();
-
-        remove_legacy_excerpt_cache(root.path());
-
-        assert!(!legacy.exists());
-        assert!(bookmarks.join("previews.json").exists());
-        // Calling it again on a clean directory is a no-op.
-        remove_legacy_excerpt_cache(root.path());
     }
 }

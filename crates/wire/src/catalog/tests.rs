@@ -1023,7 +1023,7 @@ fn every_command_result_has_a_deep_nonempty_fixture_and_roundtrips() {
 #[test]
 fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
     let naming = WireWorkspaceNaming {
-        provenance: crate::workspace::naming::WireWorkspaceNameProvenance::LegacyPreserved,
+        provenance: crate::workspace::naming::WireWorkspaceNameProvenance::User,
         revision: 0,
         auto_name_settled: true,
     };
@@ -1146,10 +1146,6 @@ fn workspace_rename_receipts_reject_uncommitted_or_inconsistent_names() {
         },
         WireWorkspaceNaming {
             provenance: crate::workspace::naming::WireWorkspaceNameProvenance::FirstUserText,
-            ..valid.clone()
-        },
-        WireWorkspaceNaming {
-            provenance: crate::workspace::naming::WireWorkspaceNameProvenance::LegacyPreserved,
             ..valid
         },
     ] {

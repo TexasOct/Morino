@@ -179,15 +179,6 @@ mod tests {
                             }
                             serde_json::to_value(&registry).unwrap()
                         }
-                        "client.import" if shared_observation => {
-                            use octarium_wire::registry::{CLIENT_IMPORT_FORMAT, WireClientImport};
-                            serde_json::to_value(WireClientImport {
-                                schema: WIRE_SCHEMA_VERSION,
-                                backend: service(7).backend,
-                                format: CLIENT_IMPORT_FORMAT.into(),
-                                bytes: br#"{"version":4,"generation":"remote-client-v1","appearance":"system","themePreset":"teal","backends":[]}"#.to_vec(),
-                            }).unwrap()
-                        }
                         "registry.authority" if shared_observation => {
                             serde_json::json!({"backend_id": service(7).backend, "generation": "fixture-registry", "revision": 0, "session_epochs": {}, "projects": {}, "workspaces": {}})
                         }
@@ -335,7 +326,7 @@ mod tests {
                 workspace_naming: HashMap::from([(
                     "memory-workspace".into(),
                     WireWorkspaceNaming {
-                        provenance: WireWorkspaceNameProvenance::LegacyPreserved,
+                        provenance: WireWorkspaceNameProvenance::User,
                         revision: 0,
                         auto_name_settled: true,
                     },

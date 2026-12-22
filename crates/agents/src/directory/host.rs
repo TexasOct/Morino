@@ -125,7 +125,7 @@ impl DirectoryHost {
                     &scope.workspace,
                     request.session.clone(),
                     Some(selected.as_str()),
-                    self.directory.legacy.as_str(),
+                    self.directory.default_agent.as_str(),
                 )
             };
             let (agent, revision) = binding.map_err(|e| AgentStartError::InvalidResume {

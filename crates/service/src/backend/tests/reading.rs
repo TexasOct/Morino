@@ -634,7 +634,7 @@ fn find_state_file(root: &Path) -> Option<PathBuf> {
             }
         } else if path
             .file_name()
-            .is_some_and(|name| name == "backend-state-v1.json")
+            .is_some_and(|name| name == octarium_store::persistence::BACKEND_REGISTRY_FILE_NAME)
         {
             return Some(path);
         }

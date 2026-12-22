@@ -1611,26 +1611,6 @@ impl GitReader {
                     return Ok(());
                 }
                 let page_full = incoming.value.log.len() >= count;
-                // A legacy backend or mock that ignores `skip` resends from 0:
-                // widen `Latest(skip + count)` once when more commits remain.
-                if skip > 0 && incoming.value.log.first() == previous.value.log.first() {
-                    if incoming.value.log.len() > previous.value.log.len() {
-                        self.view.log_offset = 0;
-                        self.view.log_has_older = incoming.value.log.len() >= skip + count;
-                        self.view.snapshot = Some(Arc::new(incoming));
-                    } else if incoming.value.log.len() >= count && skip + count <= 5000 {
-                        self.submit(GitIntent {
-                            scope: scope.clone(),
-                            generation: self.view.generation,
-                            action: GitAction::Log(GitLogPage::Latest(skip + count)),
-                        });
-                    } else {
-                        self.view.log_offset = 0;
-                        self.view.log_has_older = false;
-                        self.view.snapshot = Some(Arc::new(incoming));
-                    }
-                    return Ok(());
-                }
                 let mut combined = previous.value.log.clone();
                 let mut seen: std::collections::HashSet<String> =
                     combined.iter().map(|c| c.oid.clone()).collect();

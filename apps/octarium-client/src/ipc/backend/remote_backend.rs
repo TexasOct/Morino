@@ -257,9 +257,7 @@ impl Backend for RemoteBackend {
     }
 
     fn supports_strict_history_anchor(&self) -> bool {
-        self.bootstrap.capabilities.features.iter().any(|feature| {
-            feature == octarium_wire::conversation::FEATURE_HISTORY_PAGE_STRICT_ANCHOR
-        })
+        true
     }
 
     fn permission_consumer(
@@ -380,19 +378,6 @@ impl Backend for RemoteBackend {
     }
 
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
-        if matches!(
-            &query,
-            Query::SessionHistoryPage {
-                strict_anchor: true,
-                ..
-            }
-        ) && !self.supports_strict_history_anchor()
-        {
-            return Err(BackendError::new(
-                ErrorCode::Unsupported,
-                "daemon does not support strict history anchors",
-            ));
-        }
         self.queries.submit(query)
     }
 

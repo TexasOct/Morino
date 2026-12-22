@@ -101,24 +101,6 @@ impl ClientControl {
         &self.client
     }
 
-    /// Fetch the migration artifact through the original control lane.
-    pub fn client_import(&self, backend: &octarium_api::BackendId) -> Result<Vec<u8>, RemoteError> {
-        Ok(octarium_ui_core::store::client_import::fetch(
-            &self.client.requests,
-            backend,
-        )?)
-    }
-
-    pub(crate) async fn client_import_async(
-        &self,
-        backend: &octarium_api::BackendId,
-    ) -> Result<Vec<u8>, RemoteError> {
-        Ok(
-            octarium_ui_core::store::client_import::fetch_async(&self.client.requests, backend)
-                .await?,
-        )
-    }
-
     /// Select a live control lane before admitting a NEW operation. This is a
     /// background-only handshake, shared across clones. No failed call is replayed.
     pub fn control_client(&self) -> Result<Arc<RemoteClient>, RemoteError> {
@@ -438,6 +420,7 @@ impl ClientControl {
         crate::RemoteWorkspace::open_key_with_connector(self.connector.clone(), key)
     }
 
+    #[cfg(test)]
     pub(crate) async fn open_workspace_key_async<F: std::future::Future<Output = ()>>(
         &self,
         key: octarium_api::WorkspaceKey,
@@ -480,27 +463,8 @@ impl ClientControl {
             &octarium_domain::workspace::ProjectId,
         )>,
         selection_id: u64,
-        sleep: impl FnMut(std::time::Duration) -> F,
+        _sleep: impl FnMut(std::time::Duration) -> F,
     ) -> Result<Arc<crate::RemoteWorkspace>, RemoteError> {
-        if !self
-            .bootstrap
-            .capabilities
-            .features
-            .iter()
-            .any(|feature| feature == octarium_wire::catalog::FEATURE_SHARED_WORKSPACE_OBSERVATION)
-        {
-            return match expected {
-                Some((daemon, project)) => {
-                    self.open_workspace_key_at_async(key, daemon, project, selection_id, sleep)
-                        .await
-                }
-                None => {
-                    self.open_workspace_key_async(key, Some(selection_id), sleep)
-                        .await
-                }
-            }
-            .map(Arc::new);
-        }
         if let Some((expected, _)) = expected
             && self.daemon_service_id()? != *expected
         {

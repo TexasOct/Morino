@@ -56,11 +56,9 @@ pub struct CapturedRow {
 /// A local excerpt candidate, not a daemon source proof. Contains no `RowId`.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct CapturedViewport {
-    /// Intent at capture. Legacy excerpts have no intent: use normal open policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Intent at capture.
     pub following: Option<bool>,
     /// Identity only; old publication stamps are never promoted to durable evidence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bookmark: Option<octarium_api::MessageKey>,
     pub rows: Vec<CapturedRow>,
     pub anchor: ProseLocation,

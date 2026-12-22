@@ -47,7 +47,7 @@ pub fn reading_column() -> View {
     view()
         .flex_col()
         .w_full()
-        .max_w(px(dimension::READING_MAX))
+        .max_w(px(dimension::READING))
         .mx(auto())
         .min_w(px(0.0))
         .px(px(dimension::READING_INSET_X))

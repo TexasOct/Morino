@@ -10,7 +10,6 @@ pub enum WireWorkspaceNameProvenance {
     Placeholder,
     FirstUserText,
     User,
-    LegacyPreserved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -30,9 +29,6 @@ impl From<&WorkspaceNaming> for WireWorkspaceNaming {
                     WireWorkspaceNameProvenance::FirstUserText
                 }
                 WorkspaceNameProvenance::User => WireWorkspaceNameProvenance::User,
-                WorkspaceNameProvenance::LegacyPreserved => {
-                    WireWorkspaceNameProvenance::LegacyPreserved
-                }
             },
             revision: value.revision,
             auto_name_settled: value.auto_name_settled,
@@ -46,9 +42,6 @@ impl WireWorkspaceNaming {
             WireWorkspaceNameProvenance::Placeholder => WorkspaceNameProvenance::Placeholder,
             WireWorkspaceNameProvenance::FirstUserText => WorkspaceNameProvenance::FirstUserText,
             WireWorkspaceNameProvenance::User => WorkspaceNameProvenance::User,
-            WireWorkspaceNameProvenance::LegacyPreserved => {
-                WorkspaceNameProvenance::LegacyPreserved
-            }
         };
         if self.auto_name_settled == (provenance == WorkspaceNameProvenance::Placeholder) {
             return Err(WireBackendError::invalid(

@@ -277,9 +277,10 @@ impl ProcessHost for SupervisorProcessHost {
         if !summary.running {
             let client = self.client.clone();
             let id = summary.id.clone();
-            let _ = run_on_runtime(&self.runtime, async move {
-                client.proc_close(id, 100).await
-            });
+            let _ = run_on_runtime(
+                &self.runtime,
+                async move { client.proc_close(id, 100).await },
+            );
             return Ok(None);
         }
         let stdio = self.build_active(
@@ -345,7 +346,10 @@ fn bridge_attached(
                         if stdin_frozen.load(Ordering::Acquire) {
                             break;
                         }
-                        if stdin_tx.blocking_send(WriterCmd::Write(buf[..n].to_vec())).is_err() {
+                        if stdin_tx
+                            .blocking_send(WriterCmd::Write(buf[..n].to_vec()))
+                            .is_err()
+                        {
                             break;
                         }
                     }

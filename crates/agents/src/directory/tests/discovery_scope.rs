@@ -57,7 +57,9 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
     )
     .unwrap()
     .scoped(f.registry.clone(), f.workspace.clone());
-    let before = std::fs::read(f.paths.backend_state_path("agents")).unwrap();
+    let before = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+        .unwrap()
+        .unwrap();
     let saved = directory
         .composite_catalog()
         .saved_sessions(&f.root, &f.root)
@@ -84,7 +86,9 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
     assert!(directory.routing_cache().is_empty());
     assert!(directory.confirmed_native_bindings().is_empty());
     assert_eq!(
-        std::fs::read(f.paths.backend_state_path("agents")).unwrap(),
+        octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+            .unwrap()
+            .unwrap(),
         before
     );
     let accepted = directory.composite_catalog().admit_sessions(saved).unwrap();

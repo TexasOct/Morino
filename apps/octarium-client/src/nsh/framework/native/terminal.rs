@@ -575,11 +575,6 @@ impl Grid {
 
     /// Invalidate only what a replaced frame changed, in view coordinates.
     fn invalidate(&self, damage: paint::Damage) {
-        let damage = if octarium_ui_terminal::perf::legacy() {
-            paint::Damage::All
-        } else {
-            damage
-        };
         match damage {
             paint::Damage::All => {
                 octarium_ui_terminal::perf::count(

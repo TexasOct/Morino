@@ -18,7 +18,6 @@ impl AppearancePreference {
 pub enum ThemePreset {
     Original,
     #[default]
-    #[serde(alias = "teal", alias = "cyan")]
     Blue,
     Indigo,
     Violet,
@@ -69,17 +68,6 @@ mod tests {
             assert_eq!(
                 serde_json::from_value::<ThemePreset>(encoded).unwrap(),
                 preset
-            );
-        }
-    }
-
-    #[test]
-    fn removed_teal_and_cyan_presets_deserialize_to_default_blue() {
-        for legacy in ["\"teal\"", "\"cyan\""] {
-            assert_eq!(
-                serde_json::from_str::<ThemePreset>(legacy).unwrap(),
-                ThemePreset::Blue,
-                "legacy preset {legacy}"
             );
         }
     }

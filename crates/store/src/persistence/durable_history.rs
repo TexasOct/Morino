@@ -268,9 +268,8 @@ impl DurableHistoryStore {
 
         let start = entries.len().saturating_sub(MAX_DURABLE_HISTORY_ENTRIES);
         let slice = &entries[start..];
-        let final_truncated = truncated
-            || start > 0
-            || slice.first().is_some_and(|meta| meta.parent_id.is_some());
+        let final_truncated =
+            truncated || start > 0 || slice.first().is_some_and(|meta| meta.parent_id.is_some());
 
         let write_txn = db
             .begin_write()
@@ -299,7 +298,9 @@ impl DurableHistoryStore {
                 let (_, encoded) = StoredEntryRecord::from_meta(meta);
                 entries_table
                     .insert(seq, encoded.as_slice())
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                    .map_err(|error| {
+                        BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                    })?;
                 if let Some(id) = meta.id.as_deref().filter(|id| !id.is_empty()) {
                     id_table.insert(id, seq).map_err(|error| {
                         BackendError::new(ErrorCode::WriteFailed, error.to_string())
@@ -401,7 +402,9 @@ impl DurableHistoryStore {
                 let (_, encoded) = StoredEntryRecord::from_meta(entry);
                 entries_table
                     .insert(seq, encoded.as_slice())
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                    .map_err(|error| {
+                        BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                    })?;
                 if let Some(id) = entry.id.as_deref().filter(|id| !id.is_empty()) {
                     id_table.insert(id, seq).map_err(|error| {
                         BackendError::new(ErrorCode::WriteFailed, error.to_string())
@@ -463,9 +466,9 @@ impl DurableHistoryStore {
                 .open_table(ID_INDEX_TABLE)
                 .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
             let to_remove: Vec<(u64, Option<String>)> = {
-                let iter = entries_table
-                    .range(retire_from_seq..)
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                let iter = entries_table.range(retire_from_seq..).map_err(|error| {
+                    BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                })?;
                 let mut rows = Vec::new();
                 for item in iter {
                     let (key, value) = item.map_err(|error| {
@@ -479,9 +482,9 @@ impl DurableHistoryStore {
                 rows
             };
             for (seq, id) in to_remove {
-                entries_table
-                    .remove(seq)
-                    .map_err(|error| BackendError::new(ErrorCode::WriteFailed, error.to_string()))?;
+                entries_table.remove(seq).map_err(|error| {
+                    BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                })?;
                 if let Some(id) = id.as_deref().filter(|id| !id.is_empty()) {
                     let _ = id_table.remove(id);
                 }
@@ -1000,8 +1003,7 @@ fn read_existing_epoch(write_txn: &redb::WriteTransaction) -> u64 {
     let Ok(Some(guard)) = table.get(META_KEY) else {
         return 0;
     };
-    serde_json::from_slice::<DurableHistoryMeta>(guard.value())
-        .map_or(0, |meta| meta.epoch)
+    serde_json::from_slice::<DurableHistoryMeta>(guard.value()).map_or(0, |meta| meta.epoch)
 }
 
 fn prune_oldest(root: &Path, max_files: usize, keep: &Path) {
@@ -1109,7 +1111,11 @@ mod tests {
         };
         match store.read_page(&session, &loc, &after_query).unwrap() {
             DurablePageOutcome::Page(page) => {
-                let ids: Vec<_> = page.entries.iter().filter_map(|e| e.id.as_deref()).collect();
+                let ids: Vec<_> = page
+                    .entries
+                    .iter()
+                    .filter_map(|e| e.id.as_deref())
+                    .collect();
                 assert_eq!(ids, vec!["e-4", "e-5", "e-6"]);
                 assert!(page.has_older);
                 assert!(!page.has_newer);
@@ -1176,7 +1182,11 @@ mod tests {
         };
         match store.read_page(&session, &loc, &tail_query).unwrap() {
             DurablePageOutcome::Page(page) => {
-                let ids: Vec<_> = page.entries.iter().filter_map(|e| e.id.as_deref()).collect();
+                let ids: Vec<_> = page
+                    .entries
+                    .iter()
+                    .filter_map(|e| e.id.as_deref())
+                    .collect();
                 assert_eq!(ids, vec!["e-3", "e-4"]);
             }
             other => panic!("expected page, got {other:?}"),
@@ -1223,7 +1233,12 @@ mod tests {
         fs::write(&path, b"not a valid redb file").unwrap();
 
         assert!(store.read_meta(&session, &loc).unwrap().is_none());
-        assert!(store.read_tail_window(&session, &loc, 10).unwrap().is_none());
+        assert!(
+            store
+                .read_tail_window(&session, &loc, 10)
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
             store
                 .read_page(&session, &loc, &DurablePageQuery::tail(10))

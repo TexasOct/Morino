@@ -20,7 +20,6 @@ use octarium_ui_core::store::private::{
     hex_digest, lock_document, private_directory, sync_directory,
 };
 
-const PAYLOAD_VERSION: u32 = 1;
 const HANDOFF_VERSION: u32 = 2;
 const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -110,11 +109,7 @@ impl SessionDraftStore {
         }
         let document: Document = serde_json::from_slice(&bytes)
             .map_err(|error| storage(ErrorCode::ReadFailed, error))?;
-        let valid_version = matches!(
-            (document.version, document.handoff.is_some()),
-            (PAYLOAD_VERSION, false) | (HANDOFF_VERSION, true)
-        );
-        if !valid_version || document.key != *key {
+        if document.version != HANDOFF_VERSION || document.key != *key {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "invalid session draft document identity or version",
@@ -210,11 +205,7 @@ impl SessionDraftStore {
             BackendError::new(ErrorCode::Closed, "session draft revision exhausted")
         })?;
         let document = Document {
-            version: if handoff.is_some() {
-                HANDOFF_VERSION
-            } else {
-                PAYLOAD_VERSION
-            },
+            version: HANDOFF_VERSION,
             key: key.clone(),
             revision,
             drafts: Drafts::from(drafts.clone()),

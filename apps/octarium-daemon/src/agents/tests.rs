@@ -181,7 +181,10 @@ async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() 
     let launcher = dir.path().join("claude");
     std::fs::write(
         &launcher,
-        format!("#!/bin/sh\nexec node '{}' normal \"$@\"\n", script.display()),
+        format!(
+            "#!/bin/sh\nexec node '{}' normal \"$@\"\n",
+            script.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -287,7 +290,10 @@ async fn supervised_claude_survives_daemon_handoff_and_continues_live_session() 
 
     let list_after = client.proc_list().await.unwrap();
     assert_eq!(list_after.len(), 1);
-    assert_eq!(list_after[0].pid, pid1, "must continue the exact same Claude PID");
+    assert_eq!(
+        list_after[0].pid, pid1,
+        "must continue the exact same Claude PID"
+    );
 
     // Explicit stop terminates the supervised child.
     tokio::task::spawn_blocking(move || {
@@ -324,7 +330,10 @@ async fn supervised_acp_survives_daemon_handoff_without_cancel_request() {
     let config = AcpAgentConfig::new("python3")
         .arg(script.display().to_string())
         .arg("normal")
-        .env("MORINO_ACP_FIXTURE_METHOD_LOG", method_log.display().to_string());
+        .env(
+            "MORINO_ACP_FIXTURE_METHOD_LOG",
+            method_log.display().to_string(),
+        );
     const TEST_PRODUCT: Product = Product::new("acp-sup-test", ".acp-sup-test", None, &["PATH"]);
 
     let client = process_supervisor::container::client::ContainerClient::connect(&sock);
@@ -420,7 +429,10 @@ async fn supervised_acp_survives_daemon_handoff_without_cancel_request() {
 
     let list_after = client.proc_list().await.unwrap();
     assert_eq!(list_after.len(), 1);
-    assert_eq!(list_after[0].pid, pid1, "must continue the exact same ACP PID");
+    assert_eq!(
+        list_after[0].pid, pid1,
+        "must continue the exact same ACP PID"
+    );
 
     let methods = std::fs::read_to_string(&method_log).unwrap_or_default();
     let parsed_methods: Vec<String> = methods
@@ -428,11 +440,21 @@ async fn supervised_acp_survives_daemon_handoff_without_cancel_request() {
         .filter_map(|line| {
             serde_json::from_str::<serde_json::Value>(line)
                 .ok()
-                .and_then(|v| v.get("method").and_then(serde_json::Value::as_str).map(str::to_owned))
+                .and_then(|v| {
+                    v.get("method")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
         })
         .collect();
-    let init_count = parsed_methods.iter().filter(|m| m.as_str() == "initialize").count();
-    assert_eq!(init_count, 1, "adopted ACP session must not re-initialize: {methods}");
+    let init_count = parsed_methods
+        .iter()
+        .filter(|m| m.as_str() == "initialize")
+        .count();
+    assert_eq!(
+        init_count, 1,
+        "adopted ACP session must not re-initialize: {methods}"
+    );
     assert!(
         !parsed_methods.iter().any(|m| m.contains("cancel")),
         "handoff freeze must prevent $/cancel_request on retiring drop: {methods}"
@@ -473,10 +495,8 @@ async fn unplanned_crash_reaps_orphan_pipes_safely() {
     assert_eq!(client.proc_list().await.unwrap().len(), 1);
     assert!(!client.proc_list().await.unwrap()[0].clean_handoff);
 
-    let ph = process_host::SupervisorProcessHost::new(
-        client.clone(),
-        tokio::runtime::Handle::current(),
-    );
+    let ph =
+        process_host::SupervisorProcessHost::new(client.clone(), tokio::runtime::Handle::current());
     assert_eq!(ph.load_handoff_inventory().await, 0);
     assert!(
         client.proc_list().await.unwrap().is_empty(),
@@ -506,7 +526,10 @@ async fn supervised_codex_survives_daemon_handoff_and_continues_live_session() {
     let launcher = dir.path().join("codex");
     std::fs::write(
         &launcher,
-        format!("#!/bin/sh\nexec node '{}' normal \"$@\"\n", script.display()),
+        format!(
+            "#!/bin/sh\nexec node '{}' normal \"$@\"\n",
+            script.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -820,7 +843,10 @@ for line in sys.stdin:
 
     let list_after = client.proc_list().await.unwrap();
     assert_eq!(list_after.len(), 1);
-    assert_eq!(list_after[0].pid, pid1, "must continue the exact same Pi PID");
+    assert_eq!(
+        list_after[0].pid, pid1,
+        "must continue the exact same Pi PID"
+    );
 
     tokio::task::spawn_blocking(move || {
         let _ = host2.stop(&session_id2, std::time::Duration::from_secs(2));

@@ -633,7 +633,7 @@ fn SharedEdges() -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
-        .max_w(px(dimension::READING_MAX))
+        .max_w(px(dimension::READING))
         .mx(auto())
         .px(px(dimension::READING_INSET_X))
         .child(each(
@@ -725,8 +725,7 @@ fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
             .unwrap()
             .0;
         let right = mount.origin(bubble).0 + mount.frames[&bubble].size.width.0;
-        let expected =
-            (width + width.min(dimension::READING_MAX)) / 2.0 - dimension::READING_INSET_X;
+        let expected = (width + width.min(dimension::READING)) / 2.0 - dimension::READING_INSET_X;
         assert!(
             (right - expected).abs() < 0.2,
             "user edge {right} != {expected}"

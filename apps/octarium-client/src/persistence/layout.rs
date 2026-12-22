@@ -97,7 +97,6 @@ impl SurfaceLayoutStore {
     }
 
     /// Loads every stored workspace layout plus the last active workspace key.
-    /// Accepts both the multi-workspace envelope and a legacy single V2 layout.
     pub fn load_all(
         &self,
     ) -> Result<(Option<String>, HashMap<String, FrameLayoutDocument>), BackendError> {
@@ -118,14 +117,6 @@ impl SurfaceLayoutStore {
                 .collect();
             let active = multi.active_workspace.filter(|key| valid.contains_key(key));
             return Ok((active, valid));
-        }
-        if let Ok(single) = FrameLayoutDocument::from_json(&raw) {
-            let active = single.workspace_scope.clone();
-            let mut map = HashMap::new();
-            if let Some(id) = single.workspace_scope.clone() {
-                map.insert(id, single);
-            }
-            return Ok((active, map));
         }
         Ok((None, HashMap::new()))
     }
@@ -199,23 +190,31 @@ impl SurfaceLayoutStore {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use octarium_ui_surface::frame::{PaneSnapshot, SCHEMA_VERSION, TilingSnapshot};
+    use octarium_ui_surface::frame::{PaneSnapshot, SCHEMA_VERSION, StageSnapshot, TilingSnapshot};
 
     fn doc(scope: &str) -> FrameLayoutDocument {
+        let tiling = TilingSnapshot::Leaf { leaf_id: 0 };
+        let panes = vec![PaneSnapshot {
+            leaf_id: 0,
+            items: vec![],
+            selected: None,
+        }];
         FrameLayoutDocument {
             schema_version: SCHEMA_VERSION,
             workspace_scope: Some(scope.into()),
-            tiling: TilingSnapshot::Leaf { leaf_id: 0 },
-            panes: vec![PaneSnapshot {
-                leaf_id: 0,
-                items: vec![],
-                selected: None,
-            }],
+            tiling: tiling.clone(),
+            panes: panes.clone(),
             active_leaf: Some(0),
             drawer: Default::default(),
             maximized_leaf: None,
-            stages: Vec::new(),
-            active_stage: None,
+            stages: vec![StageSnapshot {
+                stage_id: 0,
+                tiling,
+                panes,
+                active_leaf: Some(0),
+                maximized_leaf: None,
+            }],
+            active_stage: Some(0),
         }
     }
 
@@ -238,15 +237,6 @@ mod tests {
         assert_eq!(active.as_deref(), Some("w2"));
         assert_eq!(restored.get("w1"), Some(&w1));
         assert_eq!(restored.get("w2"), Some(&w2));
-
-        // Backward-compatible single V2 layout read.
-        store
-            .inner
-            .directory
-            .write(STEM, w1.to_json().as_bytes())
-            .unwrap();
-        assert_eq!(store.load().unwrap(), Some(w1.clone()));
-        assert_eq!(store.load_all().unwrap().1.get("w1"), Some(&w1));
 
         let mut stale = w1;
         stale.schema_version -= 1;

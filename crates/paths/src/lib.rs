@@ -65,9 +65,6 @@ impl UserPaths {
     pub fn data(&self) -> &Path {
         &self.data
     }
-    pub fn metadata(&self) -> PathBuf {
-        self.data.join("ui-metadata.json")
-    }
     pub fn sessions(&self) -> &Path {
         &self.sessions
     }
@@ -195,7 +192,6 @@ mod tests {
         });
         let expected_root = default_root(Path::new("/users/example"), cfg!(target_os = "ios"));
         assert_eq!(paths.root(), expected_root);
-        assert_eq!(paths.metadata(), expected_root.join("ui-metadata.json"));
         assert_eq!(paths.sessions(), expected_root.join("sessions"));
         assert_eq!(paths.client(), expected_root.join("client"));
         assert_eq!(paths.runtime(), expected_root.join("run"));
@@ -252,10 +248,6 @@ mod tests {
             "MORINO_SESSION_DIR" => Some("/isolated/history".into()),
             _ => None,
         });
-        assert_eq!(
-            paths.metadata(),
-            Path::new("/isolated/data/ui-metadata.json")
-        );
         assert_eq!(paths.sessions(), Path::new("/isolated/history"));
         assert_eq!(paths.client(), Path::new("/isolated/data/client"));
         assert_eq!(paths.runtime(), Path::new("/isolated/data/run"));

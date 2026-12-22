@@ -626,9 +626,9 @@ fn alias_invalidations(
                 .map(strip_windows_verbatim)
                 .is_ok_and(|canonical| {
                     canonical != strip_windows_verbatim(root.join(path))
-                        && changed.iter().any(|changed| {
-                            canonical == strip_windows_verbatim(root.join(changed))
-                        })
+                        && changed
+                            .iter()
+                            .any(|changed| canonical == strip_windows_verbatim(root.join(changed)))
                 })
         })
         .cloned()

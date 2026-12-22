@@ -69,19 +69,6 @@ pub struct WireProjectValidation {
     pub schema: u32,
     pub path: crate::ids::WirePath,
 }
-pub const OPERATION_CLIENT_IMPORT: &str = "client.import";
-/// A one-time transfer of the already-versioned client persistence artifact.
-/// This is not a domain message: only the named client document codec may
-/// interpret the bytes. Backend definitions remain separate registry DTOs.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct WireClientImport {
-    pub schema: u32,
-    pub backend: WireBackendId,
-    pub format: String,
-    pub bytes: Vec<u8>,
-}
-pub const CLIENT_IMPORT_FORMAT: &str = "octarium-client-state-v4";
-pub const MAX_CLIENT_IMPORT_BYTES: usize = 1024 * 1024;
 pub const OPERATION_REGISTRY_REMOVE: &str = "registry.remove_captured";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireRegistryRemoval {

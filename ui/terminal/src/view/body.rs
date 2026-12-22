@@ -157,7 +157,7 @@ fn initialize(
                 return;
             }
             crate::perf::count(crate::perf::Counter::PollTick);
-            if active.get() || crate::perf::legacy() {
+            if active.get() {
                 parked.set(0);
             } else {
                 parked.set(parked.get().saturating_add(1));

@@ -27,7 +27,7 @@ pub(crate) fn fixture_with_dependencies(
     let host = crate::backend::host::Host::open(
         StartupConfig {
             session_root_override: Some(dir.path().join("sessions")),
-            metadata_path: dir.path().join("metadata.json"),
+            data_dir: dir.path().to_path_buf(),
         },
         Epoch(1),
         dependencies,

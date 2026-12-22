@@ -567,12 +567,12 @@ impl ReadJob {
     fn open_view(
         &self,
         source: Arc<Source>,
-        reuse_legacy: bool,
+        reuse_local_view: bool,
     ) -> Result<(u64, Reader), BackendError> {
         self.fence.validate()?;
         let mut state = self.owner.0.lock().map_err(|_| reset())?;
         let now = Instant::now();
-        if reuse_legacy
+        if reuse_local_view
             && self.fence.connection.is_none()
             && let Some((&id, slot)) = state.views.iter().find(|(_, slot)| {
                 Arc::ptr_eq(&slot.source, &source)
@@ -836,7 +836,7 @@ impl ReadJob {
             log(stage, native_cause(&error), None);
             map_error(error)
         };
-        let (id, cursor, existing, source, reuse_legacy) =
+        let (id, cursor, existing, source, reuse_local_view) =
             if let Some((id, cursor, reader, source)) = self.before.as_ref() {
                 (
                     *id,
@@ -975,11 +975,11 @@ impl ReadJob {
             .validate()
             .and_then(|()| validate_connection(self.fence.connection.as_ref()))
             .map_err(|error| read_error(history_authority_cause(&error), error))?;
-        // Keep the native read serialized through token publication (legacy
+        // Keep the native read serialized through token publication (local
         // indexed calls can share a view). No registry lock was held during IO.
         let (id, reader) = match existing {
             Some(reader) => (id, reader),
-            None => self.open_view(source.clone(), reuse_legacy)?,
+            None => self.open_view(source.clone(), reuse_local_view)?,
         };
         let mut view = reader.lock().map_err(|_| reset())?;
         let mut page = page;

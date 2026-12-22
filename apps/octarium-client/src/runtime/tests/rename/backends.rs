@@ -31,16 +31,7 @@ fn peer_at(
         },
         epoch: capture.service.epoch,
     };
-    ScriptedControl::with_registry_at(
-        WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: service.backend.clone(),
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        service,
-        operations,
-    )
+    ScriptedControl::with_registry_at(service, operations)
 }
 fn completed(value: impl serde::Serialize) -> Outcome {
     Outcome::Completed {

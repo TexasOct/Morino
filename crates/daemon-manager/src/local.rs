@@ -117,7 +117,10 @@ pub(crate) fn config(profile: &LocalProfile) -> Result<Config, ManagementError> 
         launch,
     })
 }
-pub(crate) fn rpc(profile: &LocalProfile, request: &str) -> Result<ManagementSnapshot, ManagementError> {
+pub(crate) fn rpc(
+    profile: &LocalProfile,
+    request: &str,
+) -> Result<ManagementSnapshot, ManagementError> {
     let directory = profile.directory()?;
     let result = match request {
         "observe" => process_supervisor::control::observe(&directory),
@@ -336,11 +339,6 @@ pub(crate) fn ensure(profile: &LocalProfile) -> Result<(), ManagementError> {
             Err(e) => return Err(e.into()),
         }
     };
-    // Earlier versions pinned absolute launch paths and the ambient environment
-    // in this file. A deployment holds no host-specific state any more, so the
-    // document is dead weight that could only block a moved or upgraded
-    // installation.
-    let _ = fs::remove_file(directory.join("deployment.json"));
     match rpc(profile, "ensure") {
         Ok(snapshot) => return check_snapshot(snapshot),
         Err(e) if e.kind() == FailureKind::Unavailable => {}
@@ -507,7 +505,7 @@ mod tests {
     };
     use octarium_paths::private::DeploymentLock;
 
-    use super::{diagnostic_file, ensure, read_json};
+    use super::{diagnostic_file, read_json};
 
     struct Fake {
         calls: AtomicUsize,
@@ -597,34 +595,6 @@ mod tests {
             !directory.join("deployment.json").exists(),
             "no endpoint, executable or environment is written next to the user data"
         );
-    }
-
-    #[test]
-    fn launching_drops_a_legacy_pin_before_spawning() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
-        let data = root.join("data");
-        let profile = LocalProfile::managed(
-            root.join("daemon.sock"),
-            LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions")),
-        );
-        let directory = profile.directory().unwrap();
-        fs::create_dir_all(&directory).unwrap();
-        let legacy = directory.join("deployment.json");
-        // What an earlier version wrote: absolute launch paths of another install.
-        fs::write(
-            &legacy,
-            br#"{"socket":"/elsewhere/daemon.sock","launch":{"daemon":"/old/daemon","supervisor":"/old/supervisor","data":"/old/data","sessions":"/old/sessions","environment":{"PATH":"/old/bin"}}}"#,
-        )
-        .unwrap();
-        let error = ensure(&profile).unwrap_err();
-        assert_eq!(error.kind(), FailureKind::Startup);
-        assert!(
-            error.detail().starts_with("/no/supervisor"),
-            "the recorded path is never reused: {}",
-            error.detail()
-        );
-        assert!(!legacy.exists(), "host-specific launch state is not kept");
     }
 
     #[test]

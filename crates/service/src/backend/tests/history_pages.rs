@@ -1140,26 +1140,10 @@ fn open_backend_at_dir(
     fs::create_dir_all(&project_root).unwrap();
     let session_root = root.join("sessions");
     fs::create_dir_all(&session_root).unwrap();
-    let metadata_path = root.join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
     let backend_id = BackendId::parse("local-test").unwrap();
-    let paths = crate::persistence::paths_for_metadata_store(&metadata);
-    let registry = if crate::persistence::load_activation(&paths)
-        .unwrap()
-        .is_some()
-    {
-        WorkspaceRegistryAdapter::open_published(paths, generation_name, backend_id.clone())
-            .unwrap()
-    } else {
-        WorkspaceRegistryAdapter::migrate_and_open(
-            &metadata,
-            &drafts,
-            generation_name,
-            backend_id.clone(),
-        )
-        .unwrap()
-    };
+    let paths = crate::persistence::SplitStorePaths::new(root);
+    let registry =
+        WorkspaceRegistryAdapter::open_or_init(paths, generation_name, backend_id.clone()).unwrap();
     let workspace_id = WorkspaceId::parse("ws-main").unwrap();
     if registry.snapshot().workspaces.is_empty() {
         let octarium_api::commands::CommandResult::ProjectRegistered(project) = registry
@@ -2416,7 +2400,8 @@ fn durable_history_cold_reopen_hydrates_bounded_tail_and_pages_to_root_from_disk
         .unwrap();
     h.worker.inner.run_once();
     run_jobs(&mut h);
-    let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = snap_req.try_poll().unwrap() else {
+    let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = snap_req.try_poll().unwrap()
+    else {
         panic!("expected session snapshot");
     };
     assert_eq!(

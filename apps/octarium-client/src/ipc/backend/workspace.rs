@@ -207,6 +207,7 @@ impl RemoteWorkspace {
         )
     }
 
+    #[cfg(test)]
     pub(crate) async fn open_key_with_connector_async<F: std::future::Future<Output = ()>>(
         connector: Arc<dyn BusinessConnector>,
         key: WorkspaceKey,

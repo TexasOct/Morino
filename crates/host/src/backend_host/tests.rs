@@ -8,9 +8,10 @@ use std::{
 
 use tempfile::tempdir;
 
-use super::{HostError, LocalBackendHost, activate};
+use super::{AdoptedSplit, HostError, LocalBackendHost, activate};
 use crate::persistence::{
-    DraftStore, SplitStorePaths, UiMetadataStore, UiStateV3, load_activation, read_generation,
+    MigrationError, SplitStorePaths, initialize_generation, load_activation, read_generation,
+    write_generation_backend_state,
 };
 
 mod idle;
@@ -22,57 +23,44 @@ fn project_root(dir: &Path) -> PathBuf {
     root.canonicalize().unwrap()
 }
 
-fn metadata_with_workspace(root: &Path) -> UiStateV3 {
+fn seed_workspace(paths: &SplitStorePaths, root: &Path) -> AdoptedSplit {
     use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+    let mut adopted = activate(paths).unwrap();
     let project_id = ProjectId::from_persisted_path(root).unwrap();
     let workspace_id = WorkspaceId::parse("ws-main").unwrap();
-    let mut metadata = UiStateV3::default();
-    metadata.projects.insert(
-        project_id.clone(),
-        ProjectMetadata {
+    adopted
+        .published
+        .backend_state
+        .register_project(ProjectMetadata {
             id: project_id.clone(),
             display_name: "Project".into(),
             description: None,
-        },
-    );
-    metadata.project_order.push(project_id.clone());
-    metadata.workspaces.insert(
-        workspace_id.clone(),
-        WorkspaceDefinition {
-            id: workspace_id.clone(),
+        })
+        .unwrap();
+    adopted
+        .published
+        .backend_state
+        .register_workspace(WorkspaceDefinition {
+            id: workspace_id,
             project_id,
             checkout: None,
             name: "Main".into(),
             session_ids: vec![],
-        },
-    );
-    metadata.workspace_order.push(workspace_id.clone());
-    metadata.snapshots.insert(
-        workspace_id.clone(),
-        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace_id.clone(), root),
-    );
-    metadata.active_workspace = Some(workspace_id);
-    metadata
+        })
+        .unwrap();
+    adopted.published.backend_state.validate().unwrap();
+    write_generation_backend_state(paths, &adopted.generation, &adopted.published.backend_state)
+        .unwrap();
+    adopted
 }
 
 #[test]
-fn activate_migrates_the_legacy_document_and_keeps_the_rollback_input() {
+fn activate_initializes_an_empty_s2_generation_and_publishes_manifest() {
     let dir = tempdir().unwrap();
-    let root = project_root(dir.path());
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
-    let original = metadata_with_workspace(&root);
-    metadata.save(&original).unwrap();
-    let v3_bytes = fs::read(&metadata_path).unwrap();
+    let paths = SplitStorePaths::new(dir.path());
+    let adopted = activate(&paths).unwrap();
 
-    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
-    let adopted = activate(&paths, &metadata, &drafts).unwrap();
-
-    // The published pair carries the migrated registry and the original v3
-    // bytes are untouched as the rollback input.
-    assert_eq!(adopted.published.backend_state.workspaces.len(), 1);
-    assert_eq!(fs::read(&metadata_path).unwrap(), v3_bytes);
+    assert!(adopted.published.backend_state.workspaces.is_empty());
 
     // The activation manifest is durable and matches the adopted identity.
     let activation = load_activation(&paths)
@@ -86,14 +74,10 @@ fn activate_migrates_the_legacy_document_and_keeps_the_rollback_input() {
 fn repeated_activation_is_idempotent_and_preserves_the_generation() {
     let dir = tempdir().unwrap();
     let root = project_root(dir.path());
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
-    metadata.save(&metadata_with_workspace(&root)).unwrap();
-    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+    let paths = SplitStorePaths::new(dir.path());
+    let first = seed_workspace(&paths, &root);
 
-    let first = activate(&paths, &metadata, &drafts).unwrap();
-    let second = activate(&paths, &metadata, &drafts).unwrap();
+    let second = activate(&paths).unwrap();
     assert_eq!(first.generation, second.generation);
     assert_eq!(first.backend_id, second.backend_id);
     assert_eq!(
@@ -106,28 +90,13 @@ fn repeated_activation_is_idempotent_and_preserves_the_generation() {
 fn a_different_activated_generation_is_never_overwritten() {
     let dir = tempdir().unwrap();
     let root = project_root(dir.path());
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
-    metadata.save(&metadata_with_workspace(&root)).unwrap();
-    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+    let paths = SplitStorePaths::new(dir.path());
+    let first = seed_workspace(&paths, &root);
 
-    let first = activate(&paths, &metadata, &drafts).unwrap();
-    // A fresh manual migration request with a different generation must be
+    // A fresh initialization request with a different generation must be
     // refused while the first remains active.
-    let backend_id = first.backend_id.clone();
-    let error = crate::persistence::migrate(crate::persistence::MigrationRequest {
-        metadata_store: &metadata,
-        draft_store: &drafts,
-        paths: paths.clone(),
-        generation: "gen-other".to_owned(),
-        backend_id,
-    })
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        crate::persistence::MigrationError::AlreadyActivated(_)
-    ));
+    let error = initialize_generation(&paths, "gen-other", first.backend_id.clone()).unwrap_err();
+    assert!(matches!(error, MigrationError::AlreadyActivated(_)));
 
     // The original generation is unchanged.
     let activation = load_activation(&paths).unwrap().unwrap();
@@ -137,25 +106,16 @@ fn a_different_activated_generation_is_never_overwritten() {
 }
 
 #[test]
-fn host_without_a_workspace_migrates_but_composes_no_service() {
+fn host_without_a_workspace_initializes_but_composes_no_service() {
     let dir = tempdir().unwrap();
-    let root = project_root(dir.path());
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
-    metadata.save(&metadata_with_workspace(&root)).unwrap();
+    let paths = SplitStorePaths::new(dir.path());
 
-    let mut host = LocalBackendHost::open(
-        &metadata,
-        &drafts,
-        None,
-        crate::RuntimeDependencies::default(),
-    )
-    .unwrap();
+    let mut host =
+        LocalBackendHost::open(&paths, None, crate::RuntimeDependencies::default()).unwrap();
     assert!(host.handle().is_none());
     assert!(host.service_id().is_none());
 
-    // The migration still ran and is durably published.
+    // The generation was initialized and is durably published.
     let activation = load_activation(host.paths()).unwrap().unwrap();
     assert_eq!(activation.backend_id, *host.backend_id());
     host.shutdown(Duration::from_secs(2)).unwrap();
@@ -165,20 +125,14 @@ fn host_without_a_workspace_migrates_but_composes_no_service() {
 fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
     let dir = tempdir().unwrap();
     let root = project_root(dir.path());
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
-    metadata.save(&metadata_with_workspace(&root)).unwrap();
-
-    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
-    let adopted = activate(&paths, &metadata, &drafts).unwrap();
+    let paths = SplitStorePaths::new(dir.path());
+    let adopted = seed_workspace(&paths, &root);
     let workspace = octarium_api::WorkspaceKey {
         backend: adopted.backend_id.clone(),
         workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
     };
     let mut host = LocalBackendHost::open(
-        &metadata,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         crate::RuntimeDependencies::default(),
     )
@@ -233,19 +187,14 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
     // success, and the error variant exists for a genuine timeout.
     let dir = tempdir().unwrap();
     let root = project_root(dir.path());
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
-    metadata.save(&metadata_with_workspace(&root)).unwrap();
-    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
-    let adopted = activate(&paths, &metadata, &drafts).unwrap();
+    let paths = SplitStorePaths::new(dir.path());
+    let adopted = seed_workspace(&paths, &root);
     let workspace = octarium_api::WorkspaceKey {
         backend: adopted.backend_id.clone(),
         workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
     };
     let mut host = LocalBackendHost::open(
-        &metadata,
-        &drafts,
+        &paths,
         Some(workspace),
         crate::RuntimeDependencies::default(),
     )
@@ -263,16 +212,9 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
 #[test]
 fn shutdown_timeout_cannot_become_success_on_a_second_call() {
     let dir = tempdir().unwrap();
-    let metadata = UiMetadataStore::new(dir.path().join("ui-metadata.json"));
-    metadata.save(&UiStateV3::default()).unwrap();
-    let drafts = DraftStore::for_metadata_path(metadata.path());
-    let mut host = LocalBackendHost::open(
-        &metadata,
-        &drafts,
-        None,
-        crate::RuntimeDependencies::default(),
-    )
-    .unwrap();
+    let paths = SplitStorePaths::new(dir.path());
+    let mut host =
+        LocalBackendHost::open(&paths, None, crate::RuntimeDependencies::default()).unwrap();
     let (release, held) = std::sync::mpsc::channel::<()>();
     host.worker = Some(std::thread::spawn(move || {
         let _ = held.recv();
@@ -289,16 +231,9 @@ fn shutdown_timeout_cannot_become_success_on_a_second_call() {
 #[test]
 fn shutdown_worker_panic_is_retained_as_failure() {
     let dir = tempdir().unwrap();
-    let metadata = UiMetadataStore::new(dir.path().join("ui-metadata.json"));
-    metadata.save(&UiStateV3::default()).unwrap();
-    let drafts = DraftStore::for_metadata_path(metadata.path());
-    let mut host = LocalBackendHost::open(
-        &metadata,
-        &drafts,
-        None,
-        crate::RuntimeDependencies::default(),
-    )
-    .unwrap();
+    let paths = SplitStorePaths::new(dir.path());
+    let mut host =
+        LocalBackendHost::open(&paths, None, crate::RuntimeDependencies::default()).unwrap();
     host.worker = Some(std::thread::spawn(|| panic!("owned worker panic control")));
     assert!(host.shutdown(Duration::from_secs(2)).is_err());
     assert!(host.shutdown(Duration::from_secs(2)).is_err());
@@ -307,21 +242,18 @@ fn shutdown_worker_panic_is_retained_as_failure() {
 mod configured_discovery {
     use octarium_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
 
-    use super::{Duration, LocalBackendHost, activate, metadata_with_workspace, project_root};
-    use crate::persistence::{DraftStore, UiMetadataStore, paths_for_metadata_store};
+    use super::{Duration, LocalBackendHost, project_root, seed_workspace};
+    use crate::persistence::SplitStorePaths;
 
     #[test]
     fn public_configured_open_and_published_open_use_exact_isolated_roots() {
         let dir = tempfile::tempdir().unwrap();
         let root = project_root(dir.path());
-        let store = UiMetadataStore::new(dir.path().join("metadata.json"));
-        let state = metadata_with_workspace(&root);
-        store.save(&state).unwrap();
-        let drafts = DraftStore::for_metadata_path(store.path());
-        let adopted = activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
+        let paths = SplitStorePaths::new(dir.path());
+        let adopted = seed_workspace(&paths, &root);
         let key = WorkspaceKey {
             backend: adopted.backend_id,
-            workspace: state.active_workspace.unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
         };
         for (index, published) in [false, true].into_iter().enumerate() {
             let sessions = dir.path().join(format!("override-{index}"));
@@ -336,15 +268,14 @@ mod configured_discovery {
             std::fs::write(&path, &bytes).unwrap();
             let mut host = if published {
                 LocalBackendHost::open_published_with_session_root_override(
-                    &store,
+                    &paths,
                     Some(key.clone()),
                     Some(sessions.clone()),
                     crate::RuntimeDependencies::default(),
                 )
             } else {
                 LocalBackendHost::open_with_session_root_override(
-                    &store,
-                    &drafts,
+                    &paths,
                     Some(key.clone()),
                     Some(sessions.clone()),
                     crate::RuntimeDependencies::default(),

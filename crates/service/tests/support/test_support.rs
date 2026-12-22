@@ -16,16 +16,10 @@ use octarium_sync::PoisonExt;
 
 use crate::domain::SessionId;
 use crate::domain::workspace::ProjectId;
-use crate::domain::workspace::ProjectMetadata;
 use crate::domain::workspace::WorkspaceDefinition;
 use crate::domain::workspace::WorkspaceId;
-use crate::persistence::DraftStore;
-use crate::persistence::MigrationOutcome;
-use crate::persistence::MigrationRequest;
-use crate::persistence::UiMetadataStore;
-use crate::persistence::UiStateV3;
-use crate::persistence::migrate;
-use crate::persistence::paths_for_metadata_store;
+use crate::persistence::SplitStorePaths;
+use crate::persistence::initialize_generation;
 use crate::pi::process::RuntimeEvent;
 use crate::pi::process::RuntimeEventKind;
 use crate::pi::protocol::DecodedRecord;
@@ -248,10 +242,9 @@ pub(crate) fn reader() -> octarium_agent_protocol::ModelCatalogReader {
 
 pub(crate) struct Stores {
     pub(crate) directory: tempfile::TempDir,
-    pub(crate) store: UiMetadataStore,
+    pub(crate) paths: SplitStorePaths,
     pub(crate) root: PathBuf,
     pub(crate) workspace: WorkspaceKey,
-    pub(crate) rollback: Vec<u8>,
 }
 
 pub(crate) fn stores() -> Stores {
@@ -261,56 +254,36 @@ pub(crate) fn stores() -> Stores {
     let root = root.canonicalize().unwrap();
     let project = ProjectId::from_persisted_path(&root).unwrap();
     let workspace = WorkspaceId::parse("settled-workspace").unwrap();
-    let mut state = UiStateV3::default();
-    state.project_order.push(project.clone());
-    state.workspace_order.push(workspace.clone());
-    state.snapshots.insert(
-        workspace.clone(),
-        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
-    );
-    state.projects.insert(
-        project.clone(),
-        ProjectMetadata {
-            id: project.clone(),
-            display_name: "Settled".into(),
-            description: None,
-        },
-    );
-    state.workspaces.insert(
-        workspace.clone(),
-        WorkspaceDefinition {
+    let paths = SplitStorePaths::new(directory.path());
+    let backend_id = allocate_backend_id();
+    let generation = allocate_generation();
+    initialize_generation(&paths, generation.clone(), backend_id.clone()).unwrap();
+    let registry = crate::workspaces::WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        generation,
+        backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(root.clone(), "Settled".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
             checkout: None,
             name: "Settled".into(),
             session_ids: vec![],
-        },
-    );
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let rollback = std::fs::read(store.path()).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    // The activation manifest is this fixture's only store handshake; the host
-    // activation path in `octarium-host` adds logging and adoption on top.
-    let backend_id = allocate_backend_id();
-    let outcome = migrate(MigrationRequest {
-        metadata_store: &store,
-        draft_store: &drafts,
-        paths: paths_for_metadata_store(&store),
-        generation: allocate_generation(),
-        backend_id: backend_id.clone(),
-    })
-    .unwrap();
-    assert!(matches!(outcome, MigrationOutcome::Activated(_)));
+        })
+        .unwrap();
     Stores {
         directory,
-        store,
+        paths,
         root,
         workspace: WorkspaceKey {
             backend: backend_id,
             workspace,
         },
-        rollback,
     }
 }
 

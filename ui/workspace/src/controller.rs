@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 
-pub mod content;
 pub mod layout;
 pub mod lifecycle;
 pub mod navigation;

@@ -11,7 +11,7 @@ use std::{
 use octarium_api::{BackendError, BackendHandle, BackendId, ErrorCode, WorkspaceKey};
 
 use super::{AdoptedSplit, HostBinding, HostError, LocalBackendHost, RuntimeDependencies};
-use crate::persistence::{DraftStore, SplitStorePaths, UiMetadataStore, paths_for_metadata_store};
+use crate::persistence::SplitStorePaths;
 use crate::workspaces::WorkspaceRegistryAdapter;
 
 mod provisioning;
@@ -110,19 +110,12 @@ pub struct LocalBackendOwner {
 
 impl LocalBackendOwner {
     pub fn open(
-        metadata_store: &UiMetadataStore,
-        draft_store: &DraftStore,
+        paths: &SplitStorePaths,
         session_root_override: Option<PathBuf>,
         runtime_dependencies: RuntimeDependencies,
         capacity: NonZeroUsize,
     ) -> Result<Self, HostError> {
-        let paths = paths_for_metadata_store(metadata_store);
-        let adopted = super::activate_with_logger(
-            &paths,
-            metadata_store,
-            draft_store,
-            runtime_dependencies.logger(),
-        )?;
+        let adopted = super::activate_with_logger(paths, runtime_dependencies.logger())?;
         let registry = WorkspaceRegistryAdapter::open_published(
             paths.clone(),
             adopted.generation.clone(),
@@ -132,7 +125,7 @@ impl LocalBackendOwner {
         Ok(Self {
             owner: super::binding::allocate_owner()?,
             sequence: 0,
-            paths,
+            paths: paths.clone(),
             adopted,
             registry,
             reservations: super::execution::ExecutionReservations::with_catalog(
@@ -485,6 +478,13 @@ impl LocalBackendOwner {
             .name("octarium-workspace-acquire".into())
             .spawn(move || {
                 let snapshot = registry.snapshot();
+                if let Some(version) = snapshot.version {
+                    adopted.published.backend_state.revision = adopted
+                        .published
+                        .backend_state
+                        .revision
+                        .max(version.revision);
+                }
                 adopted.published.backend_state.projects = snapshot
                     .projects
                     .into_iter()
@@ -495,10 +495,7 @@ impl LocalBackendOwner {
                     .into_iter()
                     .map(|workspace| (workspace.id.clone(), workspace))
                     .collect();
-                adopted
-                    .published
-                    .backend_state
-                    .preserve_legacy_workspace_names();
+                adopted.published.backend_state.workspace_naming = snapshot.workspace_naming;
                 LocalBackendHost::compose_configured_shared(
                     paths,
                     adopted,

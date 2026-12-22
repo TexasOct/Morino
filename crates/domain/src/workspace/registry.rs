@@ -30,7 +30,6 @@ pub enum WorkspaceNameProvenance {
     Placeholder,
     FirstUserText,
     User,
-    LegacyPreserved,
 }
 
 /// A separate revision fences naming without rejecting unrelated membership writes.
@@ -43,14 +42,6 @@ pub struct WorkspaceNaming {
 }
 
 impl WorkspaceNaming {
-    pub fn legacy_preserved() -> Self {
-        Self {
-            provenance: WorkspaceNameProvenance::LegacyPreserved,
-            revision: 0,
-            auto_name_settled: true,
-        }
-    }
-
     pub fn user() -> Self {
         Self {
             provenance: WorkspaceNameProvenance::User,

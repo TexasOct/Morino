@@ -14,13 +14,7 @@ use super::{
 
 #[test]
 fn final_captured_registry_removal_after_original_stop_and_client_ack() {
-    use crate::{
-        persistence::{
-            CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceCoordinator,
-            ClientWorkspaceRemoval, SplitStorePaths,
-        },
-        workspaces::CapturedRegistryRemoval,
-    };
+    use crate::{persistence::SplitStorePaths, workspaces::CapturedRegistryRemoval};
     for mutation in ["unchanged", "replacement", "aba", "deadline"] {
         let mut h = harness();
         // A sibling row keeps the captured registry non-trivial while the
@@ -75,28 +69,6 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
         assert_eq!(progress.released, preparation.leases);
         let registry = h.worker.state.services.registry.clone();
         let paths = SplitStorePaths::new(h._dir.path());
-        let mut writer = ClientPreferenceCoordinator::new(
-            octarium_store::persistence::open_paired_client_store(paths.clone(), "gen-one"),
-        );
-        let mut ack = writer
-            .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval::new(
-                ClientWorkspaceRemoval {
-                    backend_id: h.workspace.backend.clone(),
-                    workspaces: vec![h.workspace.workspace.clone()],
-                    projects: vec![],
-                },
-                preparation.registry.clone(),
-                deadline,
-            ))
-            .unwrap();
-        loop {
-            if let Some(result) = ack.try_poll() {
-                result.unwrap();
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(2));
-        }
         let original = preparation.registry.workspaces[&h.workspace.workspace].clone();
         let b = preparation
             .registry
@@ -112,18 +84,10 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
             if mutation == "aba" {
                 registry.update_workspace(original.clone()).unwrap();
             }
-            writer
-                .schedule_navigation(ClientNavigation {
-                    backend_id: h.workspace.backend.clone(),
-                    project_order: vec![],
-                    workspace_order: vec![original.id.clone(), b.id.clone()],
-                    active_workspace: Some(h.workspace.clone()),
-                })
-                .unwrap();
-            writer.flush(Duration::from_secs(2)).unwrap();
         }
-        let backend = std::fs::read(paths.backend_state_path("gen-one")).unwrap();
-        let client = std::fs::read(paths.client_state_path("gen-one")).unwrap();
+        let backend = crate::persistence::read_generation_backend_state(&paths, "gen-one")
+            .unwrap()
+            .unwrap();
         let batch = CapturedRegistryRemoval {
             authority: preparation.registry.clone(),
             workspaces: vec![original.id.clone()],
@@ -151,12 +115,10 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
                 }
             );
             assert_eq!(
-                std::fs::read(paths.backend_state_path("gen-one")).unwrap(),
+                crate::persistence::read_generation_backend_state(&paths, "gen-one")
+                    .unwrap()
+                    .unwrap(),
                 backend
-            );
-            assert_eq!(
-                std::fs::read(paths.client_state_path("gen-one")).unwrap(),
-                client
             );
             // An earlier admitted stop remains actual partial teardown. Neither
             // the original result nor a repeated expired/stale final call starts
@@ -182,7 +144,6 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
                 .stop_calls,
             vec![(live.session, preparation.leases[0].generation)]
         );
-        writer.shutdown(Duration::from_secs(2)).unwrap();
     }
 }
 

@@ -489,65 +489,6 @@ fn unsent_permission_revalidates_owner_generation_and_request_before_dispatch() 
 }
 
 #[test]
-fn settled_permission_tombstone_does_not_lose_the_final_idle_origin() {
-    let (mut h, lease, handle, receipt, _interest) = pending();
-    // Attachment admits the startup prompt but the fake transport does not
-    // acknowledge it automatically. Settle that separate command first.
-    let startup = h.issued("prompt");
-    ack(&mut h, &lease, &startup, SessionOperation::Prompt);
-    let base = std::time::Instant::now();
-    h.worker.inner.settled_clock = Some(base);
-    // One captured runtime batch: receipt completion is not permission
-    // settlement, but the following authoritative settlement retires its work.
-    h.trace.lock().unwrap().neutral_events.extend(
-        [
-            AgentEvent::Response(Box::new(AgentResponse {
-                id: Some(receipt),
-                command: Some(SessionOperation::DecidePermission),
-                success: true,
-                error: None,
-                payload: ResponsePayload::Ack,
-                selection_metadata: None,
-                output: None,
-            })),
-            AgentEvent::PermissionSettled {
-                request: "p".into(),
-                timed_out: false,
-            },
-            AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled),
-        ]
-        .map(|kind| AgentEnvelope {
-            session_id: lease.session.session.clone(),
-            generation: lease.generation,
-            observation: AgentObservation::synthetic(),
-            kind,
-        }),
-    );
-    h.drain_runtime();
-    assert!(matches!(
-        handle.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
-    ));
-    let resource = &h.worker.state.sessions.sessions[&lease.session.session];
-    assert!(resource.permissions().is_empty());
-    assert!(resource.has_observed_parent_settlement());
-    assert!(!resource.has_retained_work());
-    assert!(!h.worker.permission_decision_work(&lease.session.session));
-    let runtime = h.worker.state.services.runtime.test_runtime();
-    assert!(runtime.lock().unwrap().stop_calls.is_empty());
-    h.worker.inner.settled_clock = Some(base + Duration::from_secs(6));
-    h.drain_runtime();
-    h.drain_runtime();
-    let runtime = runtime.lock().unwrap();
-    assert_eq!(
-        runtime.stop_calls,
-        vec![(lease.session.session.clone(), lease.generation)],
-        "no extra runtime event should be needed to arm idle release"
-    );
-    assert!(!runtime.running.contains_key(&lease.session.session));
-}
-
-#[test]
 fn permission_ack_cannot_win_after_the_owner_prepares_to_close() {
     let (mut h, lease, handle, receipt, _interest) = pending();
     let resource = h

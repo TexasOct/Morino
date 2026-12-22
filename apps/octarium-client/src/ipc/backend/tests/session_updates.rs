@@ -99,7 +99,7 @@ fn exercise_control_patch_recovery(at_capacity: bool) {
     after.summary.unread_activity = true;
     after.revision += 1;
     // This patch names a baseline the client has never observed.
-    let bad = WireSessionUpdate::between(&before, &after, 9).unwrap();
+    let bad = WireSessionUpdate::between_with_stream_delta(&before, &after, 9, None).unwrap();
     let seed = backend(before.clone());
     let service = seed.cursor.service.clone();
     let expected = after.clone();
@@ -254,7 +254,7 @@ fn partial_events_merge_without_losing_independent_state() {
     let mut cache = backend(before.clone());
     let mut after = before.clone();
     after.commands = Some(SessionCommandInventory::new(1, vec![]));
-    let patch = WireSessionUpdate::between(&before, &after, 10).unwrap();
+    let patch = WireSessionUpdate::between_with_stream_delta(&before, &after, 10, None).unwrap();
     assert!(matches!(
         apply_event(
             &mut cache,
@@ -273,7 +273,7 @@ fn partial_events_merge_without_losing_independent_state() {
     cache.cursor.revision = 14;
     let mut thinking = after.clone();
     thinking.settings.context = 3;
-    let patch = WireSessionUpdate::between(&after, &thinking, 14).unwrap();
+    let patch = WireSessionUpdate::between_with_stream_delta(&after, &thinking, 14, None).unwrap();
     apply_event(
         &mut cache,
         WireSubscriptionEventBody::SessionUpdated {
@@ -293,8 +293,13 @@ fn missing_or_wrong_cursor_baseline_requests_resync_without_mutation() {
         if missing {
             cache.sessions.clear();
         }
-        let patch =
-            WireSessionUpdate::between(&before, &before, if missing { 10 } else { 9 }).unwrap();
+        let patch = WireSessionUpdate::between_with_stream_delta(
+            &before,
+            &before,
+            if missing { 10 } else { 9 },
+            None,
+        )
+        .unwrap();
         assert!(
             apply_event(
                 &mut cache,
@@ -368,7 +373,7 @@ fn conversation_timeline_append_merges_into_the_cached_session_and_rejects_bad_a
     let mut after = before.clone();
     after.conversation.timeline.push(timeline_message("c"));
     after.conversation.timeline_sequences.push(Some(3));
-    let patch = WireSessionUpdate::between(&before, &after, 10).unwrap();
+    let patch = WireSessionUpdate::between_with_stream_delta(&before, &after, 10, None).unwrap();
     assert!(matches!(
         patch.conversation.as_ref().unwrap().timeline,
         WireTimelinePatch::Append(_)
@@ -390,7 +395,7 @@ fn conversation_timeline_append_merges_into_the_cached_session_and_rejects_bad_a
     let mut third = after.clone();
     third.conversation.timeline.push(timeline_message("d"));
     third.conversation.timeline_sequences.push(Some(4));
-    let mut bad = WireSessionUpdate::between(&after, &third, 11).unwrap();
+    let mut bad = WireSessionUpdate::between_with_stream_delta(&after, &third, 11, None).unwrap();
     let Some(conversation) = bad.conversation.as_mut() else {
         panic!("conversation patch")
     };
@@ -433,9 +438,13 @@ fn workspace_control_accepts_composite_entry_ids_above_256_utf16_units() {
     });
     after.revision += 1;
 
-    let patch =
-        WireSessionUpdate::between(&before.workspace_control(), &after.workspace_control(), 10)
-            .unwrap();
+    let patch = WireSessionUpdate::between_with_stream_delta(
+        &before.workspace_control(),
+        &after.workspace_control(),
+        10,
+        None,
+    )
+    .unwrap();
     let applied = apply_event(
         &mut cache,
         WireSubscriptionEventBody::SessionUpdated {

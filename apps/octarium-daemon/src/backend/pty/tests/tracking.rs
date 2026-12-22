@@ -5,42 +5,45 @@ use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_api::terminal_agents::TerminalAgentTurn as Turn;
 use octarium_api::terminal_agents::TerminalAgentWork as Work;
 use octarium_domain::workspace::TerminalAgentKind as Kind;
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use octarium_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
+use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
+use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
 use octarium_sync::PoisonExt;
 
 use super::*;
 
-fn metadata(root: &std::path::Path) -> UiStateV3 {
+fn init_workspace(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+) -> (SplitStorePaths, WorkspaceKey) {
     let project = ProjectId::from_persisted_path(root).unwrap();
-    let workspace = WorkspaceId::parse("ws-terminal-tracking").unwrap();
-    let mut state = UiStateV3::default();
-    state.projects.insert(
-        project.clone(),
-        ProjectMetadata {
-            id: project.clone(),
-            display_name: "PTY fixture".into(),
-            description: None,
-        },
-    );
-    state.project_order.push(project.clone());
-    state.workspaces.insert(
-        workspace.clone(),
-        WorkspaceDefinition {
-            id: workspace.clone(),
+    let workspace_id = WorkspaceId::parse("ws-terminal-tracking").unwrap();
+    let paths = SplitStorePaths::new(dir);
+    let adopted = octarium_host::activate(&paths).unwrap();
+    let registry = WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation,
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(root.to_path_buf(), "PTY fixture".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(WorkspaceDefinition {
+            id: workspace_id.clone(),
             project_id: project,
             checkout: None,
             name: "Terminal".into(),
             session_ids: vec![],
+        })
+        .unwrap();
+    (
+        paths,
+        WorkspaceKey {
+            backend: adopted.backend_id,
+            workspace: workspace_id,
         },
-    );
-    state.workspace_order.push(workspace.clone());
-    state.snapshots.insert(
-        workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), root),
-    );
-    state.active_workspace = Some(workspace);
-    state
+    )
 }
 
 fn wait_for(
@@ -77,17 +80,9 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     super::super::fixture::install(&root);
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&metadata(&root)).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = octarium_host::activate_for_desktop(&store, &drafts).unwrap();
-    let workspace = WorkspaceKey {
-        backend: adopted.backend_id,
-        workspace: WorkspaceId::parse("ws-terminal-tracking").unwrap(),
-    };
+    let (paths, workspace) = init_workspace(directory.path(), &root);
     let host = octarium_host::LocalBackendHost::open_with_session_root_override(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         Some(directory.path().join("sessions")),
         crate::agents::dependencies(),
@@ -238,17 +233,9 @@ async fn terminal_owner_is_a_runtime_task_when_a_runtime_is_current() {
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     super::super::fixture::install(&root);
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&metadata(&root)).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = octarium_host::activate_for_desktop(&store, &drafts).unwrap();
-    let workspace = WorkspaceKey {
-        backend: adopted.backend_id,
-        workspace: WorkspaceId::parse("ws-terminal-tracking").unwrap(),
-    };
+    let (paths, workspace) = init_workspace(directory.path(), &root);
     let host = octarium_host::LocalBackendHost::open_with_session_root_override(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         Some(directory.path().join("sessions")),
         crate::agents::dependencies(),
@@ -303,17 +290,9 @@ async fn async_pty_writes_observes_output_resizes_and_exits() {
     let root = directory.path().join("project");
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&metadata(&root)).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = octarium_host::activate_for_desktop(&store, &drafts).unwrap();
-    let workspace = WorkspaceKey {
-        backend: adopted.backend_id,
-        workspace: WorkspaceId::parse("ws-terminal-tracking").unwrap(),
-    };
+    let (paths, workspace) = init_workspace(directory.path(), &root);
     let host = octarium_host::LocalBackendHost::open_with_session_root_override(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         Some(directory.path().join("sessions")),
         crate::agents::dependencies(),

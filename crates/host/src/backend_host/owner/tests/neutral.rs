@@ -311,40 +311,8 @@ fn wait<T: Clone>(
 #[test]
 fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_stop() {
     let dir = tempfile::tempdir().unwrap();
-    let mut state = UiStateV3::default();
+    let paths = SplitStorePaths::new(dir.path());
     let workspaces = ["memory-a", "memory-b"].map(|name| WorkspaceId::parse(name).unwrap());
-    for id in &workspaces {
-        let root = dir.path().join(id.as_str());
-        std::fs::create_dir_all(&root).unwrap();
-        let project = ProjectId::from_persisted_path(&root).unwrap();
-        state.projects.insert(
-            project.clone(),
-            ProjectMetadata {
-                id: project.clone(),
-                display_name: id.as_str().into(),
-                description: None,
-            },
-        );
-        state.project_order.push(project.clone());
-        state.workspaces.insert(
-            id.clone(),
-            WorkspaceDefinition {
-                id: id.clone(),
-                project_id: project,
-                checkout: None,
-                name: id.as_str().into(),
-                session_ids: vec![],
-            },
-        );
-        state.workspace_order.push(id.clone());
-        state.snapshots.insert(
-            id.clone(),
-            crate::workspaces::dock::WorkspaceSnapshot::for_workspace(id.clone(), &root),
-        );
-    }
-    let store = UiMetadataStore::new(dir.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
     let trace = Arc::new(Mutex::new(Trace::default()));
     let agent = Arc::new(MemoryAgent(trace.clone()));
     let mut registry = AgentRegistry::new();
@@ -357,14 +325,26 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         registry.registration(&AgentKey::new("memory")).unwrap(),
     )
     .unwrap();
-    let mut owner = LocalBackendOwner::open(
-        &store,
-        &drafts,
-        None,
-        dependencies,
-        NonZeroUsize::new(2).unwrap(),
-    )
-    .unwrap();
+    let mut owner =
+        LocalBackendOwner::open(&paths, None, dependencies, NonZeroUsize::new(2).unwrap()).unwrap();
+    let store_registry = owner.registry();
+    for id in &workspaces {
+        let root = dir.path().join(id.as_str());
+        std::fs::create_dir_all(&root).unwrap();
+        let project = ProjectId::from_persisted_path(&root).unwrap();
+        store_registry
+            .register_project(root, id.as_str().into(), None)
+            .unwrap();
+        store_registry
+            .register_workspace(WorkspaceDefinition {
+                id: id.clone(),
+                project_id: project,
+                checkout: None,
+                name: id.as_str().into(),
+                session_ids: vec![],
+            })
+            .unwrap();
+    }
     let mut handles = vec![];
     let mut keys = vec![];
     for workspace in workspaces {

@@ -598,7 +598,7 @@ pub static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
     &[
         FieldSpec::new(
             "mode",
-            FieldKind::Label(&["adopted", "migrated", "already_active"]),
+            FieldKind::Label(&["adopted", "initialized", "already_active"]),
         ),
         FieldSpec::new(
             "reason",
@@ -627,7 +627,7 @@ pub static ACTIVATION_FAILED: EventSpec = EventSpec::new(
     &[
         FieldSpec::new(
             "mode",
-            FieldKind::Label(&["adopted", "migrated", "already_active"]),
+            FieldKind::Label(&["adopted", "initialized", "already_active"]),
         ),
         FieldSpec::new(
             "reason",

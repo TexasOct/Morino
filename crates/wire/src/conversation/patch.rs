@@ -1349,7 +1349,8 @@ mod tests {
             .push(timeline_item("c", "third", 3));
         after.conversation.timeline_sequences.push(Some(3));
 
-        let mut update = WireSessionUpdate::between(&before, &after, 1).unwrap();
+        let mut update =
+            WireSessionUpdate::between_with_stream_delta(&before, &after, 1, None).unwrap();
         assert!(update.settings.is_some(), "outer update has no other field");
         let conversation = update.conversation.as_mut().expect("conversation patch");
         let WireTimelinePatch::Append(append) = &mut conversation.timeline else {
@@ -1774,7 +1775,8 @@ mod tests {
             closed: true,
             ..Default::default()
         });
-        let update = WireSessionUpdate::between(&before, &after, 3).unwrap();
+        let update =
+            WireSessionUpdate::between_with_stream_delta(&before, &after, 3, None).unwrap();
         assert_eq!(update.base_revision, 3);
         let encoded = serde_json::to_value(&update).unwrap();
         assert!(encoded.get("transcript").is_none());

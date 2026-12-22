@@ -201,48 +201,27 @@ impl<'de> Deserialize<'de> for WorkspaceFileId {
     }
 }
 
-/// Persistent child identity. Legacy producers have no observation provider or epoch.
+/// Persistent child identity for an observed subagent conversation.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AgentIdentity {
     Observed(crate::session::subagents::observation::ObservationIdentity),
-    Legacy(LegacyAgentIdentity),
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LegacyAgentIdentity {
-    owner_session_uuid: String,
-    async_id: String,
-    child_id: String,
-}
 impl AgentIdentity {
-    pub fn legacy(owner: &SessionId, async_id: String, child_id: String) -> Self {
-        Self::Legacy(LegacyAgentIdentity {
-            owner_session_uuid: owner.0.clone(),
-            async_id,
-            child_id,
-        })
-    }
     pub fn observed(&self) -> Option<&crate::session::subagents::observation::ObservationIdentity> {
         match self {
             Self::Observed(identity) => Some(identity),
-            Self::Legacy(_) => None,
         }
     }
     pub fn node_id(&self) -> &str {
         match self {
             Self::Observed(identity) => &identity.node_id,
-            Self::Legacy(identity) => &identity.child_id,
         }
-    }
-    pub fn matches_legacy(&self, owner: &SessionId, run: &str, child: Option<&str>) -> bool {
-        matches!(self, Self::Legacy(identity) if identity.owner_session_uuid == owner.0 && identity.async_id == run && Some(identity.child_id.as_str()) == child)
     }
     /// Presentation identity of the child conversation a pane shows. A producer
     /// reconnect rotates the capture node id of one child, so two captures never
-    /// justify two panes. Legacy identities keep their exact run/child pair: the
-    /// two namespaces have no proven correspondence.
+    /// justify two panes.
     pub fn same_presentation_child(&self, other: &Self) -> bool {
         match (self.observed(), other.observed()) {
             (Some(left), Some(right)) => left.same_child(right),

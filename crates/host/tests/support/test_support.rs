@@ -17,13 +17,9 @@ use octarium_sync::PoisonExt;
 use crate::RuntimeDependencies;
 use crate::domain::SessionId;
 use crate::domain::workspace::ProjectId;
-use crate::domain::workspace::ProjectMetadata;
 use crate::domain::workspace::WorkspaceDefinition;
 use crate::domain::workspace::WorkspaceId;
-use crate::persistence::DraftStore;
-use crate::persistence::UiMetadataStore;
-use crate::persistence::UiStateV3;
-use crate::persistence::paths_for_metadata_store;
+use crate::persistence::SplitStorePaths;
 use crate::pi::process::RuntimeEvent;
 use crate::pi::process::RuntimeEventKind;
 use crate::pi::protocol::DecodedRecord;
@@ -246,11 +242,9 @@ pub(crate) fn reader() -> octarium_agent_protocol::ModelCatalogReader {
 
 pub(crate) struct Stores {
     pub(crate) directory: tempfile::TempDir,
-    pub(crate) store: UiMetadataStore,
-    pub(crate) drafts: DraftStore,
+    pub(crate) paths: SplitStorePaths,
     pub(crate) root: PathBuf,
     pub(crate) workspace: WorkspaceKey,
-    pub(crate) rollback: Vec<u8>,
 }
 
 pub(crate) fn stores() -> Stores {
@@ -260,46 +254,34 @@ pub(crate) fn stores() -> Stores {
     let root = root.canonicalize().unwrap();
     let project = ProjectId::from_persisted_path(&root).unwrap();
     let workspace = WorkspaceId::parse("settled-workspace").unwrap();
-    let mut state = UiStateV3::default();
-    state.project_order.push(project.clone());
-    state.workspace_order.push(workspace.clone());
-    state.snapshots.insert(
-        workspace.clone(),
-        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
-    );
-    state.projects.insert(
-        project.clone(),
-        ProjectMetadata {
-            id: project.clone(),
-            display_name: "Settled".into(),
-            description: None,
-        },
-    );
-    state.workspaces.insert(
-        workspace.clone(),
-        WorkspaceDefinition {
+    let paths = SplitStorePaths::new(directory.path());
+    let adopted = crate::activate(&paths).unwrap();
+    let registry = crate::workspaces::WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation,
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(root.clone(), "Settled".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
             checkout: None,
             name: "Settled".into(),
             session_ids: vec![],
-        },
-    );
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let rollback = std::fs::read(store.path()).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = crate::activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
+        })
+        .unwrap();
     Stores {
         directory,
-        store,
-        drafts,
+        paths,
         root,
         workspace: WorkspaceKey {
             backend: adopted.backend_id,
             workspace,
         },
-        rollback,
     }
 }
 

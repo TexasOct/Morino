@@ -32,8 +32,7 @@ use crate::REQUEST_CAPACITY;
 use crate::domain::SessionId;
 use crate::files::FileServiceAdapter;
 use crate::files::WorkspaceService;
-use crate::persistence::DraftStore;
-use crate::persistence::UiMetadataStore;
+use crate::persistence::SplitStorePaths;
 use crate::pi::process::RuntimeEvent;
 use crate::runtime::EventReadyWake;
 use crate::runtime::RuntimeCommandError;
@@ -724,16 +723,12 @@ fn harness_with_agent_and_placeholder_policy(
     let session_root = dir.path().join("sessions");
     fs::create_dir_all(&session_root).unwrap();
 
-    let metadata_path = dir.path().join("ui-metadata.json");
-    let metadata = UiMetadataStore::new(&metadata_path);
-    let drafts = DraftStore::for_metadata_path(&metadata_path);
     let backend_id = BackendId::parse("local-test").unwrap();
 
     // Real durable registry; register one project + workspace through the
     // production adapter so the backend resolves a genuine workspace root.
-    let registry = WorkspaceRegistryAdapter::migrate_and_open(
-        &metadata,
-        &drafts,
+    let registry = WorkspaceRegistryAdapter::open_or_init(
+        SplitStorePaths::new(dir.path()),
         "gen-one",
         backend_id.clone(),
     )

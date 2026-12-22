@@ -36,7 +36,6 @@ mod tests {
         WIRE_SCHEMA_VERSION,
         catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
         ids::WireBackendId,
-        registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
         workspace::provisioning::{
             OPERATION_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_IMAGE_EXECUTION,
             WireWorkspaceExecutionAction, WireWorkspaceExecutionRequest,
@@ -134,15 +133,7 @@ mod tests {
         feature: bool,
         operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
     ) -> ScriptedControl {
-        let artifact = WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: WireBackendId {
-                value: expected.backend.as_str().into(),
-            },
-            format: CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        };
-        ScriptedControl::with_registry_at(artifact, (&expected).into(), move |request| {
+        ScriptedControl::with_registry_at((&expected).into(), move |request| {
             operations(request).or_else(|| {
                 (request.name.as_str() == OPERATION_BOOTSTRAP)
                     .then(|| completed(bootstrap(&expected, feature)))

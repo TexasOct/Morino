@@ -59,7 +59,6 @@ struct Original {
     terminal: bool,
     blocked: bool,
     feedback: Option<(UiText, FeedbackLevel)>,
-    ambiguous_restore: bool,
     // Raw result is diagnostic evidence, never restoration authority.
     receipt: Option<CommandResult>,
     // Set only by the correlated StopWork branch in tick().
@@ -102,14 +101,7 @@ impl Stops {
                 && original.is_none_or(|original| !original.blocked),
             feedback: original
                 .into_iter()
-                .flat_map(|original| {
-                    original.feedback.iter().cloned().chain(
-                        original.ambiguous_restore.then(|| (
-                            UiText::verbatim("Legacy import proof has ambiguous ownership. Returned work retained; no additional import."),
-                            FeedbackLevel::Warning,
-                        )),
-                    )
-                })
+                .flat_map(|original| original.feedback.iter().cloned())
                 .chain(clear_feedback)
                 .collect(),
         }
@@ -146,7 +138,6 @@ impl Stops {
                     FeedbackLevel::Warning,
                 )
             }),
-            ambiguous_restore: false,
             receipt: None,
             validated_clear: None,
             restored: false,
@@ -192,7 +183,6 @@ impl Stops {
                     FeedbackLevel::Warning,
                 )
             }),
-            ambiguous_restore: false,
             receipt: None,
             validated_clear: None,
             restored: true,
@@ -364,12 +354,6 @@ impl Stops {
             if composers.observe(&key.lease.session).is_err() {
                 continue;
             }
-            let ambiguous = composers.recovery_ambiguous(&key);
-            changed |= original.ambiguous_restore != ambiguous;
-            original.ambiguous_restore = ambiguous;
-            if ambiguous {
-                continue;
-            }
             let payloads = cleared_payloads(clear);
             changed |= composers.import_control_receipt(&key, &payloads, snapshot);
             if composers.item_receipt_durable(&key) {
@@ -535,7 +519,6 @@ mod tests {
                 terminal: false,
                 blocked: true,
                 feedback: None,
-                ambiguous_restore: false,
                 receipt: None,
                 validated_clear: None,
                 restored: false,

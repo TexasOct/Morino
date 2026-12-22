@@ -5,7 +5,6 @@ use std::{
 
 use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
 use serde_json::json;
-use tempfile::tempdir;
 
 use super::{
     ClosePhase, CloseRequest, CloseStateError, ComposerMode, DEFAULT_STOP_GRACE, EventRejection,
@@ -13,18 +12,11 @@ use super::{
     WorkspaceSwitchError, WorkspaceSwitchPrepare,
 };
 use crate::{
-    domain::{
-        RuntimeState, SessionId,
-        workspace::{
-            IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
-            WorkspaceRestoreResolver, WorkspaceTabKey,
-        },
-    },
+    domain::{RuntimeState, SessionId, workspace::WorkspaceId},
     pi::{
         process::{RuntimeEvent, RuntimeEventKind},
         protocol::{DecodedRecord, PiEvent, RpcResponse},
     },
-    workspaces::registry::{OpenTabRegistry, OpenTabResult},
 };
 
 fn summary(id: &str) -> crate::domain::SessionSummary {

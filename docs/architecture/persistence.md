@@ -7,18 +7,20 @@ Morino 的持久状态都在 `$HOME/.morino` 下，由 daemon 或客户端各自
 
 ```
 $HOME/.morino/
-  ui-metadata.json          v3 合并文档（只读迁移输入，保留为回滚快照）
-  drafts-v1/                v1 草稿（只读迁移输入）
   activation-v1.json        当前生效的 generation
   generations/
-    <generation>/           一次原子发布的目录
-      backend-state-v1.json   daemon 拥有的文档（schema = BackendStateV7，版本 8）
-      client-state-v4.json    客户端拥有的文档（schema = ClientStateV4）
-      client-drafts/
-        <backend-sha256>/<workspace-sha256>/   按工作区隔离的草稿
+    <generation>/           一次原子发布的 S2 分片目录
+      registry/
+        registry.json              项目、工作区、会话成员关系与归档状态（v2）
+      bindings/
+        session_bindings.json      原生会话身份绑定
+      naming/
+        workspace_naming.json      工作区命名修订与已定稿状态
   sessions/                 agent 原生会话记录（按 agent 产品布局）
   worktrees/                daemon 分配的隔离 checkout（owner-only）
-  client/                   客户端全局数据：偏好、daemon 注册（`daemon-profiles-v1.json`）、
+  client/                   客户端全局数据：偏好（`client-state-v4.json`）、`client-drafts/`
+                            （按 backend/workspace/session 隔离的 redb 文件草稿）、
+                            daemon 注册（`daemon-profiles-v1.json`）、
                             shell 本地状态（`shell/storage.json`：主窗口放置与左侧抽屉）
   run/                      owner-only 运行时目录：socket 与 token
   logs/                     成对的文本/JSONL 日志段
@@ -40,20 +42,18 @@ $HOME/.morino/
 | 概念 | 规则 |
 | --- | --- |
 | generation 名 | 单段、`[A-Za-z0-9-]`、≤ 128 字节；不含分隔符，不是绝对路径 |
-| 发布顺序 | 完整写目录 → fsync → 原子替换 `activation-v1.json` |
+| 发布顺序 | 完整写 S2 分片目录 → fsync → 原子替换 `activation-v1.json` |
 | 生效校验 | manifest 里的 `backend_id` 必须等于当前活跃 backend 的身份 |
 | 写锁 | 每个 store 根一个进程写锁；第二个写入者失败而不是排队 |
-| 旧文档 | `ui-metadata.json` 与 `drafts-v1/` 只作为迁移输入与回滚快照，不再写 |
 
-`backend-state` 与 `client-state` 在同一个 generation 里成对校验：不匹配的组合不会被
-采用。迁移是 `v3 合并文档 → (backend-state-v1, client-state-v4)` 的可逆激活，走正常
-的打开路径，不是离线脚本。
+daemon 的后端状态与客户端的 `client-state-v4.json` 彻底解耦，各自独立校验和持久化，
+没有共享文档或历史格式迁移路径。
 
 ## 谁写什么
 
 | 文档 | 写入者 | 内容 |
 | --- | --- | --- |
-| `backend-state` | daemon | 项目与工作区定义、会话绑定、原生会话身份、用户文本候选、读游标 |
+| `backend-registry/bindings/naming` | daemon | S2 分片：项目与工作区定义、会话绑定、原生会话身份、命名修订、读游标 |
 | `client-state` | 客户端 | 外观、字体、语言、快捷键、语法主题、Dock 快照、导航 |
 | `client-drafts` | 客户端 | 每个工作区一份草稿命名空间，SHA-256 摘要分目录 |
 | `client/shell/storage.json` | 客户端 | 主窗口位置、大小与模式，左侧抽屉宽度、会话分区高度与显隐 |
@@ -88,8 +88,7 @@ $HOME/.morino/
 | `activation-v1.json` 缺失或损坏 | 拒绝启动新写入；保留旧 generation 供诊断，不猜测 |
 | generation 目录不完整 | 不采用；manifest 仍指向旧 generation |
 | `backend_id` 不匹配 | 拒绝 hydrate，报告身份冲突而不是复用旧文档 |
-| v3 文档存在且未迁移 | 在打开路径做一次可逆迁移，保留 v3 供回滚 |
-| 后端注册表是旧版本（v1–v5） | 在同一代内只读解码并升级到内存里的当前版本（v6）；只写当前版本，未知或更高版本拒绝打开 |
+| 后端分片版本不匹配或损坏 | 拒绝打开，不猜测或静默降级 |
 | 进程崩溃 | 单实例锁随进程消失；未提交的 generation 不会被采用 |
 | 草稿写入中断 | 草稿按工作区隔离，读取时忽略不完整条目 |
 

@@ -13,9 +13,10 @@ use octarium_api::{
 };
 use octarium_codex::CodexConfig;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use octarium_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
-use octarium_store::persistence::{
-    ActivationV1, DraftStore, UiMetadataStore, UiStateV3, read_generation,
+use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
+use octarium_store::{
+    persistence::{ActivationV1, SplitStorePaths, read_generation},
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 #[path = "backend_registration/installed.rs"]
@@ -48,39 +49,26 @@ fn assert_backend_first_send(mode: &str) {
     let root = root.canonicalize().unwrap();
     let project = ProjectId::from_persisted_path(&root).unwrap();
     let workspace = WorkspaceId::parse("codex-fixture").unwrap();
-    let mut state = UiStateV3::default();
-    state.project_order.push(project.clone());
-    state.projects.insert(
-        project.clone(),
-        ProjectMetadata {
-            id: project.clone(),
-            display_name: "Codex fixture".into(),
-            description: None,
-        },
-    );
-    state.workspace_order.push(workspace.clone());
-    state.workspaces.insert(
-        workspace.clone(),
-        WorkspaceDefinition {
+    let paths = SplitStorePaths::new(directory.path());
+    let adopted = activate(&paths).unwrap();
+    let registry = WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation.clone(),
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(root.clone(), "Codex fixture".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
             checkout: None,
             name: "Codex".into(),
             session_ids: vec![],
-        },
-    );
-    state.snapshots.insert(
-        workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace.clone(),
-            &root,
-        ),
-    );
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let rollback = std::fs::read(store.path()).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = activate_for_desktop(&store, &drafts).unwrap();
+        })
+        .unwrap();
     let workspace = WorkspaceKey {
         backend: adopted.backend_id,
         workspace,
@@ -105,8 +93,7 @@ fn assert_backend_first_send(mode: &str) {
     )
     .unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         None,
         dependencies,
@@ -543,11 +530,6 @@ fn assert_backend_first_send(mode: &str) {
             ["thread/start", "thread/resume"]
         );
         assert_eq!(startup[1]["params"]["threadId"], "native-thread");
-        assert_eq!(
-            std::fs::read(store.path()).unwrap(),
-            rollback,
-            "legacy metadata remains read-only"
-        );
     }));
     let shutdown = host.shutdown(Duration::from_secs(3));
     if let Err(panic) = result {

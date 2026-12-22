@@ -444,7 +444,7 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
     let mut after = before.clone();
     after.revision = 4;
     after.summary.name = Some("renamed".into());
-    let good = WireSessionUpdate::between(&before, &after, 0).unwrap();
+    let good = WireSessionUpdate::between_with_stream_delta(&before, &after, 0, None).unwrap();
     let mut wrong = good.clone();
     wrong.key.session = "other".into();
     assert!(
@@ -472,7 +472,7 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
     let late = change(
         &open,
         WireChange::SessionDetail(Box::new(
-            WireSessionUpdate::between(&before, &after, 0).unwrap(),
+            WireSessionUpdate::between_with_stream_delta(&before, &after, 0, None).unwrap(),
         )),
     );
     assert!(rx.receive(late.clone()).is_err());
@@ -762,16 +762,10 @@ fn session_detail_accepts_windowed_oversized_pending_appended_tail() {
             "pending",
             CanonicalEntryKind::Unknown,
         );
-        source
-            .conversation
-            .history_entries
-            .push(entry.meta.clone());
+        source.conversation.history_entries.push(entry.meta.clone());
         source.conversation.pending_appended_entries.push(entry);
         source.conversation.timeline.push(item);
-        source
-            .conversation
-            .timeline_sequences
-            .push(Some(5 + index));
+        source.conversation.timeline_sequences.push(Some(5 + index));
     }
 
     let windowed: octarium_api::snapshots::SessionSnapshot =
@@ -815,9 +809,8 @@ fn session_detail_accepts_windowed_oversized_pending_appended_tail() {
             .try_into()
             .unwrap();
     assert_eq!(next_windowed.conversation.timeline.len(), 7);
-    let patch =
-        WireSessionUpdate::between_with_stream_delta(&windowed, &next_windowed, 0, Some(8))
-            .unwrap();
+    let patch = WireSessionUpdate::between_with_stream_delta(&windowed, &next_windowed, 0, Some(8))
+        .unwrap();
     rx.receive(roundtrip(&change(
         &open,
         WireChange::SessionDetail(Box::new(patch)),
@@ -854,7 +847,10 @@ fn session_detail_accepts_windowed_oversized_pending_history_update_tail() {
             CanonicalEntryKind::Message,
         );
         if index == 2 {
-            source.conversation.pending_history_updates.push(entry.clone());
+            source
+                .conversation
+                .pending_history_updates
+                .push(entry.clone());
         }
         source.conversation.history_entries.push(entry.meta);
         source.conversation.timeline.push(item);

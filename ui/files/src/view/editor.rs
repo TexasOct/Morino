@@ -868,7 +868,7 @@ fn loaded_document_surface(
                     view().items_center().w_full().min_w(px(0.0)).child(
                         view()
                             .w_full()
-                            .max_w(px(dimension::READING_MAX))
+                            .max_w(px(dimension::READING))
                             .p(px(space::LG))
                             .min_w(px(0.0))
                             .child(when(move || showing_preview.get(), {

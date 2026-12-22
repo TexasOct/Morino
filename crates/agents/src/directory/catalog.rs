@@ -312,7 +312,7 @@ impl AgentCatalog for DirectoryCatalog {
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         self.0
             .registry
-            .catalog(self.1.as_ref().unwrap_or(&self.0.legacy))
+            .catalog(self.1.as_ref().unwrap_or(&self.0.default_agent))
             .map_err(|e| e.as_catalog_error())?
             .storage_root(workspace)
     }
@@ -620,7 +620,7 @@ impl AgentCatalog for DirectoryCatalog {
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         self.0
             .registry
-            .catalog(self.1.as_ref().unwrap_or(&self.0.legacy))
+            .catalog(self.1.as_ref().unwrap_or(&self.0.default_agent))
             .map_err(|e| e.as_catalog_error())?
             .model_catalog(workspace)
     }

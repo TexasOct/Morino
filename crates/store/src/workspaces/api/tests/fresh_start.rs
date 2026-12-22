@@ -15,8 +15,8 @@ fn fresh_launch_checks_never_write_or_create_membership_and_final_confirmation_i
     let (_, epoch) = adapter
         .bind_session_launch(&workspace.id, id.clone(), Some("pi"), "pi")
         .unwrap();
-    let path = paths.backend_state_path("fresh-launch-checks");
-    let before = fs::read(&path).unwrap();
+    let generation = "fresh-launch-checks";
+    let before = shard_bytes(&paths, generation);
     adapter
         .check_fresh_session_member(&workspace.id, &id, "pi", epoch)
         .unwrap();
@@ -43,10 +43,10 @@ fn fresh_launch_checks_never_write_or_create_membership_and_final_confirmation_i
                 .bind_fresh_session_launch(&target, &session, agent, captured)
                 .is_err()
         );
-        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(shard_bytes(&paths, generation), before);
     }
     assert_eq!(
-        fs::read(&path).unwrap(),
+        shard_bytes(&paths, generation),
         before,
         "even valid admission is read-only"
     );
@@ -62,7 +62,7 @@ fn fresh_launch_checks_never_write_or_create_membership_and_final_confirmation_i
     adapter
         .confirm_fresh_session_launch(binding.clone(), epoch)
         .unwrap();
-    let confirmed = fs::read(&path).unwrap();
+    let confirmed = shard_bytes(&paths, generation);
     assert!(
         adapter
             .confirm_fresh_session_launch(binding.clone(), epoch)
@@ -79,7 +79,7 @@ fn fresh_launch_checks_never_write_or_create_membership_and_final_confirmation_i
             .bind_fresh_session_launch(&workspace.id, &id, "pi", epoch)
             .is_err()
     );
-    assert_eq!(fs::read(&path).unwrap(), confirmed);
+    assert_eq!(shard_bytes(&paths, generation), confirmed);
     adapter
         .confirm_session_launch(binding.clone(), epoch)
         .unwrap();
@@ -105,8 +105,8 @@ fn fresh_confirmation_revalidates_current_owner_agent_and_removal_in_its_write_t
     let (_, epoch) = adapter
         .bind_session_launch(&workspace.id, id.clone(), Some("pi"), "pi")
         .unwrap();
-    let path = paths.backend_state_path("fresh-confirm-current-member");
-    let before = fs::read(&path).unwrap();
+    let generation = "fresh-confirm-current-member";
+    let before = shard_bytes(&paths, generation);
     for (owner, agent) in [
         (WorkspaceId::new(), "pi"),
         (other.id, "pi"),
@@ -126,7 +126,7 @@ fn fresh_confirmation_revalidates_current_owner_agent_and_removal_in_its_write_t
                 .confirm_fresh_session_launch(binding, epoch)
                 .is_err()
         );
-        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(shard_bytes(&paths, generation), before);
     }
     let second = WorkspaceRegistryAdapter::open_published(
         paths.clone(),
@@ -142,7 +142,7 @@ fn fresh_confirmation_revalidates_current_owner_agent_and_removal_in_its_write_t
         .unwrap();
     removed.session_ids.clear();
     second.update_workspace(removed).unwrap();
-    let after_removal = fs::read(&path).unwrap();
+    let after_removal = shard_bytes(&paths, generation);
     let binding = SessionBinding::new(
         id.clone(),
         workspace.id,
@@ -157,7 +157,7 @@ fn fresh_confirmation_revalidates_current_owner_agent_and_removal_in_its_write_t
             .confirm_fresh_session_launch(binding, epoch)
             .is_err()
     );
-    assert_eq!(fs::read(&path).unwrap(), after_removal);
+    assert_eq!(shard_bytes(&paths, generation), after_removal);
     assert!(second.session_membership_epoch(&id).unwrap().is_none());
     assert!(second.session_binding(&id).is_none());
 }
@@ -188,8 +188,8 @@ fn a_stale_resident_admission_cannot_authorize_a_durable_launch_after_membership
         .bind_session_launch(&workspace.id, id.clone(), Some("pi"), "pi")
         .unwrap();
     assert_ne!(old_epoch, current_epoch);
-    let path = paths.backend_state_path("fresh-launch-aba");
-    let before = fs::read(&path).unwrap();
+    let generation = "fresh-launch-aba";
+    let before = shard_bytes(&paths, generation);
     adapter
         .check_fresh_session_member(&workspace.id, &id, "pi", old_epoch)
         .unwrap();
@@ -213,7 +213,7 @@ fn a_stale_resident_admission_cannot_authorize_a_durable_launch_after_membership
             .confirm_fresh_session_launch(binding, old_epoch)
             .is_err()
     );
-    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(shard_bytes(&paths, generation), before);
     assert!(second.session_binding(&id).is_none());
     assert_eq!(
         adapter
@@ -221,5 +221,5 @@ fn a_stale_resident_admission_cannot_authorize_a_durable_launch_after_membership
             .unwrap(),
         ("pi".to_owned(), current_epoch)
     );
-    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(shard_bytes(&paths, generation), before);
 }

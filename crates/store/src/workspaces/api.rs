@@ -1,6 +1,6 @@
 //! API-conformant adapter over the durable backend registry.
 //!
-//! The adapter owns the versioned `BackendStateV2` document and persists each
+//! The adapter owns the versioned `BackendState` document and persists each
 //! registry mutation before it reports success. Client ordering/preferences may
 //! then reference the returned identities without racing an unflushed registry
 //! change.
@@ -17,8 +17,7 @@ use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition
 use octarium_sync::PoisonExt;
 
 use crate::persistence::{
-    BackendStateError, BackendStateV2, DraftStore, MigrationError, MigrationOutcome,
-    MigrationRequest, SplitStorePaths, UiMetadataStore, migrate, paths_for_metadata_store,
+    BackendState, BackendStateError, MigrationError, SplitStorePaths, initialize_generation,
 };
 
 mod provisioning;
@@ -42,12 +41,12 @@ pub struct WorkspaceRegistryAdapter {
     paths: SplitStorePaths,
     backend_key: WorkspaceRegistryKey,
     state: Arc<Mutex<AdapterState>>,
-    committed: Arc<ArcSwapOption<BackendStateV2>>,
+    committed: Arc<ArcSwapOption<BackendState>>,
 }
 
 struct AdapterState {
     generation: String,
-    state: Arc<BackendStateV2>,
+    state: Arc<BackendState>,
 }
 
 enum RegistryMutation<T> {
@@ -96,31 +95,14 @@ pub struct WorkspaceRegistryKey {
 }
 
 impl WorkspaceRegistryAdapter {
-    /// Migrate/load the split store and adopt the published generation.
-    ///
-    /// `generation` must be a fresh name; the migration writes both documents
-    /// and the activation manifest before this returns a usable registry.
-    pub fn migrate_and_open(
-        metadata_store: &UiMetadataStore,
-        draft_store: &DraftStore,
+    /// Open an existing generation or initialize an empty one at `paths`.
+    pub fn open_or_init(
+        paths: SplitStorePaths,
         generation: impl Into<String>,
         backend_id: octarium_api::BackendId,
     ) -> Result<Self, BackendError> {
-        let generation = generation.into();
-        let paths = paths_for_metadata_store(metadata_store);
-        let outcome = migrate(MigrationRequest {
-            metadata_store,
-            draft_store,
-            paths: paths.clone(),
-            generation: generation.clone(),
-            backend_id: backend_id.clone(),
-        })
-        .map_err(migration_error)?;
-        let published = match outcome {
-            MigrationOutcome::Activated(published) | MigrationOutcome::AlreadyActive(published) => {
-                published
-            }
-        };
+        let published =
+            initialize_generation(&paths, generation, backend_id).map_err(migration_error)?;
         Ok(Self::from_committed(paths, published.backend_state))
     }
 
@@ -149,7 +131,7 @@ impl WorkspaceRegistryAdapter {
         crate::persistence::DurableHistoryStore::for_split_store(&self.paths)
     }
 
-    fn from_committed(paths: SplitStorePaths, state: BackendStateV2) -> Self {
+    fn from_committed(paths: SplitStorePaths, state: BackendState) -> Self {
         let generation = state.generation.clone();
         let backend_id = state.backend_id.clone();
         let state = Arc::new(state);
@@ -166,7 +148,7 @@ impl WorkspaceRegistryAdapter {
 
     /// Publish in the same order as the serialized adapter writes. Readers
     /// see a whole committed revision; a writer doing I/O does not gate them.
-    fn adopt_committed(&self, resident: &mut Arc<BackendStateV2>, next: BackendStateV2) {
+    fn adopt_committed(&self, resident: &mut Arc<BackendState>, next: BackendState) {
         if **resident != next {
             *resident = Arc::new(next);
         }
@@ -180,7 +162,7 @@ impl WorkspaceRegistryAdapter {
         }
     }
 
-    fn committed_state(&self) -> Result<Arc<BackendStateV2>, BackendError> {
+    fn committed_state(&self) -> Result<Arc<BackendState>, BackendError> {
         if self.state.is_poisoned() {
             return Err(BackendError::new(
                 ErrorCode::WorkerFailed,
@@ -195,11 +177,7 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
-    fn write_committed(
-        &self,
-        generation: &str,
-        next: &BackendStateV2,
-    ) -> Result<(), MigrationError> {
+    fn write_committed(&self, generation: &str, next: &BackendState) -> Result<(), MigrationError> {
         write_document(&self.paths, generation, next).inspect_err(|_| {
             // A failed receipt can follow rename. Do not keep granting from
             // the old revision until the durable owner has been re-observed.
@@ -453,14 +431,14 @@ impl WorkspaceRegistryAdapter {
     /// in-memory registry unchanged.
     fn mutate<T>(
         &self,
-        change: impl FnOnce(&mut BackendStateV2) -> Result<T, BackendStateError>,
+        change: impl FnOnce(&mut BackendState) -> Result<T, BackendStateError>,
     ) -> Result<T, BackendError> {
         self.mutate_inner(|state| change(state).map(RegistryMutation::Written))
     }
 
     fn mutate_inner<T>(
         &self,
-        change: impl FnOnce(&mut BackendStateV2) -> Result<RegistryMutation<T>, BackendStateError>,
+        change: impl FnOnce(&mut BackendState) -> Result<RegistryMutation<T>, BackendStateError>,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
@@ -497,7 +475,7 @@ impl WorkspaceRegistryAdapter {
         Ok(result)
     }
 
-    fn read_current(&self, generation: &str) -> Result<BackendStateV2, BackendError> {
+    fn read_current(&self, generation: &str) -> Result<BackendState, BackendError> {
         let activation = crate::persistence::load_activation(&self.paths)
             .map_err(migration_error)?
             .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "no activation manifest"))?;
@@ -530,7 +508,7 @@ thread_local! {
 fn write_document(
     paths: &SplitStorePaths,
     generation: &str,
-    state: &BackendStateV2,
+    state: &BackendState,
 ) -> Result<(), MigrationError> {
     // Reuse the migration writer so sharded registry writes and activation share
     // one durable protocol (synced temp file, atomic rename, directory sync).

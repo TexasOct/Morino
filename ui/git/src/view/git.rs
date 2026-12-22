@@ -243,8 +243,7 @@ fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
         })
 }
 
-/// Locale-aware Git pane. The legacy entry point retains its English fallback;
-/// the App should pass the same locale signal it gives the Files pane here.
+/// Locale-aware Git pane.
 pub fn git_panel_localized(
     model: Prop<GitView>,
     admit: Submit,

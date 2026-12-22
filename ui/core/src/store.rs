@@ -1,5 +1,4 @@
 //! Client-owned presentation only. No resource authority or legacy document paths.
-pub mod client_import;
 mod document;
 mod file_view;
 mod layout;

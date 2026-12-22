@@ -548,7 +548,6 @@ mod tests {
         use crate::{
             backend::LocalBackendConfig,
             files::{FileServiceAdapter, WorkspaceService},
-            persistence::paths_for_metadata_store,
             sessions::service::{RuntimeService, WorkerSpawner},
             test_support::{Runtime, Trace, reader, stores},
             workspaces::WorkspaceRegistryAdapter,
@@ -569,7 +568,7 @@ mod tests {
                 .unwrap(),
             stores.workspace.clone(),
         );
-        let paths = paths_for_metadata_store(&stores.store);
+        let paths = stores.paths.clone();
         let generation = crate::persistence::load_activation(&paths)
             .unwrap()
             .unwrap()

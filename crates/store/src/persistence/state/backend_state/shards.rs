@@ -13,7 +13,7 @@ use octarium_domain::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{BACKEND_STATE_VERSION, BackendStateError, BackendStateV6, SessionBinding};
+use super::{BACKEND_STATE_VERSION, BackendState, BackendStateError, SessionBinding};
 use crate::persistence::MigrationError;
 
 pub const BACKEND_REGISTRY_SHARD_VERSION: u32 = 2;
@@ -94,7 +94,7 @@ pub struct BackendStateShards {
     pub naming: WorkspaceNamingShardV1,
 }
 
-pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
+pub fn shards_from_backend_state(state: &BackendState) -> BackendStateShards {
     BackendStateShards {
         registry: BackendRegistryShardV1 {
             version: BACKEND_REGISTRY_SHARD_VERSION,
@@ -140,13 +140,13 @@ pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
 
 pub fn backend_state_from_shards(
     shards: BackendStateShards,
-) -> Result<BackendStateV6, MigrationError> {
+) -> Result<BackendState, MigrationError> {
     let BackendStateShards {
         registry,
         bindings,
         naming,
     } = shards;
-    if !matches!(registry.version, 1 | BACKEND_REGISTRY_SHARD_VERSION) {
+    if registry.version != BACKEND_REGISTRY_SHARD_VERSION {
         return Err(MigrationError::BackendValidation(
             BackendStateError::UnsupportedVersion(registry.version),
         ));
@@ -175,7 +175,7 @@ pub fn backend_state_from_shards(
             BackendStateError::StaleRegistryRevision,
         ));
     }
-    let state = BackendStateV6 {
+    let state = BackendState {
         version: BACKEND_STATE_VERSION,
         generation: registry.generation,
         backend_id: registry.backend_id,
@@ -206,9 +206,7 @@ pub fn backend_state_from_shards(
 }
 
 pub fn decode_registry_shard(bytes: &[u8]) -> Result<BackendRegistryShardV1, MigrationError> {
-    decode_versioned_shard(bytes, |version| {
-        matches!(version, 1 | BACKEND_REGISTRY_SHARD_VERSION)
-    })
+    decode_versioned_shard(bytes, |version| version == BACKEND_REGISTRY_SHARD_VERSION)
 }
 
 pub fn decode_bindings_shard(bytes: &[u8]) -> Result<SessionBindingsShardV1, MigrationError> {

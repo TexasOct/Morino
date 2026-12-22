@@ -50,8 +50,7 @@ type Execute = Arc<dyn Fn(access::Operation) -> Result<access::Reply, String> + 
 /// draft namespace choice. They confer no authority to open a file.
 pub struct DraftReaders<'a> {
     pub sessions: &'a [SessionKey],
-    pub first_in_empty_dock: Option<&'a SessionKey>,
-    pub saved_open: Vec<SessionKey>,
+    pub layout_cleared: bool,
 }
 
 pub struct WorkspaceRegistration<'a> {
@@ -88,12 +87,8 @@ impl<'a> WorkspaceRegistration<'a> {
         drafts: impl FnOnce(DraftScope) -> Result<Arc<dyn FilesClientPersistence>, String>,
         source: impl FnOnce() -> Arc<dyn SourceFiles>,
     ) -> Result<(), String> {
-        let draft_scope = draft_scope::resolve(
-            &scope.workspace,
-            readers.sessions,
-            readers.first_in_empty_dock,
-            readers.saved_open,
-        );
+        let draft_scope =
+            draft_scope::resolve(&scope.workspace, readers.sessions, readers.layout_cleared);
         let drafts = drafts(draft_scope)?;
         let editor = Editor::start(scope.clone(), source(), drafts, self.authority.clone())?;
         self.editors

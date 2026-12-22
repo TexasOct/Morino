@@ -24,18 +24,16 @@ fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey,
     };
     use octarium_protocol::Outcome;
     use octarium_wire::{
-        WIRE_SCHEMA_VERSION,
         catalog::{
             OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_RELEASE, WireRegistrySnapshot,
             WireRetired, WireWorkspacePoll,
         },
-        ids::{WireBackendId, WireServiceId, WireWorkspaceKey},
+        ids::{WireServiceId, WireWorkspaceKey},
         lifecycle::{
             OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_SUBSCRIBE,
             OPERATION_UNSUBSCRIBE, WirePermissionGrant, WirePermissionReleased, WireSubscribeReply,
             WireSubscribeResult, WireSubscriptionSnapshot, WireUnsubscribed,
         },
-        registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
     };
     let backend = BackendId::parse("settings-import").unwrap();
     let workspace = WorkspaceKey {
@@ -54,81 +52,71 @@ fn acquire_peer(releases: Arc<std::sync::atomic::AtomicUsize>) -> (WorkspaceKey,
     };
     let registry = WireRegistrySnapshot::from(&octarium_api::snapshots::RegistrySnapshot {
         workspaces: vec![definition.clone()],
-        workspace_naming: [(definition.id, WorkspaceNaming::legacy_preserved())].into(),
+        workspace_naming: [(definition.id, WorkspaceNaming::user())].into(),
         ..Default::default()
     });
     let completed = |value: serde_json::Value| Outcome::Completed { body: value };
-    let peer = ScriptedControl::with_registry(
-        WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: WireBackendId {
-                value: workspace.backend.as_str().into(),
-            },
-            format: CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        move |request| match request.name.as_str() {
-            OPERATION_WORKSPACE_ACQUIRE => Some(completed(
-                serde_json::to_value(WireWorkspacePoll::Ready {
-                    ticket: 1,
-                    service: workspace_service.clone(),
+    let peer = ScriptedControl::with_registry(move |request| match request.name.as_str() {
+        OPERATION_WORKSPACE_ACQUIRE => Some(completed(
+            serde_json::to_value(WireWorkspacePoll::Ready {
+                ticket: 1,
+                service: workspace_service.clone(),
+                workspace: wire_workspace.clone(),
+            })
+            .unwrap(),
+        )),
+        OPERATION_SUBSCRIBE => {
+            let subscription = request.arguments["subscription"].as_u64().unwrap();
+            Some(completed(
+                serde_json::to_value(WireSubscribeReply {
+                    subscription,
+                    result: WireSubscribeResult::Snapshot {
+                        snapshot: Box::new(WireSubscriptionSnapshot {
+                            subscription,
+                            workspace: wire_workspace.clone(),
+                            service: workspace_service.clone(),
+                            revision: 1,
+                            registry: registry.clone(),
+                            terminal_agents: vec![],
+                            queue_recoveries: vec![],
+                            sessions: vec![],
+                        }),
+                    },
+                })
+                .unwrap(),
+            ))
+        }
+        OPERATION_UNSUBSCRIBE => Some(completed(
+            serde_json::to_value(WireUnsubscribed {
+                subscription: request.arguments["subscription"].as_u64().unwrap(),
+                removed: true,
+            })
+            .unwrap(),
+        )),
+        OPERATION_PERMISSION_ACQUIRE => Some(completed(
+            serde_json::to_value(WirePermissionGrant {
+                grant: 9,
+                workspace: wire_workspace.clone(),
+            })
+            .unwrap(),
+        )),
+        OPERATION_PERMISSION_RELEASE => Some(completed(
+            serde_json::to_value(WirePermissionReleased {
+                grant: request.arguments["grant"].as_u64().unwrap(),
+            })
+            .unwrap(),
+        )),
+        OPERATION_WORKSPACE_RELEASE => {
+            releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(completed(
+                serde_json::to_value(WireRetired {
                     workspace: wire_workspace.clone(),
                 })
                 .unwrap(),
-            )),
-            OPERATION_SUBSCRIBE => {
-                let subscription = request.arguments["subscription"].as_u64().unwrap();
-                Some(completed(
-                    serde_json::to_value(WireSubscribeReply {
-                        subscription,
-                        result: WireSubscribeResult::Snapshot {
-                            snapshot: Box::new(WireSubscriptionSnapshot {
-                                subscription,
-                                workspace: wire_workspace.clone(),
-                                service: workspace_service.clone(),
-                                revision: 1,
-                                registry: registry.clone(),
-                                terminal_agents: vec![],
-                                queue_recoveries: vec![],
-                                sessions: vec![],
-                            }),
-                        },
-                    })
-                    .unwrap(),
-                ))
-            }
-            OPERATION_UNSUBSCRIBE => Some(completed(
-                serde_json::to_value(WireUnsubscribed {
-                    subscription: request.arguments["subscription"].as_u64().unwrap(),
-                    removed: true,
-                })
-                .unwrap(),
-            )),
-            OPERATION_PERMISSION_ACQUIRE => Some(completed(
-                serde_json::to_value(WirePermissionGrant {
-                    grant: 9,
-                    workspace: wire_workspace.clone(),
-                })
-                .unwrap(),
-            )),
-            OPERATION_PERMISSION_RELEASE => Some(completed(
-                serde_json::to_value(WirePermissionReleased {
-                    grant: request.arguments["grant"].as_u64().unwrap(),
-                })
-                .unwrap(),
-            )),
-            OPERATION_WORKSPACE_RELEASE => {
-                releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Some(completed(
-                    serde_json::to_value(WireRetired {
-                        workspace: wire_workspace.clone(),
-                    })
-                    .unwrap(),
-                ))
-            }
-            _ => None,
-        },
-    );
+            ))
+        }
+        _ => None,
+    });
     (workspace, peer)
 }
 
@@ -232,17 +220,9 @@ fn supersession_at_commit_retains_the_observation_for_withdrawal_without_reveali
 #[test]
 fn hostname_refresh_tracks_replaced_control_and_unknown_without_mutating_authority() {
     let mut worker = crate::runtime::tests::worker();
-    let backend = octarium_api::BackendId::parse("settings-import").unwrap();
-    let artifact = octarium_wire::registry::WireClientImport {
-        schema: octarium_wire::WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
-    let original = ScriptedControl::with_hostname(artifact.clone(), Some("original-host".into()));
-    let replacement =
-        ScriptedControl::with_hostname(artifact.clone(), Some("replacement-host".into()));
-    let unknown = ScriptedControl::with_hostname(artifact, None);
+    let original = ScriptedControl::with_hostname(Some("original-host".into()));
+    let replacement = ScriptedControl::with_hostname(Some("replacement-host".into()));
+    let unknown = ScriptedControl::with_hostname(None);
     worker
         .backend
         .install_test_control(original.control.clone());

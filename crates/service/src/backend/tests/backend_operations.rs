@@ -1457,7 +1457,11 @@ fn search_workspace_files_runs_off_worker_respects_gitignore_and_starts_no_agent
     std::fs::write(h.project_root.join(".gitignore"), "ignored.tmp\n").unwrap();
     std::fs::write(h.project_root.join("ignored.tmp"), "skip").unwrap();
     std::fs::create_dir_all(h.project_root.join("src/nested")).unwrap();
-    std::fs::write(h.project_root.join("src/nested/adapter.rs"), "pub fn ok() {}").unwrap();
+    std::fs::write(
+        h.project_root.join("src/nested/adapter.rs"),
+        "pub fn ok() {}",
+    )
+    .unwrap();
 
     let query = h
         .backend

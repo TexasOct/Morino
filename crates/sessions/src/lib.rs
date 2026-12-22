@@ -8,8 +8,6 @@
 use octarium_domain as domain;
 #[cfg(test)]
 use octarium_pi as pi;
-#[cfg(test)]
-use octarium_store::workspaces;
 
 /// The crate's own root, so test modules written for `crate::sessions::…`
 /// resolve unchanged now that the cluster is its own crate.

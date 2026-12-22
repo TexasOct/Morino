@@ -13,8 +13,8 @@ filesystem watchers (`notify`), and never depends on `octarium-agent-protocol`.
 | `paths.rs` | `SplitStorePaths`, `ActivationV1`, `hex_digest`, generation-name validation, document limits |
 | `dock.rs` | Neutral dock snapshots and session presentation restore types |
 | `state.rs` | `ClientStateV4`, `ClientBackendState`, `RegistryView` validation seam |
-| `drafts/` | Scoped editor file drafts (`GenerationDraftStore`, `DraftStore`) |
-| `preferences/` | Detached `ClientPreferenceStore`, preference patches, and paired-store extension seam |
+| `drafts/` | Scoped editor file drafts (`GenerationDraftStore` backed by `redb`) |
+| `preferences/` | Detached `ClientPreferenceStore` and preference patches |
 | `coordinator.rs` | `ClientPreferenceCoordinator`, flush/removal receipts, debounced writer worker |
 | `finalization.rs` | Bounded writer retirement and finalization polling |
 | `instrumentation.rs` | Static `EventSpec` inventory for client persistence writes |
@@ -25,8 +25,7 @@ filesystem watchers (`notify`), and never depends on `octarium-agent-protocol`.
   this crate instead of `octarium-store`.
 - Never depends on `octarium-store`, `octarium-agent-protocol`, `notify`, or daemon-side
   workspace/file services.
-- Backend-coupled paired split-store access is injected by `octarium-store` through the
-  `PairedBackendAccess` and `WriteFence` traits rather than compiled into client binaries.
+- Optional write fencing for tests is injected via the `WriteFence` trait rather than compiled into client binaries.
 
 ## Verify
 

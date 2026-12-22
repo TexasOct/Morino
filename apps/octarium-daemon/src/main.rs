@@ -107,7 +107,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let config = StartupConfig::from_environment();
-    let store_lock = StoreLock::acquire(&config.metadata_path)
+    let store_lock = StoreLock::acquire(&config.data_dir)
         .inspect_err(|_| logging::start_failed("store_lock"))?;
     let container = std::env::var_os(process_supervisor::CONTAINER_SOCKET_ENV)
         .or_else(|| std::env::var_os("MORINO_SUPERVISOR_SOCKET"))

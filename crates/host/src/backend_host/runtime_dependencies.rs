@@ -1794,7 +1794,7 @@ for _ in sys.stdin: pass
 
         use super::*;
         use crate::{
-            persistence::{DraftStore, SessionBinding, UiMetadataStore},
+            persistence::{SessionBinding, SplitStorePaths},
             sessions::{WorkerSpawner, service::RuntimeService},
             workspaces::WorkspaceRegistryAdapter,
         };
@@ -1916,9 +1916,8 @@ for _ in sys.stdin: pass
                     let root = tempfile::tempdir().unwrap();
                     let root = root.path().canonicalize().unwrap();
                     let backend = BackendId::parse("failed-start-cleanup").unwrap();
-                    let store = WorkspaceRegistryAdapter::migrate_and_open(
-                        &UiMetadataStore::new(root.join("metadata.json")),
-                        &DraftStore::new(root.join("drafts")),
+                    let store = WorkspaceRegistryAdapter::open_or_init(
+                        SplitStorePaths::new(root.join("store")),
                         "cleanup-generation",
                         backend.clone(),
                     )

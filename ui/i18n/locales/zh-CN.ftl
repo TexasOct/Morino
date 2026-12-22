@@ -1530,7 +1530,6 @@ session-queue-image-count = 图片：{ $count }
 session-queue-submit-hint = Enter 换行 · 加入队列，不中断当前工作
 session-shortcut-queue-hint = Enter 换行 · { $shortcut } 加入队列，不中断当前工作
 
-session-queue-legacy-proof = 较早的导入记录归属不明确。取回的内容仍被保留，不会再次导入或确认。
 
 session-copy-reply = 复制回复
 session-copy-short = 复制

@@ -13,9 +13,9 @@ use octarium_api::{
 };
 use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming};
 
-use super::{BackendStateError, BackendStateV4};
+use super::{BackendState, BackendStateError};
 
-impl BackendStateV4 {
+impl BackendState {
     pub(super) fn validate_provisioning(&self) -> Result<(), BackendStateError> {
         if self.provisioning.len() > MAX_WORKSPACE_RESERVATIONS {
             return Err(BackendStateError::ProvisioningCapacity);

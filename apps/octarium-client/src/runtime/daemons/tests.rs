@@ -416,24 +416,14 @@ fn idle_daemon_registry_refreshes_when_remote_registry_advances() {
         },
         epoch: 3,
     };
-    let peer = crate::ipc::fixtures::ScriptedControl::with_registry_at(
-        octarium_wire::registry::WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: WireBackendId {
-                value: "idle-sync".into(),
-            },
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        service_wire,
-        move |request| {
+    let peer =
+        crate::ipc::fixtures::ScriptedControl::with_registry_at(service_wire, move |request| {
             if request.name.as_str() == OPERATION_REGISTRY_SNAPSHOT {
                 let body = serde_json::to_value(served.lock().unwrap().clone()).unwrap();
                 return Some(Outcome::Completed { body });
             }
             None
-        },
-    );
+        });
     let service = peer.control.daemon_service_id().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut primary = BackendOwner::new(

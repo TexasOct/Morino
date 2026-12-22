@@ -585,7 +585,7 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
     };
     use octarium_agents::AgentDirectory;
     use octarium_store::{
-        persistence::{SessionBinding, UiMetadataStore, paths_for_metadata_store},
+        persistence::{SessionBinding, SplitStorePaths},
         workspaces::WorkspaceRegistryAdapter,
     };
 
@@ -599,8 +599,7 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
     let path = h._dir.path().join("outside-session-root.jsonl");
     fs::rename(original, &path).unwrap();
     let registry = h.worker.state.services.registry.clone();
-    let metadata = UiMetadataStore::new(h._dir.path().join("ui-metadata.json"));
-    let paths = paths_for_metadata_store(&metadata);
+    let paths = SplitStorePaths::new(h._dir.path());
     let generation = registry.key().generation.clone();
     let workspace = h.workspace.clone();
     let root = h.project_root.canonicalize().unwrap();

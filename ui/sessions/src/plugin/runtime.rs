@@ -65,7 +65,7 @@ use crate::{
         SessionsWorkspaceOwner,
         projection::{merge_sessions_with, removed_session_keys},
     },
-    window::tab::{SessionTabSnapshot, saved},
+    window::tab::SessionTabSnapshot,
 };
 
 struct ActiveScope<O> {
@@ -826,21 +826,16 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let Some(active) = &mut self.active else {
             return;
         };
-        if let Some(record) = layout.as_ref() {
-            for session_key in saved::readers(active.owner.key(), record, true) {
-                if !hints.contains(&session_key) {
-                    hints.push(session_key);
-                }
-            }
-            if hints.is_empty()
-                && let Some(key) = saved::first_in_empty_dock(
-                    active.owner.key(),
-                    record,
-                    self.state.sessions.iter().map(|row| &row.key),
-                )
-            {
-                hints.push(key.clone());
-            }
+        if let Some(record) = layout.as_ref()
+            && !record.cleared
+            && hints.is_empty()
+            && let Some(row) = self
+                .state
+                .sessions
+                .iter()
+                .find(|row| &row.key.workspace == active.owner.key())
+        {
+            hints.push(row.key.clone());
         }
         let snapshot_opt = active.sessions.workspace_observation().snapshot;
         active.details.admit_prewarmed_details(

@@ -3,7 +3,7 @@
 //! The body renders custody; it never owns process authority. PaneHeader and tab
 //! chrome belong to the shell.
 
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_ui_kit::style::{ModernStyled, space, typography};
@@ -54,14 +54,6 @@ pub fn terminal_body(
                 false
             },
         );
-        if crate::perf::legacy() {
-            // Measurement switch only: the timer that forced a whole-scene
-            // repaint every 100 ms per mounted terminal.
-            let timer = set_interval(Duration::from_millis(100), move || {
-                native_ref.command("observeFocus", serde_json::Value::Null)
-            });
-            cleanup(move || timer.cancel());
-        }
     }
     let Observation {
         available,

@@ -584,46 +584,32 @@ fn tracking_admission_fixture(
     let project =
         octarium_domain::workspace::ProjectId::from_persisted_path(&project_root).unwrap();
     let workspace_id = octarium_domain::workspace::WorkspaceId::parse("ws-fixture").unwrap();
-    let mut state = octarium_store::persistence::UiStateV3::default();
-    state.projects.insert(
-        project.clone(),
-        octarium_domain::workspace::ProjectMetadata {
-            id: project.clone(),
-            display_name: "Sup fixture".into(),
-            description: None,
-        },
-    );
-    state.project_order.push(project.clone());
-    state.workspaces.insert(
-        workspace_id.clone(),
-        octarium_domain::workspace::WorkspaceDefinition {
+    let paths = octarium_store::persistence::SplitStorePaths::new(dir.path());
+    let adopted = octarium_host::activate(&paths).unwrap();
+    let registry = octarium_store::workspaces::WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation,
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(project_root.clone(), "Sup fixture".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
             id: workspace_id.clone(),
             project_id: project,
             checkout: None,
             name: "Terminal".into(),
             session_ids: vec![],
-        },
-    );
-    state.workspace_order.push(workspace_id.clone());
-    state.snapshots.insert(
-        workspace_id.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace_id.clone(),
-            &project_root,
-        ),
-    );
-    state.active_workspace = Some(workspace_id.clone());
-    let store = octarium_store::persistence::UiMetadataStore::new(dir.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let drafts = octarium_store::persistence::DraftStore::for_metadata_path(store.path());
-    let adopted = octarium_host::activate_for_desktop(&store, &drafts).unwrap();
+        })
+        .unwrap();
     let workspace = WorkspaceKey {
         backend: adopted.backend_id,
         workspace: workspace_id,
     };
     let host = octarium_host::LocalBackendHost::open_with_session_root_override(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace),
         Some(dir.path().join("sessions")),
         crate::agents::fixture_dependencies(),

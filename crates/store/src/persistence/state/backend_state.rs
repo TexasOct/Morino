@@ -13,7 +13,7 @@ use octarium_domain::workspace::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::persistence::metadata::validation::{
+use crate::persistence::validation::{
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_SESSIONS_PER_WORKSPACE,
     MAX_WORKSPACES, valid_project_root, valid_session_identity, valid_text,
 };
@@ -80,7 +80,7 @@ impl SessionBinding {
 /// Backend workspace/session authority, separate from any client preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackendStateV7 {
+pub struct BackendState {
     pub version: u32,
     pub generation: String,
     pub backend_id: BackendId,
@@ -133,15 +133,7 @@ pub struct BackendStateV7 {
         Vec<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt>,
 }
 
-/// Deprecated historical spelling retained for source compatibility only.
-/// These alias the canonical document and serialize the current version.
-pub type BackendStateV2 = BackendStateV7;
-pub type BackendStateV3 = BackendStateV7;
-pub type BackendStateV4 = BackendStateV7;
-pub type BackendStateV5 = BackendStateV7;
-pub type BackendStateV6 = BackendStateV7;
-
-impl BackendStateV7 {
+impl BackendState {
     pub fn new(generation: String, backend_id: BackendId) -> Self {
         Self {
             version: BACKEND_STATE_VERSION,
@@ -557,8 +549,8 @@ impl BackendStateV7 {
         if self.revision != expected_revision {
             return Err(BackendStateError::StaleRegistryRevision);
         }
-        let name = crate::persistence::metadata::validation::normalized_name(name)
-            .map_err(|_| BackendStateError::InvalidProject)?;
+        let name = crate::persistence::validation::normalized_name(name)
+            .ok_or(BackendStateError::InvalidProject)?;
         self.mutate(|candidate| {
             let project = candidate
                 .projects
@@ -734,18 +726,6 @@ impl BackendStateV7 {
         })
     }
 
-    /// Read-only legacy/snapshot projections do not carry automatic naming authority.
-    /// Existing v2 metadata is retained; new rows are conservatively settled.
-    pub fn preserve_legacy_workspace_names(&mut self) {
-        self.workspace_naming
-            .retain(|id, _| self.workspaces.contains_key(id));
-        for id in self.workspaces.keys() {
-            self.workspace_naming
-                .entry(id.clone())
-                .or_insert_with(WorkspaceNaming::legacy_preserved);
-        }
-    }
-
     pub fn remove_workspace(&mut self, id: &WorkspaceId) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if candidate.workspaces.remove(id).is_none() {
@@ -840,10 +820,10 @@ impl BackendStateV7 {
         if self.projects.contains_key(&project.id) {
             return self.require_active_project(&project.id);
         }
-        project.display_name = crate::persistence::metadata::validation::normalized_name(
-            std::mem::take(&mut project.display_name),
-        )
-        .map_err(|_| BackendStateError::InvalidProject)?;
+        project.display_name = crate::persistence::validation::normalized_name(std::mem::take(
+            &mut project.display_name,
+        ))
+        .ok_or(BackendStateError::InvalidProject)?;
         if self.projects.len() >= MAX_PROJECTS {
             return Err(BackendStateError::TooManyWorkspaces);
         }
@@ -860,8 +840,8 @@ impl BackendStateV7 {
         display_name: String,
         description: Option<String>,
     ) -> Result<(), BackendStateError> {
-        let display_name = crate::persistence::metadata::validation::normalized_name(display_name)
-            .map_err(|_| BackendStateError::InvalidProject)?;
+        let display_name = crate::persistence::validation::normalized_name(display_name)
+            .ok_or(BackendStateError::InvalidProject)?;
         if description.as_ref().is_some_and(|value| {
             value.len() > MAX_DESCRIPTION_BYTES || value.chars().any(char::is_control)
         }) {
@@ -884,7 +864,7 @@ fn valid_session_title(title: &str) -> bool {
 }
 
 fn validate_session_read_cursor(
-    state: &BackendStateV4,
+    state: &BackendState,
     session: &octarium_domain::SessionId,
     cursor: &MessageKey,
 ) -> Result<(), BackendStateError> {
@@ -905,7 +885,7 @@ fn validate_session_read_cursor(
     Ok(())
 }
 
-fn validate_session_read_cursors(state: &BackendStateV4) -> Result<(), BackendStateError> {
+fn validate_session_read_cursors(state: &BackendState) -> Result<(), BackendStateError> {
     for (session, cursor) in &state.session_read_cursors {
         validate_session_read_cursor(state, session, cursor)?;
     }
@@ -913,7 +893,7 @@ fn validate_session_read_cursors(state: &BackendStateV4) -> Result<(), BackendSt
 }
 
 /// Native bindings cannot create membership or broaden workspace authority.
-fn validate_session_bindings(state: &BackendStateV3) -> Result<(), BackendStateError> {
+fn validate_session_bindings(state: &BackendState) -> Result<(), BackendStateError> {
     use octarium_agent_protocol::NativeSessionRef;
 
     let valid_path = |path: &std::path::Path| {
@@ -954,7 +934,7 @@ fn validate_session_bindings(state: &BackendStateV3) -> Result<(), BackendStateE
     Ok(())
 }
 
-impl octarium_client_store::state::RegistryView for BackendStateV2 {
+impl octarium_client_store::state::RegistryView for BackendState {
     fn backend_id(&self) -> &BackendId {
         &self.backend_id
     }
@@ -968,7 +948,7 @@ impl octarium_client_store::state::RegistryView for BackendStateV2 {
     }
 }
 
-impl BackendStateV2 {
+impl BackendState {
     pub fn to_registry_projection(&self) -> octarium_client_store::RegistryProjection {
         let mut projection = octarium_client_store::RegistryProjection::new(
             self.generation.clone(),

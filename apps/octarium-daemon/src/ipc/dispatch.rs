@@ -138,7 +138,6 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             registry::remove_registry(state, request)
         }
-        octarium_wire::registry::OPERATION_CLIENT_IMPORT => registry::client_import(state, request),
         octarium_wire::catalog::OPERATION_REGISTRY_COMMAND => {
             registry::registry_command(state, request)
         }

@@ -1046,21 +1046,16 @@ mod tests {
     use std::{sync::mpsc as std_mpsc, thread};
 
     fn store(path: &std::path::Path) -> ClientPreferenceStore {
-        ClientPreferenceStore::remote(
-            path,
-            BackendId::parse("settings-fixture").unwrap(),
-            None,
-            || {
-                Ok(RegistrySnapshot {
-                    version: None,
-                    archived_projects: Default::default(),
-                    host_name: None,
-                    projects: vec![],
-                    workspaces: vec![],
-                    workspace_naming: Default::default(),
-                })
-            },
-        )
+        ClientPreferenceStore::remote(path, BackendId::parse("settings-fixture").unwrap(), || {
+            Ok(RegistrySnapshot {
+                version: None,
+                archived_projects: Default::default(),
+                host_name: None,
+                projects: vec![],
+                workspaces: vec![],
+                workspace_naming: Default::default(),
+            })
+        })
         .unwrap()
     }
     fn next(worker: &Preferences) -> Update {
@@ -1372,7 +1367,7 @@ mod tests {
                 octarium_domain::workspace::WorkspaceNaming::user(),
             )]),
         };
-        let mut seed = ClientStateV4::new("migration-fixture".into(), backend.clone());
+        let mut seed = ClientStateV4::new("remote-client-v1".into(), backend.clone());
         seed.appearance = AppearancePreference::Dark;
         seed.theme_preset = ThemePreset::Amber;
         seed.locale_override = Some("en-US".into());
@@ -1414,13 +1409,9 @@ mod tests {
         seed.backends[0]
             .file_languages
             .insert(workspace.id.clone(), languages);
-        let store = ClientPreferenceStore::remote(
-            dir.path().join("client-state-v4.json"),
-            backend,
-            Some(seed),
-            move || Ok(rows.clone()),
-        )
-        .unwrap();
+        let path = dir.path().join("client-state-v4.json");
+        octarium_client_store::write_client_state_atomic(&path, &seed).unwrap();
+        let store = ClientPreferenceStore::remote(path, backend, move || Ok(rows.clone())).unwrap();
         let mut expected = store.load_document().unwrap();
         let original = store.clone();
         let worker = Preferences::start(move || Ok(original)).unwrap();
@@ -1902,7 +1893,6 @@ mod tests {
             let store = ClientPreferenceStore::remote(
                 dir.path().join("client-state-v4.json"),
                 BackendId::parse("settings-fixture").unwrap(),
-                None,
                 move || {
                     if current.load(Ordering::Acquire) {
                         Ok(RegistrySnapshot::default())

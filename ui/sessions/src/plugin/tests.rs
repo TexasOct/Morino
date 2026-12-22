@@ -524,8 +524,10 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
 #[test]
 fn set_reading_sessions_dispatches_mark_read_once_per_service_and_latest() {
     use crate::controller::workspace::client::tests::CommandBackend;
-    use octarium_api::{Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount};
-    use octarium_domain::{SessionId, SessionSummary, RuntimeState};
+    use octarium_api::{
+        Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount,
+    };
+    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
     use octarium_ui_core::runtime::scope::ScopeAttachment;
     use std::{any::Any, collections::HashSet};
 

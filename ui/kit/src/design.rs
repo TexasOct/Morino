@@ -1200,9 +1200,6 @@ pub mod dimension {
     pub const CARD_GAP: f32 = 6.0;
     pub const CANVAS_INSET: f32 = 5.0;
     pub const READING: f32 = 620.0;
-    /// Compatibility spelling; not deprecated while downstream code migrates
-    /// under `-D warnings`. Both names now resolve to the standard reading measure.
-    pub const READING_MAX: f32 = READING;
     /// Outer composer column limit (`632.0` inner width + `2 * READING_INSET_X`),
     /// sharing the same reading center axis.
     pub const COMPOSER_MAX: f32 = 656.0;
@@ -1610,9 +1607,6 @@ pub mod breakpoint {
     pub const DRAWER_DOCK: f32 = 960.0;
     pub const SIDEBAR_OVERLAY: f32 = 980.0;
     pub const DENSE: f32 = 1250.0;
-    // Legacy layout callers keep compiling without deprecation warnings until
-    // the integration wave switches them to the four Modern breakpoints.
-    pub const MEDIUM: f32 = 600.0;
     pub const SHORT_HEIGHT: f32 = 600.0;
     pub const MOBILE_SHORT_HEIGHT: f32 = 520.0;
     pub const MOBILE_TYPING_KEYBOARD: f32 = 100.0;
@@ -1844,7 +1838,6 @@ mod tests {
         assert_eq!(dimension::READING_FADE_BOTTOM, 18.0);
         assert_eq!(dimension::CARD_GAP, 6.0);
         assert_eq!(dimension::READING, 620.0);
-        assert_eq!(dimension::READING_MAX, dimension::READING);
         assert_eq!(dimension::COMPOSER_MAX, 656.0);
         assert_eq!(dimension::INSPECTOR_OVERLAY_WIDTH, 285.0);
         assert_eq!(dimension::COMPACT_NAVIGATION_WIDTH, 1.0);

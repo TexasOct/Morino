@@ -686,43 +686,6 @@ impl DaemonState {
         }
     }
 
-    pub fn client_import(
-        &self,
-    ) -> Result<octarium_wire::registry::WireClientImport, WireBackendError> {
-        use std::io::Read;
-        let (backend, path) = {
-            let owner = self.owner.lock().map_err(|_| {
-                WireBackendError::new(WireErrorCode::WorkerFailed, "backend owner lock poisoned")
-            })?;
-            (
-                owner.backend_id().clone(),
-                owner.paths().client_state_path(owner.generation()),
-            )
-        };
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .and_then(|file| {
-                file.take(octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|e| {
-                WireBackendError::new(
-                    WireErrorCode::WorkerFailed,
-                    format!("read client migration artifact: {e}"),
-                )
-            })?;
-        if bytes.len() > octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES {
-            return Err(WireBackendError::invalid(
-                "client migration artifact exceeds its document limit",
-            ));
-        }
-        Ok(octarium_wire::registry::WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId::from_api(&backend),
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes,
-        })
-    }
     pub fn registry_authority(
         &self,
     ) -> Result<octarium_wire::registry::WireCapturedRegistryAuthority, WireBackendError> {

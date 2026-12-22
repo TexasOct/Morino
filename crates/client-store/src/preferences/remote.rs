@@ -99,8 +99,8 @@ impl ClientPreferenceStore {
 
     /// Open an independently owned client document. `path` must be in the
     /// application's client namespace, not a daemon generation directory.
-    /// `seed` is a one-time migration input; an existing document is never
-    /// overwritten on decode, registry or connection failure.
+    /// An existing document is never overwritten on decode, registry or
+    /// connection failure.
     ///
     /// The callback must read the captured daemon/backend, not whichever
     /// workspace happens to be selected when the writer runs. Session
@@ -108,10 +108,9 @@ impl ClientPreferenceStore {
     pub fn remote(
         path: impl Into<PathBuf>,
         backend: BackendId,
-        seed: Option<ClientStateV4>,
         registry: impl Fn() -> Result<RegistrySnapshot, String> + Send + Sync + 'static,
     ) -> Result<Self, ClientPreferenceError> {
-        Self::open_remote(path.into(), backend, seed, registry, false)
+        Self::open_remote(path.into(), backend, registry, false)
     }
 
     /// Open using the full registry of this backend, including archived entries.
@@ -119,16 +118,14 @@ impl ClientPreferenceStore {
     pub fn remote_with_full_registry(
         path: impl Into<PathBuf>,
         backend: BackendId,
-        seed: Option<ClientStateV4>,
         registry: impl Fn() -> Result<RegistrySnapshot, String> + Send + Sync + 'static,
     ) -> Result<Self, ClientPreferenceError> {
-        Self::open_remote(path.into(), backend, seed, registry, true)
+        Self::open_remote(path.into(), backend, registry, true)
     }
 
     fn open_remote(
         path: PathBuf,
         backend: BackendId,
-        seed: Option<ClientStateV4>,
         registry: impl Fn() -> Result<RegistrySnapshot, String> + Send + Sync + 'static,
         full_registry: bool,
     ) -> Result<Self, ClientPreferenceError> {
@@ -150,9 +147,7 @@ impl ClientPreferenceStore {
         {
             super::read_document::<ClientStateV4>(&path)?
         } else {
-            let mut state =
-                seed.unwrap_or_else(|| ClientStateV4::new(CLIENT_GENERATION.into(), backend));
-            state.generation = CLIENT_GENERATION.into();
+            let state = ClientStateV4::new(CLIENT_GENERATION.into(), backend);
             state.validate_against_registry(&projection)?;
             super::write_client_state_atomic(&path, &state)?;
             state
@@ -174,7 +169,6 @@ impl ClientPreferenceStore {
             generation: CLIENT_GENERATION.into(),
             remote: Some(source),
             local: None,
-            paired: None,
         })
     }
 
@@ -207,7 +201,6 @@ impl ClientPreferenceStore {
             generation: CLIENT_GENERATION.into(),
             remote: None,
             local: Some(LocalClientStore { path, backend }),
-            paired: None,
         })
     }
 
@@ -334,21 +327,25 @@ mod tests {
         }
 
         #[test]
-        fn missing_legacy_field_defaults_but_invalid_values_are_never_overwritten() {
+        fn missing_or_invalid_file_tree_values_are_rejected_without_overwriting() {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("client.json");
-            let store = ClientPreferenceStore::remote(&path, backend(), None, || {
-                Ok(RegistrySnapshot::default())
-            })
-            .unwrap();
+            let store =
+                ClientPreferenceStore::remote(&path, backend(), || Ok(RegistrySnapshot::default()))
+                    .unwrap();
             let original = store.load_document().unwrap();
-            let mut json = serde_json::to_value(&original).unwrap();
-            assert!(json.as_object_mut().unwrap().remove("fileTree").is_some());
-            std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-            assert_eq!(
-                store.load_file_tree().unwrap(),
-                FileTreePreferences::default()
+            let mut missing = serde_json::to_value(&original).unwrap();
+            assert!(missing.as_object_mut().unwrap().remove("fileTree").is_some());
+            let missing_bytes = serde_json::to_vec(&missing).unwrap();
+            std::fs::write(&path, &missing_bytes).unwrap();
+            assert!(store.load_file_tree().is_err());
+            assert!(
+                store
+                    .apply_file_tree(FileTreePreferences::default())
+                    .is_err()
             );
+            assert_eq!(std::fs::read(&path).unwrap(), missing_bytes);
+            std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
             store.apply_file_tree(preferences()).unwrap();
             let mut expected = original;
             expected.file_tree = preferences();
@@ -380,10 +377,9 @@ mod tests {
                 let rows = registry(&dir.path().join("daemon-only-project"));
                 let row = rows.workspaces[0].clone();
                 let source = rows.clone();
-                let store = ClientPreferenceStore::remote(&path, backend(), None, move || {
-                    Ok(source.clone())
-                })
-                .unwrap();
+                let store =
+                    ClientPreferenceStore::remote(&path, backend(), move || Ok(source.clone()))
+                        .unwrap();
                 let mut before = store.load_document().unwrap();
                 before.fonts.ui = Some("Preserved UI".into());
                 before.syntax_themes.light = Some("preserved-light".into());
@@ -428,10 +424,9 @@ mod tests {
                     .insert(row.id.clone(), snapshot);
                 assert_eq!(store.load_document().unwrap(), before);
                 let source = rows.clone();
-                let reopened = ClientPreferenceStore::remote(&path, backend(), None, move || {
-                    Ok(source.clone())
-                })
-                .unwrap();
+                let reopened =
+                    ClientPreferenceStore::remote(&path, backend(), move || Ok(source.clone()))
+                        .unwrap();
                 assert_eq!(reopened.load_file_tree().unwrap(), preferences());
                 assert_eq!(reopened.load_document().unwrap().materials, materials);
                 assert!(!dir.path().join("backend-state-v1.json").exists());
@@ -448,7 +443,6 @@ mod tests {
             let store = ClientPreferenceStore::remote(
                 dir.path().join("client.json"),
                 backend(),
-                None,
                 move || {
                     if *state.lock().unwrap() {
                         Ok(RegistrySnapshot::default())
@@ -543,7 +537,7 @@ mod tests {
             Some(document)
         );
         assert!(
-            ClientPreferenceStore::remote(&path, backend(), None, || Ok(RegistrySnapshot {
+            ClientPreferenceStore::remote(&path, backend(), || Ok(RegistrySnapshot {
                 projects: vec![],
                 workspaces: vec![],
                 ..RegistrySnapshot::default()
@@ -588,13 +582,10 @@ mod tests {
             removed_key.workspace.clone(),
             surviving_key.workspace.clone(),
         ];
-        let store = ClientPreferenceStore::remote_with_full_registry(
-            &path,
-            backend(),
-            Some(document),
-            read.clone(),
-        )
-        .unwrap();
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let store =
+            ClientPreferenceStore::remote_with_full_registry(&path, backend(), read.clone())
+                .unwrap();
         *current.lock().unwrap() = surviving.clone();
 
         let stale = std::fs::read(&path).unwrap();
@@ -629,7 +620,7 @@ mod tests {
         drop(writer);
         std::fs::write(&path, stale).unwrap();
         let reopened =
-            ClientPreferenceStore::remote_with_full_registry(&path, backend(), None, read).unwrap();
+            ClientPreferenceStore::remote_with_full_registry(&path, backend(), read).unwrap();
         let repaired = reopened.load_document().unwrap();
         assert!(repaired.active_workspace.is_none());
         assert_eq!(repaired.backends, saved.backends);
@@ -651,8 +642,7 @@ mod tests {
         let path = dir.path().join("client").join("state.json");
         let source = rows.clone();
         let store =
-            ClientPreferenceStore::remote(&path, backend(), None, move || Ok(source.clone()))
-                .unwrap();
+            ClientPreferenceStore::remote(&path, backend(), move || Ok(source.clone())).unwrap();
         let preference = ClientPreferences::new(
             AppearancePreference::Dark,
             ThemePreset::Amber,
@@ -678,8 +668,7 @@ mod tests {
         assert!(!dir.path().join("generations").exists());
         let retained = rows.clone();
         let reopened =
-            ClientPreferenceStore::remote(&path, backend(), None, move || Ok(retained.clone()))
-                .unwrap();
+            ClientPreferenceStore::remote(&path, backend(), move || Ok(retained.clone())).unwrap();
         assert_eq!(reopened.load_document().unwrap(), actual);
     }
 
@@ -688,13 +677,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rows = registry(dir.path());
         let row = rows.workspaces[0].clone();
-        let store = ClientPreferenceStore::remote(
-            dir.path().join("client.json"),
-            backend(),
-            None,
-            move || Ok(rows.clone()),
-        )
-        .unwrap();
+        let store =
+            ClientPreferenceStore::remote(dir.path().join("client.json"), backend(), move || {
+                Ok(rows.clone())
+            })
+            .unwrap();
         let before = std::fs::read(store.client_state_path()).unwrap();
         let mut update = ClientStateUpdate::default();
         update.snapshots.insert(
@@ -718,19 +705,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let online = Arc::new(Mutex::new(true));
         let state = online.clone();
-        let store = ClientPreferenceStore::remote(
-            dir.path().join("client.json"),
-            backend(),
-            None,
-            move || {
+        let store =
+            ClientPreferenceStore::remote(dir.path().join("client.json"), backend(), move || {
                 if *state.lock().unwrap() {
                     Ok(RegistrySnapshot::default())
                 } else {
                     Err("daemon disconnected".into())
                 }
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         let before = std::fs::read(store.client_state_path()).unwrap();
         *online.lock().unwrap() = false;
         assert!(
@@ -751,13 +734,8 @@ mod tests {
         let path = dir.path().join("client.json");
         std::fs::write(&path, b"corrupt client preferences").unwrap();
         assert!(
-            ClientPreferenceStore::remote(
-                &path,
-                backend(),
-                Some(ClientStateV4::new("seed".into(), backend())),
-                || Ok(RegistrySnapshot::default())
-            )
-            .is_err()
+            ClientPreferenceStore::remote(&path, backend(), || Ok(RegistrySnapshot::default()))
+                .is_err()
         );
         assert_eq!(std::fs::read(&path).unwrap(), b"corrupt client preferences");
     }
@@ -774,7 +752,6 @@ mod tests {
         let store = ClientPreferenceStore::remote(
             directory.path().join("client.json"),
             backend(),
-            None,
             move || Ok(rows.clone()),
         )
         .unwrap()

@@ -44,7 +44,6 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
     const FAST: Duration = Duration::from_millis(16);
     const SETTLED: Duration = Duration::from_millis(33);
     const FAST_TICKS: u32 = 12;
-    let legacy = octarium_ui_terminal::perf::legacy();
     let bounds = signal(None::<[f32; 4]>);
     spawn(async move {
         let mut quiet = 0u32;
@@ -69,12 +68,7 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
             } else {
                 quiet = quiet.saturating_add(1);
             }
-            timer(if legacy || quiet < FAST_TICKS {
-                FAST
-            } else {
-                SETTLED
-            })
-            .await;
+            timer(if quiet < FAST_TICKS { FAST } else { SETTLED }).await;
         }
     });
     bounds

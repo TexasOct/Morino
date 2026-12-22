@@ -31,7 +31,7 @@ pub trait RegistryView {
     fn workspaces(&self) -> &HashMap<WorkspaceId, WorkspaceDefinition>;
 }
 
-/// Detached registry projection constructed from daemon readback or paired store loading.
+/// Detached registry projection constructed from daemon readback or local store loading.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegistryProjection {
     pub generation: String,
@@ -186,15 +186,10 @@ pub struct ClientStateV4 {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
     pub locale_override: Option<String>,
-    #[serde(default)]
     pub syntax_themes: SyntaxThemePreferences,
-    #[serde(default)]
     pub fonts: octarium_domain::settings::fonts::FontPreferences,
-    #[serde(default)]
     pub shortcuts: octarium_domain::settings::shortcuts::ShortcutPreferences,
-    #[serde(default)]
     pub materials: octarium_domain::settings::material::MaterialPreferences,
-    #[serde(default)]
     pub file_tree: octarium_domain::settings::file_tree::FileTreePreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,

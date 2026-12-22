@@ -61,10 +61,7 @@ fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
             ..
         } => Some(FeedbackLevel::Error),
         UiText::Message {
-            id:
-                MessageId::SessionQueueUnknown
-                | MessageId::SessionQueueMalformed
-                | MessageId::SessionQueueLegacyProof,
+            id: MessageId::SessionQueueUnknown | MessageId::SessionQueueMalformed,
             ..
         } => Some(FeedbackLevel::Warning),
         _ => None,
@@ -2434,7 +2431,6 @@ mod tests {
             MessageId::SessionQueueUnknown,
             MessageId::SessionQueueMalformed,
             MessageId::SessionQueueRefused,
-            MessageId::SessionQueueLegacyProof,
         ] {
             action(&mut core, mount.host, move || {
                 model.update(|m| {
@@ -2457,10 +2453,6 @@ mod tests {
                 (
                     UiText::message(MessageId::SessionQueueRefused),
                     FeedbackLevel::Error
-                ),
-                (
-                    UiText::message(MessageId::SessionQueueLegacyProof),
-                    FeedbackLevel::Warning
                 ),
             ]
         );
@@ -2492,7 +2484,7 @@ mod tests {
             model.update(|m| {
                 m.sessions[0].queue.cards.clear();
                 m.sessions[0].queue.paused = false;
-                m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
+                m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueMalformed);
             })
         })));
         core.component_event(mount.host, EventKind::Press, &EventPayload::None);
@@ -2500,7 +2492,7 @@ mod tests {
         assert_eq!(
             TOASTS.with(|toasts| toasts.borrow().clone()),
             vec![(
-                UiText::message(MessageId::SessionQueueLegacyProof),
+                UiText::message(MessageId::SessionQueueMalformed),
                 FeedbackLevel::Warning
             )]
         );
@@ -2538,7 +2530,7 @@ mod tests {
             TOASTS.with(|toasts| toasts.borrow().clone()),
             vec![
                 (
-                    UiText::message(MessageId::SessionQueueLegacyProof),
+                    UiText::message(MessageId::SessionQueueMalformed),
                     FeedbackLevel::Warning
                 ),
                 (UiText::verbatim("recovery receipt"), FeedbackLevel::Info),
@@ -2564,7 +2556,7 @@ mod tests {
         mount.collect(&mut core);
         ACTION.set(Some(Box::new(move || {
             model.update(|m| {
-                m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
+                m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueMalformed);
             })
         })));
         core.component_event(mount.host, EventKind::Press, &EventPayload::None);

@@ -1,6 +1,8 @@
 //! Non-blocking UI handle for the Sessions runtime plugin.
 
-use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering, mpsc::SyncSender};
+use std::sync::{
+    Arc, Mutex, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering, mpsc::SyncSender,
+};
 #[cfg(feature = "test-support")]
 use std::time::Instant;
 
@@ -12,8 +14,6 @@ use octarium_ui_core::runtime::scope::Scoped;
 use tokio::sync::Notify;
 
 use super::publication::{SessionsPublication, SessionsSlot};
-#[cfg(feature = "test-support")]
-use crate::{controller::closing::CloseAuthority, reading::row::SessionRow};
 use crate::{
     composer::{
         edits::EditAck,
@@ -29,6 +29,8 @@ use crate::{
     },
     reading::viewport_cache,
 };
+#[cfg(feature = "test-support")]
+use crate::{controller::closing::CloseAuthority, reading::row::SessionRow};
 
 pub(super) struct SessionRenameQueued(pub(super) Option<(SessionCapture, String, SessionTicket)>);
 

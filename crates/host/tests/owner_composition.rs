@@ -25,14 +25,9 @@ fn owner_creates_durable_agent_bound_sessions_without_constructing_runtime() {
     let dependencies =
         RuntimeDependencies::from_registry(registry(&trace, [&[], &[]]), AgentKey::new("first"))
             .unwrap();
-    let mut owner = LocalBackendOwner::open(
-        &f.store,
-        &f.drafts,
-        None,
-        dependencies,
-        NonZeroUsize::new(2).unwrap(),
-    )
-    .unwrap();
+    let mut owner =
+        LocalBackendOwner::open(&f.paths, None, dependencies, NonZeroUsize::new(2).unwrap())
+            .unwrap();
     let token = owner.acquire_workspace(f.workspace.clone()).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let handle = loop {
@@ -133,9 +128,11 @@ fn owner_creates_durable_agent_bound_sessions_without_constructing_runtime() {
         owner.project_settings_reader()(&f.root).unwrap().models[0].provider,
         "second"
     );
-    let persisted: octarium_store::persistence::BackendStateV2 = serde_json::from_slice(
-        &std::fs::read(owner.paths().backend_state_path(owner.generation())).unwrap(),
+    let persisted = octarium_store::persistence::read_generation_backend_state(
+        owner.paths(),
+        owner.generation(),
     )
+    .unwrap()
     .unwrap();
     assert_eq!(
         persisted

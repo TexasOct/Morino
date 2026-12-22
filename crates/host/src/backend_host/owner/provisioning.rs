@@ -94,15 +94,6 @@ impl LocalBackendOwner {
                 "workspace host is retiring",
             ));
         }
-        if host.transition.is_some()
-            || host.candidate_cleanup.is_some()
-            || host.predecessor.is_some()
-        {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "workspace host is transitioning",
-            ));
-        }
         if host.workspace.as_ref() != Some(&token.workspace) {
             return Err(BackendError::new(
                 ErrorCode::StaleService,

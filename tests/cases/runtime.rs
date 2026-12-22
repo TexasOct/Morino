@@ -198,8 +198,8 @@ fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
 #[test]
 fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() {
     use octarium_store::{
+        persistence::dock::WorkspaceSnapshot,
         persistence::{ClientNavigation, ClientPreferenceCoordinator},
-        workspaces::dock::WorkspaceSnapshot,
     };
 
     let (connection, daemon, key, directory) = observed_workspace_fixture();

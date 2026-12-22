@@ -436,8 +436,8 @@ fn file_preview(
                         2.0 * space::MD,
                         dimension::MENU_MIN_WIDTH,
                     )
-                    .map_or(dimension::READING_MAX, |room| {
-                        room.clamp(0.0, dimension::READING_MAX)
+                    .map_or(dimension::READING, |room| {
+                        room.clamp(0.0, dimension::READING)
                     }))
                 })
                 .child(

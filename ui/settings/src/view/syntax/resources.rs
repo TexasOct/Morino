@@ -649,7 +649,6 @@ mod tests {
             let store = ClientPreferenceStore::remote(
                 directory.path().join("client-state-v4.json"),
                 BackendId::parse("syntax-settings").unwrap(),
-                None,
                 || {
                     Ok(RegistrySnapshot {
                         version: None,

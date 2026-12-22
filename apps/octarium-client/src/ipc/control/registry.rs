@@ -30,7 +30,6 @@ mod tests {
     use octarium_api::{Command, CommandResult, ErrorCode, WorkspaceKey};
     use octarium_protocol::{OperationRequest, Outcome};
     use octarium_wire::{
-        WIRE_SCHEMA_VERSION,
         catalog::{OPERATION_REGISTRY_COMMAND, WireCommandResult},
         lifecycle::{
             OPERATION_REQUEST_OUTCOME, WireCommandOutcome, WireRequestOutcomeRequest,
@@ -44,15 +43,7 @@ mod tests {
     fn peer(
         operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
     ) -> ScriptedControl {
-        let artifact = octarium_wire::registry::WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId {
-                value: "settings-import".into(),
-            },
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        };
-        ScriptedControl::with_registry(artifact, operations)
+        ScriptedControl::with_registry(operations)
     }
 
     fn command() -> Command {

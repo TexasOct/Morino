@@ -577,22 +577,30 @@ mod tests {
             );
 
             // Pre-seed a poisoned layout for ws-b containing a session from ws-a plus its own session.
+            let poisoned_tiling = TilingSnapshot::Leaf { leaf_id: 0 };
+            let poisoned_panes = vec![PaneSnapshot {
+                leaf_id: 0,
+                items: vec![(&res_a).into(), (&res_b).into()],
+                selected: Some((&res_a).into()),
+            }];
             shell.layouts.borrow_mut().insert(
                 scope_b.clone(),
                 FrameLayoutDocument {
                     schema_version: SCHEMA_VERSION,
                     workspace_scope: Some(scope_b.clone()),
-                    tiling: TilingSnapshot::Leaf { leaf_id: 0 },
-                    panes: vec![PaneSnapshot {
-                        leaf_id: 0,
-                        items: vec![(&res_a).into(), (&res_b).into()],
-                        selected: Some((&res_a).into()),
-                    }],
+                    tiling: poisoned_tiling.clone(),
+                    panes: poisoned_panes.clone(),
                     active_leaf: Some(0),
                     drawer: Default::default(),
                     maximized_leaf: None,
-                    stages: Vec::new(),
-                    active_stage: None,
+                    stages: vec![octarium_ui_surface::frame::StageSnapshot {
+                        stage_id: 0,
+                        tiling: poisoned_tiling,
+                        panes: poisoned_panes,
+                        active_leaf: Some(0),
+                        maximized_leaf: None,
+                    }],
+                    active_stage: Some(0),
                 },
             );
 

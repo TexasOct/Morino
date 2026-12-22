@@ -13,7 +13,7 @@ use octarium_domain::{
 };
 
 use super::{RegistryMutation, WorkspaceRegistryAdapter};
-use crate::persistence::{BackendStateError, BackendStateV2, SessionComposerSettings};
+use crate::persistence::{BackendState, BackendStateError, SessionComposerSettings};
 
 /// One confirmed resident session's durable read scope and cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,7 +152,11 @@ impl WorkspaceRegistryAdapter {
         Ok(super::RegistryAccess::Ready(Inventory { workspaces }))
     }
 
-    pub fn project_agent(&self, project: &ProjectId, legacy: &str) -> Result<String, BackendError> {
+    pub fn project_agent(
+        &self,
+        project: &ProjectId,
+        default_agent: &str,
+    ) -> Result<String, BackendError> {
         let state = self.committed_state()?;
         if !state.projects.contains_key(project) {
             return Err(BackendError::new(
@@ -164,14 +168,14 @@ impl WorkspaceRegistryAdapter {
             .project_agents
             .get(project)
             .cloned()
-            .unwrap_or_else(|| legacy.into()))
+            .unwrap_or_else(|| default_agent.into()))
     }
 
     pub fn set_project_agent(
         &self,
         project: &ProjectId,
         agent: String,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<CommandResult, BackendError> {
         self.mutate(|state| {
             state.mutate(|candidate| {
@@ -186,7 +190,7 @@ impl WorkspaceRegistryAdapter {
                     candidate
                         .session_agents
                         .entry(session.clone())
-                        .or_insert_with(|| legacy.into());
+                        .or_insert_with(|| default_agent.into());
                 }
                 candidate.project_agents.insert(project.clone(), agent);
                 Ok(())
@@ -200,7 +204,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         workspace: &WorkspaceId,
         id: &SessionId,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<Option<String>, BackendError> {
         let state = self.committed_state()?;
         let definition = state
@@ -219,7 +223,7 @@ impl WorkspaceRegistryAdapter {
                     .session_agents
                     .get(id)
                     .cloned()
-                    .unwrap_or_else(|| legacy.into()),
+                    .unwrap_or_else(|| default_agent.into()),
             ));
         }
         let _ = definition;
@@ -232,9 +236,9 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         id: SessionId,
         discovered: Option<&str>,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<String, BackendError> {
-        self.bind_session_launch(workspace, id, discovered, legacy)
+        self.bind_session_launch(workspace, id, discovered, default_agent)
             .map(|(agent, _)| agent)
     }
 
@@ -303,7 +307,7 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         id: SessionId,
         discovered: Option<&str>,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<(String, u64), BackendError> {
         self.mutate_inner(|state| {
             if state.session_owner(&id) == Some(workspace)
@@ -327,7 +331,7 @@ impl WorkspaceRegistryAdapter {
                         .session_agents
                         .get(&id)
                         .map(String::as_str)
-                        .unwrap_or(legacy);
+                        .unwrap_or(default_agent);
                     if discovered.is_some_and(|key| key != agent) {
                         return Err(BackendStateError::DuplicateSessionOwner);
                     }
@@ -344,7 +348,7 @@ impl WorkspaceRegistryAdapter {
                                 .get(&definition.project_id)
                                 .map(String::as_str)
                         })
-                        .unwrap_or(legacy)
+                        .unwrap_or(default_agent)
                         .to_owned();
                     candidate.assign_session(workspace, id.clone())?;
                     agent
@@ -421,7 +425,7 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         id: SessionId,
         agent: &str,
-        legacy: &str,
+        default_agent: &str,
     ) -> Result<(String, u64), BackendError> {
         let mut epoch = 0;
         self.mutate(|state| {
@@ -436,7 +440,7 @@ impl WorkspaceRegistryAdapter {
                     .project_id
                     .clone();
                 candidate.require_active_project(&project)?;
-                // Missing legacy owners must be frozen before changing any
+                // Missing session owners must be frozen before changing any
                 // inherited project preference, never rebound to today's choice.
                 for session in candidate
                     .workspaces
@@ -446,7 +450,7 @@ impl WorkspaceRegistryAdapter {
                     candidate
                         .session_agents
                         .entry(session.clone())
-                        .or_insert_with(|| legacy.to_owned());
+                        .or_insert_with(|| default_agent.to_owned());
                 }
                 candidate.project_agents.insert(project, agent.to_owned());
                 candidate
@@ -615,7 +619,7 @@ impl WorkspaceRegistryAdapter {
         Some(self.project_session_read_registry(&guard.state))
     }
 
-    fn project_session_read_registry(&self, state: &BackendStateV2) -> SessionReadRegistry {
+    fn project_session_read_registry(&self, state: &BackendState) -> SessionReadRegistry {
         SessionReadRegistry {
             revision: state.revision,
             sessions: state
@@ -726,7 +730,7 @@ impl WorkspaceRegistryAdapter {
 
     fn with_current_state<T>(
         &self,
-        read: impl FnOnce(&BackendStateV2) -> T,
+        read: impl FnOnce(&BackendState) -> T,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock().map_err(|_| {
             BackendError::new(ErrorCode::ReadFailed, "registry state lock is poisoned")

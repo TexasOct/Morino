@@ -38,13 +38,11 @@ pub const OPERATION_UNSUBSCRIBE: &str = "backend.unsubscribe";
 /// version before interpreting the payload.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRegistrySnapshotRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireProjectSettingsRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub project: WirePath,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,7 +51,6 @@ pub struct WireProjectSettingsRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireProjectAgentSelectionRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub project: WirePath,
     pub agent: String,
@@ -67,7 +64,6 @@ pub struct WireProjectAgentSelected {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRequestOutcomeRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     /// Protocol request sequence. It is connection-scoped and never reused.
     pub sequence: u64,
@@ -75,7 +71,6 @@ pub struct WireRequestOutcomeRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRequestCancelRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub sequence: u64,
 }
@@ -108,7 +103,6 @@ pub struct WireCancelReply {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WirePermissionAcquireRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
@@ -121,7 +115,6 @@ pub struct WirePermissionGrant {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WirePermissionReleaseRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub grant: u64,
 }
@@ -133,7 +126,6 @@ pub struct WirePermissionReleased {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRecoveryAcquireRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
@@ -146,7 +138,6 @@ pub struct WireRecoveryGrant {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRecoveryReleaseRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub grant: u64,
 }
@@ -330,7 +321,6 @@ pub enum WireSubscriptionMode {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireSubscribeRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
     /// Client-chosen identity for this subscription on this connection.
@@ -472,7 +462,6 @@ pub struct WireResync {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireUnsubscribeRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub subscription: u64,
 }
@@ -481,10 +470,6 @@ pub struct WireUnsubscribeRequest {
 pub struct WireUnsubscribed {
     pub subscription: u64,
     pub removed: bool,
-}
-
-fn current_schema() -> u32 {
-    crate::WIRE_SCHEMA_VERSION
 }
 
 fn check_schema(schema: u32) -> Result<(), WireBackendError> {

@@ -2292,7 +2292,6 @@ mod tests {
         ClientPreferenceStore::remote(
             path,
             BackendId::parse("mounted-appearance").unwrap(),
-            None,
             || {
                 Ok(RegistrySnapshot {
                     version: None,

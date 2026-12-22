@@ -44,8 +44,7 @@ impl Fixture {
         let source = Source::default();
         let runtime_source = source.clone();
         let mut owner = LocalBackendOwner::open(
-            &stores.store,
-            &stores.drafts,
+            &stores.paths,
             Some(stores.directory.path().join("sessions")),
             RuntimeDependencies::new(
                 move || {

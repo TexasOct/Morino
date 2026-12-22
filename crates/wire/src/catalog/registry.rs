@@ -16,7 +16,6 @@ use octarium_domain::{
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
 
-use super::operations::current_schema;
 use crate::{
     error::WireBackendError,
     ids::{WirePath, WireSessionKey, WireWorkspaceKey},
@@ -472,7 +471,6 @@ pub enum WireWorkspacePoll {
 /// Resolve a registered project root to its workspace identity.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireWorkspaceResolveRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub root: WirePath,
 }
@@ -480,7 +478,6 @@ pub struct WireWorkspaceResolveRequest {
 /// Retain (or reattach to) a workspace slot.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireWorkspaceAcquireRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
@@ -488,7 +485,6 @@ pub struct WireWorkspaceAcquireRequest {
 /// Poll a workspace slot retained by `workspace.acquire`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireWorkspacePollRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub ticket: u64,
 }
@@ -496,7 +492,6 @@ pub struct WireWorkspacePollRequest {
 /// Release a workspace slot after its last client operation.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireWorkspaceRetireRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
 }
@@ -510,7 +505,6 @@ pub struct WireRetired {
 /// Register a project root before any workspace exists.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRegisterProjectRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub root: WirePath,
     pub display_name: String,
@@ -525,7 +519,7 @@ impl WireRegisterProjectRequest {
         description: Option<String>,
     ) -> Self {
         Self {
-            schema: current_schema(),
+            schema: crate::WIRE_SCHEMA_VERSION,
             root,
             display_name: display_name.into(),
             description,
@@ -542,7 +536,6 @@ pub struct WireProjectRegistered {
 /// Register the first workspace of a project.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRegisterWorkspaceRequest {
-    #[serde(default = "current_schema")]
     pub schema: u32,
     pub definition: WireWorkspaceDefinition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -552,7 +545,7 @@ pub struct WireRegisterWorkspaceRequest {
 impl WireRegisterWorkspaceRequest {
     pub fn new(definition: WireWorkspaceDefinition) -> Self {
         Self {
-            schema: current_schema(),
+            schema: crate::WIRE_SCHEMA_VERSION,
             definition,
             worktree_base: None,
         }

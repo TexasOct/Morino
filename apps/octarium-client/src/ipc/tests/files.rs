@@ -5,7 +5,6 @@ use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     files::{WireFileFailure, WireFileOperation, WireFileReply, WireFileValue},
     ids::WirePath,
-    registry::WireClientImport,
 };
 
 use octarium_api::WorkspaceKey;
@@ -16,14 +15,7 @@ mod create_tests;
 use crate::ipc::fixtures::ScriptedControl;
 
 fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) -> ScriptedControl {
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             assert_eq!(request.schema, WIRE_SCHEMA_VERSION);
@@ -49,14 +41,7 @@ fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
     use octarium_wire::files::{FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM};
 
     let workspace = workspace();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::new(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
     );
     for features in [
@@ -158,14 +143,7 @@ fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
     let closed_hook = closed.clone();
     let payload_for_peer = payload.clone();
     let workspace_for_peer = workspace.clone();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             let outcome = match request.operation {
@@ -237,14 +215,7 @@ fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
     let closed = Arc::new(Mutex::new(Vec::<u64>::new()));
     let closed_hook = closed.clone();
     let workspace_for_peer = workspace.clone();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             let outcome = match request.operation {
@@ -291,14 +262,7 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
         workspace: WorkspaceId::new(),
     };
     let workspace_for_peer = workspace.clone();
-    let artifact = WireClientImport {
-        schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-        bytes: vec![],
-    };
     let peer = ScriptedControl::with_files(
-        artifact,
         serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             let outcome = match request.operation {

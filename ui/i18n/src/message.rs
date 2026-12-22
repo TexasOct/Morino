@@ -451,7 +451,6 @@ messages! {
     SessionQueueSendNowUnavailable,
     SessionQueueImageCount,
     SessionQueueSubmitHint,
-    SessionQueueLegacyProof,
     SessionConfirm,
     SessionDecline,
     SessionSubmit,

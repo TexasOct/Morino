@@ -16,9 +16,8 @@ use crate::{
         AsyncWorkerHandle, ClientPreferenceFinalization, WorkerHandle, WriterRetirement,
     },
     preferences::{
-        CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceError,
-        ClientPreferenceStore, ClientPreferences, ClientRemovalFailure, ClientStateUpdate,
-        ClientWorkspaceRemoval, FileLanguagePatch,
+        ClientNavigation, ClientPreferenceError, ClientPreferenceStore, ClientPreferences,
+        ClientStateUpdate, ClientWorkspaceRemoval, FileLanguagePatch,
     },
 };
 
@@ -86,7 +85,7 @@ impl WriterEvidence {
     }
 }
 
-/// Optional write fence supplied by backend-side paired split-store tests in `octarium-store`.
+/// Optional write fence supplied by backend-side split-store tests in `octarium-store`.
 pub trait WriteFence: Send + Sync {
     fn capture_current_authority(
         &self,
@@ -103,11 +102,6 @@ pub enum ClientPreferenceFinalizeOutcome {
 }
 
 pub enum ClientPreferenceCommand {
-    CapturedWorkspaceRemoval {
-        revision: u64,
-        removal: CapturedClientWorkspaceRemoval,
-        reply: Sender<Result<u64, ClientRemovalFailure>>,
-    },
     ScheduleWorkspaceRemoval {
         revision: u64,
         removal: ClientWorkspaceRemoval,
@@ -196,49 +190,6 @@ pub struct ClientFlushReceipt {
     result: Option<Result<u64, String>>,
 }
 
-pub struct ClientRemovalReceipt {
-    revision: u64,
-    deadline: Instant,
-    receiver: Receiver<Result<u64, ClientRemovalFailure>>,
-    result: Option<Result<u64, ClientRemovalFailure>>,
-}
-
-impl ClientRemovalReceipt {
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-    pub fn effect_uncertain(&self) -> bool {
-        matches!(&self.result, Some(Err(error)) if error.effect_uncertain)
-    }
-    pub fn try_poll(&mut self) -> Option<Result<u64, String>> {
-        if self.result.is_none() {
-            if Instant::now() >= self.deadline {
-                self.result = Some(Err(ClientRemovalFailure {
-                    error: "Original client removal deadline exceeded".into(),
-                    effect_uncertain: true,
-                }));
-            } else {
-                self.result = match self.receiver.try_recv() {
-                    Ok(Ok(revision)) if revision == self.revision => Some(Ok(revision)),
-                    Ok(Ok(_)) => Some(Err(ClientRemovalFailure {
-                        error: "Original removal receipt revision mismatch".into(),
-                        effect_uncertain: true,
-                    })),
-                    Ok(Err(error)) => Some(Err(error)),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(ClientRemovalFailure {
-                        error: "Original removal producer disconnected".into(),
-                        effect_uncertain: true,
-                    })),
-                };
-            }
-        }
-        self.result
-            .as_ref()
-            .map(|result| result.clone().map_err(|error| error.error))
-    }
-}
-
 impl ClientFlushReceipt {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -304,36 +255,6 @@ impl ClientPreferenceCoordinator {
     pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
     }
-    /// FIFO, single execution, separate exact outcome. Never joins the retryable
-    /// legacy/coalesced patch; later flushes cannot erase or replay this result.
-    pub fn schedule_captured_workspace_removal(
-        &mut self,
-        removal: CapturedClientWorkspaceRemoval,
-    ) -> Result<ClientRemovalReceipt, String> {
-        let revision = self.next_revision;
-        let next = revision
-            .checked_add(1)
-            .ok_or_else(|| "Client removal revision exhausted".to_string())?;
-        let deadline = removal.deadline;
-        let (reply, receiver) = mpsc::channel();
-        self.commands
-            .as_ref()
-            .ok_or_else(|| "Client writer shut down".to_string())?
-            .send(ClientPreferenceCommand::CapturedWorkspaceRemoval {
-                revision,
-                removal,
-                reply,
-            })
-            .map_err(|_| "Client writer unavailable".to_string())?;
-        self.next_revision = next;
-        Ok(ClientRemovalReceipt {
-            revision,
-            deadline,
-            receiver,
-            result: None,
-        })
-    }
-
     /// Transfer the original writer, including an existing shutdown receipt,
     /// without resubmission or a destructor wait after terminal delivery.
     pub fn begin_finalization(mut self, deadline: Instant) -> ClientPreferenceFinalization {
@@ -840,50 +761,6 @@ async fn client_preference_worker_async(
             },
         };
         match command {
-            Some(ClientPreferenceCommand::CapturedWorkspaceRemoval {
-                revision,
-                removal,
-                reply,
-            }) => {
-                // Preserve earlier ordinary patch ordering. This removal itself
-                // is not retained in pending on any failure and cannot replay.
-                deadline = None;
-                let Ok((s, e, p, lp, l, result)) = runtime
-                    .spawn_blocking(move || {
-                        let result = persist_client_preferences(
-                            &store,
-                            &events,
-                            &mut pending,
-                            &mut last_persisted,
-                            &logger,
-                        )
-                        .map_err(|error| ClientRemovalFailure {
-                            error,
-                            effect_uncertain: false,
-                        })
-                        .and_then(|_| store.apply_captured_removal(&removal))
-                        .map(|()| {
-                            last_persisted = revision;
-                            logger
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner())
-                                .persisted_revision = revision;
-                            revision
-                        });
-                        (store, events, pending, last_persisted, logger, result)
-                    })
-                    .await
-                else {
-                    return;
-                };
-                store = s;
-                events = e;
-                pending = p;
-                last_persisted = lp;
-                logger = l;
-                let _ = reply.send(result);
-                wake.send_modify(|seq| *seq = seq.wrapping_add(1));
-            }
             Some(ClientPreferenceCommand::ScheduleWorkspaceRemoval { revision, removal }) => {
                 let (pending_revision, update) =
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));

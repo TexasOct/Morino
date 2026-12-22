@@ -17,7 +17,7 @@ use octarium_domain::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{FileViewState, FileViews, LayoutEpoch, LayoutRecord, MAX_FILE_VIEWS, WorkspaceLayout};
+use super::{FileViewState, FileViews, LayoutEpoch, LayoutRecord, MAX_FILE_VIEWS};
 
 pub(super) const SCHEMA: u32 = 2;
 
@@ -139,20 +139,6 @@ pub enum Patch {
         backend: BackendId,
         expected: Revision,
         intent: ProjectListOrderIntent,
-    },
-    /// All fields affected by one settled layout change. No drag preview or resource operation.
-    Layout {
-        workspace: WorkspaceKey,
-        expected: Revision,
-        epoch: LayoutEpoch,
-        layout: WorkspaceLayout,
-    },
-    /// Only change the Inspector's user choice, never dock geometry or tree disclosure.
-    Inspector {
-        workspace: WorkspaceKey,
-        epoch: LayoutEpoch,
-        page: super::InspectorPage,
-        visible: Option<bool>,
     },
     /// Relative directory changes, not an entire tree captured by a stale observer.
     Disclosure {
@@ -541,43 +527,12 @@ impl Document {
                     .insert(backend.clone(), Versioned { revision, value });
                 vec![Key::ProjectOrder(backend)]
             }
-            Patch::Layout {
+            Patch::Disclosure {
                 workspace,
-                expected,
                 epoch,
-                layout,
+                opened,
+                closed,
             } => {
-                let old = self.layout.get(&workspace);
-                check_rev(old, expected)?;
-                let current = layout_epoch(old, epoch)?;
-                if self.cleared(&workspace) {
-                    return Err(stale_epoch());
-                }
-                layout.validate()?;
-                if old.is_some_and(|row| row.value.layout == layout) {
-                    return Ok(Vec::new());
-                }
-                self.layout.insert(
-                    workspace.clone(),
-                    versioned_layout(LayoutRecord {
-                        epoch: current,
-                        cleared: false,
-                        layout,
-                    }),
-                );
-                vec![Key::Layout(workspace)]
-            }
-            Patch::Inspector {
-                ref workspace,
-                epoch,
-                ..
-            }
-            | Patch::Disclosure {
-                ref workspace,
-                epoch,
-                ..
-            } => {
-                let workspace = workspace.clone();
                 let old = self.layout.get(&workspace);
                 layout_epoch(old, epoch)?;
                 if self.cleared(&workspace) {
@@ -585,38 +540,17 @@ impl Document {
                 }
                 let mut value = old.map(|v| v.value.clone()).unwrap_or_default();
                 let layout = &mut value.layout;
-                match patch {
-                    Patch::Inspector { page, visible, .. } => {
-                        let region = layout
-                            .regions
-                            .iter_mut()
-                            .find(|r| r.id == super::RegionId::Inspector)
-                            .ok_or_else(|| invalid("missing inspector"))?;
-                        if layout.inspector_page == page
-                            && visible.is_none_or(|v| v == region.visible)
-                        {
-                            return Ok(Vec::new());
-                        }
-                        layout.inspector_page = page;
-                        if let Some(v) = visible {
-                            region.visible = v;
-                        }
-                    }
-                    Patch::Disclosure { opened, closed, .. } => {
-                        let mut paths: std::collections::BTreeSet<_> =
-                            layout.expanded_directories.iter().cloned().collect();
-                        for path in closed {
-                            paths.remove(&path);
-                        }
-                        paths.extend(opened);
-                        let next: Vec<_> = paths.into_iter().collect();
-                        if next == layout.expanded_directories {
-                            return Ok(Vec::new());
-                        }
-                        layout.expanded_directories = next;
-                    }
-                    _ => unreachable!(),
+                let mut paths: std::collections::BTreeSet<_> =
+                    layout.expanded_directories.iter().cloned().collect();
+                for path in closed {
+                    paths.remove(&path);
                 }
+                paths.extend(opened);
+                let next: Vec<_> = paths.into_iter().collect();
+                if next == layout.expanded_directories {
+                    return Ok(Vec::new());
+                }
+                layout.expanded_directories = next;
                 value.validate()?;
                 self.layout
                     .insert(workspace.clone(), versioned_layout(value));

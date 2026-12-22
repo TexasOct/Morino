@@ -189,7 +189,7 @@ impl DaemonState {
             )?;
         }
         registry
-            .remove_captured_after_client_handoff(CapturedRegistryRemoval {
+            .remove_captured(CapturedRegistryRemoval {
                 authority,
                 workspaces,
                 project: Some(project),
@@ -395,7 +395,7 @@ impl DaemonState {
             self.workspaces.lock_or_recover().remove(key);
         }
         let receipt = registry
-            .remove_captured_after_client_handoff(CapturedRegistryRemoval {
+            .remove_captured(CapturedRegistryRemoval {
                 authority,
                 workspaces: ids,
                 project,

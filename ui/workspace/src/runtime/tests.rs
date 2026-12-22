@@ -69,7 +69,7 @@ fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
                 request: 1,
                 service,
                 workspace,
-                naming: WorkspaceNaming::legacy_preserved(),
+                naming: WorkspaceNaming::user(),
             },
             "Renamed".into(),
         )

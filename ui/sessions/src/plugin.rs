@@ -86,7 +86,6 @@ pub fn build<O: SessionsWorkspaceOwner>(
         pending_closes: pending_closes.clone(),
     };
 
-    viewport_cache::remove_legacy_excerpt_cache(&env.client_directory);
     let viewport_cache = viewport_cache::Cache::memory();
     let bookmarks = viewport_cache::Cache::open_bookmarks(env.client_directory.clone());
 

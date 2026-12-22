@@ -620,11 +620,9 @@ mod tests {
         conversation::TimelineItem,
         message::{ContentBlock, MessageRole},
     };
-    use octarium_domain::workspace::{
-        ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId,
-    };
-    use octarium_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
-    use octarium_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
+    use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
+    use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
+    use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
     #[test]
     fn codex_follow_ups_are_visible_before_dispatch_and_land_once_in_order() {
         exercise_queue("codex", "follow-up");
@@ -718,38 +716,26 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let project = ProjectId::from_persisted_path(&root).unwrap();
         let workspace = WorkspaceId::parse("queue-fixture").unwrap();
-        let mut state = UiStateV3::default();
-        state.project_order.push(project.clone());
-        state.projects.insert(
-            project.clone(),
-            ProjectMetadata {
-                id: project.clone(),
-                display_name: "Queue fixture".into(),
-                description: None,
-            },
-        );
-        state.workspace_order.push(workspace.clone());
-        state.workspaces.insert(
-            workspace.clone(),
-            WorkspaceDefinition {
+        let paths = SplitStorePaths::new(directory.path());
+        let adopted = activate(&paths).unwrap();
+        let registry = WorkspaceRegistryAdapter::open_published(
+            paths.clone(),
+            adopted.generation,
+            adopted.backend_id.clone(),
+        )
+        .unwrap();
+        registry
+            .register_project(root.clone(), "Queue fixture".into(), None)
+            .unwrap();
+        registry
+            .register_workspace(WorkspaceDefinition {
                 id: workspace.clone(),
                 project_id: project,
                 checkout: None,
                 name: "Queue".into(),
                 session_ids: vec![],
-            },
-        );
-        state.snapshots.insert(
-            workspace.clone(),
-            octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
-                workspace.clone(),
-                &root,
-            ),
-        );
-        let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-        store.save(&state).unwrap();
-        let drafts = DraftStore::for_metadata_path(store.path());
-        let adopted = activate_for_desktop(&store, &drafts).unwrap();
+            })
+            .unwrap();
         let workspace = WorkspaceKey {
             backend: adopted.backend_id,
             workspace,
@@ -782,8 +768,7 @@ mod tests {
         };
         let dependencies = RuntimeDependencies::from_registration(registration).unwrap();
         let mut host = LocalBackendHost::open_with_runtime_dependencies(
-            &store,
-            &drafts,
+            &paths,
             Some(workspace.clone()),
             None,
             dependencies,

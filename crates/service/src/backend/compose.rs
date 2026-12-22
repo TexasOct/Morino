@@ -173,9 +173,6 @@ impl LocalBackend {
             state,
             command_rx,
             query_rx,
-            retain_until_close: false,
-            #[cfg(test)]
-            settled_clock: None,
         };
         (Self { inner }, worker)
     }

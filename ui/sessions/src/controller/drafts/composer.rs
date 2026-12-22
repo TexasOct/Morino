@@ -603,11 +603,6 @@ impl Composers {
             .is_some_and(|d| d.receipt_imported().contains(key))
     }
 
-    pub(crate) fn recovery_ambiguous(&self, key: &octarium_api::QueueRecoveryKey) -> bool {
-        self.states
-            .get(&key.lease.session)
-            .is_some_and(|s| s.imported.contains(key) && !s.claimed_imported.contains(key))
-    }
     pub(crate) fn recovery_durable(&self, key: &octarium_api::QueueRecoveryKey) -> bool {
         self.states
             .get(&key.lease.session)

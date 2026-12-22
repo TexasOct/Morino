@@ -54,8 +54,7 @@ fn archived_project_discovery_is_read_only_and_retains_only_the_selected_native(
             .unwrap();
     }
     let mut owner = LocalBackendOwner::open(
-        &f.store,
-        &f.drafts,
+        &f.paths,
         None,
         RuntimeDependencies::from_registry(agents, AgentKey::new("first")).unwrap(),
         NonZeroUsize::new(2).unwrap(),
@@ -73,7 +72,7 @@ fn archived_project_discovery_is_read_only_and_retains_only_the_selected_native(
             WorkspaceAcquirePoll::Failed(error) => panic!("{error}"),
         }
     };
-    let path = f.paths.backend_state_path("agents");
+    let path = f.paths.backend_registry_path("agents");
     let before = std::fs::read(&path).unwrap();
     let discover = || {
         let result = retry(|| {
@@ -112,8 +111,9 @@ fn archived_project_discovery_is_read_only_and_retains_only_the_selected_native(
         ),
         "{result:?}"
     );
-    let persisted: octarium_store::persistence::BackendStateV2 =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let persisted = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+        .unwrap()
+        .unwrap();
     assert_eq!(
         persisted.workspaces[&f.workspace.workspace].session_ids,
         vec![selected.session.clone()]
@@ -161,8 +161,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
             .unwrap();
     }
     let mut owner = LocalBackendOwner::open(
-        &f.store,
-        &f.drafts,
+        &f.paths,
         None,
         RuntimeDependencies::from_registry(
             registry(&trace, [&[], &["new-native"]]),
@@ -184,7 +183,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
             WorkspaceAcquirePoll::Failed(error) => panic!("{error}"),
         }
     };
-    let path = f.paths.backend_state_path("agents");
+    let path = f.paths.backend_registry_path("agents");
     let before = std::fs::read(&path).unwrap();
     let result = retry(|| {
         handle.query(Query::DiscoverSessions {
@@ -229,8 +228,9 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
         "{result:?}"
     );
     assert_eq!(trace.discoveries.lock().unwrap().len(), discoveries);
-    let persisted: octarium_store::persistence::BackendStateV2 =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let persisted = octarium_store::persistence::read_generation_backend_state(&f.paths, "agents")
+        .unwrap()
+        .unwrap();
     assert_eq!(
         persisted.workspaces[&f.workspace.workspace]
             .session_ids
@@ -279,8 +279,7 @@ fn discovery_reports_changed_native_locator_without_rebinding_or_launching() {
             )
             .unwrap();
         let mut owner = LocalBackendOwner::open(
-            &f.store,
-            &f.drafts,
+            &f.paths,
             None,
             RuntimeDependencies::from_registry(
                 registry(&trace, [&[], &["native"]]),
@@ -302,7 +301,7 @@ fn discovery_reports_changed_native_locator_without_rebinding_or_launching() {
                 WorkspaceAcquirePoll::Failed(error) => panic!("{error}"),
             }
         };
-        let path = f.paths.backend_state_path("agents");
+        let path = f.paths.backend_registry_path("agents");
         let before = std::fs::read(&path).unwrap();
         let outcome = retry(|| {
             handle.query(Query::DiscoverSessions {
@@ -357,7 +356,7 @@ fn exact_retention_rejects_alias_changed_locator_and_foreign_owner_before_commit
             vec![(local.clone(), agent.clone(), native.clone())],
         )
         .unwrap();
-    let path = f.paths.backend_state_path("agents");
+    let path = f.paths.backend_registry_path("agents");
     let before = std::fs::read(&path).unwrap();
     for (proposed, candidate) in [
         (SessionId::new("competing-local"), native.clone()),

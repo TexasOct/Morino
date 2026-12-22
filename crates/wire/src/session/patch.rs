@@ -313,17 +313,6 @@ pub struct WireSessionUpdate {
 }
 
 impl WireSessionUpdate {
-    /// Without a delivered cursor no delta is produced, so the update carries
-    /// the whole streaming draft. Observation streams pass their delivery
-    /// revision to [`Self::between_with_stream_delta`] instead.
-    pub fn between(
-        before: &SessionSnapshot,
-        after: &SessionSnapshot,
-        base_revision: u64,
-    ) -> Result<Self, WireBackendError> {
-        Self::between_with_stream_delta(before, after, base_revision, None)
-    }
-
     pub fn between_with_stream_delta(
         before: &SessionSnapshot,
         after: &SessionSnapshot,

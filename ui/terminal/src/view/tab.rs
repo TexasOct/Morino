@@ -254,11 +254,7 @@ pub fn observe_terminal_tab(
     // Tabs observe failed and exited outcomes too. A busy latest()
     // leaves the last observation intact. Agent kind is tab metadata, not an
     // animation: a slow rate is enough and keeps the engine out of 60 Hz.
-    let period = if crate::perf::legacy() {
-        Duration::from_millis(16)
-    } else {
-        Duration::from_millis(200)
-    };
+    let period = Duration::from_millis(200);
     let polling = set_interval(period, move || {
         crate::perf::count(crate::perf::Counter::AgentTick);
         if let Some(view) = controller.latest() {

@@ -279,9 +279,8 @@ fn persistence_uncertainty_retains_exact_first_evidence_and_never_replays() {
     let generation = h.worker.attached_generation(&key).unwrap();
     let first = h.issued("prompt");
     let later = prompt(&mut h, &key, "later cannot overtake");
-    let metadata = UiMetadataStore::new(h._dir.path().join("ui-metadata.json"));
-    let paths = crate::persistence::paths_for_metadata_store(&metadata);
-    let path = paths.backend_state_path("gen-one");
+    let paths = crate::persistence::SplitStorePaths::new(h._dir.path());
+    let path = paths.backend_registry_path("gen-one");
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
@@ -324,9 +323,8 @@ fn naming_cleanup_never_waits_for_registry_or_drops_a_blocked_original_on_conten
     let key = open_and_attach(&mut h, "contended-naming-cleanup");
     let generation = h.worker.attached_generation(&key).unwrap();
     let receipt = h.issued("prompt");
-    let metadata = UiMetadataStore::new(h._dir.path().join("ui-metadata.json"));
-    let paths = crate::persistence::paths_for_metadata_store(&metadata);
-    let path = paths.backend_state_path("gen-one");
+    let paths = crate::persistence::SplitStorePaths::new(h._dir.path());
+    let path = paths.backend_registry_path("gen-one");
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();

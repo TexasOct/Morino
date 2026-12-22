@@ -439,7 +439,8 @@ mod tests {
         let encoded = serde_json::to_vec(&update).unwrap();
         assert_eq!(update.apply(&before).unwrap(), after);
 
-        let legacy = WireSessionUpdate::between(&before, &after, 10).unwrap();
+        let legacy =
+            WireSessionUpdate::between_with_stream_delta(&before, &after, 10, None).unwrap();
         assert!(legacy.stream_delta.is_none());
         assert!(encoded.len() < serde_json::to_vec(&legacy).unwrap().len());
     }

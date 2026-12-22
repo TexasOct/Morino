@@ -56,38 +56,26 @@ fn assert_native_completion(
     let root = root.canonicalize().unwrap();
     let project = ProjectId::from_persisted_path(&root).unwrap();
     let workspace = WorkspaceId::parse("native-completion").unwrap();
-    let mut state = UiStateV3::default();
-    state.project_order.push(project.clone());
-    state.projects.insert(
-        project.clone(),
-        ProjectMetadata {
-            id: project.clone(),
-            display_name: "Native completion control".into(),
-            description: None,
-        },
-    );
-    state.workspace_order.push(workspace.clone());
-    state.workspaces.insert(
-        workspace.clone(),
-        WorkspaceDefinition {
+    let paths = SplitStorePaths::new(directory.path());
+    let adopted = activate(&paths).unwrap();
+    let registry = WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        adopted.generation.clone(),
+        adopted.backend_id.clone(),
+    )
+    .unwrap();
+    registry
+        .register_project(root.clone(), "Native completion control".into(), None)
+        .unwrap();
+    registry
+        .register_workspace(WorkspaceDefinition {
             id: workspace.clone(),
             project_id: project,
             checkout: None,
             name: "Native completion".into(),
             session_ids: vec![],
-        },
-    );
-    state.snapshots.insert(
-        workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace.clone(),
-            &root,
-        ),
-    );
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = activate_for_desktop(&store, &drafts).unwrap();
+        })
+        .unwrap();
     let workspace = WorkspaceKey {
         backend: adopted.backend_id,
         workspace,
@@ -105,8 +93,7 @@ fn assert_native_completion(
     )
     .unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
-        &store,
-        &drafts,
+        &paths,
         Some(workspace.clone()),
         None,
         dependencies,

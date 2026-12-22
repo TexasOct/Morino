@@ -10,7 +10,7 @@ state machine and session cluster without owning either.
 | Module | Owns |
 | --- | --- |
 | `backend_host/owner.rs` | `LocalBackendOwner`: identity, store paths, activation, worker thread |
-| `backend_host/execution.rs` | execution reservations and rebind |
+| `backend_host/execution.rs` | execution reservations |
 | `backend_host/binding.rs` | backend binding and lifetime |
 | `backend_host/runtime_dependencies.rs` | injected agents, files, Git, telemetry |
 | `config.rs` | `StartupConfig` |

@@ -218,25 +218,6 @@ pub(super) fn registry_command(state: &DaemonState, request: &OperationRequest) 
     }
 }
 
-pub(super) fn client_import(state: &DaemonState, request: &OperationRequest) -> Outcome {
-    let payload: WireRegistrySnapshotRequest =
-        match serde_json::from_value(request.arguments.clone()) {
-            Ok(payload) => payload,
-            Err(error) => {
-                return failed(WireBackendError::invalid(format!(
-                    "client.import request: {error}"
-                )));
-            }
-        };
-    if !octarium_wire::schema_is_supported(payload.schema) {
-        return schema_mismatch(payload.schema);
-    }
-    match state.client_import() {
-        Ok(artifact) => completed(&artifact),
-        Err(error) => failed(error),
-    }
-}
-
 pub(super) fn validate_project(request: &OperationRequest) -> Outcome {
     let payload = match serde_json::from_value::<octarium_wire::registry::WireProjectValidation>(
         request.arguments.clone(),

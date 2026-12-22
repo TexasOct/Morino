@@ -6,7 +6,7 @@ use octarium_api::{
     workspace::{drafts::*, provisioning::*},
 };
 use octarium_store::{
-    persistence::{DraftStore, UiMetadataStore},
+    persistence::SplitStorePaths,
     workspaces::{WorkspaceDispatchAdmission, WorkspaceDispatchWinner, WorkspaceRegistryAdapter},
 };
 
@@ -52,10 +52,8 @@ fn reserved_with_bounded_poll(
             .enable_bounded_poll(std::num::NonZeroUsize::new(4).unwrap())
             .unwrap();
     }
-    let metadata = h._root.path().join("ui-metadata.json");
-    let registry = WorkspaceRegistryAdapter::migrate_and_open(
-        &UiMetadataStore::new(&metadata),
-        &DraftStore::for_metadata_path(&metadata),
+    let registry = WorkspaceRegistryAdapter::open_or_init(
+        SplitStorePaths::new(h._root.path()),
         "reserved-dispatch",
         service_id().backend,
     )

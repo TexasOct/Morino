@@ -25,8 +25,8 @@ pub use dock::{
     UnavailableResourceReason, WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
 };
 pub use identity::{
-    AgentIdentity, IdentityError, LegacyAgentIdentity, ProjectId, WorkspaceFileId, WorkspaceId,
-    WorkspaceTabKey, WorkspaceTerminalId,
+    AgentIdentity, IdentityError, ProjectId, WorkspaceFileId, WorkspaceId, WorkspaceTabKey,
+    WorkspaceTerminalId,
 };
 pub use layout::{
     DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,

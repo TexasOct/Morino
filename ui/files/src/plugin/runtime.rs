@@ -11,7 +11,7 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceTabKey};
+use octarium_domain::files::FileOperationError;
 use octarium_sync::PoisonExt;
 use octarium_ui_core::runtime::{
     prewarm::{PrewarmEntry, Prewarms},
@@ -19,7 +19,7 @@ use octarium_ui_core::runtime::{
     tasks::TaskKey,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
 };
-use octarium_ui_core::store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
+use octarium_ui_core::store::{ClientStore, Selector};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::handle::TestCreateState;
@@ -160,22 +160,19 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         seed_result: Result<Option<H::Seed>, String>,
     ) {
         let sessions = workspace.cached_session_keys();
-        let layout = store.map(|store| store.read(&Selector::layout(workspace.key().clone())));
-        let first_in_empty_dock = layout.as_ref().and_then(|record| {
-            first_session_in_empty_dock(workspace.key(), &record.value, sessions.iter())
+        let layout_cleared = store.is_some_and(|store| {
+            store
+                .read(&Selector::layout(workspace.key().clone()))
+                .value
+                .cleared
         });
-        let saved_open = layout
-            .as_ref()
-            .map(|record| saved_layout_sessions(workspace.key(), &record.value, false))
-            .unwrap_or_default();
         let client_directory = self.env.client_directory.clone();
         let host = &self.host;
         let editor_result = WorkspaceRegistration::new(&self.editors, &self.env.request).start(
             &scope,
             DraftReaders {
                 sessions: &sessions,
-                first_in_empty_dock,
-                saved_open,
+                layout_cleared,
             },
             |draft_scope| {
                 host.open_drafts(
@@ -757,69 +754,4 @@ fn registered_editor_source<O: FilesWorkspaceOwner>(owner: Arc<O>) -> Arc<dyn So
     Arc::new(
         CapturedSource::new(owner.requests().clone(), owner.key().clone()).retain_workspace(owner),
     )
-}
-
-fn saved_layout_sessions(
-    workspace: &WorkspaceKey,
-    record: &LayoutRecord,
-    selected_only: bool,
-) -> Vec<octarium_api::SessionKey> {
-    let mut sessions = Vec::new();
-    if !record.cleared {
-        collect_layout_sessions(
-            workspace,
-            &record.layout.panes,
-            selected_only,
-            &mut sessions,
-        );
-        sessions.retain(|key| !record.layout.closed_sessions.contains(&key.session));
-    }
-    sessions
-}
-
-fn collect_layout_sessions(
-    workspace: &WorkspaceKey,
-    tree: &PaneTree,
-    selected_only: bool,
-    out: &mut Vec<octarium_api::SessionKey>,
-) {
-    match tree {
-        PaneTree::Split { first, second, .. } => {
-            collect_layout_sessions(workspace, first, selected_only, out);
-            collect_layout_sessions(workspace, second, selected_only, out);
-        }
-        PaneTree::Pane { tabs, selected, .. } => {
-            for tab in tabs {
-                if selected_only && selected.is_none_or(|id| id != tab.id) {
-                    continue;
-                }
-                let TabContent::Workspace {
-                    target: WorkspaceTabKey::Session { session_id },
-                } = &tab.content
-                else {
-                    continue;
-                };
-                let key = octarium_api::SessionKey {
-                    workspace: workspace.clone(),
-                    session: session_id.clone(),
-                };
-                if !out.contains(&key) {
-                    out.push(key);
-                }
-            }
-        }
-    }
-}
-
-fn first_session_in_empty_dock<'a>(
-    workspace: &WorkspaceKey,
-    record: &LayoutRecord,
-    mut sessions: impl Iterator<Item = &'a octarium_api::SessionKey>,
-) -> Option<&'a octarium_api::SessionKey> {
-    let layout = &record.layout;
-    if record.cleared || !matches!(&layout.panes, PaneTree::Pane { tabs, .. } if tabs.is_empty()) {
-        return None;
-    }
-    sessions
-        .find(|key| &key.workspace == workspace && !layout.closed_sessions.contains(&key.session))
 }

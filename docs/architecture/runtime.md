@@ -113,7 +113,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
   → native hook/shell helper 快速返回（终端 agent 复用该可执行文件）
   → 启动日志（失败降级到 stderr，不阻塞启动）
   → 取 store 进程锁（单实例）
-  → 打开 split store，激活客户端/后端文档
+  → 打开 split store，激活或初始化 S2 分片 generation
   → octarium-host 组装 LocalBackend、agent 目录、执行资源
   → 监听 Unix socket（或 TCP），准备接受握手
   → 就绪
@@ -135,7 +135,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 限值逐字段取双方较小值。协商完成后编码/解码一律用协商值，不用本地默认值，避免一方
 在握手后自行放宽上限。
 
-daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一条已准入的业务连接上选择工作区。冷切换仍获取目标工作区的观察权和初始快照。工作区观察共用连接级请求编号，同键的本地消费者共用一次获取。旧 daemon 走独立工作区连接。
+桌面客户端在已准入的业务连接上经共享观察路径（`workspace.observation.shared.v1`）选择工作区。冷切换仍获取目标工作区的观察权和初始快照。工作区观察共用连接级请求编号，同键的本地消费者共用一次获取。
 
 切换被取消后，观察任务继续结算原 acquire。同键再次获取须等上一次观察释放完成。如果连接仍在但获取、订阅或释放的结果无法确认，客户端关闭该连接，由连接所有者重连。daemon 注销 origin 后拒绝其排队的 acquire，同时清理该 origin 在进行中和已就绪工作区上的引用。
 

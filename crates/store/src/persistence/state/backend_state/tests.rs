@@ -10,11 +10,11 @@ use tempfile::TempDir;
 
 use super::*;
 
-fn fixture() -> (TempDir, BackendStateV2, WorkspaceId) {
+fn fixture() -> (TempDir, BackendState, WorkspaceId) {
     let dir = tempfile::tempdir().unwrap();
     let project = ProjectId::from_persisted_path(&dir.path().canonicalize().unwrap()).unwrap();
     let id = WorkspaceId::new();
-    let mut state = BackendStateV2::new("naming-tests".into(), BackendId::parse("local").unwrap());
+    let mut state = BackendState::new("naming-tests".into(), BackendId::parse("local").unwrap());
     state
         .register_project(ProjectMetadata {
             id: project.clone(),
@@ -59,22 +59,10 @@ fn fixture() -> (TempDir, BackendStateV2, WorkspaceId) {
 }
 
 #[test]
-fn browser_links_preserve_legacy_reads_and_survive_current_shard_round_trip() {
+fn browser_links_survive_current_shard_round_trip() {
     use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
 
     let (_, mut state, workspace) = fixture();
-    let mut legacy = serde_json::to_value(&state).unwrap();
-    legacy["version"] = 7.into();
-    assert_eq!(
-        decode_backend_state(&serde_json::to_vec(&legacy).unwrap()).unwrap(),
-        state
-    );
-    let mut shards = shards_from_backend_state(&state);
-    shards.registry.version = 1;
-    shards.registry =
-        decode_registry_shard(&serde_json::to_vec(&shards.registry).unwrap()).unwrap();
-    assert_eq!(backend_state_from_shards(shards).unwrap(), state);
-
     let link = SharedBrowserLink {
         id: BrowserTabId::new(),
         url: BrowserUrl::parse("https://example.com/guide").unwrap(),
@@ -92,15 +80,10 @@ fn browser_links_preserve_legacy_reads_and_survive_current_shard_round_trip() {
 }
 
 #[test]
-fn v6_upgrade_and_session_title_round_trip() {
-    let (_, state, _) = fixture();
-    let mut legacy = serde_json::to_value(&state).unwrap();
-    assert!(legacy.get("sessionTitles").is_none());
-    legacy["version"] = serde_json::json!(6);
-    let bytes = serde_json::to_vec(&legacy).unwrap();
-    let mut loaded = decode_backend_state(&bytes).unwrap();
-    assert_eq!(loaded, state);
-
+fn session_title_round_trip() {
+    let (_, mut loaded, _) = fixture();
+    let initial_revision = loaded.revision;
+    let initial_epochs = loaded.session_epochs.clone();
     let session = SessionId::new("retained");
     assert!(
         loaded
@@ -108,14 +91,14 @@ fn v6_upgrade_and_session_title_round_trip() {
             .unwrap()
     );
     assert_eq!(loaded.session_titles[&session], "Durable");
-    assert_eq!(loaded.revision, state.revision + 1);
-    assert_eq!(loaded.session_epochs, state.session_epochs);
+    assert_eq!(loaded.revision, initial_revision + 1);
+    assert_eq!(loaded.session_epochs, initial_epochs);
     assert!(
         !loaded
             .set_session_title(&session, Some("Durable".into()))
             .unwrap()
     );
-    assert_eq!(loaded.revision, state.revision + 1);
+    assert_eq!(loaded.revision, initial_revision + 1);
     let bytes = serde_json::to_vec(&loaded).unwrap();
     assert_eq!(decode_backend_state(&bytes).unwrap(), loaded);
     assert_eq!(
@@ -182,90 +165,27 @@ fn invalid_session_titles_do_not_mutate_and_removed_members_are_pruned() {
 }
 
 #[test]
-fn strict_v1_upgrade_preserves_authority_and_settles_every_legacy_name() {
-    let (_dir, state, id) = fixture();
-    let mut old = serde_json::to_value(&state).unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    old["version"] = 1.into();
-    old.as_object_mut().unwrap().remove("provisioning");
-    old.as_object_mut().unwrap().remove("provisioningDispatch");
-    old.as_object_mut().unwrap().remove("workspaceNaming");
-    let bytes = serde_json::to_vec(&old).unwrap();
-    let upgraded = decode_backend_state(&bytes).unwrap();
-    let mut expected = state;
-    expected
-        .workspace_naming
-        .insert(id.clone(), WorkspaceNaming::legacy_preserved());
-    assert_eq!(upgraded, expected);
-    assert_eq!(
-        upgraded.workspace_naming[&id].provenance,
-        WorkspaceNameProvenance::LegacyPreserved
-    );
-    assert!(upgraded.workspace_naming[&id].auto_name_settled);
-    assert_eq!(upgraded.workspace_naming[&id].revision, 0);
-    assert_eq!(
-        decode_backend_state(&serde_json::to_vec(&upgraded).unwrap()).unwrap(),
-        upgraded
-    );
-    // Old bytes remain an old record; decoding has no publication side effect.
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-        old
-    );
-}
-
-#[test]
-fn codec_rejects_unknown_fields_missing_naming_future_and_mixed_versions() {
+fn codec_rejects_unknown_fields_missing_naming_and_older_or_future_versions() {
     let (_dir, state, _id) = fixture();
     let current = serde_json::to_value(state).unwrap();
-    for version in [1, 2, 3, 4, 5] {
-        let mut malformed = current.clone();
-        malformed["version"] = version.into();
-        if version < 5 {
-            malformed
-                .as_object_mut()
-                .unwrap()
-                .remove("provisioningNativeAcks");
-        }
-        if version < 4 {
-            malformed
-                .as_object_mut()
-                .unwrap()
-                .remove("provisioningDispatch");
-        }
-        if version < 3 {
-            malformed.as_object_mut().unwrap().remove("provisioning");
-        }
-        if version == 1 {
-            malformed.as_object_mut().unwrap().remove("workspaceNaming");
-        }
-        malformed["unknown"] = true.into();
-        assert!(decode_backend_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    for version in [1, 2, 3, 4, 5, 6, 7, 9] {
+        let mut wrong = current.clone();
+        wrong["version"] = version.into();
+        assert!(decode_backend_state(&serde_json::to_vec(&wrong).unwrap()).is_err());
     }
-    let mut missing = current.clone();
+    let mut unknown = current.clone();
+    unknown["unknown"] = true.into();
+    assert!(decode_backend_state(&serde_json::to_vec(&unknown).unwrap()).is_err());
+    let mut missing = current;
     missing.as_object_mut().unwrap().remove("workspaceNaming");
     assert!(decode_backend_state(&serde_json::to_vec(&missing).unwrap()).is_err());
-    let mut mixed = current;
-    mixed["version"] = 1.into();
-    assert!(decode_backend_state(&serde_json::to_vec(&mixed).unwrap()).is_err());
-    assert!(decode_backend_state(br#"{"version":2,"version":1}"#).is_err());
-}
+    assert!(decode_backend_state(br#"{"version":8,"version":1}"#).is_err());
 
-#[test]
-fn invalid_v1_registry_is_not_repaired_by_migration() {
-    let (_dir, mut state, id) = fixture();
-    state.workspaces.get_mut(&id).unwrap().name = " ".into();
-    let mut old = serde_json::to_value(state).unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    old["version"] = 1.into();
-    old.as_object_mut().unwrap().remove("provisioning");
-    old.as_object_mut().unwrap().remove("provisioningDispatch");
-    old.as_object_mut().unwrap().remove("workspaceNaming");
-    assert!(decode_backend_state(&serde_json::to_vec(&old).unwrap()).is_err());
+    let (_, state, _) = fixture();
+    let mut shards = shards_from_backend_state(&state);
+    shards.registry.version = 1;
+    assert!(decode_registry_shard(&serde_json::to_vec(&shards.registry).unwrap()).is_err());
+    assert!(backend_state_from_shards(shards).is_err());
 }
 
 #[test]
@@ -455,15 +375,9 @@ fn v2_missing_or_inconsistent_naming_metadata_fails_closed() {
 }
 
 #[test]
-fn open_sessions_round_trip_legacy_compat_validation_and_pruning() {
+fn open_sessions_round_trip_validation_and_pruning() {
     let (_dir, mut state, id) = fixture();
     let session = SessionId::new("retained");
-
-    let mut legacy = serde_json::to_value(&state).unwrap();
-    assert!(legacy.get("openSessions").is_none());
-    legacy["version"] = serde_json::json!(7);
-    let decoded = decode_backend_state(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-    assert!(decoded.open_sessions.is_empty());
 
     state
         .mutate(|candidate| {

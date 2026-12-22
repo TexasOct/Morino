@@ -1,10 +1,5 @@
 //! Authenticated socket fixture shared by IPC and App bootstrap tests.
 
-#[cfg(test)]
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 use std::{
     os::unix::{
         fs::PermissionsExt,
@@ -33,25 +28,17 @@ use crate::ClientControl;
 pub(crate) struct ScriptedControl {
     pub(crate) control: ClientControl,
     pub(crate) socket: std::path::PathBuf,
-    imports: Arc<AtomicUsize>,
     server: Option<thread::JoinHandle<()>>,
     _socket_directory: tempfile::TempDir,
 }
 #[cfg(test)]
 impl ScriptedControl {
-    pub(crate) fn new(
-        artifact: octarium_wire::registry::WireClientImport,
-        registry: serde_json::Value,
-    ) -> Self {
-        Self::with_files(artifact, registry, |_| panic!("unexpected files operation"))
+    pub(crate) fn new(registry: serde_json::Value) -> Self {
+        Self::with_files(registry, |_| panic!("unexpected files operation"))
     }
 
-    pub(crate) fn with_hostname(
-        artifact: octarium_wire::registry::WireClientImport,
-        hostname: Option<String>,
-    ) -> Self {
+    pub(crate) fn with_hostname(hostname: Option<String>) -> Self {
         Self::with_metadata(
-            artifact,
             serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
             |_| panic!("unexpected files operation"),
             |_| None,
@@ -66,21 +53,18 @@ impl ScriptedControl {
     }
 
     pub(crate) fn with_files(
-        artifact: octarium_wire::registry::WireClientImport,
         registry: serde_json::Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
         + 'static,
     ) -> Self {
-        Self::with_operations(artifact, registry, files, |_| None)
+        Self::with_operations(registry, files, |_| None)
     }
 
     pub(crate) fn with_registry(
-        artifact: octarium_wire::registry::WireClientImport,
         operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
     ) -> Self {
         Self::with_operations(
-            artifact,
             serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
             |_| panic!("unexpected files operation"),
             operations,
@@ -88,12 +72,10 @@ impl ScriptedControl {
     }
 
     pub(crate) fn with_registry_at(
-        artifact: octarium_wire::registry::WireClientImport,
         service: WireServiceId,
         operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
     ) -> Self {
         Self::with_operations_at(
-            artifact,
             serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
             |_| panic!("unexpected files operation"),
             operations,
@@ -102,7 +84,6 @@ impl ScriptedControl {
     }
 
     fn with_operations(
-        artifact: octarium_wire::registry::WireClientImport,
         registry: serde_json::Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
@@ -110,7 +91,6 @@ impl ScriptedControl {
         operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
     ) -> Self {
         Self::with_operations_at(
-            artifact,
             registry,
             files,
             operations,
@@ -124,7 +104,6 @@ impl ScriptedControl {
     }
 
     fn with_operations_at(
-        artifact: octarium_wire::registry::WireClientImport,
         registry: serde_json::Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
@@ -132,11 +111,10 @@ impl ScriptedControl {
         operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
         service: WireServiceId,
     ) -> Self {
-        Self::with_metadata(artifact, registry, files, operations, service, None)
+        Self::with_metadata(registry, files, operations, service, None)
     }
 
     fn with_metadata(
-        artifact: octarium_wire::registry::WireClientImport,
         registry: serde_json::Value,
         files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
         + Send
@@ -145,8 +123,6 @@ impl ScriptedControl {
         service: WireServiceId,
         hostname: Option<String>,
     ) -> Self {
-        let imports = Arc::new(AtomicUsize::new(0));
-        let count = imports.clone();
         let (dir, socket, server) = scripted_daemon(service.clone(), hostname, move |request| {
             if let Some(outcome) = operations(request) {
                 return outcome;
@@ -165,10 +141,6 @@ impl ScriptedControl {
                         can_manage_pairing: true,
                     })
                     .unwrap()
-                }
-                octarium_wire::registry::OPERATION_CLIENT_IMPORT => {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    serde_json::to_value(&artifact).unwrap()
                 }
                 octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
                 octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => {
@@ -218,19 +190,12 @@ impl ScriptedControl {
         Self {
             control,
             socket,
-            imports,
             server: Some(server),
             _socket_directory: dir,
         }
     }
-    pub(crate) fn empty(artifact: octarium_wire::registry::WireClientImport) -> Self {
-        Self::new(
-            artifact,
-            serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
-        )
-    }
-    pub(crate) fn count(&self) -> usize {
-        self.imports.load(Ordering::SeqCst)
+    pub(crate) fn empty() -> Self {
+        Self::new(serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}))
     }
 }
 

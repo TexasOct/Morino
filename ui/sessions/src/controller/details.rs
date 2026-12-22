@@ -25,7 +25,6 @@ use crate::{
     controller::{SessionHandle, mailbox::SessionInbox},
     reading::row::SessionRow,
     reading::viewport_cache::{self, Excerpt, Preview},
-    window::tab::saved,
 };
 
 /// The application's already acquired workspace lane and its current authority.
@@ -400,8 +399,15 @@ impl PrewarmDetails {
         details: &mut Details,
         waker: &Waker,
     ) -> Self {
-        let hints = saved::readers(workspace.key, &layout, true);
-        if let Some(snapshot) = snapshot {
+        let mut hints = Vec::new();
+        if !layout.cleared
+            && let Some(snapshot) = snapshot
+            && let Some(first) = snapshot
+                .sessions
+                .iter()
+                .find(|session| &session.key.workspace == workspace.key)
+        {
+            hints.push(first.key.clone());
             details.poll_prewarm_details(snapshot, workspace, &hints, waker);
         }
         Self {
@@ -422,13 +428,13 @@ impl PrewarmDetails {
     ) -> bool {
         if let Some(snapshot) = snapshot {
             if let Some(layout) = self.fallback.take()
-                && let Some(key) = saved::first_in_empty_dock(
-                    workspace.key,
-                    &layout,
-                    snapshot.sessions.iter().map(|session| &session.key),
-                )
+                && !layout.cleared
+                && let Some(first) = snapshot
+                    .sessions
+                    .iter()
+                    .find(|session| &session.key.workspace == workspace.key)
             {
-                self.hints.push(key.clone());
+                self.hints.push(first.key.clone());
             }
             details.poll_prewarm_details(snapshot, workspace, &self.hints, waker);
             if details.prewarm_details_ready(snapshot, &self.hints) {

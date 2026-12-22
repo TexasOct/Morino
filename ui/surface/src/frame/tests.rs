@@ -4566,7 +4566,7 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
         let recorder = Rc::new(Recorder::default());
         let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
 
-        // 1. Minimal legacy V2 document without optional fields (selected/label/active_leaf/maximized_leaf).
+        // 1. Legacy V2 document missing `stages` is rejected.
         let legacy_json = r#"{
             "schema_version": 2,
             "tiling": { "Leaf": { "leaf_id": 0 } },
@@ -4576,16 +4576,10 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
             }],
             "drawer": { "active_id": null, "visible": false, "width": null }
         }"#;
-        let legacy_doc = FrameLayoutDocument::from_json(legacy_json).unwrap();
-        let mut legacy_frame = FrameState::new(
-            mock_registry(&recorder, &outcome),
-            test_snapshot(),
-            FrameServices::default(),
-            [0.0, 0.0, 1200.0, 800.0],
+        assert_eq!(
+            FrameLayoutDocument::from_json(legacy_json),
+            Err(crate::frame::PersistError::InvalidDocument("malformed json"))
         );
-        FrameLayoutDocument::restore(&mut legacy_frame, &legacy_doc).unwrap();
-        assert_eq!(legacy_frame.panes().len(), 1);
-        assert_eq!(legacy_frame.tiling().leaves(), vec![0]);
 
         // 2. Three-pane nested tree + ratios + maximized_leaf + tucked_tabs + drawer.width round-trip.
         let mut frame = FrameState::new(
@@ -4649,7 +4643,32 @@ fn v2_persistence_restores_legacy_docs_three_pane_trees_and_degrades_invalid_ent
             ],
             "active_leaf": 999,
             "maximized_leaf": 999,
-            "drawer": { "active_id": null, "visible": false, "width": -50.0 }
+            "drawer": { "active_id": null, "visible": false, "width": -50.0 },
+            "stages": [{
+                "stage_id": 0,
+                "tiling": {
+                    "Split": {
+                        "axis": "Horizontal",
+                        "ratio": 5.0,
+                        "first": { "Leaf": { "leaf_id": 0 } },
+                        "second": { "Leaf": { "leaf_id": 1 } }
+                    }
+                },
+                "panes": [
+                    {
+                        "leaf_id": 0,
+                        "items": [{ "kind": "mock.close.a", "key": "surviving" }],
+                        "selected": { "kind": "mock.close.a", "key": "surviving" }
+                    },
+                    {
+                        "leaf_id": 1,
+                        "items": [{ "kind": "unknown.kind", "key": "gone" }]
+                    }
+                ],
+                "active_leaf": 999,
+                "maximized_leaf": 999
+            }],
+            "active_stage": 0
         }"#;
         let dirty_doc = FrameLayoutDocument::from_json(dirty_json).unwrap();
         let mut degraded = FrameState::new(
@@ -4974,8 +4993,18 @@ fn reset_layout_clears_stale_commands_and_drain_rejects_disposed_instance_comman
             active_leaf: Some(0),
             drawer: Default::default(),
             maximized_leaf: None,
-            stages: Vec::new(),
-            active_stage: None,
+            stages: vec![crate::frame::StageSnapshot {
+                stage_id: 0,
+                tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
+                panes: vec![crate::frame::PaneSnapshot {
+                    leaf_id: 0,
+                    items: Vec::new(),
+                    selected: None,
+                }],
+                active_leaf: Some(0),
+                maximized_leaf: None,
+            }],
+            active_stage: Some(0),
         };
         FrameLayoutDocument::restore(&mut frame, &blank_b).unwrap();
         assert_eq!(frame.queued_commands(), 0);
@@ -5249,8 +5278,18 @@ fn restore_layout_degrades_cleanly_when_persisted_drawer_id_is_unregistered() {
                 width: Some(360.0),
             },
             maximized_leaf: None,
-            stages: Vec::new(),
-            active_stage: None,
+            stages: vec![crate::frame::StageSnapshot {
+                stage_id: 0,
+                tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
+                panes: vec![crate::frame::PaneSnapshot {
+                    leaf_id: 0,
+                    items: Vec::new(),
+                    selected: None,
+                }],
+                active_leaf: Some(0),
+                maximized_leaf: None,
+            }],
+            active_stage: Some(0),
         };
         FrameLayoutDocument::restore(&mut frame, &doc).unwrap();
         assert!(!frame.drawer_stage().visible);
@@ -5692,8 +5731,8 @@ fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_ta
         assert_eq!(restored.stages().len(), 2);
         assert_eq!(FrameLayoutDocument::capture(&restored), doc);
 
-        // Legacy V2 doc (`stages` empty, 2 tabs stacked in one leaf) auto-promotes each tab to its own stage.
-        let legacy = FrameLayoutDocument {
+        // Documents without explicit stages are rejected.
+        let invalid = FrameLayoutDocument {
             schema_version: crate::frame::SCHEMA_VERSION,
             workspace_scope: Some("ws".to_owned()),
             tiling: crate::frame::TilingSnapshot::Leaf { leaf_id: 0 },
@@ -5723,27 +5762,11 @@ fn layout_document_v2_round_trips_multiple_stages_and_promotes_legacy_stacked_ta
             stages: Vec::new(),
             active_stage: None,
         };
-        FrameLayoutDocument::restore(&mut restored, &legacy).unwrap();
-        assert_eq!(restored.stages().len(), 2);
         assert_eq!(
-            restored.stages()[0]
-                .panes
-                .values()
-                .next()
-                .unwrap()
-                .items
-                .len(),
-            1
-        );
-        assert_eq!(
-            restored.stages()[1]
-                .panes
-                .values()
-                .next()
-                .unwrap()
-                .items
-                .len(),
-            1
+            FrameLayoutDocument::restore(&mut restored, &invalid),
+            Err(crate::frame::PersistError::InvalidDocument(
+                "missing stages"
+            ))
         );
     });
 }

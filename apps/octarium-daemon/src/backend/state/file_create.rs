@@ -750,7 +750,7 @@ mod tests {
         let host = crate::backend::host::Host::open(
             octarium_host::StartupConfig {
                 session_root_override: Some(dir.path().join("sessions")),
-                metadata_path: dir.path().join("metadata.json"),
+                data_dir: dir.path().to_path_buf(),
             },
             octarium_protocol::Epoch(2),
             crate::agents::fixture_dependencies(),

@@ -24,10 +24,7 @@ use octarium_domain::{
     session::history::HistoryBatch,
     workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
-use octarium_store::{
-    persistence::{DraftStore, SplitStorePaths, UiMetadataStore},
-    workspaces::WorkspaceRegistryAdapter,
-};
+use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
 use octarium_sync::PoisonExt;
 
 #[derive(Default)]
@@ -371,8 +368,6 @@ pub struct Fixture {
     pub workspace: WorkspaceKey,
     pub project: ProjectId,
     pub paths: SplitStorePaths,
-    pub store: UiMetadataStore,
-    pub drafts: DraftStore,
 }
 fn native_identity(
     request: &octarium_agent_protocol::AgentLaunchRequest,
@@ -389,11 +384,10 @@ pub fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project");
     std::fs::create_dir(&root).unwrap();
-    let store = UiMetadataStore::new(dir.path().join("metadata.json"));
-    let drafts = DraftStore::for_metadata_path(store.path());
+    let paths = SplitStorePaths::new(dir.path());
     let id = octarium_api::BackendId::parse("multi-agent").unwrap();
     let registry =
-        WorkspaceRegistryAdapter::migrate_and_open(&store, &drafts, "agents", id.clone()).unwrap();
+        WorkspaceRegistryAdapter::open_or_init(paths.clone(), "agents", id.clone()).unwrap();
     let CommandResult::ProjectRegistered(project) = registry
         .register_project(root.clone(), "Project".into(), None)
         .unwrap()
@@ -408,7 +402,6 @@ pub fn fixture() -> Fixture {
         session_ids: vec![],
     };
     registry.register_workspace(definition.clone()).unwrap();
-    let paths = SplitStorePaths::new(dir.path());
     Fixture {
         _dir: dir,
         root,
@@ -419,7 +412,5 @@ pub fn fixture() -> Fixture {
         },
         project: project.id,
         paths,
-        store,
-        drafts,
     }
 }

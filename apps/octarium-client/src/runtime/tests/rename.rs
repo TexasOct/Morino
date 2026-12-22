@@ -4,10 +4,7 @@ use octarium_domain::workspace::{
     ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
 };
 use octarium_protocol::{OperationRequest, Outcome};
-use octarium_wire::{
-    catalog::{WireCommandResult, WireRegistryCommandRequest, WireRegistrySnapshot},
-    registry::WireClientImport,
-};
+use octarium_wire::catalog::{WireCommandResult, WireRegistryCommandRequest, WireRegistrySnapshot};
 
 use octarium_ui_workspace::{
     registry::rename::{self as registry_rename, Capture as _},
@@ -86,7 +83,7 @@ pub(crate) fn model() -> (Snapshot, Capture) {
     };
     let naming = WorkspaceNaming {
         revision: 3,
-        ..WorkspaceNaming::legacy_preserved()
+        ..WorkspaceNaming::user()
     };
     let capture = Capture {
         request: 1,
@@ -113,17 +110,7 @@ pub(crate) fn model() -> (Snapshot, Capture) {
 pub(crate) fn peer(
     operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
 ) -> ScriptedControl {
-    ScriptedControl::with_registry(
-        WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId {
-                value: "settings-import".into(),
-            },
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        operations,
-    )
+    ScriptedControl::with_registry(operations)
 }
 
 fn registry(workspace: &WorkspaceKey) -> WireRegistrySnapshot {
@@ -137,7 +124,7 @@ fn registry(workspace: &WorkspaceKey) -> WireRegistrySnapshot {
     };
     WireRegistrySnapshot::from(&RegistrySnapshot {
         workspaces: vec![definition.clone()],
-        workspace_naming: [(definition.id, WorkspaceNaming::legacy_preserved())].into(),
+        workspace_naming: [(definition.id, WorkspaceNaming::user())].into(),
         ..Default::default()
     })
 }
@@ -576,7 +563,7 @@ fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
             0 => workspace.workspace = WorkspaceId::parse("other").unwrap(),
             1 => *name = "Another name".into(),
             2 => naming.revision = 5,
-            3 => naming.provenance = WorkspaceNameProvenance::LegacyPreserved,
+            3 => naming.provenance = WorkspaceNameProvenance::FirstUserText,
             4 => naming.auto_name_settled = false,
             5 => *revision = 3,
             _ => {}

@@ -67,46 +67,19 @@ pub fn open_remote_preferences(
     backend_id: BackendId,
 ) -> Result<ClientPreferenceStore, String> {
     let document_path = directory.join("client-state-v4.json");
-    let seed = if document_path.try_exists().map_err(|e| e.to_string())? {
-        None
-    } else {
-        let bytes = control
-            .client_import(&backend_id)
-            .map_err(|e| e.to_string())?;
-        Some(decode_import(&bytes)?)
-    };
-    build_remote_preference_store(control, document_path, backend_id, seed, None)
+    build_remote_preference_store(control, document_path, backend_id, None)
 }
 
-pub(crate) async fn fetch_remote_preference_seed_async(
-    control: &ClientControl,
-    directory: &Path,
-    backend_id: &BackendId,
-) -> Result<Option<ClientStateV4>, String> {
-    let document_path = directory.join("client-state-v4.json");
-    if document_path.try_exists().map_err(|e| e.to_string())? {
-        Ok(None)
-    } else {
-        let bytes = control
-            .client_import_async(backend_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(Some(decode_import(&bytes)?))
-    }
-}
-
-pub(crate) fn open_remote_preferences_with_seed(
+pub(crate) fn open_remote_preferences_for_workspace(
     control: &ClientControl,
     directory: &Path,
     workspace: &std::sync::Arc<crate::RemoteWorkspace>,
-    seed: Option<ClientStateV4>,
 ) -> Result<ClientPreferenceStore, String> {
     let document_path = directory.join("client-state-v4.json");
     build_remote_preference_store(
         control,
         document_path,
         workspace.key().backend.clone(),
-        seed,
         Some(std::sync::Arc::downgrade(workspace)),
     )
 }
@@ -122,15 +95,13 @@ impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
 
     fn fetch_seed(
         &self,
-        control: Self::Control,
-        client_directory: std::path::PathBuf,
-        backend: BackendId,
+        _control: Self::Control,
+        _client_directory: std::path::PathBuf,
+        _backend: BackendId,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<Option<ClientStateV4>, String>> + Send>,
     > {
-        Box::pin(async move {
-            fetch_remote_preference_seed_async(&control, &client_directory, &backend).await
-        })
+        Box::pin(async { Ok(None) })
     }
 
     fn open_drafts(
@@ -138,10 +109,10 @@ impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
         control: &Self::Control,
         client_directory: &Path,
         workspace: &std::sync::Arc<crate::RemoteWorkspace>,
-        seed: Option<ClientStateV4>,
+        _seed: Option<ClientStateV4>,
         draft_scope: octarium_api::DraftScope,
     ) -> Result<std::sync::Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
-        let store = open_remote_preferences_with_seed(control, client_directory, workspace, seed)?;
+        let store = open_remote_preferences_for_workspace(control, client_directory, workspace)?;
         Ok(std::sync::Arc::new(store.file_drafts(draft_scope)))
     }
 }
@@ -215,7 +186,6 @@ fn build_remote_preference_store(
     control: &ClientControl,
     document_path: std::path::PathBuf,
     backend_id: BackendId,
-    seed: Option<ClientStateV4>,
     observation: Option<std::sync::Weak<crate::RemoteWorkspace>>,
 ) -> Result<ClientPreferenceStore, String> {
     let registry_control = control.clone();
@@ -224,11 +194,8 @@ fn build_remote_preference_store(
     let file_backend = backend_id.clone();
     let validation_backend = backend_id.clone();
     let pinned = observation.is_some();
-    let store = ClientPreferenceStore::remote_with_full_registry(
-        document_path,
-        backend_id,
-        seed,
-        move || {
+    let store =
+        ClientPreferenceStore::remote_with_full_registry(document_path, backend_id, move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             loop {
                 match registry_control.preference_registry(&validation_backend, pinned) {
@@ -242,59 +209,41 @@ fn build_remote_preference_store(
                     Err(error) => return Err(error.to_string()),
                 }
             }
-        },
-    )
-    .map_err(|e| e.to_string())?
-    .with_removal_authority(move || {
-        authority_control
-            .registry_authority()
-            .map_err(|e| e.to_string())
-    })
-    .with_file_identity(octarium_ui_files::editor::source::register_file_identity(
-        file_backend,
-        move |key| {
-            let workspace = if let Some(observation) = &observation {
-                observation
-                    .upgrade()
-                    .filter(|observation| observation.invalidation().is_none())
-                    .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?
-            } else {
-                std::sync::Arc::new(
-                    file_control
-                        .open_workspace_key(key.clone())
-                        .map_err(|e| e.to_string())?,
+        })
+        .map_err(|e| e.to_string())?
+        .with_removal_authority(move || {
+            authority_control
+                .registry_authority()
+                .map_err(|e| e.to_string())
+        })
+        .with_file_identity(octarium_ui_files::editor::source::register_file_identity(
+            file_backend,
+            move |key| {
+                let workspace = if let Some(observation) = &observation {
+                    observation
+                        .upgrade()
+                        .filter(|observation| observation.invalidation().is_none())
+                        .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?
+                } else {
+                    std::sync::Arc::new(
+                        file_control
+                            .open_workspace_key(key.clone())
+                            .map_err(|e| e.to_string())?,
+                    )
+                };
+                Ok(octarium_ui_files::editor::source::CapturedSource::new(
+                    workspace.requests().clone(),
+                    workspace.key().clone(),
                 )
-            };
-            Ok(octarium_ui_files::editor::source::CapturedSource::new(
-                workspace.requests().clone(),
-                workspace.key().clone(),
-            )
-            .retain_workspace(workspace))
-        },
-    ));
+                .retain_workspace(workspace))
+            },
+        ));
     Ok(store)
-}
-
-fn decode_import(bytes: &[u8]) -> Result<ClientStateV4, String> {
-    serde_json::from_slice::<ClientStateV4>(bytes).map_err(|e| {
-        format!("Invalid client migration artifact; existing data was not replaced: {e}")
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn artifact() -> (BackendId, octarium_wire::registry::WireClientImport) {
-        let backend = BackendId::parse("settings-import").unwrap();
-        let state = ClientStateV4::new("migration-input".into(), backend.clone());
-        let artifact = octarium_wire::registry::WireClientImport {
-            schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::ids::WireBackendId::from_api(&backend),
-            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
-            bytes: serde_json::to_vec(&state).unwrap(),
-        };
-        (backend, artifact)
-    }
     #[test]
     fn local_bootstrap_projects_every_global_setting_without_backend_validation_or_writes() {
         use octarium_domain::{
@@ -311,9 +260,8 @@ mod tests {
             Default::default()
         );
         assert!(!path.exists(), "offline defaults are never written");
-        let (backend, artifact) = artifact();
-        let mut document = decode_import(&artifact.bytes).unwrap();
-        document.generation = "remote-client-v1".into();
+        let backend = BackendId::parse("settings-import").unwrap();
+        let mut document = ClientStateV4::new("remote-client-v1".into(), backend.clone());
         document.appearance = AppearancePreference::Dark;
         document.theme_preset = ThemePreset::Amber;
         document.locale_override = Some("zh-CN".into());
@@ -344,18 +292,10 @@ mod tests {
     }
 
     #[test]
-    fn app_decodes_documents_but_rejects_invalid_import_without_replacement() {
-        let (_, good) = artifact();
-        assert!(decode_import(&good.bytes).is_ok());
-        assert!(decode_import(b"{}").is_err());
-        assert!(decode_import(b"not json").is_err());
-    }
-    #[test]
     fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("client-state-v4.json");
-        let (backend, good) = artifact();
-        let seed = decode_import(&good.bytes).unwrap();
+        let backend = BackendId::parse("settings-import").unwrap();
         let registry = || {
             Ok(octarium_api::snapshots::RegistrySnapshot {
                 version: None,
@@ -366,16 +306,15 @@ mod tests {
                 workspace_naming: Default::default(),
             })
         };
-        let store =
-            ClientPreferenceStore::remote(&path, backend.clone(), Some(seed), registry).unwrap();
+        let store = ClientPreferenceStore::remote(&path, backend.clone(), registry).unwrap();
         let mut document = store.load_document().unwrap();
         document.generation = "wrong-generation".into();
         let wrong = serde_json::to_vec(&document).unwrap();
         std::fs::write(&path, &wrong).unwrap();
-        assert!(ClientPreferenceStore::remote(&path, backend.clone(), None, registry).is_err());
+        assert!(ClientPreferenceStore::remote(&path, backend.clone(), registry).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), wrong);
         std::fs::write(&path, b"corrupt").unwrap();
-        assert!(ClientPreferenceStore::remote(&path, backend, None, registry).is_err());
+        assert!(ClientPreferenceStore::remote(&path, backend, registry).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
     }
 
@@ -393,14 +332,13 @@ mod tests {
 
     use crate::ipc::fixtures::ScriptedControl;
     #[test]
-    fn public_bootstrap_imports_once_only_when_missing_and_preserves_existing_bytes() {
+    fn public_bootstrap_initializes_once_only_when_missing_and_preserves_existing_bytes() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("client-state-v4.json");
-        let (backend, artifact) = artifact();
-        let peer = ScriptedControl::empty(artifact);
+        let backend = BackendId::parse("settings-import").unwrap();
+        let peer = ScriptedControl::empty();
         let store =
             open_remote_preferences(&peer.control, directory.path(), backend.clone()).unwrap();
-        assert_eq!(peer.count(), 1);
         let before = std::fs::read(&path).unwrap();
         let reopened =
             open_remote_preferences(&peer.control, directory.path(), backend.clone()).unwrap();
@@ -408,70 +346,17 @@ mod tests {
             reopened.load_document().unwrap(),
             store.load_document().unwrap()
         );
-        assert_eq!(
-            peer.count(),
-            1,
-            "valid existing file must not request import"
-        );
         assert_eq!(std::fs::read(&path).unwrap(), before);
         std::fs::write(&path, b"corrupt existing bytes").unwrap();
         assert!(open_remote_preferences(&peer.control, directory.path(), backend).is_err());
-        assert_eq!(peer.count(), 1, "corruption never authorizes import");
         assert_eq!(std::fs::read(&path).unwrap(), b"corrupt existing bytes");
-    }
-
-    #[test]
-    fn public_bootstrap_refuses_each_invalid_import_without_creating_a_document() {
-        let (backend, good) = artifact();
-        let mut invalid = Vec::new();
-        let mut schema = good.clone();
-        schema.schema += 1;
-        invalid.push(schema);
-        let mut identity = good.clone();
-        identity.backend.value = "foreign".into();
-        invalid.push(identity);
-        let mut format = good.clone();
-        format.format = "wrong".into();
-        invalid.push(format);
-        let mut size = good.clone();
-        size.bytes = vec![0; octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES + 1];
-        invalid.push(size);
-        let mut semantically_invalid = good.clone();
-        let mut state: ClientStateV4 = serde_json::from_slice(&semantically_invalid.bytes).unwrap();
-        state.version += 1;
-        semantically_invalid.bytes = serde_json::to_vec(&state).unwrap();
-        invalid.push(semantically_invalid);
-        let mut document = good;
-        document.bytes = b"{}".to_vec();
-        invalid.push(document);
-        for (ix, artifact) in invalid.into_iter().enumerate() {
-            let directory = tempfile::tempdir().unwrap();
-            let peer = ScriptedControl::empty(artifact);
-            let error = open_remote_preferences(&peer.control, directory.path(), backend.clone())
-                .unwrap_err();
-            if ix < 4 {
-                assert!(
-                    error.contains("incompatible client migration artifact"),
-                    "{error}"
-                );
-            } else if ix == 4 {
-                assert!(error.contains("UnsupportedVersion"), "{error}");
-            } else {
-                assert!(
-                    error.contains("Invalid client migration artifact"),
-                    "{error}"
-                );
-            }
-            assert_eq!(peer.count(), 1);
-            assert!(!directory.path().join("client-state-v4.json").exists());
-        }
     }
 
     #[test]
     fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwrite() {
         let directory = tempfile::tempdir().unwrap();
-        let (backend, artifact) = artifact();
-        let peer = ScriptedControl::empty(artifact);
+        let backend = BackendId::parse("settings-import").unwrap();
+        let peer = ScriptedControl::empty();
         let store = open_remote_preferences(&peer.control, directory.path(), backend).unwrap();
         let path = directory.path().join("client-state-v4.json");
         let before = std::fs::read(&path).unwrap();
@@ -552,24 +437,20 @@ mod tests {
         );
         assert_eq!(std::fs::read(&path).unwrap(), before);
         replacement.join().unwrap();
-        assert_eq!(peer.count(), 1);
     }
 
     #[test]
     fn public_bootstrap_invalid_captured_registry_preserves_valid_existing_document() {
         let directory = tempfile::tempdir().unwrap();
-        let (backend, artifact) = artifact();
+        let backend = BackendId::parse("settings-import").unwrap();
         let path = directory.path().join("client-state-v4.json");
-        let mut document: ClientStateV4 = serde_json::from_slice(&artifact.bytes).unwrap();
-        document.generation = "remote-client-v1".into();
+        let document = ClientStateV4::new("remote-client-v1".into(), backend.clone());
         let before = serde_json::to_vec(&document).unwrap();
         std::fs::write(&path, &before).unwrap();
         let peer = ScriptedControl::new(
-            artifact,
             serde_json::json!({"projects": [{"id": "relative-forged-project", "display_name": "Invalid", "description": null}], "workspaces": [], "workspace_naming": {}}),
         );
         assert!(open_remote_preferences(&peer.control, directory.path(), backend).is_err());
-        assert_eq!(peer.count(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 

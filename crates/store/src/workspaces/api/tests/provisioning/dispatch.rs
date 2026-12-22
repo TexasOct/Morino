@@ -1,9 +1,6 @@
 //! Dispatch-slot custody controls. No test here sends native input.
 use super::*;
-use crate::{
-    persistence::{BackendStateError, BackendStateV4},
-    workspaces::WorkspaceDispatchAdmission,
-};
+use crate::{persistence::BackendStateError, workspaces::WorkspaceDispatchAdmission};
 
 fn reserve(
     adapter: &WorkspaceRegistryAdapter,
@@ -57,7 +54,7 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
     let (dir, adapter, paths, project) = setup("dispatch-once");
     let cursor = seed_cursor(&adapter, dir.path().join("project/native.jsonl"));
     let record = reserve(&adapter, project, 0);
-    let original_bytes = fs::read(paths.backend_state_path("dispatch-once")).unwrap();
+    let original_bytes = shard_bytes(&paths, "dispatch-once");
     let naming = adapter
         .workspace_naming(&record.original.workspace)
         .unwrap();
@@ -68,9 +65,7 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
             "User name".into(),
         )
         .unwrap();
-    let before =
-        decode_backend_state(&fs::read(paths.backend_state_path("dispatch-once")).unwrap())
-            .unwrap();
+    let before = read_state(&paths, "dispatch-once");
     let WorkspaceDispatchAdmission::Won(winner) = adapter.arm_workspace_dispatch(&record).unwrap()
     else {
         panic!("first durable arm must win")
@@ -81,10 +76,9 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
     assert_eq!(winner.armed().reservation_revision, record.revision);
     let armed = winner.armed().clone();
     drop(winner);
-    let path = paths.backend_state_path("dispatch-once");
-    let written = fs::read(&path).unwrap();
+    let written = shard_bytes(&paths, "dispatch-once");
     assert_ne!(written, original_bytes);
-    let state = decode_backend_state(&written).unwrap();
+    let state = read_state(&paths, "dispatch-once");
     assert_eq!(state.provisioning, vec![record.clone()]);
     assert_eq!(state.provisioning_dispatch, vec![armed.clone()]);
     assert_eq!(state.session_epochs, before.session_epochs);
@@ -100,14 +94,15 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
     assert!(matches!(adapter.arm_workspace_dispatch(&record).unwrap(),
         WorkspaceDispatchAdmission::AlreadyArmed(observed) if observed == armed));
     super::super::super::REGISTRY_WRITE_FAULT.with(|fault| assert_eq!(fault.replace(0), 1));
-    assert_eq!(fs::read(&path).unwrap(), written);
+    assert_eq!(shard_bytes(&paths, "dispatch-once"), written);
     drop(adapter);
     let adapter =
-        WorkspaceRegistryAdapter::open_published(paths, "dispatch-once", backend_id()).unwrap();
+        WorkspaceRegistryAdapter::open_published(paths.clone(), "dispatch-once", backend_id())
+            .unwrap();
     adapter
         .remove_workspace(&record.original.workspace)
         .unwrap();
-    let removed = fs::read(&path).unwrap();
+    let removed = shard_bytes(&paths, "dispatch-once");
     assert_eq!(
         adapter
             .session_read_cursor(&cursor.session.session)
@@ -115,7 +110,7 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
         Some(cursor)
     );
     assert_eq!(
-        decode_backend_state(&removed).unwrap().session_read_cursors,
+        read_state(&paths, "dispatch-once").session_read_cursors,
         before.session_read_cursors
     );
     assert_eq!(
@@ -126,7 +121,7 @@ fn dispatch_winner_is_call_local_and_drop_duplicate_restart_and_removal_cannot_r
     );
     assert!(matches!(adapter.arm_workspace_dispatch(&record).unwrap(),
         WorkspaceDispatchAdmission::AlreadyArmed(observed) if observed == armed));
-    assert_eq!(fs::read(path).unwrap(), removed);
+    assert_eq!(shard_bytes(&paths, "dispatch-once"), removed);
 }
 
 #[test]
@@ -162,8 +157,7 @@ fn two_adapters_racing_for_one_dispatch_slot_produce_exactly_one_winner() {
             .count(),
         1
     );
-    let state = decode_backend_state(&fs::read(paths.backend_state_path("dispatch-race")).unwrap())
-        .unwrap();
+    let state = read_state(&paths, "dispatch-race");
     assert_eq!(state.revision, record.revision + 1);
     assert_eq!(state.provisioning_dispatch.len(), 1);
 }
@@ -173,8 +167,7 @@ fn dispatch_write_failures_never_return_a_winner_and_observation_never_retries()
     for fault in [1, 2] {
         let (_dir, adapter, paths, project) = setup("dispatch-uncertain");
         let record = reserve(&adapter, project, 0);
-        let path = paths.backend_state_path("dispatch-uncertain");
-        let before = fs::read(&path).unwrap();
+        let before = shard_bytes(&paths, "dispatch-uncertain");
         super::super::super::REGISTRY_WRITE_FAULT.with(|value| value.set(fault));
         assert_eq!(
             adapter.arm_workspace_dispatch(&record).unwrap_err().code,
@@ -185,13 +178,16 @@ fn dispatch_write_failures_never_return_a_winner_and_observation_never_retries()
             .unwrap();
         assert_eq!(observed.is_some(), fault == 2);
         if fault == 1 {
-            assert_eq!(fs::read(&path).unwrap(), before);
+            assert_eq!(shard_bytes(&paths, "dispatch-uncertain"), before);
         }
         drop(adapter);
-        let adapter =
-            WorkspaceRegistryAdapter::open_published(paths, "dispatch-uncertain", backend_id())
-                .unwrap();
-        let bytes = fs::read(&path).unwrap();
+        let adapter = WorkspaceRegistryAdapter::open_published(
+            paths.clone(),
+            "dispatch-uncertain",
+            backend_id(),
+        )
+        .unwrap();
+        let bytes = shard_bytes(&paths, "dispatch-uncertain");
         assert_eq!(
             adapter
                 .workspace_dispatch_armed(
@@ -201,14 +197,14 @@ fn dispatch_write_failures_never_return_a_winner_and_observation_never_retries()
                 .unwrap(),
             observed
         );
-        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(shard_bytes(&paths, "dispatch-uncertain"), bytes);
         // No automatic arm after missing: the caller retains an uncertain result.
         if fault == 2 {
             assert!(matches!(
                 adapter.arm_workspace_dispatch(&record).unwrap(),
                 WorkspaceDispatchAdmission::AlreadyArmed(_)
             ));
-            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(shard_bytes(&paths, "dispatch-uncertain"), bytes);
         }
     }
 }
@@ -218,7 +214,7 @@ fn dispatch_refuses_missing_changed_foreign_and_recreated_member_fences_without_
     for case in 0..10 {
         let (_dir, adapter, paths, project) = setup("dispatch-fences");
         let record = reserve(&adapter, project, 0);
-        let path = paths.backend_state_path("dispatch-fences");
+        let generation = "dispatch-fences";
         let mut expected = record.clone();
         match case {
             0 => expected.original.intent.payload.text.push_str("changed"),
@@ -242,7 +238,7 @@ fn dispatch_refuses_missing_changed_foreign_and_recreated_member_fences_without_
             5..=9 => {
                 // Simulate another trusted registry owner changing project,
                 // agent or membership before the dispatch transaction rereads it.
-                let mut state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+                let mut state = read_state(&paths, generation);
                 state
                     .mutate(|candidate| {
                         match case {
@@ -317,16 +313,16 @@ fn dispatch_refuses_missing_changed_foreign_and_recreated_member_fences_without_
                         Ok(())
                     })
                     .unwrap();
-                crate::persistence::write_backend_state_atomic(&path, &state).unwrap();
+                write_state(&paths, generation, &state);
             }
             _ => unreachable!(),
         }
-        let before = fs::read(&path).unwrap();
+        let before = shard_bytes(&paths, generation);
         assert!(
             adapter.arm_workspace_dispatch(&expected).is_err(),
             "case {case}"
         );
-        assert_eq!(fs::read(&path).unwrap(), before, "case {case}");
+        assert_eq!(shard_bytes(&paths, generation), before, "case {case}");
         assert!(
             adapter
                 .workspace_dispatch_armed(
@@ -349,8 +345,8 @@ fn dispatch_history_is_append_only_and_invalid_correlations_are_not_repaired() {
     };
     let marker = winner.armed().clone();
     drop(winner);
-    let path = paths.backend_state_path("dispatch-corruption");
-    let state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+    let path = paths.backend_bindings_path("dispatch-corruption");
+    let state = read_state(&paths, "dispatch-corruption");
     for change in [0, 1] {
         let mut candidate = state.clone();
         let before = candidate.clone();
@@ -383,9 +379,11 @@ fn dispatch_history_is_append_only_and_invalid_correlations_are_not_repaired() {
             }
             _ => corrupt.provisioning_dispatch.push(marker.clone()),
         }
-        let damaged = serde_json::to_vec_pretty(&corrupt).unwrap();
+        let damaged_state = serde_json::to_vec_pretty(&corrupt).unwrap();
+        assert!(decode_backend_state(&damaged_state).is_err());
+        let shards = crate::persistence::shards_from_backend_state(&corrupt);
+        let damaged = serde_json::to_vec_pretty(&shards.bindings).unwrap();
         fs::write(&path, &damaged).unwrap();
-        assert!(decode_backend_state(&damaged).is_err());
         assert!(
             adapter
                 .workspace_dispatch_armed(&marker.client, &marker.operation)
@@ -450,10 +448,8 @@ fn consuming_winner_excludes_registry_writers_through_the_original_callback() {
         second.arm_workspace_dispatch(&record).unwrap(),
         WorkspaceDispatchAdmission::AlreadyArmed(_)
     ));
-    let bytes = fs::read(paths.backend_state_path("dispatch-callback")).unwrap();
     assert_eq!(
-        decode_backend_state(&bytes)
-            .unwrap()
+        read_state(&paths, "dispatch-callback")
             .provisioning_dispatch
             .len(),
         1
@@ -488,8 +484,7 @@ fn consumed_winner_never_calls_back_after_member_or_activation_invalidation() {
                 adapter.register_workspace(definition).unwrap();
             }
             2 => {
-                let path = paths.backend_state_path("dispatch-consumed-fences");
-                let mut state = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
+                let mut state = read_state(&paths, "dispatch-consumed-fences");
                 state
                     .mutate(|state| {
                         state
@@ -498,7 +493,7 @@ fn consumed_winner_never_calls_back_after_member_or_activation_invalidation() {
                         Ok(())
                     })
                     .unwrap();
-                fs::write(path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+                write_state(&paths, "dispatch-consumed-fences", &state);
             }
             _ => {
                 let mut activation: serde_json::Value =
@@ -511,7 +506,7 @@ fn consumed_winner_never_calls_back_after_member_or_activation_invalidation() {
                 .unwrap();
             }
         }
-        let before = fs::read(paths.backend_state_path("dispatch-consumed-fences")).unwrap();
+        let before = shard_bytes(&paths, "dispatch-consumed-fences");
         let called = std::cell::Cell::new(false);
         assert!(
             winner
@@ -522,13 +517,9 @@ fn consumed_winner_never_calls_back_after_member_or_activation_invalidation() {
                 .is_err()
         );
         assert!(!called.get());
-        assert_eq!(
-            fs::read(paths.backend_state_path("dispatch-consumed-fences")).unwrap(),
-            before
-        );
+        assert_eq!(shard_bytes(&paths, "dispatch-consumed-fences"), before);
         assert!(
-            decode_backend_state(&before)
-                .unwrap()
+            read_state(&paths, "dispatch-consumed-fences")
                 .provisioning_dispatch
                 .contains(&marker)
         );
@@ -543,8 +534,7 @@ fn callback_error_consumes_the_winner_without_granting_a_second_attempt() {
     else {
         panic!("fresh slot")
     };
-    let path = paths.backend_state_path("dispatch-callback-error");
-    let before = fs::read(&path).unwrap();
+    let before = shard_bytes(&paths, "dispatch-callback-error");
     let calls = std::cell::Cell::new(0);
     assert_eq!(
         winner
@@ -564,7 +554,7 @@ fn callback_error_consumes_the_winner_without_granting_a_second_attempt() {
         adapter.arm_workspace_dispatch(&record).unwrap(),
         WorkspaceDispatchAdmission::AlreadyArmed(_)
     ));
-    assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(shard_bytes(&paths, "dispatch-callback-error"), before);
 }
 
 #[test]
@@ -583,9 +573,8 @@ fn multiple_dispatch_markers_retain_strict_commit_order() {
         drop(winner);
     }
     assert!(markers[0].revision < markers[1].revision);
-    let path = paths.backend_state_path("dispatch-order");
-    let bytes = fs::read(&path).unwrap();
-    let state = decode_backend_state(&bytes).unwrap();
+    let bytes = shard_bytes(&paths, "dispatch-order");
+    let state = read_state(&paths, "dispatch-order");
     assert_eq!(state.provisioning_dispatch, markers);
     for case in 0..2 {
         let mut invalid = state.clone();
@@ -598,20 +587,20 @@ fn multiple_dispatch_markers_retain_strict_commit_order() {
     }
     drop(adapter);
     let reopened =
-        WorkspaceRegistryAdapter::open_published(paths, "dispatch-order", backend_id()).unwrap();
+        WorkspaceRegistryAdapter::open_published(paths.clone(), "dispatch-order", backend_id())
+            .unwrap();
     for (record, marker) in [&first, &second].into_iter().zip(markers) {
         assert!(matches!(reopened.arm_workspace_dispatch(record).unwrap(),
             WorkspaceDispatchAdmission::AlreadyArmed(observed) if observed == marker));
     }
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(shard_bytes(&paths, "dispatch-order"), bytes);
 }
 
 #[test]
 fn stale_activation_cannot_arm_or_masquerade_as_missing_dispatch() {
     let (_dir, adapter, paths, project) = setup("dispatch-activation");
     let record = reserve(&adapter, project, 0);
-    let path = paths.backend_state_path("dispatch-activation");
-    let before = fs::read(&path).unwrap();
+    let before = shard_bytes(&paths, "dispatch-activation");
     let activation = fs::read(paths.activation_path()).unwrap();
     for field in ["generation", "backendId"] {
         let mut stale: serde_json::Value = serde_json::from_slice(&activation).unwrap();
@@ -631,124 +620,7 @@ fn stale_activation_cannot_arm_or_masquerade_as_missing_dispatch() {
                 .code,
             ErrorCode::StaleService
         );
-        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(shard_bytes(&paths, "dispatch-activation"), before);
     }
     fs::write(paths.activation_path(), activation).unwrap();
-}
-
-#[test]
-fn strict_v1_v2_keep_their_existing_one_mib_read_limit() {
-    let (_dir, _adapter, paths, _project) = setup("dispatch-legacy-budget");
-    let current: serde_json::Value = serde_json::from_slice(
-        &fs::read(paths.backend_state_path("dispatch-legacy-budget")).unwrap(),
-    )
-    .unwrap();
-    for version in [1, 2] {
-        let mut old = current.clone();
-        old["version"] = version.into();
-        old.as_object_mut()
-            .unwrap()
-            .remove("provisioningNativeAcks");
-        old.as_object_mut().unwrap().remove("provisioning");
-        old.as_object_mut().unwrap().remove("provisioningDispatch");
-        if version == 1 {
-            old.as_object_mut().unwrap().remove("workspaceNaming");
-        }
-        let mut bytes = serde_json::to_vec(&old).unwrap();
-        decode_backend_state(&bytes).unwrap();
-        bytes.resize(crate::persistence::MAX_METADATA_BYTES + 1, b' ');
-        assert!(
-            decode_backend_state(&bytes)
-                .unwrap_err()
-                .to_string()
-                .contains("legacy backend registry exceeds byte budget")
-        );
-    }
-}
-
-#[test]
-fn strict_v3_upgrade_preserves_originals_read_only_then_arm_writes_current_version_at_same_path() {
-    let (dir, adapter, paths, project) = setup("dispatch-v3");
-    let cursor = seed_cursor(&adapter, dir.path().join("project/native.jsonl"));
-    let mut original = request(project, 0);
-    // >1MiB v3 remains within its existing 32MiB budget, unlike v1/v2.
-    original.intent.payload.text = "x".repeat(1024 * 1024 + 1);
-    let record = adapter
-        .reserve_workspace_original(original, &Policy)
-        .unwrap();
-    let path = paths.backend_state_path("dispatch-v3");
-    let current = decode_backend_state(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(
-        current.session_read_cursors.get(&cursor.session.session),
-        Some(&cursor)
-    );
-    let mut old = serde_json::to_value(&current).unwrap();
-    old["version"] = 3.into();
-    old.as_object_mut()
-        .unwrap()
-        .remove("provisioningNativeAcks");
-    old.as_object_mut().unwrap().remove("openSessions");
-    old.as_object_mut().unwrap().remove("provisioningDispatch");
-    let legacy = serde_json::to_vec_pretty(&old).unwrap();
-    fs::write(&path, &legacy).unwrap();
-    drop(adapter);
-    let adapter =
-        WorkspaceRegistryAdapter::open_published(paths.clone(), "dispatch-v3", backend_id())
-            .unwrap();
-    assert_eq!(fs::read(&path).unwrap(), legacy);
-    let mut expected = current.clone();
-    expected.open_sessions.clear();
-    assert_eq!(decode_backend_state(&legacy).unwrap(), expected);
-    assert!(
-        adapter
-            .workspace_dispatch_armed(&record.original.client, &record.original.intent.operation)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        adapter
-            .reserve_workspace_original(record.original.clone(), &Policy)
-            .unwrap(),
-        record
-    );
-    assert_eq!(fs::read(&path).unwrap(), legacy);
-    assert!(matches!(
-        adapter.arm_workspace_dispatch(&record).unwrap(),
-        WorkspaceDispatchAdmission::Won(_)
-    ));
-    let written: BackendStateV4 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(written.version, crate::persistence::BACKEND_STATE_VERSION);
-    assert_eq!(written.revision, current.revision + 1);
-    assert_eq!(written.provisioning, current.provisioning);
-    assert_eq!(written.session_read_cursors, current.session_read_cursors);
-    assert_eq!(written.provisioning_dispatch.len(), 1);
-    let value = serde_json::to_value(&written).unwrap();
-    let mut unknown_marker = value.clone();
-    unknown_marker["provisioningDispatch"][0]["permission_to_execute"] = true.into();
-    assert!(decode_backend_state(&serde_json::to_vec(&unknown_marker).unwrap()).is_err());
-    let mut duplicate_version = serde_json::to_vec(&value).unwrap();
-    duplicate_version.pop();
-    duplicate_version.extend_from_slice(b",\"version\":5}");
-    assert!(decode_backend_state(&duplicate_version).is_err());
-    for field in [
-        "provisioning",
-        "provisioningDispatch",
-        "provisioningNativeAcks",
-    ] {
-        let mut missing = value.clone();
-        missing.as_object_mut().unwrap().remove(field);
-        assert!(decode_backend_state(&serde_json::to_vec(&missing).unwrap()).is_err());
-        let mut null = value.clone();
-        null[field] = serde_json::Value::Null;
-        assert!(decode_backend_state(&serde_json::to_vec(&null).unwrap()).is_err());
-        let mut bytes = serde_json::to_vec(&value).unwrap();
-        bytes.pop();
-        bytes.extend_from_slice(format!(",\"{field}\":[]}}").as_bytes());
-        assert!(decode_backend_state(&bytes).is_err());
-    }
-    for version in [1, 2, 3, 4] {
-        let mut mixed = value.clone();
-        mixed["version"] = version.into();
-        assert!(decode_backend_state(&serde_json::to_vec(&mixed).unwrap()).is_err());
-    }
 }

@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use octarium_api::{
-    BackendId, RequestId, ServiceId, WorkspaceKey,
-    snapshots::RegistryVersion,
+    BackendId, RequestId, ServiceId, WorkspaceKey, snapshots::RegistryVersion,
     workspace::drafts::ClientWindowId,
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceId};

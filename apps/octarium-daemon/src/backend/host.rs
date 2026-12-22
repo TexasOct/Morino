@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 use anyhow::Result;
 use octarium_host::{LocalBackendOwner, RuntimeDependencies, StartupConfig};
 use octarium_protocol::{BackendInfo, Epoch};
-use octarium_store::persistence::{DraftStore, UiMetadataStore};
+use octarium_store::persistence::SplitStorePaths;
 use octarium_wire::{catalog::WireCapabilities, ids::WireBackendId};
 
 pub(crate) mod lock;
@@ -32,12 +32,10 @@ impl Host {
         epoch: Epoch,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self> {
-        let metadata = UiMetadataStore::new(&config.metadata_path);
-        let drafts = DraftStore::for_metadata_path(&config.metadata_path);
+        let paths = SplitStorePaths::new(&config.data_dir);
         let capacity = NonZeroUsize::new(WORKSPACE_CAPACITY).expect("non-zero workspace capacity");
         let owner = LocalBackendOwner::open(
-            &metadata,
-            &drafts,
+            &paths,
             config.session_root_override,
             runtime_dependencies,
             capacity,

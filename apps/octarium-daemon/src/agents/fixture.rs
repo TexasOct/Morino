@@ -637,8 +637,7 @@ impl AgentRuntimeHost for Host {
                     let questions = fixture_questions();
                     let mut questions = std::collections::VecDeque::from(questions);
                     let first = questions.pop_front().expect("fixture questions");
-                    self.active_question
-                        .insert(id.clone(), first.id.clone());
+                    self.active_question.insert(id.clone(), first.id.clone());
                     self.question_queue.insert(id.clone(), questions);
                     self.queue(id, AgentEvent::Session(SessionEvent::TurnStart));
                     self.queue(
@@ -852,7 +851,10 @@ impl AgentRuntimeHost for Host {
             .and_then(std::collections::VecDeque::pop_front)
         {
             self.active_question.insert(id.clone(), next.id.clone());
-            self.queue(id, AgentEvent::Session(SessionEvent::ExtensionRequest(next)));
+            self.queue(
+                id,
+                AgentEvent::Session(SessionEvent::ExtensionRequest(next)),
+            );
         } else {
             self.active_question.remove(id);
             self.question_queue.remove(id);

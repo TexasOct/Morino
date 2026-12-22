@@ -142,7 +142,6 @@ mod tests {
         octarium_client_store::ClientPreferenceStore::remote(
             path,
             BackendId::parse("close-custody").unwrap(),
-            None,
             || Ok(RegistrySnapshot::default()),
         )
         .unwrap()

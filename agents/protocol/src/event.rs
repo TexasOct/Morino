@@ -151,6 +151,23 @@ pub enum AgentDiagnostic {
     Advisory { code: String, detail: String },
 }
 
+impl std::fmt::Display for AgentDiagnostic {
+    /// User-visible diagnostic text, never the Rust enum debug shape.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MalformedFrame { detail } => write!(f, "Malformed agent frame: {detail}"),
+            Self::TruncatedTail => f.write_str("Agent output ended mid-frame"),
+            Self::DroppedOutput { count } => {
+                write!(f, "Dropped {count} agent output event(s)")
+            }
+            Self::Advisory { code, detail } if detail.trim().is_empty() => {
+                write!(f, "Agent advisory: {code}")
+            }
+            Self::Advisory { detail, .. } => f.write_str(detail),
+        }
+    }
+}
+
 /// One event bound to the exact start and immutable producer identity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentEnvelope {

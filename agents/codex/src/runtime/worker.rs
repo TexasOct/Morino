@@ -48,7 +48,7 @@ mod settings;
 mod tests;
 
 const WRITE_BYTES: usize = 8 * 1024 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const BACKGROUND_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_APPROVALS: usize = 16;
 const MAX_STALE_SKILLS_REFRESHES: usize = 16;
 const MAX_SKILL_DESCRIPTION_BYTES: usize = 65536;
@@ -651,7 +651,6 @@ pub(super) fn spawn(
 }
 struct Pending {
     completion: Completion,
-    deadline: Instant,
     requested: Option<SessionIntent>,
     settings_acked: bool,
     effective_settings: Option<Value>,
@@ -873,8 +872,10 @@ impl Worker {
                 let id = format!("catalog-{}", self.next);
                 self.next += 1;
                 self.queue(json!({"id":id,"method":request.method,"params":request.params}))?;
-                self.catalog_pending
-                    .insert(id, (Instant::now() + REQUEST_TIMEOUT, request.reply));
+                self.catalog_pending.insert(
+                    id,
+                    (Instant::now() + BACKGROUND_REQUEST_TIMEOUT, request.reply),
+                );
             }
             let now = Instant::now();
             if self
@@ -893,9 +894,6 @@ impl Worker {
             }
             if self.startup.is_some() && now >= self.startup_deadline {
                 return Err("Codex handshake deadline exceeded".into());
-            }
-            if self.pending.values().any(|pending| now >= pending.deadline) {
-                return Err("Codex request deadline exceeded; delivery is uncertain".into());
             }
             if self
                 .skills_refresh
@@ -946,10 +944,9 @@ impl Worker {
                 continue;
             }
             let next = self
-                .pending
+                .catalog_pending
                 .values()
-                .map(|p| p.deadline)
-                .chain(self.catalog_pending.values().map(|(deadline, _)| *deadline))
+                .map(|(deadline, _)| *deadline)
                 .chain(self.skills_refresh.as_ref().map(|(_, deadline)| *deadline))
                 .chain(self.startup.is_some().then_some(self.startup_deadline))
                 .chain(self.closing_at)
@@ -1316,7 +1313,7 @@ impl Worker {
                             "forceReload": true,
                         }
                     }))?;
-                    self.skills_refresh = Some((id, Instant::now() + REQUEST_TIMEOUT));
+                    self.skills_refresh = Some((id, Instant::now() + BACKGROUND_REQUEST_TIMEOUT));
                 }
                 return Ok(());
             }
@@ -1993,7 +1990,6 @@ impl Worker {
         if self.catalog_only {
             let pending = Pending {
                 completion: command.completion,
-                deadline: Instant::now() + REQUEST_TIMEOUT,
                 requested: None,
                 settings_acked: false,
                 effective_settings: None,
@@ -2021,7 +2017,6 @@ impl Worker {
         let projection = self.projection.as_ref().ok_or("Codex is not initialized")?;
         let pending = Pending {
             completion: command.completion,
-            deadline: Instant::now() + REQUEST_TIMEOUT,
             requested: Some(command.intent.clone()),
             settings_acked: false,
             effective_settings: None,

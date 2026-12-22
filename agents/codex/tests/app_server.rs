@@ -321,13 +321,19 @@ fn unresolved_turn_abort_is_refused_and_oversized_input_is_never_admitted() {
     );
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
     let events = host.poll();
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(&event.kind, AgentEvent::Response(response)
-        if response.id.as_deref()==Some(accepted.as_str()) && !response.success)),
-        "stop settles pending prompt uncertainty"
-    );
+    let response = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Response(response)
+                if response.id.as_deref() == Some(accepted.as_str()) =>
+            {
+                Some(response)
+            }
+            _ => None,
+        })
+        .expect("stop settles pending prompt uncertainty");
+    assert!(!response.success);
+    assert_eq!(response.payload, ResponsePayload::UnknownOutcome);
 }
 
 #[test]

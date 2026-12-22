@@ -448,7 +448,7 @@ impl Drop for Completion {
             self.emitter.emit(AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(self.receipt.0.clone()), command: Some(self.operation.clone()), success: false,
                 error: Some("Codex disconnected before the request completed; delivery may be uncertain".into()),
-                payload: ResponsePayload::Other, selection_metadata: None, output: None,
+                payload: ResponsePayload::UnknownOutcome, selection_metadata: None, output: None,
             })), true);
         }
     }

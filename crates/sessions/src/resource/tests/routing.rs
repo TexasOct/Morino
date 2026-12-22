@@ -348,6 +348,63 @@ fn transport_diagnostics_and_unknown_records_land_in_the_owning_conversation() {
 }
 
 #[test]
+fn agent_diagnostics_are_user_readable_not_debug_shapes() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+    let cases = [
+        (
+            octarium_agent_protocol::AgentDiagnostic::Advisory {
+                code: "codex_transport".into(),
+                detail: "Codex request deadline exceeded; delivery is uncertain".into(),
+            },
+            "Codex request deadline exceeded; delivery is uncertain",
+        ),
+        (
+            octarium_agent_protocol::AgentDiagnostic::Advisory {
+                code: "acp_projection_ignored".into(),
+                detail: String::new(),
+            },
+            "Agent advisory: acp_projection_ignored",
+        ),
+        (
+            octarium_agent_protocol::AgentDiagnostic::MalformedFrame {
+                detail: "bad json".into(),
+            },
+            "Malformed agent frame: bad json",
+        ),
+        (
+            octarium_agent_protocol::AgentDiagnostic::TruncatedTail,
+            "Agent output ended mid-frame",
+        ),
+        (
+            octarium_agent_protocol::AgentDiagnostic::DroppedOutput { count: 3 },
+            "Dropped 3 agent output event(s)",
+        ),
+    ];
+    for (index, (diagnostic, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            resource.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
+                session_id: resource.session_id().clone(),
+                generation: 1,
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                kind: octarium_agent_protocol::AgentEvent::Diagnostic(diagnostic),
+            }),
+            RoutedEvent::Applied
+        );
+        let message = match resource.conversation().timeline.last().unwrap() {
+            crate::domain::TimelineItem::Diagnostic { message, origin } => {
+                assert_eq!(*origin, DiagnosticOrigin::Unspecified);
+                message
+            }
+            other => panic!("unexpected timeline item: {other:?}"),
+        };
+        assert_eq!(message, expected, "case {index}");
+        assert!(!message.contains("Advisory {"));
+        assert!(!message.contains("MalformedFrame {"));
+    }
+}
+
+#[test]
 fn rpc_responses_are_handed_back_without_touching_the_model() {
     let mut resource = resource("session-1");
     resource.attach_runtime(1).unwrap();

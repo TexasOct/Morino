@@ -228,7 +228,7 @@ impl SessionResource {
             RuntimeEventKind::Diagnostic(diagnostic) => {
                 self.apply_observed_session_event_at(
                     SessionEvent::Diagnostic {
-                        message: format!("{diagnostic:?}"),
+                        message: diagnostic.to_string(),
                         origin: DiagnosticOrigin::Unspecified,
                     },
                     std::time::Instant::now(),

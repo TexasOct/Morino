@@ -105,8 +105,8 @@ fn status_row(
         .items_center()
         .min_w(px(0.0))
         .h(move || {
-            px(if style::is_touch_layout() {
-                dimension::MOBILE_TOUCH
+            px(if style::is_mobile_layout() {
+                dimension::MOBILE_ROW_HEIGHT
             } else {
                 dimension::FILE_TREE_ROW_HEIGHT
             })
@@ -142,6 +142,9 @@ fn status_row(
                             )
                         })
                         .size(px(dimension::FILE_TREE_ICON))
+                        .style_when(style::is_touch_layout, |s| {
+                            s.size(px(dimension::MOBILE_ICON_MD))
+                        })
                         .text_color(tone)
                         .flex_none(),
                     )
@@ -213,6 +216,9 @@ fn line_stats(
             move || {
                 text(move || format!("{sign}{}", value()))
                     .modern_secondary()
+                    .style_when(style::is_touch_layout, |s| {
+                        s.modern_type(style::typography::MOBILE_META)
+                    })
                     .tabular_nums()
                     .text_color(style::color(role))
                     .flex_none()

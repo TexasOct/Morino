@@ -659,9 +659,11 @@ fn file_header_save_button_silently_flashes_saved_and_request_save_respects_guar
             EventKind::Press,
             &EventPayload::None,
         ));
-        rt.block_on(async { tokio::task::yield_now().await });
-        core.run_component_tasks();
-        layout.collect(core);
+        for _ in 0..2 {
+            rt.block_on(async { tokio::task::yield_now().await });
+            core.run_component_tasks();
+            layout.collect(core);
+        }
     };
     layout.collect(&mut core);
 

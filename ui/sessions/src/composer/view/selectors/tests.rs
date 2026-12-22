@@ -13,6 +13,7 @@ thread_local! {
 
 #[component]
 fn GeometryFixture() -> impl IntoElement {
+    provide_context(octarium_ui_kit::style::MobileSurface(computed(|| false)));
     view().w(px(dimension::COMPOSER_THINKING_POPUP)).child(
         picker_row(true)
             .role(Some(AccessibilityRole::MenuItemRadio))
@@ -595,10 +596,14 @@ fn keyboard_choice_closes_the_menu_and_restores_its_trigger() {
 
 #[test]
 fn thinking_indicator_and_label_share_one_bounded_row() {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(dimension::COMPOSER_THINKING_POPUP), Points(500.0)),
-    );
+    let size = nsh_core::Size::new(Points(dimension::COMPOSER_THINKING_POPUP), Points(500.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_environment(nsh_core::element::Environment {
+        window: size,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<GeometryFixture>(|| ()));
     let mut labels = HashMap::new();

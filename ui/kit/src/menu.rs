@@ -23,8 +23,9 @@ fn menu_item_shell() -> MenuItemElement {
             .adaptive_rounded(shape::PICKER_OPTION, shape::MOBILE_ROW)
             .modern_type(typography::PICKER_OPTION)
             .style_when(touch_item, |s| {
-                s.min_h(|| px(style::mobile_touch_target()))
-                    .modern_type(typography::UI)
+                s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .px(px(space::MD))
+                    .modern_type(typography::MOBILE_UI)
             })
             .text_color(style::color(ColorRole::Body))
             .outline(px(0.0))
@@ -32,6 +33,10 @@ fn menu_item_shell() -> MenuItemElement {
                 s.flex_none()
                     .w(px(dimension::PICKER_OPTION_MARK))
                     .h(px(dimension::PICKER_OPTION_MARK))
+                    .style_when(touch_item, |s| {
+                        s.w(px(dimension::MOBILE_ICON_SM))
+                            .h(px(dimension::MOBILE_ICON_SM))
+                    })
             })
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::color(ColorRole::Raised)))
@@ -67,9 +72,7 @@ fn menu_item_leading_content(leading: Option<AnyElement>, label_el: impl IntoEle
 
 fn menu_item_content(icon_name: Option<&str>, label_el: impl IntoElement) -> View {
     let leading = icon_name.map(|icon_name| {
-        style::icon(icon_name)
-            .w(px(dimension::MENU_ICON))
-            .h(px(dimension::MENU_ICON))
+        style::adaptive_icon(icon_name, dimension::MENU_ICON, dimension::MOBILE_ICON_MD)
             .text_color(style::color(ColorRole::Muted))
             .accessibility_elements_hidden(true)
             .into_element()
@@ -99,9 +102,7 @@ pub fn menu_item_with_leading(
     menu_item_shell()
         .accessibility_label(label.clone())
         .indicator(
-            style::icon("check")
-                .w(px(dimension::MENU_ICON))
-                .h(px(dimension::MENU_ICON))
+            style::adaptive_icon("check", dimension::MENU_ICON, dimension::MOBILE_ICON_SM)
                 .text_color(style::color(ColorRole::Accent))
                 .opacity(0.0)
                 .accessibility_elements_hidden(true),
@@ -126,9 +127,7 @@ pub fn menu_item(
             .role(Some(AccessibilityRole::MenuItemRadio))
             .checked(Some(selected))
             .indicator(
-                style::icon("check")
-                    .w(px(dimension::MENU_ICON))
-                    .h(px(dimension::MENU_ICON))
+                style::adaptive_icon("check", dimension::MENU_ICON, dimension::MOBILE_ICON_SM)
                     .text_color(style::color(ColorRole::Accent))
                     .opacity(if selected { 1.0 } else { 0.0 })
                     .accessibility_elements_hidden(true),
@@ -165,9 +164,7 @@ pub fn reactive_menu_radio_item(
         .checked(move || Some(checked()))
         .accessibility_label(move || Some(label().into()))
         .indicator(
-            style::icon("check")
-                .w(px(dimension::MENU_ICON))
-                .h(px(dimension::MENU_ICON))
+            style::adaptive_icon("check", dimension::MENU_ICON, dimension::MOBILE_ICON_SM)
                 .text_color(style::color(ColorRole::Accent))
                 .opacity(move || if checked() { 1.0_f32 } else { 0.0_f32 })
                 .accessibility_elements_hidden(true),

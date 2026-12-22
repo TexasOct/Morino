@@ -22,6 +22,9 @@ pub fn switch(
         .items_center()
         .gap(px(space::MD))
         .py(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(|| px(style::mobile_touch_target()))
+        })
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)

@@ -139,7 +139,10 @@ pub fn agent_icon(kind: TerminalAgentKind) -> Svg {
 }
 
 pub fn composer_mark(mark: &AgentMark) -> Svg {
-    sized(mark, dimension::COMPOSER_AGENT_MARK)
+    sized(mark, dimension::COMPOSER_AGENT_MARK).style_when(crate::style::is_touch_layout, |s| {
+        s.w(px(dimension::MOBILE_BRAND_MARK))
+            .h(px(dimension::MOBILE_BRAND_MARK))
+    })
 }
 
 fn sized(mark: &AgentMark, size: f32) -> Svg {

@@ -92,14 +92,20 @@ fn card(
         .gap(px(space::XS))
         .min_w(px(0.0))
         .child(
-            style::icon("message-square")
-                .size(px(dimension::COMPACT_ICON))
-                .text_color(style::color(ColorRole::Muted))
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                "message-square",
+                dimension::COMPACT_ICON,
+                dimension::MOBILE_ICON_SM,
+            )
+            .text_color(style::color(ColorRole::Muted))
+            .accessibility_elements_hidden(true),
         )
         .child(
             text(move || tr(copy, MessageId::SessionExtensionRequest, &[]))
                 .modern_type(typography::COMPOSER_PICKER)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_SEGMENT)
+                })
                 .font_weight(style::weight::MEDIUM)
                 .text_color(style::color(ColorRole::Muted)),
         )
@@ -112,6 +118,9 @@ fn card(
                 .child(
                     text(move || tr(copy, method_label(method()), &[]))
                         .modern_type(typography::COMPOSER_HINT)
+                        .style_when(style::is_touch_layout, |s| {
+                            s.modern_type(typography::MOBILE_META)
+                        })
                         .text_color(style::color(ColorRole::Muted)),
                 ),
         )
@@ -190,9 +199,12 @@ fn card(
                         .child(when(
                             move || checked(),
                             || {
-                                style::icon("check")
-                                    .size(px(dimension::COMPACT_ICON))
-                                    .text_color(style::color(ColorRole::Accent))
+                                style::adaptive_icon(
+                                    "check",
+                                    dimension::COMPACT_ICON,
+                                    dimension::MOBILE_ICON_SM,
+                                )
+                                .text_color(style::color(ColorRole::Accent))
                             },
                         ))
                         .child(

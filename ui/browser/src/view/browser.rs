@@ -14,7 +14,7 @@ use octarium_ui_kit::{
     dialog,
     input::text_field,
     occlusion::Occlusion,
-    style::{self, ColorRole, dimension, space},
+    style::{self, ColorRole, ModernStyled, dimension, space},
 };
 
 use crate::{tab::TabCopy, window::BrowserApi};
@@ -30,16 +30,14 @@ const HEADER_URL_DEFAULT: f32 = 260.0;
 const HEADER_URL_MIN: f32 = 140.0;
 const HEADER_URL_MAX: f32 = 620.0;
 
-fn touch() -> bool {
-    matches!(
-        idiom(),
-        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
-    )
-}
-
 fn tool_button(icon: &str) -> nsh_base::ButtonElement {
-    icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
-        .style_when(touch, |s| s.size(px(dimension::MOBILE_TOUCH)))
+    button(ButtonTone::Ghost, ButtonSize::Compact)
+        .size(px(ButtonSize::Compact.height()))
+        .p(px(0.0))
+        .style_when(style::is_touch_layout, |s| {
+            s.size(|| px(style::mobile_touch_target()))
+        })
+        .child(tool_icon(icon))
 }
 
 fn header_tool_button(icon: &str) -> nsh_base::ButtonElement {
@@ -47,8 +45,7 @@ fn header_tool_button(icon: &str) -> nsh_base::ButtonElement {
 }
 
 fn tool_icon(icon: &str) -> impl IntoElement {
-    style::icon(icon)
-        .size(px(dimension::COMPACT_ICON))
+    style::adaptive_icon(icon, dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
         .accessibility_elements_hidden(true)
 }
 
@@ -116,7 +113,7 @@ impl BrowserChrome {
     }
 
     fn inline_header(&self) -> bool {
-        if touch() {
+        if style::is_touch_layout() {
             return false;
         }
         let width = self.pane_width.get();
@@ -165,6 +162,14 @@ impl BrowserChrome {
         let field = text_field()
             .h(px(dimension::GIT_FIELD_HEIGHT))
             .min_h(px(dimension::GIT_FIELD_HEIGHT))
+            .style_when(
+                move || !in_header && style::is_touch_layout(),
+                |s| {
+                    s.h(|| px(style::mobile_touch_target()))
+                        .min_h(|| px(style::mobile_touch_target()))
+                        .modern_type(style::typography::MOBILE_UI)
+                },
+            )
             .rounded(px(style::shape::PICKER_SEARCH))
             .bg(style::wash_surface())
             .border_color(style::line_border())
@@ -229,9 +234,10 @@ impl BrowserChrome {
             .w(px(ButtonSize::Compact.height()))
             .h(px(height))
             .p(px(0.0))
-            .style_when(move || !in_header && touch(), |s| {
-                s.size(px(dimension::MOBILE_TOUCH))
-            })
+            .style_when(
+                move || !in_header && style::is_touch_layout(),
+                |s| s.size(|| px(style::mobile_touch_target())),
+            )
             .accessibility_label(move || {
                 Some(
                     tr(
@@ -458,8 +464,8 @@ impl BrowserChrome {
             let count = 3.0
                 + u8::from(links.is_some()) as f32
                 + u8::from(has_dev_tools.get()) as f32;
-            let size = if touch() {
-                dimension::MOBILE_TOUCH
+            let size = if style::is_touch_layout() {
+                style::mobile_touch_target()
             } else {
                 ButtonSize::Compact.height()
             };
@@ -508,7 +514,9 @@ impl BrowserChrome {
                             body_state
                                 .address_field(false)
                                 .style_when(stacked, |s| s.flex_none().w_full())
-                                .style_when(touch, |s| s.min_h(px(dimension::MOBILE_TOUCH))),
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.min_h(|| px(style::mobile_touch_target()))
+                                }),
                         )
                 },
             ))

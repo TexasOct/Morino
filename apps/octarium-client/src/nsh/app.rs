@@ -2512,7 +2512,7 @@ mod tests {
         let find_handle = |app: &Harness, row_y: f32| -> (nsh_core::NodeId, nsh_core::NodeId) {
             let is_handle_box = |node: nsh_core::NodeId| {
                 app.core.measure(node).is_some_and(|m| {
-                    m.frame.size.width.0 == 32.0
+                    m.frame.size.width.0 == 36.0
                         && m.frame.size.height.0 == dimension::MOBILE_TOUCH
                         && (m.page.y.0 - row_y).abs() < 24.0
                 })

@@ -205,16 +205,18 @@ impl FileHeaderState {
                                     }
                                 });
                                 let icon_size = dimension::COMPACT_ICON;
+                                let mobile_icon_size = dimension::MOBILE_ICON_MD;
                                 let glyphs = view()
                                     .relative()
                                     .w(px(icon_size))
                                     .h(px(icon_size))
+                                    .style_when(style::is_touch_layout, move |s| {
+                                        s.w(px(mobile_icon_size)).h(px(mobile_icon_size))
+                                    })
                                     .items_center()
                                     .justify_center()
                                     .child(
-                                        style::icon("save")
-                                            .w(px(icon_size))
-                                            .h(px(icon_size))
+                                        style::adaptive_icon("save", icon_size, mobile_icon_size)
                                             .opacity(move || {
                                                 if saved_flash.get() { 0.0_f32 } else { 1.0_f32 }
                                             })
@@ -231,11 +233,9 @@ impl FileHeaderState {
                                             ),
                                     )
                                     .child(
-                                        style::icon("check")
+                                        style::adaptive_icon("check", icon_size, mobile_icon_size)
                                             .absolute()
                                             .inset(px(0.0))
-                                            .w(px(icon_size))
-                                            .h(px(icon_size))
                                             .text_color(style::color(ColorRole::Success))
                                             .opacity(move || {
                                                 if saved_flash.get() { 1.0_f32 } else { 0.0_f32 }
@@ -279,6 +279,10 @@ impl FileHeaderState {
                                 .px(px(0.0))
                                 .w(px(dimension::GIT_FIELD_HEIGHT))
                                 .h(px(dimension::GIT_FIELD_HEIGHT))
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.w(|| px(style::mobile_touch_target()))
+                                        .h(|| px(style::mobile_touch_target()))
+                                })
                                 .accessibility_label(move || {
                                     Some(
                                         copy.with(|i18n| {

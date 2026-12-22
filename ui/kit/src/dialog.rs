@@ -206,7 +206,8 @@ pub fn marker(icon: &str) -> View {
 }
 
 fn marker_with_tone(icon: &str, tone: Option<ColorRole>) -> View {
-    let glyph = style::icon(icon).accessibility_elements_hidden(true);
+    let glyph = style::adaptive_icon(icon, dimension::ICON, dimension::MOBILE_ICON_MD)
+        .accessibility_elements_hidden(true);
     let glyph = match tone {
         Some(tone) => glyph.text_color(style::color(tone)),
         None => glyph,
@@ -214,6 +215,9 @@ fn marker_with_tone(icon: &str, tone: Option<ColorRole>) -> View {
     view()
         .flex_none()
         .size(px(dimension::DIALOG_CLOSE))
+        .style_when(style::is_touch_layout, |s| {
+            s.size(px(dimension::MOBILE_CLOSE_CIRCLE))
+        })
         .items_center()
         .justify_center()
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
@@ -231,25 +235,27 @@ pub fn heading(icon: &str, title: impl Fn() -> String + 'static) -> View {
             text(title)
                 .min_w(px(0.0))
                 .modern_type(typography::HEADING)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_BAR_TITLE)
+                })
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Text)),
         )
-}
-
-fn touch() -> bool {
-    matches!(
-        idiom(),
-        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
-    )
 }
 
 pub fn close_button() -> ButtonElement {
     icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
         .size(px(dimension::DIALOG_CLOSE))
         .style_when(style::is_touch_layout, |s| {
-            s.size(|| px(style::mobile_touch_target()))
+            s.size(px(dimension::MOBILE_CLOSE_CIRCLE))
                 .rounded_full()
                 .bg(style::wash_surface())
+        })
+        .hit_slop(nsh_core::EdgeInsets {
+            top: px(4.0),
+            right: px(4.0),
+            bottom: px(4.0),
+            left: px(4.0),
         })
 }
 
@@ -264,37 +270,40 @@ pub fn actions() -> View {
 pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
     reactive_button(move || tone.into(), ButtonSize::Default)
         .h(px(dimension::DIALOG_ACTION))
-        .style_when(touch, |s| {
+        .style_when(style::is_touch_layout, |s| {
             s.h(px(dimension::MOBILE_DIALOG_ACTION))
                 .min_w(|| px(style::mobile_touch_target()))
                 .px(px(space::LG))
                 .rounded(px(shape::MOBILE_DIALOG_ACTION))
                 .border_curve(BorderCurve::Continuous)
-                .modern_type(typography::SEGMENTED)
+                .modern_type(typography::MOBILE_SEGMENT)
         })
         .style_when(
-            || touch() && style::is_android(),
+            || style::is_touch_layout() && style::is_android(),
             |s| s.border_curve(BorderCurve::Circular),
         )
         .px(px(space::MD))
         .modern_type(typography::TAB)
         .font_weight(weight::MEDIUM)
-        .child(style::icon(icon).accessibility_elements_hidden(true))
+        .child(
+            style::adaptive_icon(icon, dimension::ICON, dimension::MOBILE_ICON_MD)
+                .accessibility_elements_hidden(true),
+        )
 }
 
 pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonElement {
     reactive_button(move || tone().into(), ButtonSize::Default)
         .h(px(dimension::DIALOG_ACTION))
-        .style_when(touch, |s| {
+        .style_when(style::is_touch_layout, |s| {
             s.h(px(dimension::MOBILE_DIALOG_ACTION))
                 .min_w(|| px(style::mobile_touch_target()))
                 .px(px(space::LG))
                 .rounded(px(shape::MOBILE_DIALOG_ACTION))
                 .border_curve(BorderCurve::Continuous)
-                .modern_type(typography::SEGMENTED)
+                .modern_type(typography::MOBILE_SEGMENT)
         })
         .style_when(
-            || touch() && style::is_android(),
+            || style::is_touch_layout() && style::is_android(),
             |s| s.border_curve(BorderCurve::Circular),
         )
         .px(px(space::MD))

@@ -320,9 +320,9 @@ pub(super) fn mount_mobile_tab_controls(
             })
             .child(
                 view()
-                    .w(px(21.0))
-                    .h(px(21.0))
-                    .rounded(px(5.0))
+                    .w(px(dimension::MOBILE_HEADER_BADGE))
+                    .h(px(dimension::MOBILE_HEADER_BADGE))
+                    .rounded(px(6.0))
                     .border(px(1.5))
                     .border_color(move || {
                         style::color(
@@ -344,7 +344,7 @@ pub(super) fn mount_mobile_tab_controls(
                                 n.to_string()
                             }
                         })
-                        .modern_type(typography::TOOL_META)
+                        .modern_type(typography::MOBILE_META)
                         .font_weight(weight::STRONG)
                         .text_color(move || {
                             style::color(
@@ -684,9 +684,9 @@ fn render_tabs_sheet_page(
                         .flex_row()
                         .flex_1()
                         .min_w(px(0.0))
-                        .min_h(px(48.0))
+                        .min_h(px(dimension::MOBILE_ROW_HEIGHT))
                         .px(px(space::SM))
-                        .gap(px(10.0))
+                        .gap(px(space::SM + 2.0))
                         .items_center()
                         .justify_start()
                         .rounded(px(shape::MOBILE_ROW))
@@ -729,7 +729,7 @@ fn render_tabs_sheet_page(
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
-                            .modern_type(typography::MOBILE_SEGMENT)
+                            .modern_type(typography::MOBILE_UI)
                             .text_color(move || {
                                 style::color(if is_active.get() {
                                     ColorRole::Text
@@ -746,7 +746,7 @@ fn render_tabs_sheet_page(
                             move || is_active.get(),
                             || {
                                 style::icon("check")
-                                    .size(px(dimension::ICON))
+                                    .size(px(dimension::MOBILE_ICON_MD))
                                     .flex_none()
                                     .text_color(style::color(ColorRole::Text))
                                     .accessibility_elements_hidden(true)
@@ -758,14 +758,14 @@ fn render_tabs_sheet_page(
                     nsh_base::button()
                         .test_id("mobile-tab-close")
                         .flex_none()
-                        .w(px(34.0))
-                        .h(px(34.0))
+                        .w(px(dimension::MOBILE_CLOSE_CIRCLE))
+                        .h(px(dimension::MOBILE_CLOSE_CIRCLE))
                         .mr(px(4.0))
                         .hit_slop(nsh_core::EdgeInsets {
-                            top: px(5.0),
-                            right: px(5.0),
-                            bottom: px(5.0),
-                            left: px(5.0),
+                            top: px(4.0),
+                            right: px(4.0),
+                            bottom: px(4.0),
+                            left: px(4.0),
                         })
                         .items_center()
                         .justify_center()
@@ -795,7 +795,7 @@ fn render_tabs_sheet_page(
                         })
                         .child(
                             style::icon("close")
-                                .size(px(dimension::COMPACT_ICON))
+                                .size(px(dimension::MOBILE_ICON_SM))
                                 .accessibility_elements_hidden(true),
                         ),
                 );
@@ -810,9 +810,9 @@ fn render_tabs_sheet_page(
                     .flex_row()
                     .w_full()
                     .min_w(px(0.0))
-                    .min_h(px(48.0))
+                    .min_h(px(dimension::MOBILE_ROW_HEIGHT))
                     .px(px(space::SM))
-                    .gap(px(10.0))
+                    .gap(px(space::SM + 2.0))
                     .items_center()
                     .justify_start()
                     .rounded(px(shape::MOBILE_ROW))
@@ -827,7 +827,7 @@ fn render_tabs_sheet_page(
                     })
                     .child(
                         style::icon(item.icon.unwrap_or("panel-left-open"))
-                            .size(px(dimension::ICON))
+                            .size(px(dimension::MOBILE_ICON_MD))
                             .flex_none()
                             .text_color(style::color(ColorRole::Muted))
                             .accessibility_elements_hidden(true),
@@ -837,7 +837,7 @@ fn render_tabs_sheet_page(
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
-                            .modern_type(typography::MOBILE_SEGMENT)
+                            .modern_type(typography::MOBILE_UI)
                             .text_color(style::color(ColorRole::Body)),
                     ),
                 motion::ROW_PRESS_SCALE,
@@ -856,7 +856,7 @@ fn render_tabs_sheet_page(
                 .flex_row()
                 .flex_1()
                 .min_w(px(0.0))
-                .h(px(46.0))
+                .h(px(dimension::MOBILE_ROW_HEIGHT))
                 .px(px(space::MD))
                 .gap(px(space::SM))
                 .items_center()
@@ -882,7 +882,7 @@ fn render_tabs_sheet_page(
                 })
                 .child(
                     style::icon(icon_name)
-                        .size(px(17.0))
+                        .size(px(dimension::MOBILE_ICON_MD))
                         .flex_none()
                         .text_color(style::color(ColorRole::Text))
                         .accessibility_elements_hidden(true),
@@ -1014,8 +1014,14 @@ fn render_new_tab_sheet_page(
                             nsh_base::button()
                                 .test_id("mobile-tabs-sheet-back")
                                 .flex_none()
-                                .w(px(style::mobile_touch_target()))
-                                .h(px(style::mobile_touch_target()))
+                                .w(px(dimension::MOBILE_CLOSE_CIRCLE))
+                                .h(px(dimension::MOBILE_CLOSE_CIRCLE))
+                                .hit_slop(nsh_core::EdgeInsets {
+                                    top: px(4.0),
+                                    right: px(4.0),
+                                    bottom: px(4.0),
+                                    left: px(4.0),
+                                })
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
@@ -1043,7 +1049,7 @@ fn render_new_tab_sheet_page(
                                 .on_press(move || sheet_page.set(TabsSheetPage::Tabs))
                                 .child(
                                     style::icon("chevron-left")
-                                        .size(px(dimension::ICON))
+                                        .size(px(dimension::MOBILE_ICON_MD))
                                         .accessibility_elements_hidden(true),
                                 ),
                             motion::ICON_PRESS_SCALE,
@@ -1059,26 +1065,8 @@ fn render_new_tab_sheet_page(
                         .truncate(),
                 ),
         )
-        .child(style::press_feedback(
-            nsh_base::button()
-                .test_id("mobile-tabs-sheet-close")
-                .flex_none()
-                .w(px(style::mobile_touch_target()))
-                .h(px(style::mobile_touch_target()))
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(style::wash_surface())
-                .text_color(style::color(ColorRole::Muted))
-                .hover(|s| {
-                    s.bg(style::tile_surface())
-                        .text_color(style::color(ColorRole::Text))
-                })
-                .active(|s| s.bg(style::line_border()))
-                .focus_visible(|s| {
-                    s.outline(px(dimension::FOCUS_RING))
-                        .outline_color(style::color(ColorRole::Focus))
-                })
+        .child(
+            style::mobile_close_button("mobile-tabs-sheet-close")
                 .accessibility_label(move || {
                     Some(
                         locale
@@ -1086,14 +1074,8 @@ fn render_new_tab_sheet_page(
                             .into(),
                     )
                 })
-                .on_press(move || sheet_open.set(false))
-                .child(
-                    style::icon("close")
-                        .size(px(dimension::ICON))
-                        .accessibility_elements_hidden(true),
-                ),
-            motion::ICON_PRESS_SCALE,
-        ));
+                .on_press(move || sheet_open.set(false)),
+        );
     view()
         .flex_col()
         .flex_1()
@@ -2289,9 +2271,9 @@ fn mobile_popover_add_rows(
                     .flex_row()
                     .w_full()
                     .min_w(px(0.0))
-                    .min_h(px(style::mobile_touch_target()))
-                    .px(px(10.0))
-                    .gap(px(10.0))
+                    .min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .px(px(space::SM + 2.0))
+                    .gap(px(space::SM + 2.0))
                     .items_center()
                     .justify_start()
                     .rounded(px(shape::MOBILE_ROW))
@@ -2314,7 +2296,7 @@ fn mobile_popover_add_rows(
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
-                            .modern_type(typography::UI)
+                            .modern_type(typography::MOBILE_UI)
                             .text_color(style::color(ColorRole::Text)),
                     ),
                 motion::ROW_PRESS_SCALE,
@@ -2344,8 +2326,8 @@ fn mobile_popover_add_rows(
             let label = locale.with(|i| i.borrow_mut().render(&entry.label));
             let leading = match entry.icon {
                 AddMenuIcon::Named(icon) => style::icon(icon)
-                    .w(px(dimension::MENU_ICON))
-                    .h(px(dimension::MENU_ICON))
+                    .w(px(dimension::MOBILE_ICON_MD))
+                    .h(px(dimension::MOBILE_ICON_MD))
                     .text_color(style::color(ColorRole::Muted))
                     .accessibility_elements_hidden(true)
                     .into_element(),
@@ -2371,8 +2353,8 @@ fn mobile_popover_add_rows(
             });
             let icon = descriptor.icon.unwrap_or("plus");
             let leading = style::icon(icon)
-                .w(px(dimension::MENU_ICON))
-                .h(px(dimension::MENU_ICON))
+                .w(px(dimension::MOBILE_ICON_MD))
+                .h(px(dimension::MOBILE_ICON_MD))
                 .text_color(style::color(ColorRole::Muted))
                 .accessibility_elements_hidden(true)
                 .into_element();

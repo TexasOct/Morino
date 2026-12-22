@@ -414,9 +414,7 @@ pub fn compact_action_button(
             |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
         )
         .child(
-            style::icon(icon_name)
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
+            style::adaptive_icon(icon_name, dimension::COMPACT_ICON, dimension::MOBILE_ICON_SM)
                 .flex_none()
                 .accessibility_elements_hidden(true),
         )
@@ -425,7 +423,7 @@ pub fn compact_action_button(
                 .min_w(px(0.0))
                 .modern_type(typography::SECONDARY)
                 .style_when(style::is_touch_layout, |s| {
-                    s.modern_type(typography::COMPOSER_PICKER)
+                    s.modern_type(typography::MOBILE_SEGMENT)
                         .font_weight(style::weight::MEDIUM)
                 }),
         );
@@ -493,11 +491,13 @@ pub fn toolbar_icon_button(icon_name: &str, size: f32) -> ButtonElement {
         .flex_none()
         .w(px(size))
         .h(px(size))
+        .style_when(style::is_touch_layout, |s| {
+            s.w(|| px(style::mobile_touch_target()))
+                .h(|| px(style::mobile_touch_target()))
+        })
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL);
     apply_tone_with_scale(base, ButtonTone::Ghost, motion::ICON_PRESS_SCALE).child(
-        style::icon(icon_name)
-            .w(px(dimension::COMPACT_ICON))
-            .h(px(dimension::COMPACT_ICON))
+        style::adaptive_icon(icon_name, dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
             .accessibility_elements_hidden(true),
     )
 }
@@ -518,18 +518,25 @@ pub fn disclosure_toggle(
     button(ButtonTone::Ghost, ButtonSize::Compact)
         .px(px(space::XS))
         .gap(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(|| px(style::mobile_touch_target()))
+                .px(px(space::SM))
+                .modern_type(typography::MOBILE_SEGMENT)
+        })
         .text_color(style::color(ColorRole::Muted))
         .on_press(on_toggle)
         .child(
-            style::icon("chevron-right")
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
-                .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                "chevron-right",
+                dimension::COMPACT_ICON,
+                dimension::MOBILE_ICON_XS,
+            )
+            .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
+            .style_when(
+                || !reduce_motion(),
+                |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+            )
+            .accessibility_elements_hidden(true),
         )
         .child(text(label))
 }
@@ -551,6 +558,12 @@ pub fn disclosure_view(
             .h(px(dimension::COMPACT_CONTROL_HEIGHT))
             .px(px(space::XS))
             .gap(px(space::XS))
+            .style_when(style::is_touch_layout, |s| {
+                s.h(auto())
+                    .min_h(|| px(style::mobile_touch_target()))
+                    .px(px(space::SM))
+                    .modern_type(typography::MOBILE_SEGMENT)
+            })
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
             .text_color(style::color(ColorRole::Muted))
             .hover(|s| {
@@ -570,15 +583,17 @@ pub fn disclosure_view(
             .optional_label(move || Some(label().into()))
             .on_press(on_toggle)
             .child(
-                style::icon("chevron-right")
-                    .w(px(dimension::COMPACT_ICON))
-                    .h(px(dimension::COMPACT_ICON))
-                    .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
-                    .style_when(
-                        || !reduce_motion(),
-                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                    )
-                    .accessibility_elements_hidden(true),
+                style::adaptive_icon(
+                    "chevron-right",
+                    dimension::COMPACT_ICON,
+                    dimension::MOBILE_ICON_XS,
+                )
+                .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
+                .style_when(
+                    || !reduce_motion(),
+                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                )
+                .accessibility_elements_hidden(true),
             )
             .child(text(label)),
         motion::PRESS_SCALE,

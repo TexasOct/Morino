@@ -54,11 +54,16 @@ fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
         .px(px(space::XS))
         .py(px(space::XXS))
         .gap(px(space::XS))
+        .style_when(style::is_mobile_layout, |s| {
+            s.modern_type(typography::MOBILE_SEGMENT)
+                .min_h(px(dimension::MOBILE_SEGMENT_HEIGHT))
+                .px(px(space::SM))
+                .gap(px(space::SM))
+        })
 }
 
 fn changed_file_icon() -> Svg {
-    style::icon("file")
-        .size(px(dimension::FILE_TREE_ICON))
+    style::adaptive_icon("file", dimension::FILE_TREE_ICON, dimension::MOBILE_ICON_MD)
         .flex_none()
         .text_color(style::color(ColorRole::Quiet))
         .pointer_events(nsh_core::PointerEvents::None)
@@ -67,6 +72,9 @@ fn changed_file_icon() -> Svg {
 fn changed_file_icon_for(name: impl Fn() -> String + 'static) -> Svg {
     nsh_core::element::svg(move || file_icons::file_source(&name()))
         .size(px(dimension::FILE_TREE_ICON))
+        .style_when(style::is_touch_layout, |s| {
+            s.size(px(dimension::MOBILE_ICON_MD))
+        })
         .flex_none()
         .pointer_events(nsh_core::PointerEvents::None)
 }
@@ -77,6 +85,9 @@ fn folder_icon_for(
 ) -> Svg {
     nsh_core::element::svg(move || file_icons::folder_source(&name(), expanded()))
         .size(px(dimension::FILE_TREE_ICON))
+        .style_when(style::is_touch_layout, |s| {
+            s.size(px(dimension::MOBILE_ICON_MD))
+        })
         .flex_none()
         .pointer_events(nsh_core::PointerEvents::None)
 }
@@ -752,7 +763,13 @@ pub fn git_panel_localized(
                             })
                         });
                         read_button()
-                            .h(px(HISTORY_ROW_HEIGHT))
+                            .h(move || {
+                                px(if style::is_mobile_layout() {
+                                    dimension::MOBILE_ROW_TALL_HEIGHT
+                                } else {
+                                    HISTORY_ROW_HEIGHT
+                                })
+                            })
                             .flex_none()
                             .accessibility_label(move || {
                                 let c = commit.get().2.commit;
@@ -889,6 +906,9 @@ pub fn git_panel_localized(
                                                         text(move || {
                                                             commit.get().2.commit.subject.clone()
                                                         })
+                                                        .style_when(style::is_touch_layout, |s| {
+                                                            s.modern_type(typography::MOBILE_UI)
+                                                        })
                                                         .flex_1()
                                                         .min_w(px(0.0))
                                                         .truncate(),
@@ -927,6 +947,9 @@ pub fn git_panel_localized(
                                                             )
                                                         })
                                                         .modern_secondary()
+                                                        .style_when(style::is_touch_layout, |s| {
+                                                            s.modern_type(typography::MOBILE_META)
+                                                        })
                                                         .min_w(px(0.0))
                                                         .flex_1()
                                                         .truncate(),
@@ -1042,6 +1065,184 @@ pub fn git_panel_localized(
             ),
     );
     let commit_content = commit_detail(model, files, disabled, copy, None, None);
+    let make_toolbar_actions = {
+        let form = requested;
+        let tile = tile.clone();
+        let open_beside = open_beside.clone();
+        let feedback = beside_feedback.clone();
+        let refresh = refresh.clone();
+        move |is_mobile: bool| {
+            let worktree = form;
+            let remote = form;
+            let tile_ext = tile.clone();
+            let tile_graph = tile.clone();
+            let open_beside = open_beside.clone();
+            let feedback = feedback.clone();
+            let refresh = refresh.clone();
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(if is_mobile { space::XS } else { space::XXS }))
+                .child(when(move || displayed_repository(&model), {
+                    move || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(if is_mobile { space::XS } else { space::XXS }))
+                            .child(
+                                tiled::icon_action(
+                                    "worktree",
+                                    copy,
+                                    MessageId::GitSetupWorktreeTitle,
+                                )
+                                // A linked worktree needs a commit to branch from.
+                                .disabled(move || !repository(&model) || model.with(|m| m.unborn()))
+                                .selected(move || worktree.get() == Some(SetupStep::Worktree))
+                                .on_press(move || {
+                                    if !model.with_untracked(|m| {
+                                        matches!(m.presence, GitPresence::Repository)
+                                    }) {
+                                        return;
+                                    }
+                                    worktree.set(
+                                        if worktree.get_untracked() == Some(SetupStep::Worktree) {
+                                            None
+                                        } else {
+                                            Some(SetupStep::Worktree)
+                                        },
+                                    );
+                                }),
+                            )
+                            .child(
+                                tiled::icon_action("globe", copy, MessageId::GitSetupRemoteTitle)
+                                    .disabled(move || !repository(&model))
+                                    .selected(move || remote.get() == Some(SetupStep::Remote))
+                                    .on_press(move || {
+                                        if !model.with_untracked(|m| {
+                                            matches!(m.presence, GitPresence::Repository)
+                                        }) {
+                                            return;
+                                        }
+                                        remote.set(
+                                            if remote.get_untracked() == Some(SetupStep::Remote) {
+                                                None
+                                            } else {
+                                                Some(SetupStep::Remote)
+                                            },
+                                        );
+                                    }),
+                            )
+                    }
+                }))
+                .child(when(move || displayed_repository(&model), {
+                    let tile = tile_ext;
+                    let open_beside = open_beside.clone();
+                    let feedback = feedback.clone();
+                    move || {
+                        let tile = tile.clone();
+                        let open_beside = open_beside.clone();
+                        let feedback = feedback.clone();
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(if is_mobile { space::XS } else { space::XXS }))
+                            .child(
+                                tiled::icon_action(
+                                    "external-link",
+                                    copy,
+                                    MessageId::GitOpenGitWindow,
+                                )
+                                .disabled(move || disabled.get())
+                                .on_press(move || {
+                                    if disabled.get_untracked() {
+                                        return;
+                                    }
+                                    if let Some((open, scope)) = tile
+                                        .as_ref()
+                                        .zip(model.with_untracked(|m| m.scope.clone()))
+                                    {
+                                        (open.0)(scope, None);
+                                    }
+                                }),
+                            )
+                            .child(when(
+                                move || !is_mobile,
+                                move || {
+                                    let open_beside = open_beside.clone();
+                                    let feedback = feedback.clone();
+                                    tiled::icon_action("columns-2", copy, MessageId::GitOpenBeside)
+                                        .disabled(move || disabled.get())
+                                        .on_press(move || {
+                                            if disabled.get_untracked() {
+                                                return;
+                                            }
+                                            if let Some((beside, scope)) = open_beside
+                                                .as_ref()
+                                                .zip(model.with_untracked(|m| m.scope.clone()))
+                                                && let Err(error) = (beside.0)(scope, None)
+                                                && let Some(feedback) = &feedback
+                                            {
+                                                (feedback.0)(error, FeedbackLevel::Error);
+                                            }
+                                        })
+                                },
+                            ))
+                    }
+                }))
+                .child(
+                    tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+                        })
+                        .disabled(move || disabled.get())
+                        .on_press(move || {
+                            if disabled.get_untracked() {
+                                return;
+                            }
+                            let view = model.with_untracked(|m| m.clone());
+                            if let Some(scope) = view.scope {
+                                // Presence and history are separate reads; a
+                                // missing repository must not submit a history
+                                // read that can only fail.
+                                let action = if matches!(view.presence, GitPresence::Repository) {
+                                    GitAction::Observe
+                                } else {
+                                    GitAction::Probe
+                                };
+                                let _ = refresh(GitIntent {
+                                    scope,
+                                    generation: view.generation,
+                                    action,
+                                });
+                            }
+                        }),
+                )
+                .child(when(
+                    move || has_tile && displayed_repository(&model),
+                    move || {
+                        let tile = tile_graph.clone();
+                        tiled::icon_action("git-branch", copy, MessageId::GitTileGraph)
+                            .text_color(style::color(ColorRole::Link))
+                            .disabled(move || !repository(&model))
+                            .on_press(move || {
+                                if !model
+                                    .with_untracked(|m| matches!(m.presence, GitPresence::Repository))
+                                {
+                                    return;
+                                }
+                                if let Some((open, scope)) = tile
+                                    .as_ref()
+                                    .zip(model.with_untracked(|m| m.scope.clone()))
+                                {
+                                    (open.0)(scope, None);
+                                }
+                            })
+                    },
+                ))
+        }
+    };
+    let desktop_actions = make_toolbar_actions.clone();
+    let mobile_actions = make_toolbar_actions;
     view()
         .flex_col()
         .flex_1()
@@ -1059,13 +1260,20 @@ pub fn git_panel_localized(
                         .flex_row()
                         .items_center()
                         .min_h(px(dimension::CONTROL_HEIGHT))
+                        .style_when(style::is_mobile_layout, |s| {
+                            s.pt(px(space::SM)).gap(px(space::SM))
+                        })
                         .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                         .gap(px(space::XS))
                         .child(when(
                             move || displayed_repository(&model),
                             move || {
-                                style::icon("git-branch")
-                                    .text_color(style::color(style::ColorRole::Link))
+                                style::adaptive_icon(
+                                    "git-branch",
+                                    dimension::ICON,
+                                    dimension::MOBILE_ICON_MD,
+                                )
+                                .text_color(style::color(style::ColorRole::Link))
                             },
                         ))
                         .child(
@@ -1077,192 +1285,18 @@ pub fn git_panel_localized(
                                 }
                             })
                             .modern_type(style::typography::UI)
+                            .style_when(style::is_mobile_layout, |s| {
+                                s.modern_type(typography::MOBILE_UI)
+                            })
                             .font_weight(style::weight::EMPHASIS)
                             .text_color(style::color(style::ColorRole::Text))
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate(),
                         )
-                        .child(when(move || displayed_repository(&model), {
-                            let form = requested;
-                            move || {
-                                let worktree = form;
-                                let remote = form;
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(space::XXS))
-                                    .child(
-                                        tiled::icon_action(
-                                            "worktree",
-                                            copy,
-                                            MessageId::GitSetupWorktreeTitle,
-                                        )
-                                        // A linked worktree needs a commit to branch from.
-                                        .disabled(move || {
-                                            !repository(&model) || model.with(|m| m.unborn())
-                                        })
-                                        .selected(move || {
-                                            worktree.get() == Some(SetupStep::Worktree)
-                                        })
-                                        .on_press(
-                                            move || {
-                                                if !model.with_untracked(|m| {
-                                                    matches!(m.presence, GitPresence::Repository)
-                                                }) {
-                                                    return;
-                                                }
-                                                worktree.set(
-                                                    if worktree.get_untracked()
-                                                        == Some(SetupStep::Worktree)
-                                                    {
-                                                        None
-                                                    } else {
-                                                        Some(SetupStep::Worktree)
-                                                    },
-                                                );
-                                            },
-                                        ),
-                                    )
-                                    .child(
-                                        tiled::icon_action(
-                                            "globe",
-                                            copy,
-                                            MessageId::GitSetupRemoteTitle,
-                                        )
-                                        .disabled(move || !repository(&model))
-                                        .selected(move || remote.get() == Some(SetupStep::Remote))
-                                        .on_press(
-                                            move || {
-                                                if !model.with_untracked(|m| {
-                                                    matches!(m.presence, GitPresence::Repository)
-                                                }) {
-                                                    return;
-                                                }
-                                                remote.set(
-                                                    if remote.get_untracked()
-                                                        == Some(SetupStep::Remote)
-                                                    {
-                                                        None
-                                                    } else {
-                                                        Some(SetupStep::Remote)
-                                                    },
-                                                );
-                                            },
-                                        ),
-                                    )
-                            }
-                        }))
-                        .child(when(move || displayed_repository(&model), {
-                            let tile = tile.clone();
-                            let open_beside = open_beside.clone();
-                            let feedback = beside_feedback.clone();
-                            move || {
-                                let tile = tile.clone();
-                                let open_beside = open_beside.clone();
-                                let feedback = feedback.clone();
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(space::XXS))
-                                    .child(
-                                        tiled::icon_action(
-                                            "external-link",
-                                            copy,
-                                            MessageId::GitOpenGitWindow,
-                                        )
-                                        .disabled(move || disabled.get())
-                                        .on_press({
-                                            move || {
-                                                if disabled.get_untracked() {
-                                                    return;
-                                                }
-                                                if let Some((open, scope)) = tile
-                                                    .as_ref()
-                                                    .zip(model.with_untracked(|m| m.scope.clone()))
-                                                {
-                                                    (open.0)(scope, None);
-                                                }
-                                            }
-                                        }),
-                                    )
-                                    .child(
-                                        tiled::icon_action(
-                                            "columns-2",
-                                            copy,
-                                            MessageId::GitOpenBeside,
-                                        )
-                                        .disabled(move || disabled.get())
-                                        .on_press(
-                                            move || {
-                                                if disabled.get_untracked() {
-                                                    return;
-                                                }
-                                                if let Some((beside, scope)) = open_beside
-                                                    .as_ref()
-                                                    .zip(model.with_untracked(|m| m.scope.clone()))
-                                                    && let Err(error) = (beside.0)(scope, None)
-                                                    && let Some(feedback) = &feedback
-                                                {
-                                                    (feedback.0)(error, FeedbackLevel::Error);
-                                                }
-                                            },
-                                        ),
-                                    )
-                            }
-                        }))
-                        .child(
-                            tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
-                                .disabled_style(move |s| {
-                                    s.opacity(move || {
-                                        style::availability_opacity(unavailable.get(), 1.0)
-                                    })
-                                })
-                                .disabled(move || disabled.get())
-                                .on_press(move || {
-                                    if disabled.get_untracked() {
-                                        return;
-                                    }
-                                    let view = model.with_untracked(|m| m.clone());
-                                    if let Some(scope) = view.scope {
-                                        // Presence and history are separate reads; a
-                                        // missing repository must not submit a history
-                                        // read that can only fail.
-                                        let action =
-                                            if matches!(view.presence, GitPresence::Repository) {
-                                                GitAction::Observe
-                                            } else {
-                                                GitAction::Probe
-                                            };
-                                        let _ = refresh(GitIntent {
-                                            scope,
-                                            generation: view.generation,
-                                            action,
-                                        });
-                                    }
-                                }),
-                        )
                         .child(when(
-                            move || has_tile && displayed_repository(&model),
-                            move || {
-                                let tile = tile.clone();
-                                tiled::icon_action("git-branch", copy, MessageId::GitTileGraph)
-                                    .text_color(style::color(ColorRole::Link))
-                                    .disabled(move || !repository(&model))
-                                    .on_press(move || {
-                                        if !model.with_untracked(|m| {
-                                            matches!(m.presence, GitPresence::Repository)
-                                        }) {
-                                            return;
-                                        }
-                                        if let Some((open, scope)) = tile
-                                            .as_ref()
-                                            .zip(model.with_untracked(|m| m.scope.clone()))
-                                        {
-                                            (open.0)(scope, None);
-                                        }
-                                    })
-                            },
+                            move || !style::is_mobile_layout(),
+                            move || desktop_actions(false),
                         )),
                 )
                 .child(when(
@@ -1270,6 +1304,12 @@ pub fn git_panel_localized(
                     move || {
                         text(move || head::detail(model, copy))
                             .modern_secondary()
+                            .style_when(style::is_mobile_layout, |s| {
+                                s.modern_type(typography::MOBILE_META)
+                                    .pl(px(dimension::INSPECTOR_HEADER_INSET_X
+                                        + dimension::MOBILE_ICON_MD
+                                        + space::SM))
+                            })
                             .text_color(style::color(style::ColorRole::Quiet))
                             .truncate()
                             .min_w(px(0.0))
@@ -1280,6 +1320,15 @@ pub fn git_panel_localized(
                                 + space::XS))
                     },
                 ))
+                .child(when(style::is_mobile_layout, move || {
+                    style::quiet_scroll_x()
+                        .flex_none()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+                        .pb(px(space::SM))
+                        .child(mobile_actions(true))
+                }))
                 .child(when(move || displayed_repository(&model), {
                     let tab_submit = tab_submit.clone();
                     let back_submit = back_submit.clone();
@@ -1300,10 +1349,16 @@ pub fn git_panel_localized(
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .max_w(move || {
-                                        px(dimension::GIT_SIDEBAR_SELECTOR_WIDTH * tab_type().size
-                                            / typography::TAB.size)
-                                    })
+                                    .style_when(
+                                        move || !style::is_mobile_layout(),
+                                        |s| {
+                                            s.max_w(move || {
+                                                px(dimension::GIT_SIDEBAR_SELECTOR_WIDTH
+                                                    * tab_type().size
+                                                    / typography::TAB.size)
+                                            })
+                                        },
+                                    )
                                     .p(px(style::space::XXS))
                                     .child(
                                         compact_git_segment("files")
@@ -1692,7 +1747,13 @@ fn commit_detail(
                         .flex_row()
                         .items_center()
                         .min_w(px(0.0))
-                        .h(px(dimension::FILE_TREE_ROW_HEIGHT))
+                        .h(move || {
+                            px(if style::is_mobile_layout() {
+                                dimension::MOBILE_ROW_HEIGHT
+                            } else {
+                                dimension::FILE_TREE_ROW_HEIGHT
+                            })
+                        })
                         .child(dynamic(move || style::git_tree_guides(row.get().3.depth)))
                         .child(
                             style::files_tree_row()
@@ -2056,10 +2117,24 @@ fn reactive_line_counts(
 fn rail_segment(lower: bool) -> impl IntoElement {
     view()
         .absolute()
-        .top(px(if lower { HISTORY_ROW_HEIGHT / 2.0 } else { 0.0 }))
+        .top(move || {
+            let h = if style::is_mobile_layout() {
+                dimension::MOBILE_ROW_TALL_HEIGHT
+            } else {
+                HISTORY_ROW_HEIGHT
+            };
+            px(if lower { h / 2.0 } else { 0.0 })
+        })
         .left(px((RAIL_DOT - dimension::BORDER) / 2.0))
         .w(px(dimension::BORDER))
-        .h(px(HISTORY_ROW_HEIGHT / 2.0))
+        .h(move || {
+            let h = if style::is_mobile_layout() {
+                dimension::MOBILE_ROW_TALL_HEIGHT
+            } else {
+                HISTORY_ROW_HEIGHT
+            };
+            px(h / 2.0)
+        })
         .pointer_events(nsh_core::PointerEvents::None)
         .bg(style::line_border())
 }

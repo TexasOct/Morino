@@ -121,7 +121,11 @@ pub(super) fn search_bar(
                 focused.set(false);
                 composing.set(false);
             })
-            .modern_type(typography::WORKSPACE),
+            .modern_type(typography::WORKSPACE)
+            .style_when(
+                move || compact.get(),
+                |s| s.modern_type(typography::MOBILE_UI),
+            ),
     );
 
     view()
@@ -132,10 +136,13 @@ pub(super) fn search_bar(
         .min_h(px(dimension::CONTROL_HEIGHT))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| {
+                s.min_h(|| px(style::mobile_touch_target()))
+                    .px(px(space::MD))
+                    .gap(px(space::SM))
+            },
         )
         .px(px(space::SM))
-        .style_when(move || compact.get(), |s| s.px(px(space::MD)))
         .adaptive_rounded(shape::PICKER_SEARCH, shape::MOBILE_INPUT)
         .bg(style::surface_tint())
         .border(px(dimension::BORDER))
@@ -145,9 +152,7 @@ pub(super) fn search_bar(
             |s| s.border_color(style::selection_border()),
         )
         .child(
-            style::icon("search")
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
+            style::adaptive_icon("search", dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
                 .flex_none()
                 .text_color(style::color(ColorRole::Muted))
                 .accessibility_elements_hidden(true),
@@ -329,7 +334,10 @@ fn workspace_result_row(
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| {
+                s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .modern_type(typography::MOBILE_UI)
+            },
         )
         .flex_col()
         .items_start()
@@ -359,10 +367,13 @@ fn workspace_result_row(
                 .items_center()
                 .gap(px(space::XS))
                 .child(
-                    style::icon(icon_name)
-                        .size(px(dimension::COMPACT_ICON))
-                        .flex_none()
-                        .text_color(style::color(ColorRole::Muted)),
+                    style::adaptive_icon(
+                        icon_name,
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Muted)),
                 )
                 .child(
                     text(move || row.with(|r| r.title.clone()))
@@ -379,6 +390,10 @@ fn workspace_result_row(
                     .min_w(px(0.0))
                     .truncate()
                     .modern_type(typography::WORKSPACE_METADATA)
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.modern_type(typography::MOBILE_META),
+                    )
                     .text_color(style::color(ColorRole::Muted))
             },
         ))
@@ -399,7 +414,10 @@ fn session_result_row(
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
         .style_when(
             move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+            |s| {
+                s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .modern_type(typography::MOBILE_UI)
+            },
         )
         .flex_col()
         .items_start()
@@ -433,10 +451,13 @@ fn session_result_row(
                     move || view().flex_none().child(style::status_light(status)),
                 ))
                 .child(
-                    style::icon(icon_name)
-                        .size(px(dimension::COMPACT_ICON))
-                        .flex_none()
-                        .text_color(style::color(ColorRole::Muted)),
+                    style::adaptive_icon(
+                        icon_name,
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Muted)),
                 )
                 .child(
                     text(move || entry.get().title)
@@ -453,6 +474,10 @@ fn session_result_row(
                     .min_w(px(0.0))
                     .truncate()
                     .modern_type(typography::WORKSPACE_METADATA)
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.modern_type(typography::MOBILE_META),
+                    )
                     .text_color(style::color(ColorRole::Muted))
             },
         ))

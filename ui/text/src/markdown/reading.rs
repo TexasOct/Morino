@@ -29,6 +29,25 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
             .text_size(move || px(metrics().size))
             .line_height(move || px(metrics().line_height))
     };
+    let typed_adaptive = |desktop: style::TypeRole, mobile: style::TypeRole| {
+        let d = type_for(desktop);
+        let m = type_for(mobile);
+        base()
+            .text_size(move || {
+                px(if style::is_mobile_layout() {
+                    m().size
+                } else {
+                    d().size
+                })
+            })
+            .line_height(move || {
+                px(if style::is_mobile_layout() {
+                    m().line_height
+                } else {
+                    d().line_height
+                })
+            })
+    };
     TextViewStyles {
         root: part(
             typed(typography::BODY)
@@ -76,7 +95,7 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .text_color(style::color(ColorRole::Text)),
         ),
         code: part(
-            typed(typography::INLINE_CODE)
+            typed_adaptive(typography::INLINE_CODE, typography::MOBILE_INLINE_CODE)
                 .text_color(style::color(ColorRole::InlineCode))
                 .bg(style::neutral(style::surface::INLINE_CODE_FILL))
                 .px(px(dimension::INLINE_CODE_X))
@@ -106,14 +125,14 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
         ),
         code_block_scroll: part(base().w_full().min_w(px(0.0))),
         code_block_code: part(
-            typed(typography::CODE)
+            typed_adaptive(typography::CODE, typography::MOBILE_CODE)
                 .text_color(style::color(ColorRole::Body))
                 .px(px(space::MD))
                 .py(px(space::SM)),
         ),
         // Keep the native column sizing, alignment and horizontal scroller.
         table: part(
-            typed(typography::BODY)
+            typed_adaptive(typography::BODY, typography::MOBILE_BODY)
                 .w_full()
                 .min_w(px(0.0))
                 .my(px(space::SM)),
@@ -138,7 +157,7 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .py(px(space::XS)),
         ),
         table_header_cell: part(
-            typed(typography::BODY)
+            typed_adaptive(typography::BODY, typography::MOBILE_BODY)
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Text)),
         ),

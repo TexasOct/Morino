@@ -183,7 +183,9 @@ pub(super) fn view_switcher(
 ) -> impl IntoElement {
     let option = move |value, icon, label| {
         view().tooltip(tooltip(move || tr(copy, label))).child(
-            style::ghost_icon(icon)
+            ui_button(ButtonTone::Ghost, ButtonSize::Default)
+                .px(px(0.0))
+                .border(px(0.0))
                 .w(px(dimension::DIALOG_CLOSE))
                 .h(px(
                     dimension::TITLEBAR_ACTION - 2.0 * dimension::SEGMENTED_TRACK_INSET
@@ -211,7 +213,11 @@ pub(super) fn view_switcher(
                     |s| s.shadow(style::selected_row_shadows_for(true)),
                 )
                 .accessibility_label(move || Some(tr(copy, label).into()))
-                .on_press(move || mode.set(value)),
+                .on_press(move || mode.set(value))
+                .child(
+                    style::adaptive_icon(icon, dimension::ICON, dimension::MOBILE_ICON_MD)
+                        .accessibility_elements_hidden(true),
+                ),
         )
     };
     segmented_track()

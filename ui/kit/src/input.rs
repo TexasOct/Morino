@@ -23,6 +23,7 @@ pub fn text_field() -> Input {
         .style_when(style::is_touch_layout, |s| {
             s.min_h(|| px(style::mobile_touch_target()))
                 .px(px(space::MD + 2.0))
+                .modern_type(typography::MOBILE_UI)
         })
         .modern_type(typography::UI)
         .text_color(style::color(ColorRole::Text))
@@ -74,6 +75,9 @@ pub fn search_inner_input() -> Input {
         .min_w(px(0.0))
         .p(px(0.0))
         .modern_type(typography::SETTINGS_SEARCH)
+        .style_when(style::is_touch_layout, |s| {
+            s.modern_type(typography::MOBILE_UI)
+        })
         .text_color(style::color(ColorRole::Text))
         .placeholder_color(placeholder_quiet)
         .bg(transparent_black())
@@ -105,9 +109,7 @@ pub fn search_field_frame(focused: Option<impl Fn() -> bool + 'static>, child: I
     };
     frame
         .child(
-            style::icon("search")
-                .w(px(dimension::ICON))
-                .h(px(dimension::ICON))
+            style::adaptive_icon("search", dimension::ICON, dimension::MOBILE_ICON_MD)
                 .text_color(style::color(ColorRole::Quiet))
                 .accessibility_elements_hidden(true),
         )
@@ -136,13 +138,13 @@ pub fn select_trigger(
                     .border_color(style::selection_border())
             })
             .child(
-                style::icon(icon_name)
+                style::adaptive_icon(icon_name, dimension::ICON, dimension::MOBILE_ICON_MD)
                     .text_color(style::color(ColorRole::Quiet))
                     .accessibility_elements_hidden(true),
             )
             .child(text(label).min_w(px(0.0)).flex_1().truncate())
             .child(
-                style::icon("chevron-down")
+                style::adaptive_icon("chevron-down", dimension::ICON, dimension::MOBILE_ICON_SM)
                     .rotate(move || deg(if expanded() { 180.0 } else { 0.0 }))
                     .style_when(
                         || !reduce_motion(),

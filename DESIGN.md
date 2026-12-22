@@ -99,6 +99,40 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，界面字体/字号/快捷键默认跟随系统设置（`system-ui`），终端与代码视图自动使用内嵌 `Hack Nerd Font Mono`（iOS & Android 均内置 Regular/Bold 字重）；移动端顶部保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）、`Language`（多语言设置）与 `About` 四个分类胶囊。
 - **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (22)`，确保原生编辑器裁剪与外框完全贴合。
 
+### 移动端元素、图标与排版尺寸规范
+
+所有取值集中定义在 `ui/kit/src/design.rs`，通过 `style::is_touch_layout` / `style::is_mobile_layout` 仅在移动端触控布局生效，桌面端几何保持 100% 不变：
+
+- **图标阶梯**：
+  - `MOBILE_ICON_XS`（`14pt`）：披露箭头、行内元信息（分支/主机/worktree）、紧凑下拉箭头
+  - `MOBILE_ICON_SM`（`16pt`）：次级操作（回复复制、停止、权限/队列/扩展行图标、标签关闭、拖拽握柄）
+  - `MOBILE_ICON_MD`（`18pt`）：列表与文件树行图标、Git 变更/历史图标、搜索图标、工具栏按钮、Sheet 行图标、关闭圆钮内 `×`
+  - `MOBILE_ICON_LG` / `MOBILE_HEADER_ICON`（`20pt`）：主顶栏图标、抽屉主导航、新建标签快捷项、浏览器工具栏
+  - `MOBILE_BRAND_MARK`（`18pt`）：Composer 与移动端 Agent 选择器品牌标
+  - `MOBILE_EMPTY_STATE_ICON`（`32pt`）：空态主图标
+- **控件与热区**：
+  - 最小可点击热区：iOS `44pt`（`MOBILE_TOUCH`）、Android `48dp`（`ANDROID_TOUCH`）
+  - 抽屉圆形关闭按钮：`MOBILE_CLOSE_CIRCLE`（`36pt` 视觉圆 + `18pt` `close` 图标，外层 `44/48pt` 热区）
+  - Composer 主圆钮：`MOBILE_COMPOSER_ACTION`（`36pt` 视觉圆，外层 `44/48pt` 热区）、上下文用量环 `MOBILE_COMPOSER_CONTEXT_METER`（`20pt`）、停止方块 `MOBILE_COMPOSER_STOP_MARK`（`10pt`）
+  - 紧凑胶囊按钮（权限/扩展/队列）：`MOBILE_COMPACT_ACTION`（`34pt` 视觉高 + `5pt` 上下透明热区光晕）
+  - 对话框主按钮 / 视图切换器 / 添加项目 / 排序胶囊：`MOBILE_DIALOG_ACTION`（`40pt`）
+  - 分段控件：`MOBILE_SEGMENT_HEIGHT`（`38pt`）
+  - 顶栏标签计数徽章：`MOBILE_HEADER_BADGE`（`22×22pt`）
+  - 附件角标移除按钮：`MOBILE_REMOVE_TARGET`（`24pt`）
+- **行高与缩进**：
+  - 标准列表/文件树/Git 变更/搜索/标签/选择器选项行：`MOBILE_ROW_HEIGHT`（`48pt`）
+  - 双行高密度行（工作区、Git 提交历史、子代理）：`MOBILE_ROW_TALL_HEIGHT`（`60pt`）
+  - 文件树与 Git 变更缩进：`MOBILE_TREE_DEPTH`（`18pt`）
+- **排版阶梯**：
+  - 正文 `MOBILE_BODY`（`15.5 / 25.6`）、用户输入 `MOBILE_COMPOSER`（`16 / 24`）
+  - 用户气泡 `MOBILE_USER_MESSAGE`（`15 / 23`）、顶栏标题 `MOBILE_BAR_TITLE`（`16 / 21`）
+  - 列表/行/菜单/弹窗标题 `MOBILE_UI`（`15 / 21`）、分段/按钮标签 `MOBILE_SEGMENT`（`14 / 20`）
+  - 行内代码与代码块 `MOBILE_INLINE_CODE` / `MOBILE_CODE`（`13.5 / 21`）
+  - 元信息与副标题 `MOBILE_META` / `MOBILE_BAR_SUBTITLE`（`12.5 / 17` & `12.5 / 16.5`）
+- **覆盖范围（可见与不可见页面）**：
+  - 可见四页：左抽屉（主机/搜索/视图切换/项目与工作区行/页脚）、主画布（单行顶栏/正文行内代码/回复复制/Composer）、右抽屉 Git（全宽分段 + 独立可横滚工具栏行 + 变更/提交树）、右抽屉 Files（排序胶囊 + 工具栏 + 文件树）
+  - 不可见页面：标签页 Sheet & 新建标签页、Agent/Model/Options Sheet、子代理列表、文件编辑器与查看器、浏览器工具栏与地址栏、设置页、对话框/确认框、弹出菜单与选择器、队列/权限/扩展卡片、空态/加载/错误提示。
+
 ### 图标规范
 
 - **四套图标族与归属边界**：

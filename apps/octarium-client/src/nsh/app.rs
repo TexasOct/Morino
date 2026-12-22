@@ -1204,6 +1204,38 @@ mod tests {
     }
 
     #[test]
+    fn workspace_status_light_leads_the_title_and_keeps_its_slot_reserved() {
+        let app = mount_seeded();
+        let title_x = |title: &str| {
+            let id = *app
+                .texts
+                .iter()
+                .find(|(_, text)| text.as_str() == title)
+                .expect("workspace title")
+                .0;
+            abs_x(&app, id)
+        };
+        for (title, status) in [
+            ("Running WS", T::NavigatorStatusRunning),
+            ("Error WS", T::NavigatorStatusError),
+        ] {
+            let status_id = app.labels[&en(status)];
+            let title_id = *app
+                .texts
+                .iter()
+                .find(|(_, text)| text.as_str() == title)
+                .expect("workspace title")
+                .0;
+            assert!(
+                abs_x(&app, status_id) < abs_x(&app, title_id),
+                "{title} status light must sit left of its title"
+            );
+        }
+        assert!((title_x("Normal WS") - title_x("Running WS")).abs() < 0.01);
+        assert!((title_x("Error WS") - title_x("Running WS")).abs() < 0.01);
+    }
+
+    #[test]
     fn desktop_view_switcher_keeps_both_options_inside_the_track() {
         let mut app = mount_seeded();
         for mode in [T::NavigatorViewProjects, T::NavigatorViewActivity] {

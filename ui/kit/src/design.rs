@@ -1389,6 +1389,8 @@ pub mod dimension {
     pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
     pub const SIDEBAR_GROUP_GAP: f32 = 10.0;
     pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
+    /// Fixed leading slot so a workspace title never shifts when its light appears.
+    pub const SIDEBAR_STATUS_SLOT: f32 = 10.0;
     pub const SIDEBAR_FOOTER_BUTTON: f32 = 30.0;
     pub const MESSAGE_COPY_TOP: f32 = 8.0;
     pub const MESSAGE_BUBBLE_X: f32 = 20.0;

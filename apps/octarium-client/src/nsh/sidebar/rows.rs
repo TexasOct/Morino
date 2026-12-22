@@ -127,7 +127,17 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                     .accessibility_elements_hidden(true)
                     .into_element()
                 } else {
-                    view().hidden().into_element()
+                    view()
+                        .flex_none()
+                        .w(px(dimension::SIDEBAR_STATUS_SLOT))
+                        .h(px(dimension::SIDEBAR_STATUS_SLOT))
+                        .items_center()
+                        .justify_center()
+                        .child(when(
+                            move || row.with(Row::status) != StatusLight::Normal,
+                            move || status_light(row, copy),
+                        ))
+                        .into_element()
                 })
                 .child(
                     view()
@@ -141,11 +151,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                                 .style_when(move || project, |s| s.font_weight(weight::EMPHASIS))
                                 .truncate(),
                         ),
-                )
-                .child(when(
-                    move || !project && row.with(Row::status) != StatusLight::Normal,
-                    move || status_light(row, copy),
-                )),
+                ),
         )
         .child(when(move || !project, move || row_metadata(row, copy)))
 }
@@ -154,8 +160,8 @@ fn status_light(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
     let light = computed(move || row.with(Row::status));
     view()
         .flex_none()
-        .w(px(10.0))
-        .h(px(10.0))
+        .w(px(dimension::SIDEBAR_STATUS_SLOT))
+        .h(px(dimension::SIDEBAR_STATUS_SLOT))
         .items_center()
         .justify_center()
         .accessible(true)

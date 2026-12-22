@@ -1044,7 +1044,10 @@ fn persisted_label_uses_binding_workspace_over_host_snapshot_workspace() {
 
     struct LabelBackend(crate::binding::BindingView);
     impl super::worker::TerminalBackend for LabelBackend {
-        fn create(&self, _: Option<TerminalAgentKind>) -> Result<crate::binding::BindingView, String> {
+        fn create(
+            &self,
+            _: Option<TerminalAgentKind>,
+        ) -> Result<crate::binding::BindingView, String> {
             Err("unused".into())
         }
         fn launch_if_idle(&self, _: u64) -> Result<(), String> {

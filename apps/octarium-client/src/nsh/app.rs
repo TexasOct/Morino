@@ -607,6 +607,8 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    octarium_ui_kit::fonts::register_embedded_mobile_fonts();
     app_view()
 }
 

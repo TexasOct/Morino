@@ -503,13 +503,38 @@ impl SettingsPanel {
 
     /// Build the neutral client-preferences projection exposed across `FrameServices`.
     pub fn client_preferences(&self) -> octarium_ui_surface::plugin::ClientPreferencesService {
-        octarium_ui_surface::plugin::ClientPreferencesService {
-            ui_font_family: self.font_family(FontTarget::Ui),
-            resolved_ui_font_family: self.resolved_ui_font_family(),
-            editor_font_family: self.font_family(FontTarget::File),
-            mono_font_family: self.font_family(FontTarget::Terminal),
-            mono_typography: self.terminal_typography(),
-            shortcuts: self.shortcuts(),
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            octarium_ui_surface::plugin::ClientPreferencesService {
+                ui_font_family: self.font_family(FontTarget::Ui),
+                resolved_ui_font_family: self.resolved_ui_font_family(),
+                editor_font_family: self.font_family(FontTarget::File),
+                mono_font_family: self.font_family(FontTarget::Terminal),
+                mono_typography: self.terminal_typography(),
+                shortcuts: self.shortcuts(),
+            }
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            octarium_ui_surface::plugin::ClientPreferencesService {
+                ui_font_family: computed(|| "system-ui".to_owned()),
+                resolved_ui_font_family: computed(|| None),
+                editor_font_family: computed(|| {
+                    octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()
+                }),
+                mono_font_family: computed(|| {
+                    octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()
+                }),
+                mono_typography: computed(|| {
+                    (
+                        13,
+                        octarium_domain::settings::fonts::TerminalLineHeight::default(),
+                    )
+                }),
+                shortcuts: computed(
+                    octarium_domain::settings::shortcuts::ShortcutPreferences::default,
+                ),
+            }
         }
     }
     pub(super) fn choose_shortcuts(

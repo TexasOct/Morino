@@ -644,7 +644,8 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                 )
                 .style_when(compact, |s| {
                     s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
-                        .py(px(dimension::SETTINGS_INSET_COMPACT_Y))
+                        .pt(px(dimension::SETTINGS_INSET_COMPACT_Y))
+                        .pb(move || px(dimension::SETTINGS_INSET_COMPACT_Y + safe_area().bottom.0))
                 })
                 .child(category_bar)
                 .child(anchor(&panel, Section::Theme, panel.theme()))

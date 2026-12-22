@@ -1796,6 +1796,7 @@ impl WorkspaceFrame {
                             .size(px(12.0))
                             .flex_none()
                             .text_color(style::color(ColorRole::Quiet))
+                            .style_when(move || compact.get(), |s| s.hidden())
                             .accessibility_elements_hidden(true),
                     );
                 }
@@ -1813,54 +1814,55 @@ impl WorkspaceFrame {
                         .truncate()
                         .modern_type(typography::SECONDARY);
 
-                let tab_primary: View = if drag_policy != DragPolicy::Fixed {
-                    let tab_ref = element_ref();
-                    let tab_rect: Rc<Cell<Option<[f32; 4]>>> = Rc::new(Cell::new(None));
-                    let measure_rect = tab_rect.clone();
-                    let dragging_tab = {
-                        let resource = tab.resource.clone();
-                        move || drag_motion.is_dragging_resource(&resource)
-                    };
-                    let wrapper = view()
-                        .element_ref(&tab_ref)
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .opacity(move || if dragging_tab() { 0.42_f32 } else { 1.0_f32 })
-                        .on_layout(move |_: &Bounds<Points>| {
-                            let slot = measure_rect.clone();
-                            let measured = tab_ref.measure();
-                            spawn(async move {
-                                if let Some(m) = measured.await {
-                                    slot.set(Some([
-                                        m.page.x.0,
-                                        m.page.y.0,
-                                        m.frame.size.width.0,
-                                        m.frame.size.height.0,
-                                    ]));
-                                }
-                            });
-                        })
-                        .child(select.child(title));
-                    attach_drag_responder(
-                        wrapper,
-                        DragResponderSpec {
-                            resource: tab.resource.clone(),
-                            leaf,
-                            tab_rect: Some(tab_rect),
-                            drag_motion,
-                            frame_ref: frame_ref.clone(),
-                            sink: sink.clone(),
-                            blocked,
-                        },
-                    )
-                    .style_when(move || is_editing.get(), |s| s.hidden())
-                } else {
-                    view()
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .child(select.child(title))
+                let tab_primary: View =
+                    if drag_policy != DragPolicy::Fixed && !compact.get_untracked() {
+                        let tab_ref = element_ref();
+                        let tab_rect: Rc<Cell<Option<[f32; 4]>>> = Rc::new(Cell::new(None));
+                        let measure_rect = tab_rect.clone();
+                        let dragging_tab = {
+                            let resource = tab.resource.clone();
+                            move || drag_motion.is_dragging_resource(&resource)
+                        };
+                        let wrapper = view()
+                            .element_ref(&tab_ref)
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0))
+                            .opacity(move || if dragging_tab() { 0.42_f32 } else { 1.0_f32 })
+                            .on_layout(move |_: &Bounds<Points>| {
+                                let slot = measure_rect.clone();
+                                let measured = tab_ref.measure();
+                                spawn(async move {
+                                    if let Some(m) = measured.await {
+                                        slot.set(Some([
+                                            m.page.x.0,
+                                            m.page.y.0,
+                                            m.frame.size.width.0,
+                                            m.frame.size.height.0,
+                                        ]));
+                                    }
+                                });
+                            })
+                            .child(select.child(title));
+                        attach_drag_responder(
+                            wrapper,
+                            DragResponderSpec {
+                                resource: tab.resource.clone(),
+                                leaf,
+                                tab_rect: Some(tab_rect),
+                                drag_motion,
+                                frame_ref: frame_ref.clone(),
+                                sink: sink.clone(),
+                                blocked,
+                            },
+                        )
                         .style_when(move || is_editing.get(), |s| s.hidden())
-                };
+                    } else {
+                        view()
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0))
+                            .child(select.child(title))
+                            .style_when(move || is_editing.get(), |s| s.hidden())
+                    };
 
                 let inline_row = inline_editor.map(|editor| {
                     let active_token = editor.active;

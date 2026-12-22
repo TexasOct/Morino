@@ -67,6 +67,36 @@ fn line_height(natural: f32, size: f32, scale: f32, ratio: f32) -> f32 {
     (natural.max(1.0) * scale * ratio).ceil() / ratio
 }
 
+const DARK_ANSI_COLORS: [u32; 16] = [
+    0x1b1d23, 0xcc4444, 0x58a65c, 0xbf941b, 0x477dcc, 0x9a59b5, 0x299a9d, 0xc8c8c8, 0x70757d,
+    0xee6666, 0x7dca7d, 0xe5c15c, 0x78a3ef, 0xc78cdd, 0x61c4c4, 0xf5f5f5,
+];
+
+const LIGHT_ANSI_COLORS: [u32; 16] = [
+    0x1b1d23, 0xc93535, 0x157f45, 0x8f6400, 0x1c62b8, 0x9132a8, 0x0b7f88, 0x4b5563, 0x6b7280,
+    0xd9383a, 0x178a4c, 0xa87100, 0x2563eb, 0xa844c2, 0x0e8aa7, 0x27303f,
+];
+
+fn rgb_hex(rgb: [u8; 3]) -> u32 {
+    (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
+}
+
+fn nsh_terminal_palette(is_dark: bool) -> nsh_base::TerminalPalette {
+    let theme = crate::view::presentation::Theme::new(is_dark);
+    let colors = if is_dark {
+        DARK_ANSI_COLORS
+    } else {
+        LIGHT_ANSI_COLORS
+    };
+    let mut palette = nsh_base::TerminalPalette::default();
+    palette.foreground = Some(nsh_core::color::rgb(rgb_hex(theme.foreground)).into());
+    palette.background = None;
+    palette.ansi = Some(nsh_base::TerminalAnsi::from(
+        colors.map(|hex| nsh_core::color::rgb(hex).into()),
+    ));
+    palette
+}
+
 fn css(font: &TerminalFont) -> String {
     let family = font.family.clone().unwrap_or_else(|| "monospace".into());
     let families = nsh_core::css_font_families(&family);
@@ -1000,22 +1030,29 @@ impl Grid {
             font_size: Prop::bind(move || px(font.get().effective_size() as f32)),
             line_height: Prop::bind(move || px(measured.get().line_height)),
             accessibility_label: Prop::new(Some(SharedString::from("Terminal"))),
-            // The component draws the cursor box with this class; without it
-            // the block is transparent.
-            cursor_class: {
+            cursor_class: Prop::new(None),
+            cursor_style: {
                 let blink = self.cursor_on;
                 let focused = self.focus.clone();
                 Prop::bind(move || {
                     let keep = focused
                         .as_ref()
                         .is_none_or(|focused| !focused.has_keyboard());
-                    (keep || blink.get()).then(|| SharedString::from("bg-foreground/60"))
+                    if !(keep || blink.get()) {
+                        return nsh_core::element::Style::default();
+                    }
+                    let fg = crate::view::presentation::Theme::new(dark()).foreground;
+                    nsh_core::element::Style::default().with(
+                        nsh_core::StyleKey::BackgroundColor,
+                        nsh_core::PropertyValue::Color(Some(nsh_core::Color::rgba(
+                            fg[0], fg[1], fg[2], 140,
+                        ))),
+                    )
                 })
             },
-            cursor_style: Prop::new(nsh_core::element::Style::default()),
             cursor_blink: Prop::new(false),
             read_only: Prop::new(false),
-            palette: Prop::new(None),
+            palette: Prop::bind(move || Some(nsh_terminal_palette(dark()))),
             // Committed text only: the desktop input methods compose characters,
             // so sending their letters as they change would send and erase them.
             send_composing: Prop::new(false),

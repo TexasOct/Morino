@@ -15,11 +15,15 @@ pub(crate) fn register_components(_components: &nsh_platform_ios::Components) {}
 
 /// The app's root (`nsh.json` `"root"` `App`), with its id and metadata.
 fn app_root() -> nsh_platform_ios::Root {
-    nsh_core::element::Root::of::<crate::App>()
+    let mut root = nsh_core::element::Root::of::<crate::App>()
         .app_id("app.morino.client")
         .app_info_json(concat!(
             "{\"id\":\"app.morino.client\",\"name\":\"Morino\",\"version\":\"",
             env!("CARGO_PKG_VERSION"),
             "\",\"build\":null,\"development\":false}"
-        ))
+        ));
+    for face in octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_FONTS {
+        root = root.font(face);
+    }
+    root
 }

@@ -314,7 +314,25 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
         .flex_row()
         .items_center()
         .flex_none()
-        .h(px(30.))
+        .h(move || {
+            if style::is_mobile_layout() {
+                let bottom = if keyboard_height().0 > 0.0 {
+                    0.0
+                } else {
+                    safe_area().bottom.0
+                };
+                px(36.0 + bottom)
+            } else {
+                px(30.)
+            }
+        })
+        .pb(move || {
+            if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
+                safe_area().bottom
+            } else {
+                px(0.0)
+            }
+        })
         .px(px(space::SM))
         .gap(px(space::SM))
         .border_t(px(dimension::BORDER))

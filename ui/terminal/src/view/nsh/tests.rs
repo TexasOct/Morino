@@ -269,3 +269,28 @@ fn grid_container_insets_all_four_edges_equally() {
     assert!(!ids.contains_key("reading-fade-top"));
     assert!(!ids.contains_key("reading-fade-bottom"));
 }
+
+#[test]
+fn nsh_terminal_palette_provides_high_contrast_light_and_dark_ansi() {
+    let light = nsh_terminal_palette(false);
+    let dark = nsh_terminal_palette(true);
+    assert!(light.foreground.is_some());
+    assert!(dark.foreground.is_some());
+    assert_eq!(light.background, None);
+    assert_eq!(dark.background, None);
+    let light_ansi = light.ansi.expect("light ANSI palette");
+    let dark_ansi = dark.ansi.expect("dark ANSI palette");
+    assert!(
+        light_ansi.0[7].l < 0.45 && light_ansi.0[15].l < 0.30,
+        "light-mode ANSI white/bright-white must remain readable on light canvas: {:?}, {:?}",
+        light_ansi.0[7],
+        light_ansi.0[15]
+    );
+    assert!(
+        dark_ansi.0[7].l > 0.70 && dark_ansi.0[15].l > 0.90,
+        "dark-mode ANSI white/bright-white must remain bright on dark canvas: {:?}, {:?}",
+        dark_ansi.0[7],
+        dark_ansi.0[15]
+    );
+    assert_ne!(light.foreground, dark.foreground);
+}

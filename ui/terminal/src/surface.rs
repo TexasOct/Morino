@@ -477,6 +477,10 @@ impl PanelInstance for TerminalInstance {
                         } else {
                             let mono = font_tokens.get().mono;
                             TerminalFont {
+                                #[cfg(any(target_os = "ios", target_os = "android"))]
+                                family: Some(
+                                    octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned(),
+                                ),
                                 size: Some(f64::from(mono.size)),
                                 ..TerminalFont::default()
                             }
@@ -570,7 +574,11 @@ impl PanelInstance for TerminalInstance {
         let workspace = backend
             .binding(self.request)
             .map(|binding| binding.scope.workspace().clone())
-            .or_else(|| self.restored.as_ref().map(|restored| restored.workspace.clone()))
+            .or_else(|| {
+                self.restored
+                    .as_ref()
+                    .map(|restored| restored.workspace.clone())
+            })
             .or_else(|| {
                 let raw = self.host.snapshot.workspace_id.get_untracked()?;
                 serde_json::from_str::<WorkspaceKey>(&raw).ok()

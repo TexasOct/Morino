@@ -96,7 +96,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - **顶部会话下拉与 `+` 添加标签**：采用锚定式 `nsh_base::popover()`（非 bottom sheet），会话下拉仅展示当前已打开分栏与收起项（含行内 `×` 关闭按钮），不混入历史/归档会话；`+` 菜单复用桌面 `add_menu_entries`（含会话、终端、Git、浏览器及全部 9 种终端代理）。
   - **右侧工具抽屉**：移动端采用水平滑入 `DrawerLayoutMode::Overlay`（`min(88%, 360pt)`，左圆角 `20pt`，左侧遮罩点击关闭，支持向右滑动 > `55pt` 或 > `600pt/s` 关闭）；分段按钮仅活动项显示图标+文字，非活动项仅显示图标。
   - **Agent / Model / Options 面板**：概览行点击进入共享 `ChoiceList` 子页，模型或选项数量 `>= 6` 时自动显示搜索框，支持任意数量动态 ACP 选项与长 ID 换行。
-  - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Language`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，字体/字号/语言/快捷键默认跟随系统设置；移动端顶部仅保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）与 `About` 三个分类胶囊。
+  - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Language`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，界面字体/字号/语言/快捷键默认跟随系统设置（`system-ui`），终端与代码视图自动使用内嵌 `Hack Nerd Font Mono`（iOS & Android 均内置 Regular/Bold 字重）；移动端顶部仅保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）与 `About` 三个分类胶囊。
 - **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (22)`，确保原生编辑器裁剪与外框完全贴合。
 
 ### 图标规范

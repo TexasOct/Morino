@@ -981,7 +981,10 @@ impl Worker {
                                 self.model.reconnect = self.reconnect.snapshot();
                                 self.daemons
                                     .handle_command(daemons::Command::ProbeOffline, &self.backend);
-                                if self.selected_is_secondary() && self.backend.control().is_ok() {
+                                if cfg!(any(target_os = "ios", target_os = "android"))
+                                    || (self.selected_is_secondary()
+                                        && self.backend.control().is_ok())
+                                {
                                     ("connect", Ok(()))
                                 } else {
                                     ("connect", self.connect(request))

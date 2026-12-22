@@ -506,22 +506,64 @@ pub trait ModernStyled: Styled + Sized {
             .line_height(move || px(role().line_height))
     }
 
-    /// Desktop corner radius by default, upgrading to the iOS/mobile radius
-    /// with `BorderCurve::Continuous` (`kCACornerCurveContinuous`) on touch layouts.
+    /// Platform corner curve: `Continuous` on iOS, `Circular` on Android.
+    /// Evaluated lazily inside `Core` so elements constructed outside a Core
+    /// environment never panic.
+    fn mobile_curve(self) -> Self {
+        self.border_curve(BorderCurve::Continuous)
+            .style_when(is_android, |s| s.border_curve(BorderCurve::Circular))
+    }
+
+    /// Desktop corner radius by default, upgrading to the platform mobile radius
+    /// with `Continuous` on iOS and `Circular` on Android on touch layouts.
     fn adaptive_rounded(self, desktop: f32, mobile: f32) -> Self {
         self.rounded(px(desktop))
             .style_when(is_touch_layout, move |s| {
                 s.rounded(px(mobile)).border_curve(BorderCurve::Continuous)
             })
+            .style_when(
+                || is_touch_layout() && is_android(),
+                |s| s.border_curve(BorderCurve::Circular),
+            )
     }
 
-    /// Top-only corners (sheets, headers) with `BorderCurve::Continuous` on touch layouts.
+    /// Top-only corners (sheets, headers) with platform curve on touch layouts.
     fn adaptive_rounded_t(self, desktop: f32, mobile: f32) -> Self {
         self.rounded_t(px(desktop))
             .style_when(is_touch_layout, move |s| {
                 s.rounded_t(px(mobile))
                     .border_curve(BorderCurve::Continuous)
             })
+            .style_when(
+                || is_touch_layout() && is_android(),
+                |s| s.border_curve(BorderCurve::Circular),
+            )
+    }
+
+    /// Bottom-only corners with platform curve on touch layouts.
+    fn adaptive_rounded_b(self, desktop: f32, mobile: f32) -> Self {
+        self.rounded_b(px(desktop))
+            .style_when(is_touch_layout, move |s| {
+                s.rounded_b(px(mobile))
+                    .border_curve(BorderCurve::Continuous)
+            })
+            .style_when(
+                || is_touch_layout() && is_android(),
+                |s| s.border_curve(BorderCurve::Circular),
+            )
+    }
+
+    /// Left-only corners (right slide-over drawers) with platform curve on touch layouts.
+    fn adaptive_rounded_l(self, desktop: f32, mobile: f32) -> Self {
+        self.rounded_l(px(desktop))
+            .style_when(is_touch_layout, move |s| {
+                s.rounded_l(px(mobile))
+                    .border_curve(BorderCurve::Continuous)
+            })
+            .style_when(
+                || is_touch_layout() && is_android(),
+                |s| s.border_curve(BorderCurve::Circular),
+            )
     }
 
     /// Full pill/circle corners that stay circular on both desktop and touch
@@ -547,7 +589,7 @@ pub trait ModernStyled: Styled + Sized {
             .border_color(line_border())
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
             .style_when(is_touch_layout, |s| {
-                s.min_h(px(dimension::MOBILE_TOUCH)).px(px(space::MD))
+                s.min_h(|| px(mobile_touch_target())).px(px(space::MD))
             })
     }
 
@@ -565,7 +607,7 @@ pub trait ModernStyled: Styled + Sized {
             .border_color(line_border())
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
             .style_when(is_touch_layout, |s| {
-                s.min_h(px(dimension::MOBILE_TOUCH)).px(px(space::MD))
+                s.min_h(|| px(mobile_touch_target())).px(px(space::MD))
             })
     }
 
@@ -805,6 +847,22 @@ pub fn files_tree_row() -> View {
             .rounded(px(dimension::FILE_TREE_ROW_RADIUS))
             .modern_type(typography::FILE_TREE_LABEL)
             .font_family(typography::FILE_TREE_FAMILY)
+            .style_when(
+                || use_context::<MobileSurface>().is_some_and(|surface| surface.0.get()),
+                |s| {
+                    s.h(auto())
+                        .min_h(|| px(mobile_touch_target()))
+                        .rounded(px(shape::MOBILE_ROW))
+                        .border_curve(BorderCurve::Continuous)
+                },
+            )
+            .style_when(
+                || {
+                    use_context::<MobileSurface>().is_some_and(|surface| surface.0.get())
+                        && is_android()
+                },
+                |s| s.border_curve(BorderCurve::Circular),
+            )
             .selected(|style| {
                 style
                     .bg(color(ColorRole::SelectedRow))
@@ -963,6 +1021,18 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
         .placement(Placement::Bottom)
         .offset(px(space::XS))
         .popup_style(move |s| {
+            if is_sheet_menu() {
+                return s
+                    .modern_menu_card()
+                    .w_full()
+                    .rounded_t(px(shape::MOBILE_SHEET))
+                    .rounded_b(px(0.0))
+                    .border_curve(mobile_border_curve())
+                    .pt(px(space::MD))
+                    .px(px(space::SM))
+                    .pb_safe_area_plus(px(space::SM))
+                    .gap(px(space::SM));
+            }
             s.modern_menu_card()
                 .w(px(popup_width))
                 .max_w(percentage(0.9))
@@ -1706,8 +1776,8 @@ fn composer_action_target() -> nsh_base::ButtonElement {
             .w(px(dimension::COMPOSER_ACTION))
             .h(px(dimension::COMPOSER_ACTION))
             .style_when(is_touch_layout, |s| {
-                s.w(px(dimension::MOBILE_TOUCH))
-                    .h(px(dimension::MOBILE_TOUCH))
+                s.w(|| px(mobile_touch_target()))
+                    .h(|| px(mobile_touch_target()))
             })
             .rounded_full()
             .bg(AdaptiveColor::TRANSPARENT)
@@ -1943,8 +2013,8 @@ pub fn round_icon_button() -> nsh_base::ButtonElement {
             .w(px(dimension::COMPOSER_ACTION))
             .h(px(dimension::COMPOSER_ACTION))
             .style_when(is_touch_layout, |s| {
-                s.w(px(dimension::MOBILE_TOUCH))
-                    .h(px(dimension::MOBILE_TOUCH))
+                s.w(|| px(mobile_touch_target()))
+                    .h(|| px(mobile_touch_target()))
             })
             .rounded_full()
             .bg(neutral(surface::COMPOSER_ACTION_FILL))
@@ -2062,12 +2132,34 @@ pub fn is_touch_device() -> bool {
 #[derive(Clone, Copy)]
 pub struct MobileSurface(pub Memo<bool>);
 
+pub fn is_android() -> bool {
+    os() == nsh_core::platform::Os::Android
+}
+
+/// Squircle continuous corners on iOS; circular corners on Android.
+pub fn mobile_border_curve() -> BorderCurve {
+    if is_android() {
+        BorderCurve::Circular
+    } else {
+        BorderCurve::Continuous
+    }
+}
+
+/// Platform minimum touch target (`44pt` on iOS, `48dp` on Android).
+pub fn mobile_touch_target() -> f32 {
+    if is_android() {
+        dimension::ANDROID_TOUCH
+    } else {
+        dimension::MOBILE_TOUCH
+    }
+}
+
 pub fn is_mobile_layout() -> bool {
     if let Some(surface) = use_context::<MobileSurface>() {
         return surface.0.get();
     }
     let w = window().width.0;
-    w > 0.0 && w <= crate::design::breakpoint::COMPACT
+    w >= dimension::VIEWPORT_BOUNDING_FLOOR && w <= crate::design::breakpoint::COMPACT
 }
 
 pub fn is_touch_layout() -> bool {
@@ -2075,7 +2167,7 @@ pub fn is_touch_layout() -> bool {
         return surface.0.get() || is_touch_device();
     }
     let w = window().width.0;
-    w > 0.0 && w <= crate::design::breakpoint::COMPACT
+    w >= dimension::VIEWPORT_BOUNDING_FLOOR && w <= crate::design::breakpoint::COMPACT
 }
 
 /// Whether NSH presents `Menu` as a bottom sheet on the current surface.

@@ -11,7 +11,7 @@
 - **已落地基础（继续有效）**：隐藏系统标题栏与原生窗控对齐、AppKit / GPUI Fast 双宿主窗口级材质与降级策略、语义 `ColorRole` 与 8 套强调色预设、原生多行 Composer 与终端保留层、V2 `FrameLayoutDocument` 持久化、无障碍、键盘路径、本地化与既有业务规则。
 - **阶段 A 已落地（美术改造）**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
 - **阶段 B 已落地（工作区布局与恢复系统）**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
-- **阶段 C 实施中（移动端专项）**：基于同一 `WorkspaceFrame` 与布局投影适配 iPhone/窄屏触控密度（44pt 命中区）、安全区与软键盘避让、移动端双行顶栏与打开标签栏、全屏项目导航（含主机管理入口）、80%/690pt 可下拉关闭的 BottomSheet 工具抽屉、横向滑动切换、iOS 多行自适应 Composer 与 15.5pt 阅读排版。
+- **阶段 C 已落地（移动端双平台专项）**：基于同一 `WorkspaceFrame` 与布局投影适配 iOS (`44pt` + `BorderCurve::Continuous`) 与 Android (`48dp` + `BorderCurve::Circular` + 分层 `on_back_press`)；包含安全区与软键盘避让、移动端双行顶栏、贴边顶部圆角主画布与锚定式会话下拉框 + 桌面对等 `+` 添加标签菜单、无会话列表的桌面同款全屏左抽屉（`[⚙][📥][☀]` 图标页脚）、右侧水平滑入工具抽屉（`min(88%, 360pt)` 左圆角 + 右滑关闭）、可扩展的 Agent/Model/Options 子页与自动搜索、贴底模态 Sheet，以及裁剪后跟随系统设置的移动端设置页（仅保留外观、代码高亮与关于）。
 - **旧稿说明**：早期 Modern / Quiet 等历史预览稿已清理，不再保留在 `docs/previews/` 中。
 
 ## 1. 设计方向
@@ -80,17 +80,24 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 
 间距、圆角、字号、字重和组件尺寸都从 `ui/kit/src/design.rs` 的语义 token 读取。数值相同不代表职责相同，组件内部 padding 由组件负责，组件之间的 gap 由父级负责。图标使用既有产品图标、文件树图标和系统控件约定。
 
-### iOS / 移动端圆角与连续曲率规范
+### iOS & Android 移动端圆角与平台曲率规范
 
-- **独立圆角阶梯（`ui/kit/src/design.rs` 的 `shape`）**：桌面端保持紧凑硬朗（`CONTROL 8`、`CARD 12`、`DIALOG 15`、`COMPOSER 19`、`PANE 12`、`SHEET 22`）；触控端（iOS / 移动端，通过 `ModernStyled::adaptive_rounded` / `adaptive_rounded_t` 与 `is_touch_layout` 切换）统一采用更大的柔和圆角与苹果原生超椭圆连续曲率（`BorderCurve::Continuous` → `kCACornerCurveContinuous`）：
-  - 控件 / 工具按钮 / 编辑器小按钮：`MOBILE_CONTROL = 12`、`MOBILE_COMPOSER_CONTROL = 12`
-  - 输入框 / 对话框主按钮 / 列表行：`MOBILE_INPUT = 14`、`MOBILE_DIALOG_ACTION = 14`、`MOBILE_ROW = 14`
-  - 媒体与卡片 / 弹层 / 浮架 / 折叠工具组：`MOBILE_MEDIA = 14`、`MOBILE_TOOL_GROUP = 12`、`MOBILE_CARD = 18`
-  - 面板容器：`MOBILE_PANE = 24`
-  - Composer 与模态对话框：`MOBILE_COMPOSER = 26`、`MOBILE_DIALOG = 26`
-  - 底部抽屉与弹出菜单 Sheet：`MOBILE_SHEET = 28`
-- **同心嵌套关系**：`MOBILE_TABS_TRACK (18) - 3 = MOBILE_TAB (15)`、`MOBILE_SEGMENTED_TRACK (14) - 3 = MOBILE_SEGMENTED (11)`；移动端顶栏辅助图标（搜索、工具、关闭/返回）与 `+` 保持统一圆形 `rounded_full()`。
-- **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (26)`，确保原生编辑器裁剪与外框完全贴合。
+- **校准同心圆角阶梯（`ui/kit/src/design.rs` 的 `shape`）**：桌面端保持紧凑硬朗（`CONTROL 8`、`CARD 12`、`DIALOG 15`、`COMPOSER 19`、`PANE 12`、`SHEET 22`）；触控端通过 `ModernStyled::adaptive_rounded` / `adaptive_rounded_t` / `adaptive_rounded_b` / `adaptive_rounded_l` 与 `style::mobile_border_curve()` / `style::mobile_touch_target()` 自动切换平台曲率与触控热区（iOS：`44pt` + `BorderCurve::Continuous`；Android：`48dp` + `BorderCurve::Circular` + 分层 `on_back_press`）：
+  - 控件 / 工具按钮 / 编辑器小按钮：`MOBILE_CONTROL = 10`、`MOBILE_COMPOSER_CONTROL = 10`
+  - 输入框 / 对话框主按钮 / 列表行 / 媒体 / 折叠工具组：`MOBILE_INPUT = 12`、`MOBILE_DIALOG_ACTION = 12`、`MOBILE_ROW = 12`、`MOBILE_MEDIA = 12`、`MOBILE_TOOL_GROUP = 12`
+  - 卡片 / 浮层下拉面板：`MOBILE_CARD = 16`
+  - 用户消息气泡：`MOBILE_MESSAGE = 18`（TL/TR/BL）+ `MESSAGE_TAIL = 6`（BR），最大宽度 `MOBILE_USER_MESSAGE_FRACTION = 0.84`
+  - 主画布与右侧滑入抽屉：`MOBILE_PANE = 20`（主画布贴边仅顶圆角，右抽屉仅左圆角）
+  - Composer 与对话框：`MOBILE_COMPOSER = 22`、`MOBILE_DIALOG = 22`
+  - 贴底 Sheet 弹窗与菜单：`MOBILE_SHEET = 24`（顶部圆角、底部直角贴边 0 缝隙）
+- **同心嵌套关系**：`MOBILE_TABS_TRACK (14) - 3 = MOBILE_TAB (11)`、`MOBILE_SEGMENTED_TRACK (13) - 3 = MOBILE_SEGMENTED (10)`；移动端顶栏、抽屉关闭与 `+` 触发器保持统一圆形 `rounded_full()`。
+- **核心交互约定**：
+  - **左抽屉（工作区导航）**：移动端不渲染会话列表，沿用桌面 Dia/Modern 表面层级与无边框三枚纯图标页脚（`[⚙] [📥] [☀]`）。
+  - **顶部会话下拉与 `+` 添加标签**：采用锚定式 `nsh_base::popover()`（非 bottom sheet），会话下拉仅展示当前已打开分栏与收起项（含行内 `×` 关闭按钮），不混入历史/归档会话；`+` 菜单复用桌面 `add_menu_entries`（含会话、终端、Git、浏览器及全部 9 种终端代理）。
+  - **右侧工具抽屉**：移动端采用水平滑入 `DrawerLayoutMode::Overlay`（`min(88%, 360pt)`，左圆角 `20pt`，左侧遮罩点击关闭，支持向右滑动 > `55pt` 或 > `600pt/s` 关闭）；分段按钮仅活动项显示图标+文字，非活动项仅显示图标。
+  - **Agent / Model / Options 面板**：概览行点击进入共享 `ChoiceList` 子页，模型或选项数量 `>= 6` 时自动显示搜索框，支持任意数量动态 ACP 选项与长 ID 换行。
+  - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Language`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，字体/字号/语言/快捷键默认跟随系统设置；移动端顶部仅保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）与 `About` 三个分类胶囊。
+- **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (22)`，确保原生编辑器裁剪与外框完全贴合。
 
 ### 图标规范
 

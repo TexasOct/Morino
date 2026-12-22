@@ -5,7 +5,9 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use octarium_domain::settings::locale::LocalePreference;
+use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_settings::{preferences::Preferences, view::panel::SettingsPanel};
 
 use octarium_ui_kit::style;
@@ -27,18 +29,37 @@ pub(super) struct ShellTheme {
 
 pub(super) fn provide(settings: &SettingsPanel) {
     use octarium_domain::settings::fonts::FontTarget;
-    provide_context(style::FontSizes {
-        ui: settings.resolved_font_size(FontTarget::Ui),
-        file: settings.resolved_font_size(FontTarget::File),
-    });
-    let toggle = settings.clone();
-    provide_context(ShellTheme {
-        dark: settings.is_dark(),
-        toggle: Rc::new(move || toggle.toggle_dark()),
-        family: settings.font_family(FontTarget::Ui),
-        materials: settings.material_preferences(),
-        shortcuts: settings.shortcuts(),
-    });
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        provide_context(style::FontSizes {
+            ui: settings.resolved_font_size(FontTarget::Ui),
+            file: settings.resolved_font_size(FontTarget::File),
+        });
+        let toggle = settings.clone();
+        provide_context(ShellTheme {
+            dark: settings.is_dark(),
+            toggle: Rc::new(move || toggle.toggle_dark()),
+            family: settings.font_family(FontTarget::Ui),
+            materials: settings.material_preferences(),
+            shortcuts: settings.shortcuts(),
+        });
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = FontTarget::Ui;
+        provide_context(style::FontSizes {
+            ui: computed(|| None),
+            file: computed(|| None),
+        });
+        let toggle = settings.clone();
+        provide_context(ShellTheme {
+            dark: settings.is_dark(),
+            toggle: Rc::new(move || toggle.toggle_dark()),
+            family: computed(|| "system-ui".to_owned()),
+            materials: settings.material_preferences(),
+            shortcuts: computed(octarium_domain::settings::shortcuts::ShortcutPreferences::default),
+        });
+    }
 }
 
 /// The user's preferred languages, most preferred first: the system's list on
@@ -132,6 +153,16 @@ pub(super) fn install(
         SignalEquals::Never,
     );
     effect(move || {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let locale = {
+            let _ = preference.get();
+            let languages = preferred_languages();
+            languages
+                .iter()
+                .find_map(|language| SupportedLocale::from_candidate(language))
+                .unwrap_or_default()
+        };
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let locale = match preference.get() {
             Some(LocalePreference::Explicit(locale)) => locale,
             Some(LocalePreference::System) => {

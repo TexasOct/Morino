@@ -23,7 +23,7 @@ fn menu_item_shell() -> MenuItemElement {
             .adaptive_rounded(shape::PICKER_OPTION, shape::MOBILE_ROW)
             .modern_type(typography::PICKER_OPTION)
             .style_when(touch_item, |s| {
-                s.min_h(px(dimension::MOBILE_TOUCH))
+                s.min_h(|| px(style::mobile_touch_target()))
                     .modern_type(typography::UI)
             })
             .text_color(style::color(ColorRole::Body))
@@ -230,7 +230,8 @@ pub fn fit_menu_popup_style(
             .modern_menu_card()
             .w_full()
             .rounded_t(px(shape::MOBILE_SHEET))
-            .border_curve(BorderCurve::Continuous)
+            .rounded_b(px(0.0))
+            .border_curve(style::mobile_border_curve())
             .pt(px(space::MD))
             .px(px(space::SM))
             .pb_safe_area_plus(px(space::SM));
@@ -329,15 +330,25 @@ mod tests {
     #[test]
     fn mobile_tokens_meet_touch_and_chrome_contract() {
         assert_eq!(dimension::MOBILE_TOUCH, 44.0);
+        assert_eq!(dimension::ANDROID_TOUCH, 48.0);
         assert_eq!(dimension::MOBILE_HEADER, 60.0);
-        assert_eq!(shape::MOBILE_PANE, 24.0);
-        assert_eq!(shape::MOBILE_DIALOG, 26.0);
-        assert_eq!(shape::MOBILE_SHEET, 28.0);
-        assert_eq!(shape::MOBILE_CONTROL, 12.0);
-        assert_eq!(shape::MOBILE_INPUT, 14.0);
-        assert_eq!(shape::MOBILE_CARD, 18.0);
-        assert_eq!(shape::MOBILE_TABS_TRACK, 18.0);
-        assert_eq!(shape::MOBILE_TAB, 15.0);
+        assert_eq!(shape::MOBILE_PANE, 20.0);
+        assert_eq!(shape::MOBILE_COMPOSER, 22.0);
+        assert_eq!(shape::MOBILE_DIALOG, 22.0);
+        assert_eq!(shape::MOBILE_SHEET, 24.0);
+        assert_eq!(shape::MOBILE_MESSAGE, 18.0);
+        assert_eq!(shape::MOBILE_CONTROL, 10.0);
+        assert_eq!(shape::MOBILE_COMPOSER_CONTROL, 10.0);
+        assert_eq!(shape::MOBILE_DIALOG_ACTION, 12.0);
+        assert_eq!(shape::MOBILE_INPUT, 12.0);
+        assert_eq!(shape::MOBILE_ROW, 12.0);
+        assert_eq!(shape::MOBILE_MEDIA, 12.0);
+        assert_eq!(shape::MOBILE_TOOL_GROUP, 12.0);
+        assert_eq!(shape::MOBILE_CARD, 16.0);
+        assert_eq!(shape::MOBILE_SEGMENTED_TRACK, 13.0);
+        assert_eq!(shape::MOBILE_SEGMENTED, 10.0);
+        assert_eq!(shape::MOBILE_TABS_TRACK, 14.0);
+        assert_eq!(shape::MOBILE_TAB, 11.0);
     }
 
     #[test]
@@ -348,15 +359,75 @@ mod tests {
             Some(shape::MOBILE_SHEET)
         );
         assert_eq!(
+            phone_style.corner_radius.bottom_left.map(|r| r.0),
+            Some(0.0)
+        );
+        assert_eq!(
             phone_frame.size.width.0, 402.0,
             "phone menu sheet must span full viewport width"
         );
+
+        let (android_style, android_frame) = popup_probe(Os::Android, Idiom::Phone, 412.0, 915.0);
+        assert_eq!(
+            android_style.corner_radius.top_left.map(|r| r.0),
+            Some(shape::MOBILE_SHEET)
+        );
+        assert_eq!(
+            android_style.corner_radius.bottom_left.map(|r| r.0),
+            Some(0.0)
+        );
+        assert!(!android_style.continuous_corners);
+        assert!(phone_style.continuous_corners);
+        assert_eq!(android_frame.size.width.0, 412.0);
 
         let (_, desktop_frame) = popup_probe(Os::MacOs, Idiom::Desktop, 1280.0, 800.0);
         assert!(
             desktop_frame.size.width.0 >= 225.0 && desktop_frame.size.width.0 <= 244.0,
             "desktop menu keeps 225..=244 clamp, got {}",
             desktop_frame.size.width.0
+        );
+    }
+
+    #[test]
+    fn platform_helpers_distinguish_ios_and_android_touch_and_curve() {
+        let probe_platform = |os: Os| {
+            let result = std::rc::Rc::new(std::cell::Cell::new((0.0_f32, BorderCurve::Circular)));
+            let slot = result.clone();
+            thread_local! {
+                static SLOT: std::cell::RefCell<Option<std::rc::Rc<std::cell::Cell<(f32, BorderCurve)>>>> = const { std::cell::RefCell::new(None) };
+            }
+            SLOT.with(|s| *s.borrow_mut() = Some(slot));
+            #[component]
+            fn Probe() -> impl IntoElement {
+                SLOT.with(|s| {
+                    if let Some(slot) = s.borrow().as_ref() {
+                        slot.set((style::mobile_touch_target(), style::mobile_border_curve()));
+                    }
+                });
+                view()
+            }
+            let size = Size::new(Points(402.0), Points(874.0));
+            let mut core = Core::new(ApproxTextEngine, size);
+            core.set_environment(Environment {
+                window: size,
+                os,
+                idiom: Idiom::Phone,
+                ..Default::default()
+            });
+            core.set_components(nsh_base::registry());
+            core.mount_root(&Root::new::<Probe>(|| ()));
+            core.run_component_tasks();
+            let _ = core.commit();
+            SLOT.with(|s| s.borrow_mut().take());
+            result.get()
+        };
+        assert_eq!(
+            probe_platform(Os::Ios),
+            (dimension::MOBILE_TOUCH, BorderCurve::Continuous)
+        );
+        assert_eq!(
+            probe_platform(Os::Android),
+            (dimension::ANDROID_TOUCH, BorderCurve::Circular)
         );
     }
 }

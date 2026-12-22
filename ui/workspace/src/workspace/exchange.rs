@@ -24,7 +24,7 @@ pub fn resolve(
 ) -> Result<WireWorkspaceDefinition, RequestError> {
     requests.call(
         OPERATION_WORKSPACE_RESOLVE,
-        serde_json::json!({"root": root.to_string_lossy()}),
+        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "root": root.to_string_lossy()}),
     )
 }
 
@@ -48,10 +48,7 @@ pub async fn release_async(
 }
 
 pub fn retire(requests: &Requests, workspace: &WireWorkspaceKey) -> Result<(), RequestError> {
-    requests.call::<WireRetired>(
-        OPERATION_WORKSPACE_RETIRE,
-        serde_json::json!({"workspace": workspace}),
-    )?;
+    requests.call::<WireRetired>(OPERATION_WORKSPACE_RETIRE, release_arguments(workspace))?;
     Ok(())
 }
 
@@ -84,7 +81,8 @@ where
         seconds: TIMEOUT.as_secs(),
     };
     let mut operation = OPERATION_WORKSPACE_ACQUIRE;
-    let mut arguments = serde_json::json!({ "workspace": workspace });
+    let mut arguments =
+        serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace });
     loop {
         if operation == OPERATION_WORKSPACE_ACQUIRE {
             *may_have_interest = true;
@@ -116,7 +114,8 @@ where
                     }
                     sleep(POLL_INTERVAL).await;
                     operation = OPERATION_WORKSPACE_POLL;
-                    arguments = serde_json::json!({ "ticket": ticket });
+                    arguments =
+                        serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "ticket": ticket });
                 }
             },
             Err(error) if is_busy(&error) => {
@@ -174,13 +173,17 @@ mod tests {
                 |_| ready(()),
                 &mut may_have_interest,
             ));
-        let acquire_args = serde_json::json!({ "workspace": workspace });
+        let acquire_args =
+            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace });
         assert_eq!(
             calls,
             [
                 (OPERATION_WORKSPACE_ACQUIRE, acquire_args.clone()),
                 (OPERATION_WORKSPACE_ACQUIRE, acquire_args),
-                (OPERATION_WORKSPACE_POLL, serde_json::json!({ "ticket": 7 })),
+                (
+                    OPERATION_WORKSPACE_POLL,
+                    serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "ticket": 7 })
+                ),
             ]
         );
         assert!(

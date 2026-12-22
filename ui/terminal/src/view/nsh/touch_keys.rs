@@ -111,7 +111,21 @@ impl Grid {
         style::quiet_scroll_x()
             .w_full()
             .min_w(px(0.0))
-            .h(px(dimension::TOUCH_TARGET))
+            .h(move || {
+                let bottom = if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
+                    safe_area().bottom.0
+                } else {
+                    0.0
+                };
+                px(dimension::TOUCH_TARGET + bottom)
+            })
+            .pb(move || {
+                if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
+                    safe_area().bottom
+                } else {
+                    px(0.0)
+                }
+            })
             .flex_none()
             .px(px(space::XS))
             .border_t(px(dimension::BORDER))

@@ -821,18 +821,18 @@ pub mod shape {
     pub const DIALOG: f32 = 15.0;
     pub const TAB: f32 = CONTROL;
     pub const COMPOSER: f32 = 19.0;
-    pub const MOBILE_CONTROL: f32 = 12.0;
-    pub const MOBILE_DIALOG_ACTION: f32 = 14.0;
-    pub const MOBILE_INPUT: f32 = 14.0;
-    pub const MOBILE_COMPOSER_CONTROL: f32 = 12.0;
-    pub const MOBILE_ROW: f32 = 14.0;
-    pub const MOBILE_CARD: f32 = 18.0;
-    pub const MOBILE_MEDIA: f32 = 14.0;
+    pub const MOBILE_CONTROL: f32 = 10.0;
+    pub const MOBILE_DIALOG_ACTION: f32 = 12.0;
+    pub const MOBILE_INPUT: f32 = 12.0;
+    pub const MOBILE_COMPOSER_CONTROL: f32 = 10.0;
+    pub const MOBILE_ROW: f32 = 12.0;
+    pub const MOBILE_CARD: f32 = 16.0;
+    pub const MOBILE_MEDIA: f32 = 12.0;
     pub const MOBILE_TOOL_GROUP: f32 = 12.0;
-    pub const MOBILE_SEGMENTED_TRACK: f32 = 14.0;
-    pub const MOBILE_SEGMENTED: f32 = 11.0;
-    pub const MOBILE_COMPOSER: f32 = 26.0;
-    pub const MOBILE_DIALOG: f32 = 26.0;
+    pub const MOBILE_SEGMENTED_TRACK: f32 = 13.0;
+    pub const MOBILE_SEGMENTED: f32 = 10.0;
+    pub const MOBILE_COMPOSER: f32 = 22.0;
+    pub const MOBILE_DIALOG: f32 = 22.0;
     pub const COMPOSER_CONTROL: f32 = 8.0;
     pub const INLINE: f32 = 4.5;
     pub const BRANCH: f32 = 6.0;
@@ -840,17 +840,18 @@ pub mod shape {
     pub const KEYCAP: f32 = 5.0;
     pub const FULL: f32 = 999.0;
     pub const MESSAGE: f32 = 24.0;
+    pub const MOBILE_MESSAGE: f32 = 18.0;
     /// The trailing corner that gives a right-aligned user bubble its direction.
     pub const MESSAGE_TAIL: f32 = 6.0;
     pub const TOOL_GROUP: f32 = 8.0;
     pub const MEDIA: f32 = 8.0;
     pub const STOP_MARK: f32 = 2.0;
     pub const PANE: f32 = CARD;
-    pub const MOBILE_PANE: f32 = 24.0;
-    pub const MOBILE_TABS_TRACK: f32 = 18.0;
-    pub const MOBILE_TAB: f32 = 15.0;
+    pub const MOBILE_PANE: f32 = 20.0;
+    pub const MOBILE_TABS_TRACK: f32 = 14.0;
+    pub const MOBILE_TAB: f32 = 11.0;
     pub const SHEET: f32 = 22.0;
-    pub const MOBILE_SHEET: f32 = 28.0;
+    pub const MOBILE_SHEET: f32 = 24.0;
     pub const CODE: f32 = CARD;
     pub const TAB_CLOSE: f32 = 3.75;
     pub const SEGMENTED: f32 = CONTROL;
@@ -1142,14 +1143,18 @@ pub mod dimension {
     pub const CONTROL_HEIGHT: f32 = 32.0;
     pub const DENSE_CONTROL_HEIGHT: f32 = 28.0;
     pub const TOUCH_TARGET: f32 = 36.0;
-    /// Minimum hit area for primary phone controls.
+    /// Minimum hit area for primary phone controls on iOS.
     pub const MOBILE_TOUCH: f32 = 44.0;
+    /// Minimum hit area for primary phone controls on Android.
+    pub const ANDROID_TOUCH: f32 = 48.0;
+    /// User message bubble max width ratio on mobile phones.
+    pub const MOBILE_USER_MESSAGE_FRACTION: f32 = 0.84;
     pub const MOBILE_HEADER: f32 = 60.0;
     pub const MOBILE_HEADER_TYPING: f32 = 56.0;
     pub const MOBILE_HEADER_SHORT: f32 = 50.0;
-    pub const MOBILE_TABS_HEIGHT: f32 = 52.0;
-    pub const MOBILE_TABS_SHORT: f32 = 50.0;
-    pub const MOBILE_TAB_BUTTON: f32 = 40.0;
+    pub const MOBILE_TABS_HEIGHT: f32 = 48.0;
+    pub const MOBILE_TABS_SHORT: f32 = 44.0;
+    pub const MOBILE_TAB_BUTTON: f32 = 38.0;
     pub const MOBILE_ADD_CIRCLE: f32 = 32.0;
     /// Visual diameter of circular composer actions centered inside a `MOBILE_TOUCH` hit target.
     pub const MOBILE_COMPOSER_ACTION: f32 = 32.0;

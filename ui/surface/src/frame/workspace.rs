@@ -867,7 +867,11 @@ impl WorkspaceFrame {
                     &element_ref(),
                     move || {
                         let r = slot.with(|p| p.rect.unwrap_or_default());
-                        let b = dimension::BORDER;
+                        let b = if retained_compact.get() {
+                            0.0
+                        } else {
+                            dimension::BORDER
+                        };
                         [
                             r[0] + b,
                             r[1] + b,
@@ -879,32 +883,22 @@ impl WorkspaceFrame {
                     move || slot.with(|p| p.visible),
                 )
                 .rounded_b(move || {
-                    let radius = if retained_compact.get() {
-                        shape::MOBILE_PANE
+                    px(if retained_compact.get() {
+                        0.0
                     } else {
-                        shape::PANE
-                    };
-                    px((radius - dimension::BORDER).max(0.0))
+                        (shape::PANE - dimension::BORDER).max(0.0)
+                    })
                 })
-                .style_when(
-                    move || retained_compact.get(),
-                    |s| s.border_curve(BorderCurve::Continuous),
-                )
                 .style_when(
                     move || !slot.with(|p| p.header_visible),
                     |s| {
                         s.rounded(move || {
-                            let radius = if retained_compact.get() {
-                                shape::MOBILE_PANE
+                            px(if retained_compact.get() {
+                                0.0
                             } else {
-                                shape::PANE
-                            };
-                            px((radius - dimension::BORDER).max(0.0))
+                                (shape::PANE - dimension::BORDER).max(0.0)
+                            })
                         })
-                        .style_when(
-                            move || retained_compact.get(),
-                            |s| s.border_curve(BorderCurve::Continuous),
-                        )
                     },
                 )
                 .child(body)
@@ -1007,22 +1001,20 @@ impl WorkspaceFrame {
                         .flex_col()
                         .flex_1()
                         .size_full()
-                        .rounded(move || {
-                            px(if compact.get() {
-                                shape::MOBILE_PANE
-                            } else {
-                                shape::PANE
-                            })
-                        })
-                        .style_when(
-                            move || compact.get(),
-                            |s| s.border_curve(BorderCurve::Continuous),
-                        )
                         .bg(style::surface_fill(SurfaceRole::Canvas))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_edge(SurfaceRole::Canvas))
-                        .shadow(style::canvas_shadows())
-                        .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
+                        .style_when(
+                            move || !compact.get(),
+                            |s| {
+                                s.rounded(px(shape::PANE))
+                                    .border(px(dimension::BORDER))
+                                    .border_color(style::surface_edge(SurfaceRole::Canvas))
+                                    .shadow(style::canvas_shadows())
+                            },
+                        )
+                        .style_when(
+                            move || !compact.get() && dark(),
+                            |s| s.shadow(style::canvas_shadows_for(true)),
+                        )
                         .overflow_hidden()
                         .child(instance.instance.mount())
                         .into_element();
@@ -1569,6 +1561,7 @@ impl WorkspaceFrame {
                                 docked_drawer.clone(),
                                 revision,
                                 None,
+                                None,
                             ))
                     } else {
                         view().hidden()
@@ -1613,7 +1606,7 @@ impl WorkspaceFrame {
         );
 
         view()
-            .relative()
+            .style_when(move || !compact.get(), |s| s.relative())
             .flex_row()
             .flex_1()
             .min_w(px(0.0))
@@ -2563,22 +2556,20 @@ impl WorkspaceFrame {
             .w(move || px(rect.get()[2]))
             .h(move || px(rect.get()[3]))
             .flex_col()
-            .rounded(move || {
-                px(if compact.get() {
-                    shape::MOBILE_PANE
-                } else {
-                    shape::PANE
-                })
-            })
-            .style_when(
-                move || compact.get(),
-                |s| s.border_curve(BorderCurve::Continuous),
-            )
             .bg(style::surface_fill(SurfaceRole::Canvas))
-            .border(px(dimension::BORDER))
-            .border_color(style::surface_edge(SurfaceRole::Canvas))
-            .shadow(style::canvas_shadows())
-            .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
+            .style_when(
+                move || !compact.get(),
+                |s| {
+                    s.rounded(px(shape::PANE))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::surface_edge(SurfaceRole::Canvas))
+                        .shadow(style::canvas_shadows())
+                },
+            )
+            .style_when(
+                move || !compact.get() && dark(),
+                |s| s.shadow(style::canvas_shadows_for(true)),
+            )
             .opacity(move || if card_hidden.get() { 0.0_f32 } else { 1.0_f32 })
             .style_when(
                 move || card_hidden.get(),
@@ -2747,14 +2738,19 @@ impl WorkspaceFrame {
         scrim_opacity: Signal<f32>,
         entering: Signal<bool>,
     ) -> View {
+        let drag_x = signal(0.0_f32);
+        let overlay_dragging = signal(false);
         let drag_y = signal(0.0_f32);
         let sheet_dragging = signal(false);
+        let compact = self.state.snapshot().compact.get_untracked();
         let is_sheet = stage.mode == DrawerLayoutMode::BottomSheet;
+        let is_mobile_overlay = compact && stage.mode == DrawerLayoutMode::Overlay;
         let content = self.drawer_content(
             stage,
             frame_ref.clone(),
             revision,
             is_sheet.then_some((drag_y, sheet_dragging)),
+            is_mobile_overlay.then_some((drag_x, overlay_dragging)),
         );
         let sink = self.state.command_sink();
         let overlay_mode = stage.mode == DrawerLayoutMode::Overlay;
@@ -2771,53 +2767,76 @@ impl WorkspaceFrame {
         };
         match stage.mode {
             DrawerLayoutMode::Docked => view().hidden(),
-            DrawerLayoutMode::Overlay => view()
-                .absolute()
-                .left(px(0.0))
-                .top(px(0.0))
-                .w(relative(1.0))
-                .h(relative(1.0))
-                .z_index(4)
-                .overflow_hidden()
-                .style_when(
-                    move || closing.get(),
-                    |s| s.pointer_events(PointerEvents::None),
-                )
-                .child(
-                    view()
-                        .test_id("drawer-backdrop-scrim")
-                        .absolute()
-                        .left(px(0.0))
-                        .top(px(0.0))
-                        .w(relative(1.0))
-                        .h(relative(1.0))
-                        .bg(style::drawer_scrim())
-                        .opacity(move || scrim_opacity.get())
-                        .style_when(
-                            || !reduce_motion(),
-                            move |s| s.transition_opacity().duration(duration).ease_out(),
-                        )
-                        .on_press(move || sink(HostCommand::CloseDrawer)),
-                )
-                .child(
-                    view()
-                        .absolute()
-                        .right(px(0.0))
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .w(move || px(panel_width.get()))
-                        .flex_col()
-                        .translate_x(move || px(offset_x.get()))
-                        .style_when(
-                            || !reduce_motion(),
-                            move |s| {
-                                s.transition_transform()
-                                    .duration(duration)
-                                    .ease_bezier(0.22, 1.0, 0.36, 1.0)
-                            },
-                        )
-                        .child(content),
-                ),
+            DrawerLayoutMode::Overlay => {
+                let edge_grip = is_mobile_overlay.then(|| {
+                    attach_right_drawer_drag(
+                        view()
+                            .test_id("drawer-right-edge-grip")
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .bottom(px(0.0))
+                            .w(px(14.0))
+                            .z_index(2),
+                        drag_x,
+                        overlay_dragging,
+                        sink.clone(),
+                    )
+                });
+                view()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .w(relative(1.0))
+                    .h(relative(1.0))
+                    .z_index(4)
+                    .overflow_hidden()
+                    .style_when(
+                        move || closing.get(),
+                        |s| s.pointer_events(PointerEvents::None),
+                    )
+                    .child(
+                        view()
+                            .test_id("drawer-backdrop-scrim")
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .w(relative(1.0))
+                            .h(relative(1.0))
+                            .bg(style::drawer_scrim())
+                            .opacity(move || scrim_opacity.get())
+                            .style_when(
+                                || !reduce_motion(),
+                                move |s| s.transition_opacity().duration(duration).ease_out(),
+                            )
+                            .on_press(move || sink(HostCommand::CloseDrawer)),
+                    )
+                    .child(
+                        view()
+                            .test_id(if is_mobile_overlay {
+                                "drawer-right-overlay"
+                            } else {
+                                "drawer-overlay-panel"
+                            })
+                            .absolute()
+                            .right(px(0.0))
+                            .top(px(0.0))
+                            .bottom(px(0.0))
+                            .w(move || px(panel_width.get()))
+                            .flex_col()
+                            .translate_x(move || px(offset_x.get() + drag_x.get()))
+                            .style_when(
+                                move || !reduce_motion() && !overlay_dragging.get(),
+                                move |s| {
+                                    s.transition_transform()
+                                        .duration(duration)
+                                        .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                                },
+                            )
+                            .child(content)
+                            .children(edge_grip),
+                    )
+            }
             DrawerLayoutMode::BottomSheet => {
                 let sheet_frame = frame_ref;
                 let height = computed(move || {
@@ -2882,6 +2901,7 @@ impl WorkspaceFrame {
         frame_ref: Rc<RefCell<Self>>,
         revision: ReadSignal<u64>,
         sheet_drag: Option<(Signal<f32>, Signal<bool>)>,
+        right_drag: Option<(Signal<f32>, Signal<bool>)>,
     ) -> View {
         let sink = self.state.command_sink();
         let locale = self.state.snapshot().locale;
@@ -2891,7 +2911,10 @@ impl WorkspaceFrame {
             changes.get();
             super::navigation_blocked(&guards)
         });
+        let compact = self.state.snapshot().compact.get_untracked();
         let is_sheet = stage.mode == DrawerLayoutMode::BottomSheet;
+        let is_mobile_overlay = compact && stage.mode == DrawerLayoutMode::Overlay;
+        let mobile_chrome = is_sheet || is_mobile_overlay;
         let count = stage.segments.len();
         let active_frame = frame_ref.clone();
         let active_index = computed(move || {
@@ -2982,29 +3005,46 @@ impl WorkspaceFrame {
                     text(move || locale.with(|i| i.borrow_mut().tr(title_id, &[])))
                         .min_w(px(0.0))
                         .truncate()
-                        .style_when(is_sheet, |s| s.modern_type(typography::MOBILE_SEGMENT)),
+                        .style_when(mobile_chrome, |s| s.modern_type(typography::MOBILE_SEGMENT))
+                        .style_when(
+                            move || is_mobile_overlay && active_index.get() != index,
+                            |s| s.hidden(),
+                        ),
                 );
-            if is_sheet {
+            if is_mobile_overlay {
+                seg = seg
+                    .h(px((style::mobile_touch_target() - 8.0).max(36.0)))
+                    .style_when(
+                        move || active_index.get() != index,
+                        |s| {
+                            s.flex_none()
+                                .min_w(px(44.0))
+                                .w(px(44.0))
+                                .max_w(px(44.0))
+                                .px(px(0.0))
+                        },
+                    )
+                    .style_when(
+                        move || active_index.get() == index,
+                        |s| s.flex_1().min_w(px(0.0)),
+                    );
+            } else if is_sheet {
                 seg = seg.h(px(dimension::MOBILE_TOUCH));
             }
             tabs = tabs.child(seg);
         }
-        let close_sheet = is_sheet.then(|| {
+        let close_sheet = mobile_chrome.then(|| {
             let close_sink = sink.clone();
+            let target = style::mobile_touch_target();
             nsh_base::button()
                 .test_id("drawer-sheet-close")
                 .flex_none()
-                .w(px(dimension::MOBILE_TOUCH))
-                .h(px(dimension::MOBILE_TOUCH))
+                .w(px(target))
+                .h(px(target))
                 .items_center()
                 .justify_center()
-                .rounded(px(shape::CONTROL))
+                .rounded_full()
                 .text_color(style::color(ColorRole::Muted))
-                .hover(|s| {
-                    s.bg(style::wash_surface())
-                        .text_color(style::color(ColorRole::Text))
-                })
-                .active(|s| s.bg(style::line_border()))
                 .focus_visible(|s| {
                     s.outline(px(dimension::FOCUS_RING))
                         .outline_color(style::color(ColorRole::Focus))
@@ -3020,9 +3060,24 @@ impl WorkspaceFrame {
                 })
                 .on_press(move || close_sink(HostCommand::CloseDrawer))
                 .child(
-                    style::icon("close")
-                        .size(px(dimension::ICON))
-                        .accessibility_elements_hidden(true),
+                    view()
+                        .w(px(30.0))
+                        .h(px(30.0))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .bg(style::wash_surface())
+                        .border(px(dimension::BORDER))
+                        .border_color(style::line_border())
+                        .hover(|s| {
+                            s.bg(style::tile_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .child(
+                            style::icon("close")
+                                .size(px(dimension::FILE_TREE_ICON))
+                                .accessibility_elements_hidden(true),
+                        ),
                 )
         });
         let grabber = sheet_drag.map(|(drag_y, dragging)| {
@@ -3054,18 +3109,26 @@ impl WorkspaceFrame {
             .flex_1()
             .min_h(px(0.0))
             .items_center()
-            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+            .px(px(if is_mobile_overlay {
+                space::SM + 2.0
+            } else {
+                dimension::INSPECTOR_HEADER_INSET_X
+            }))
             .gap(px(space::XS))
             .child(tabs)
             .children(close_sheet);
         if let Some((drag_y, dragging)) = sheet_drag {
             header_row = attach_sheet_drag(header_row, drag_y, dragging, sink.clone());
+        } else if let Some((drag_x, dragging)) = right_drag {
+            header_row = attach_right_drawer_drag(header_row, drag_x, dragging, sink.clone());
         }
         let header = view()
             .flex_col()
             .flex_none()
             .h(px(if is_sheet {
                 dimension::MOBILE_TOUCH + 22.0
+            } else if is_mobile_overlay {
+                style::mobile_touch_target() + 12.0
             } else {
                 dimension::PANE_HEADER
             }))
@@ -3130,13 +3193,39 @@ impl WorkspaceFrame {
             .style_when(!is_overlay && dark(), |s| {
                 s.shadow(style::canvas_shadows_for(true))
             })
-            .style_when(is_overlay && stage.mode == DrawerLayoutMode::Overlay, |s| {
-                s.border(px(dimension::BORDER))
+            .style_when(
+                is_overlay && stage.mode == DrawerLayoutMode::Overlay && !is_mobile_overlay,
+                |s| {
+                    s.border(px(dimension::BORDER))
+                        .border_color(style::surface_edge(SurfaceRole::Popover))
+                        .rounded(px(shape::PANE))
+                        .shadow(style::canvas_shadows())
+                        .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
+                },
+            )
+            .style_when(is_mobile_overlay, |s| {
+                s.border_l(px(dimension::BORDER))
+                    .border_t(px(0.0))
+                    .border_r(px(0.0))
+                    .border_b(px(0.0))
                     .border_color(style::surface_edge(SurfaceRole::Popover))
-                    .rounded(px(shape::PANE))
+                    .rounded_l(px(shape::MOBILE_PANE))
+                    .rounded_r(px(0.0))
+                    .border_curve(BorderCurve::Continuous)
+                    .pb(move || {
+                        if keyboard_height().0 > 0.0 {
+                            px(0.0)
+                        } else {
+                            safe_area().bottom
+                        }
+                    })
                     .shadow(style::canvas_shadows())
                     .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
             })
+            .style_when(
+                move || is_mobile_overlay && style::is_android(),
+                |s| s.border_curve(BorderCurve::Circular),
+            )
             .style_when(
                 is_overlay && stage.mode == DrawerLayoutMode::BottomSheet,
                 |s| {
@@ -3161,6 +3250,44 @@ pub(super) fn bottom_sheet_height(viewport_height: f32) -> f32 {
         .min(dimension::MOBILE_SHEET_MAX_HEIGHT)
         .min((viewport_height - 16.0).max(0.0))
         .max(0.0)
+}
+
+fn attach_right_drawer_drag(
+    view: View,
+    drag_x: Signal<f32>,
+    dragging: Signal<bool>,
+    sink: Rc<dyn Fn(HostCommand)>,
+) -> View {
+    let start_x = Rc::new(Cell::new(0.0_f32));
+    let grant_start = start_x.clone();
+    let move_start = start_x.clone();
+    view.claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+        let delta = request.event.gesture.delta;
+        if delta.x.0 > 7.0 && delta.x.0 > delta.y.0.abs() {
+            request.claim();
+        }
+    }))
+    .keep_touches(true)
+    .on_responder_grant(move |event: &ResponderEvent| {
+        grant_start.set(event.page.x.0);
+        dragging.set(true);
+    })
+    .on_responder_move(move |event: &ResponderEvent| {
+        let dx = (event.page.x.0 - move_start.get()).max(0.0);
+        drag_x.set(dx);
+    })
+    .on_responder_release(move |event: &ResponderEvent| {
+        let dx = (event.page.x.0 - start_x.get()).max(0.0);
+        dragging.set(false);
+        drag_x.set(0.0);
+        if dx > dimension::MOBILE_SHEET_DISMISS_THRESHOLD || event.gesture.vx > 600.0 {
+            sink(HostCommand::CloseDrawer);
+        }
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+        dragging.set(false);
+        drag_x.set(0.0);
+    })
 }
 
 fn attach_sheet_drag(

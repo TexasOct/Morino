@@ -5109,12 +5109,11 @@ function renderFontSheet() {
 
 function renderSettings() {
   const cats = [
-    ['general', '通用'],
     ['appearance', '外观'],
-    ['editor', '编辑器'],
-    ['agent', 'Agent'],
-    ['hosts', '远程主机'],
-  ]; // Desktop '快捷键' intentionally omitted on touch mobile!
+    ['syntax', '代码高亮'],
+    ['about', '关于'],
+  ]; // Mobile prunes Fonts / Shortcuts / Language / Material / OTA controls to follow system settings.
+  if (!cats.some(([k]) => k === state.settingsCat)) state.settingsCat = 'appearance';
   const bar = $('#settings-cats');
   bar.innerHTML = cats.map(([k, lb]) =>
     `<button class="cat-pill ${state.settingsCat === k ? 'active' : ''}" data-set-cat="${k}" type="button">${lb}</button>`).join('');
@@ -5148,30 +5147,7 @@ function renderSettings() {
           </div>
         </div>
       </div>
-      <div class="set-card">
-        <div class="set-card-hd">排版</div>
-        <div class="set-row-stack">
-          <span class="set-label">界面字体</span>
-          <button class="select-field" id="btn-open-font" type="button">
-            <span>${state.fontFamily}</span>
-            <svg class="ico ico-sm" style="color:var(--quiet)" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-        </div>
-        <div class="set-row">
-          <div><div class="set-label">字号</div><div class="set-desc">应用于会话与列表文字</div></div>
-          <div class="stepper">
-            <button id="fs-dec" type="button" aria-label="减小字号">−</button>
-            <span>${state.fontSize}</span>
-            <button id="fs-inc" type="button" aria-label="增大字号">+</button>
-          </div>
-        </div>
-      </div>
-      <div class="set-card">
-        <div class="set-row">
-          <div><div class="set-label">减弱动态效果</div><div class="set-desc">减少抽屉位移与波浪动画</div></div>
-          <button class="sw ${state.reduceMotion ? 'on' : ''}" id="sw-motion" type="button" aria-label="切换减弱动态效果"></button>
-        </div>
-      </div>`;
+      <div style="font-size:12px;color:var(--quiet);padding:0 6px">字体、字号、语言与快捷键均自动跟随系统设置。</div>`;
     body.querySelectorAll('[data-st-theme]').forEach((b) => b.addEventListener('click', () => {
       state.theme = b.dataset.stTheme === 'dark' ? 'dark' : 'light';
       applyThemeTokens(); renderStudioPresets(); renderSettings();
@@ -5180,27 +5156,31 @@ function renderSettings() {
       state.preset = b.dataset.stPreset;
       applyThemeTokens(); renderStudioPresets(); renderSettings();
     }));
-    body.querySelector('#btn-open-font').addEventListener('click', () => openSheet('font'));
-    body.querySelector('#fs-dec').addEventListener('click', () => { state.fontSize = Math.max(12, state.fontSize - 1); renderSettings(); });
-    body.querySelector('#fs-inc').addEventListener('click', () => { state.fontSize = Math.min(18, state.fontSize + 1); renderSettings(); });
-    body.querySelector('#sw-motion').addEventListener('click', () => { state.reduceMotion = !state.reduceMotion; renderSettings(); });
+    return;
+  }
+
+  if (state.settingsCat === 'syntax') {
+    body.innerHTML = `
+      <div class="set-card">
+        <div class="set-row">
+          <div><div class="set-label">浅色代码高亮</div><div class="set-desc">跟随外观默认 · Catppuccin Latte</div></div>
+          <span style="font-size:12px;color:var(--quiet)">默认</span>
+        </div>
+        <div class="set-row">
+          <div><div class="set-label">深色代码高亮</div><div class="set-desc">跟随外观默认 · Catppuccin Mocha</div></div>
+          <span style="font-size:12px;color:var(--quiet)">默认</span>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--quiet);padding:0 6px">移动端不提供桌面 .tmTheme 资源导入。</div>`;
     return;
   }
 
   body.innerHTML = `
     <div class="set-card">
       <div class="set-row">
-        <div><div class="set-label">触觉反馈</div><div class="set-desc">发送、切换开关与弹出抽屉时轻微震动</div></div>
-        <button class="sw ${state.hapticFeedback ? 'on' : ''}" id="sw-haptic" type="button"></button>
+        <div><div class="set-label">Morino</div><div class="set-desc">版本 0.10 · 移动端跟随系统应用商店更新</div></div>
       </div>
-      <div class="set-row">
-        <div><div class="set-label">版本与更新</div><div class="set-desc">Morino 0.10 · 已是最新版本</div></div>
-        <button class="hit-cap-btn" id="btn-check-upd" type="button"><span class="cap">检查</span></button>
-      </div>
-    </div>
-    <div style="font-size:12px;color:var(--quiet);padding:0 6px">当前分类：${cats.find((c) => c[0] === state.settingsCat)[1]}（触控手机端已自动隐藏桌面「快捷键」分类）。</div>`;
-  body.querySelector('#sw-haptic').addEventListener('click', () => { state.hapticFeedback = !state.hapticFeedback; renderSettings(); });
-  body.querySelector('#btn-check-upd').addEventListener('click', () => toast('已是最新版本'));
+    </div>`;
 }
 
 /* ============================================================================

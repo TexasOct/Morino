@@ -21,7 +21,8 @@ pub fn text_field() -> Input {
         .px(px(space::SM))
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
         .style_when(style::is_touch_layout, |s| {
-            s.min_h(px(dimension::MOBILE_TOUCH)).px(px(space::MD + 2.0))
+            s.min_h(|| px(style::mobile_touch_target()))
+                .px(px(space::MD + 2.0))
         })
         .modern_type(typography::UI)
         .text_color(style::color(ColorRole::Text))

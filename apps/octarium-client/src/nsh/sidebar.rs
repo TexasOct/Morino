@@ -921,7 +921,8 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .mt(px(space::SM))
                         .style_when(
                             move || {
-                                !has_provider_sections
+                                compact.get()
+                                    || !has_provider_sections
                                     || model.with(|m| m.selected.is_none())
                             },
                             |s| s.hidden(),

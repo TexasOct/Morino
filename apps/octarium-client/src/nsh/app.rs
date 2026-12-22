@@ -247,9 +247,12 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         empty.read(|s| {
             s.main_page().is_none()
                 && s.panes().values().all(|p| p.items.is_empty())
-                && !s.drawer_stage().visible
+                && !s.drawer_stage().is_mounted()
         })
     });
+    let drawer_mounted_state = state.clone();
+    let drawer_mounted =
+        computed(move || drawer_mounted_state.read(|s| s.drawer_stage().is_mounted()));
     let has_connection = state.link.connection.is_some();
     let page_check = state.clone();
     let showing_page = computed(move || page_check.read(|s| s.main_page().is_some()));
@@ -307,7 +310,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                     if kb > 0.0 {
                         px(kb)
                     } else if compact.get() {
-                        px(safe_area().bottom.0.max(dimension::MOBILE_INSET_BOTTOM))
+                        px(0.0)
                     } else {
                         safe_area().bottom
                     }
@@ -331,16 +334,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                         let rename_state = state.clone();
                         move || naming::resume_button(rename_state.clone(), copy).into_element()
                     },
-                ))
-                .child(when(
-                    move || {
-                        compact.get()
-                            && !overlay.get()
-                            && !showing_page.get()
-                            && !keyboard_visible.get()
-                            && has_selected_workspace.get()
-                    },
-                    move || mobile_tabs_state.mobile_tab_bar(),
                 ))
                 .child(
                     view()
@@ -370,17 +363,40 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                             view()
                                 .test_id("workspace-canvas")
                                 .relative()
+                                .flex_col()
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .min_h(px(0.0))
                                 .ml(leading_gap)
                                 .mr(gap)
                                 .mb(gap)
+                                .bg(AdaptiveColor::TRANSPARENT)
                                 .style_when(
                                     move || compact.get(),
-                                    |s| s.px(px(dimension::MOBILE_INSET_X)),
+                                    |s| {
+                                        s.rounded_t(px(shape::MOBILE_PANE))
+                                            .rounded_b(px(0.0))
+                                            .border_curve(BorderCurve::Continuous)
+                                            .bg(style::surface_fill(SurfaceRole::Canvas))
+                                            .border_t(px(dimension::BORDER))
+                                            .border_color(style::surface_edge(SurfaceRole::Canvas))
+                                            .overflow_hidden()
+                                    },
                                 )
-                                .bg(AdaptiveColor::TRANSPARENT)
+                                .style_when(
+                                    move || compact.get() && style::is_android(),
+                                    |s| s.border_curve(BorderCurve::Circular),
+                                )
+                                .child(when(
+                                    move || {
+                                        compact.get()
+                                            && !overlay.get()
+                                            && !showing_page.get()
+                                            && !keyboard_visible.get()
+                                            && has_selected_workspace.get()
+                                    },
+                                    move || mobile_tabs_state.mobile_tab_bar(),
+                                ))
                                 .child(
                                     view()
                                         .flex_col()
@@ -388,56 +404,64 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                         .min_w(px(0.0))
                                         .min_h(px(0.0))
                                         .style_when(
-                                            move || empty_overlay.get(),
-                                            |s| s.opacity(0.0),
+                                            move || !compact.get() || !drawer_mounted.get(),
+                                            |s| s.relative(),
                                         )
-                                        .child(state.mount()),
-                                )
-                                .child(when(
-                                    move || empty_overlay.get(),
-                                    move || {
-                                        let idle = idle.clone();
-                                        let loading = computed(move || {
-                                            model.with(|m| {
-                                                matches!(
-                                                    selected_link_phase(m),
-                                                    HostConnectionPhase::Connecting
-                                                        | HostConnectionPhase::Reconnecting
-                                                        | HostConnectionPhase::Syncing
-                                                ) || (matches!(
-                                                    m.status,
-                                                    Status::Connecting | Status::OpeningWorkspace
-                                                ) && m.error.is_none())
-                                            })
-                                        });
-                                        view()
-                                            .absolute()
-                                            .inset_0()
-                                            .style_when(
-                                                move || compact.get(),
-                                                |s| s.mx(px(dimension::MOBILE_INSET_X)),
-                                            )
-                                            .flex_col()
-                                            .rounded(move || {
-                                                px(if compact.get() {
-                                                    shape::MOBILE_PANE
-                                                } else {
-                                                    shape::PANE
-                                                })
-                                            })
-                                            .style_when(
-                                                move || compact.get(),
-                                                |s| s.border_curve(BorderCurve::Continuous),
-                                            )
-                                            .overflow_hidden()
-                                            .bg(style::surface_fill(SurfaceRole::Canvas))
-                                            .border(px(dimension::BORDER))
-                                            .border_color(style::surface_edge(SurfaceRole::Canvas))
-                                            .shadow(style::canvas_shadows())
-                                            .style_when(
-                                                move || dark.get(),
-                                                |s| s.shadow(style::canvas_shadows_for(true)),
-                                            )
+                                        .child(
+                                            view()
+                                                .flex_col()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .min_h(px(0.0))
+                                                .style_when(
+                                                    move || empty_overlay.get(),
+                                                    |s| s.opacity(0.0),
+                                                )
+                                                .child(state.mount()),
+                                        )
+                                        .child(when(
+                                            move || empty_overlay.get(),
+                                            move || {
+                                                let idle = idle.clone();
+                                                let loading = computed(move || {
+                                                    model.with(|m| {
+                                                        matches!(
+                                                            selected_link_phase(m),
+                                                            HostConnectionPhase::Connecting
+                                                                | HostConnectionPhase::Reconnecting
+                                                                | HostConnectionPhase::Syncing
+                                                        ) || (matches!(
+                                                            m.status,
+                                                            Status::Connecting
+                                                                | Status::OpeningWorkspace
+                                                        ) && m.error.is_none())
+                                                    })
+                                                });
+                                                view()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .flex_col()
+                                                    .overflow_hidden()
+                                                    .bg(style::surface_fill(SurfaceRole::Canvas))
+                                                    .style_when(
+                                                        move || !compact.get(),
+                                                        |s| {
+                                                            s.rounded(px(shape::PANE))
+                                                                .border(px(dimension::BORDER))
+                                                                .border_color(style::surface_edge(
+                                                                    SurfaceRole::Canvas,
+                                                                ))
+                                                                .shadow(style::canvas_shadows())
+                                                        },
+                                                    )
+                                                    .style_when(
+                                                        move || !compact.get() && dark.get(),
+                                                        |s| {
+                                                            s.shadow(style::canvas_shadows_for(
+                                                                true,
+                                                            ))
+                                                        },
+                                                    )
                                             .child(when(
                                                 move || loading.get(),
                                                 move || {
@@ -567,6 +591,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                             ))
                                     },
                                 )),
+                                ),
                         ),
                 ),
         )
@@ -652,7 +677,7 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     {
         super::updates::attach(&installed.settings, &updates, None);
         let open = signal(true);
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         nsh_core::element::desktop::on_reopen(move || open.set(true));
         main_window(open, move || {
             provide_context(updates.clone());
@@ -1815,7 +1840,7 @@ mod tests {
         assert_eq!(app.frames[&title].origin.y.0, 59.0);
         assert_eq!(
             app.frames[&canvas].size.height.0,
-            874.0 - 59.0 - dimension::MOBILE_HEADER - 34.0
+            874.0 - 59.0 - dimension::MOBILE_HEADER
         );
 
         // Open full-screen sidebar via mobile workspace trigger.
@@ -1826,9 +1851,9 @@ mod tests {
         assert!(app.back_press());
         assert!(app.labels.contains_key("Show sidebar"));
 
-        // Open tools bottom sheet.
+        // Open tools right slide-over drawer.
         press_test_id(&mut app, "mobile-tools-button");
-        assert!(app.has_test_id("drawer-bottom-sheet"));
+        assert!(app.has_test_id("drawer-right-overlay"));
         assert!(app.back_press());
 
         // Typing mode shrinks mobile header to 56pt.
@@ -1920,14 +1945,14 @@ mod tests {
         );
         assert!(is_hidden(&offline, "mobile-search-button"));
         assert!(!is_hidden(&offline, "mobile-tools-button"));
-        assert!(is_hidden(&offline, "mobile-add-button"));
+        assert!(!offline.has_test_id("mobile-add-button"));
 
         press_test_id(&mut offline, "mobile-workspace-trigger");
         assert!(is_hidden(&offline, "mobile-tools-button"));
         assert!(offline.back_press());
         assert!(!is_hidden(&offline, "mobile-tools-button"));
 
-        // Connected phone with workspace: title above subtitle, all canvas actions visible, hidden when sidebar opens.
+        // Connected phone with workspace: title above subtitle, header actions visible, '+' lives in session bar.
         let (snap, _, _, _) = connected_fixture();
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         let mut connected =
@@ -1944,21 +1969,15 @@ mod tests {
             title.page.y.0 < subtitle.page.y.0,
             "connected mobile header title must sit above metadata subtitle"
         );
-        for id in [
-            "mobile-search-button",
-            "mobile-tools-button",
-            "mobile-add-button",
-        ] {
+        for id in ["mobile-search-button", "mobile-tools-button"] {
             let width = connected.frames[&connected.ids[id]].size.width.0;
             assert_eq!(width, dimension::MOBILE_TOUCH, "{id} should be visible");
         }
+        assert!(!connected.has_test_id("mobile-add-button"));
+        assert!(connected.has_test_id("mobile-tab-add"));
 
         press_test_id(&mut connected, "mobile-workspace-trigger");
-        for id in [
-            "mobile-search-button",
-            "mobile-tools-button",
-            "mobile-add-button",
-        ] {
+        for id in ["mobile-search-button", "mobile-tools-button"] {
             assert!(
                 is_hidden(&connected, id),
                 "{id} must hide while full-screen sidebar is open"

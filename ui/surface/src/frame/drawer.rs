@@ -97,12 +97,9 @@ impl DrawerStage {
             spec.width(&context)
         });
         let gap = crate::frame::state::DIVIDER_GAP;
-        let can_fit_docked = active_range.is_none_or(|range| {
-            viewport_width + 0.01 >= tree_min_width + gap + range.min_width
-        });
-        let mode = if compact {
-            DrawerLayoutMode::BottomSheet
-        } else if viewport_width >= DOCK_THRESHOLD && can_fit_docked {
+        let can_fit_docked = active_range
+            .is_none_or(|range| viewport_width + 0.01 >= tree_min_width + gap + range.min_width);
+        let mode = if !compact && viewport_width >= DOCK_THRESHOLD && can_fit_docked {
             DrawerLayoutMode::Docked
         } else {
             DrawerLayoutMode::Overlay
@@ -119,7 +116,9 @@ impl DrawerStage {
             })
             .collect();
         let (width, min_width, max_width) = active_range
-            .map(|range| drawer_geometry(range, state, viewport_width, tree_min_width, mode))
+            .map(|range| {
+                drawer_geometry(range, state, viewport_width, tree_min_width, mode, compact)
+            })
             .unwrap_or((0.0, 0.0, 0.0));
         let visible = state.active.is_some()
             && !state.closing
@@ -172,7 +171,16 @@ fn drawer_geometry(
     viewport_width: f32,
     tree_min_width: f32,
     mode: DrawerLayoutMode,
+    compact: bool,
 ) -> (f32, f32, f32) {
+    if compact && mode == DrawerLayoutMode::Overlay && viewport_width > 0.0 {
+        let cap = (viewport_width * 0.88).min(360.0);
+        let min_w = range.min_width.min(cap);
+        let max_w = cap;
+        let requested = state.width.unwrap_or(cap);
+        let width = requested.clamp(min_w, max_w).min(viewport_width);
+        return (width, min_w, max_w);
+    }
     let min_w = range.min_width;
     let max_w = if mode == DrawerLayoutMode::Docked {
         let available =

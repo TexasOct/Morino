@@ -1,4 +1,4 @@
-use super::{Page, Section, matches_caption, sections};
+use super::{Page, Section, matches_caption, sections, sections_for};
 
 #[test]
 fn solid_only_host_omits_material_and_keeps_the_other_real_settings() {
@@ -15,6 +15,20 @@ fn solid_only_host_omits_material_and_keeps_the_other_real_settings() {
     assert_eq!(
         mobile.iter().rfind(|s| s.page() == Page::Appearance),
         Some(&Section::Accent)
+    );
+}
+
+#[test]
+fn mobile_pruned_settings_keep_only_appearance_syntax_and_about() {
+    assert_eq!(
+        sections_for(true, true).collect::<Vec<_>>(),
+        vec![
+            Section::Theme,
+            Section::Accent,
+            Section::SyntaxLight,
+            Section::SyntaxDark,
+            Section::Updates,
+        ]
     );
 }
 

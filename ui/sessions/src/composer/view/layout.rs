@@ -70,7 +70,14 @@ pub fn composer_column() -> View {
         .px(px(dimension::COMPOSER_WRAP_INSET_X))
         .pb(px(dimension::COMPOSER_WRAP_INSET_BOTTOM))
         .style_when(style::is_mobile_layout, |s| {
-            s.px(px(space::SM)).pb(px(space::SM))
+            s.px(px(space::SM)).pb(move || {
+                px(space::SM
+                    + if keyboard_height().0 > 0.0 {
+                        0.0
+                    } else {
+                        safe_area().bottom.0
+                    })
+            })
         })
         .gap(px(dimension::COMPOSER_HINT_INSET_TOP))
         .relative()
@@ -85,7 +92,11 @@ pub fn composer_surface() -> View {
             s.rounded(px(style::shape::MOBILE_COMPOSER))
                 .border_curve(BorderCurve::Continuous)
                 .border_color(style::surface_edge(style::SurfaceRole::Card))
-        });
+        })
+        .style_when(
+            || style::is_mobile_layout() && style::is_android(),
+            |s| s.border_curve(BorderCurve::Circular),
+        );
     if let Some(host) = use_context::<ComposerDensityHost>() {
         base.on_layout(move |bounds: &Bounds<Points>| host.record(bounds))
     } else {

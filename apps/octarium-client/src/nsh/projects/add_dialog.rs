@@ -534,6 +534,14 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
             };
 
             let browse_for_keys = trigger_browse.clone();
+            on_back_press(move || {
+                if host_menu_open.get_untracked() {
+                    host_menu_open.set(false);
+                } else {
+                    dismiss();
+                }
+                true
+            });
             effect(move || {
                 if !host_menu_open.get() {
                     on_key_with(
@@ -1269,7 +1277,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
             let submit_on_search = submit.clone();
             let register_from_picker = register_path.clone();
             let browse_local_btn = move || {
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 {
                     let register_from_picker = register_from_picker.clone();
                     when(
@@ -1329,14 +1337,14 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         },
                     )
                 }
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     view()
                 }
             };
 
             let browse_parent_picker = move |target_sig: Signal<String>| {
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 {
                     when(
                         move || active_is_local.get(),
@@ -1380,7 +1388,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                         },
                     )
                 }
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     let _ = target_sig;
                     view()
@@ -1395,6 +1403,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 let tab_focused = stored(Cell::new(false));
                 view()
                     .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
                     .w_full()
                     .on_layout(move |_: &Bounds<Points>| {
@@ -1467,6 +1477,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                     .child(
                         view()
                             .flex_col()
+                            .flex_shrink(1.0)
+                            .min_h(px(0.0))
                             .w_full()
                             .rounded(px(shape::CARD))
                             .bg(style::surface_fill(SurfaceRole::Card))
@@ -1474,156 +1486,181 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             .border_color(style::surface_edge(SurfaceRole::Card))
                             .overflow_hidden()
                             .child(
-                                style::quiet_scroll().h(px(268.0)).w_full().child(
-                                    view()
-                                        .flex_col()
-                                        .w_full()
-                                        .child(when(
-                                            move || {
-                                                browse_loading.get() && entries.with(Vec::is_empty)
-                                            },
-                                            move || {
-                                                view()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap(px(space::SM))
-                                                    .p(px(space::MD))
-                                                    .child(
-                                                        style::icon("loader-circle")
-                                                            .w(px(dimension::ICON))
-                                                            .h(px(dimension::ICON))
-                                                            .text_color(style::color(
-                                                                ColorRole::Muted,
-                                                            ))
-                                                            .accessibility_elements_hidden(true),
-                                                    )
-                                                    .child(
+                                style::quiet_scroll()
+                                    .max_h(move || {
+                                        px(if keyboard_height().0 > 0.0 {
+                                            148.0
+                                        } else {
+                                            248.0
+                                        })
+                                    })
+                                    .min_h(px(88.0))
+                                    .flex_shrink(1.0)
+                                    .w_full()
+                                    .child(
+                                        view()
+                                            .flex_col()
+                                            .w_full()
+                                            .child(when(
+                                                move || {
+                                                    browse_loading.get()
+                                                        && entries.with(Vec::is_empty)
+                                                },
+                                                move || {
+                                                    view()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(px(space::SM))
+                                                        .p(px(space::MD))
+                                                        .child(
+                                                            style::icon("loader-circle")
+                                                                .w(px(dimension::ICON))
+                                                                .h(px(dimension::ICON))
+                                                                .text_color(style::color(
+                                                                    ColorRole::Muted,
+                                                                ))
+                                                                .accessibility_elements_hidden(
+                                                                    true,
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            text(move || {
+                                                                tr(
+                                                                    copy,
+                                                                    T::AddProjectLoadingFolders,
+                                                                )
+                                                            })
+                                                            .modern_secondary(),
+                                                        )
+                                                },
+                                            ))
+                                            .child(when(
+                                                move || {
+                                                    !browse_loading.get()
+                                                        && entries.with(Vec::is_empty)
+                                                        && browse_error.get().is_none()
+                                                },
+                                                move || {
+                                                    view().p(px(space::MD)).child(
                                                         text(move || {
-                                                            tr(copy, T::AddProjectLoadingFolders)
+                                                            let is_valid_path =
+                                                                home_dir.with(|home| {
+                                                                    search.with(|s| {
+                                                                        resolve_typed_path(
+                                                                            s,
+                                                                            home.as_deref(),
+                                                                        )
+                                                                        .is_some()
+                                                                    })
+                                                                });
+                                                            tr(
+                                                                copy,
+                                                                if is_valid_path {
+                                                                    T::AddProjectNoSubfolders
+                                                                } else {
+                                                                    T::AddProjectNoFolders
+                                                                },
+                                                            )
                                                         })
                                                         .modern_secondary(),
                                                     )
-                                            },
-                                        ))
-                                        .child(when(
-                                            move || {
-                                                !browse_loading.get()
-                                                    && entries.with(Vec::is_empty)
-                                                    && browse_error.get().is_none()
-                                            },
-                                            move || {
-                                                view().p(px(space::MD)).child(
-                                                    text(move || {
-                                                        let is_valid_path = home_dir.with(|home| {
-                                                            search.with(|s| {
-                                                                resolve_typed_path(
-                                                                    s,
-                                                                    home.as_deref(),
-                                                                )
-                                                                .is_some()
-                                                            })
-                                                        });
-                                                        tr(
-                                                            copy,
-                                                            if is_valid_path {
-                                                                T::AddProjectNoSubfolders
-                                                            } else {
-                                                                T::AddProjectNoFolders
+                                                },
+                                            ))
+                                            .child(each(
+                                                move || {
+                                                    entries
+                                                        .get()
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .collect::<Vec<_>>()
+                                                },
+                                                |(idx, item)| {
+                                                    (*idx, item.path.as_path().to_path_buf())
+                                                },
+                                                move |item, _| {
+                                                    let (idx, entry) = item.get_untracked();
+                                                    let row_path = entry.path.to_path_buf();
+                                                    let is_selected =
+                                                        computed(move || selected_idx.get() == idx);
+                                                    let register_from_row =
+                                                        register_from_row.clone();
+                                                    let row_btn = with_guarded_availability(
+                                                        reactive_button(
+                                                            move || {
+                                                                if is_selected.get() {
+                                                                    ButtonTone::Surface
+                                                                } else {
+                                                                    ButtonTone::Ghost
+                                                                }
                                                             },
+                                                            ButtonSize::Default,
                                                         )
-                                                    })
-                                                    .modern_secondary(),
-                                                )
-                                            },
-                                        ))
-                                        .child(each(
-                                            move || {
-                                                entries
-                                                    .get()
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    .collect::<Vec<_>>()
-                                            },
-                                            |(idx, item)| (*idx, item.path.as_path().to_path_buf()),
-                                            move |item, _| {
-                                                let (idx, entry) = item.get_untracked();
-                                                let row_path = entry.path.to_path_buf();
-                                                let is_selected =
-                                                    computed(move || selected_idx.get() == idx);
-                                                let register_from_row = register_from_row.clone();
-                                                let row_btn = with_guarded_availability(
-                                                    reactive_button(
-                                                        move || {
-                                                            if is_selected.get() {
-                                                                ButtonTone::Surface
+                                                        .test_id("add-project-dir-row")
+                                                        .role(AccessibilityRole::Option)
+                                                        .accessibility_state(move || {
+                                                            AccessibilityState {
+                                                                selected: is_selected.get(),
+                                                                ..AccessibilityState::default()
+                                                            }
+                                                        })
+                                                        .w_full()
+                                                        .h(px(52.0))
+                                                        .px(px(space::MD))
+                                                        .gap(px(space::SM))
+                                                        .justify_start()
+                                                        .rounded(px(0.0))
+                                                        .on_press(move || {
+                                                            if selected_idx.get_untracked() == idx {
+                                                                if let Some(host) =
+                                                                    active_host.get_untracked()
+                                                                {
+                                                                    pending_kind.set(Tab::Existing);
+                                                                    register_from_row(
+                                                                        host,
+                                                                        row_path.clone(),
+                                                                    );
+                                                                }
                                                             } else {
-                                                                ButtonTone::Ghost
+                                                                selected_idx.set(idx);
                                                             }
-                                                        },
-                                                        ButtonSize::Default,
-                                                    )
-                                                    .test_id("add-project-dir-row")
-                                                    .role(AccessibilityRole::Option)
-                                                    .accessibility_state(move || {
-                                                        AccessibilityState {
-                                                            selected: is_selected.get(),
-                                                            ..AccessibilityState::default()
-                                                        }
-                                                    })
-                                                    .w_full()
-                                                    .h(px(52.0))
-                                                    .px(px(space::MD))
-                                                    .gap(px(space::SM))
-                                                    .justify_start()
-                                                    .rounded(px(0.0))
-                                                    .on_press(move || {
-                                                        if selected_idx.get_untracked() == idx {
-                                                            if let Some(host) =
-                                                                active_host.get_untracked()
-                                                            {
-                                                                pending_kind.set(Tab::Existing);
-                                                                register_from_row(
-                                                                    host,
-                                                                    row_path.clone(),
-                                                                );
-                                                            }
-                                                        } else {
-                                                            selected_idx.set(idx);
-                                                        }
-                                                    })
-                                                    .child(
-                                                        style::icon("folder")
-                                                            .w(px(dimension::ICON))
-                                                            .h(px(dimension::ICON))
-                                                            .flex_none()
-                                                            .text_color(style::color(
-                                                                ColorRole::Muted,
-                                                            ))
-                                                            .accessibility_elements_hidden(true),
-                                                    )
-                                                    .child(
-                                                        view()
-                                                            .flex_col()
-                                                            .flex_1()
-                                                            .min_w(px(0.0))
-                                                            .items_start()
-                                                            .child(
-                                                                text(entry.name.clone())
-                                                                    .modern_type(
-                                                                        typography::PROJECT,
+                                                        })
+                                                        .child(
+                                                            style::icon("folder")
+                                                                .w(px(dimension::ICON))
+                                                                .h(px(dimension::ICON))
+                                                                .flex_none()
+                                                                .text_color(style::color(
+                                                                    ColorRole::Muted,
+                                                                ))
+                                                                .accessibility_elements_hidden(
+                                                                    true,
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            view()
+                                                                .flex_col()
+                                                                .flex_1()
+                                                                .min_w(px(0.0))
+                                                                .items_start()
+                                                                .child(
+                                                                    text(entry.name.clone())
+                                                                        .modern_type(
+                                                                            typography::PROJECT,
+                                                                        )
+                                                                        .truncate(),
+                                                                )
+                                                                .child(
+                                                                    text(
+                                                                        entry.display_path.clone(),
                                                                     )
-                                                                    .truncate(),
-                                                            )
-                                                            .child(
-                                                                text(entry.display_path.clone())
                                                                     .modern_secondary()
                                                                     .truncate(),
-                                                            ),
-                                                    )
-                                                    .child(when(
-                                                        move || is_selected.get(),
-                                                        move || {
-                                                            keycap(
+                                                                ),
+                                                        )
+                                                        .child(when(
+                                                            move || is_selected.get(),
+                                                            move || {
+                                                                keycap(
                                                                 style::icon("corner-down-left")
                                                                     .w(px(dimension::COMPACT_ICON))
                                                                     .h(px(dimension::COMPACT_ICON))
@@ -1634,23 +1671,23 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                                         true,
                                                                     ),
                                                             )
-                                                        },
-                                                    )),
-                                                    computed(move || pending.get()),
-                                                    guarded,
-                                                );
-                                                if idx == 0 {
-                                                    view().w_full().child(row_btn)
-                                                } else {
-                                                    view()
-                                                        .w_full()
-                                                        .flex_col()
-                                                        .child(style::divider())
-                                                        .child(row_btn)
-                                                }
-                                            },
-                                        )),
-                                ),
+                                                            },
+                                                        )),
+                                                        computed(move || pending.get()),
+                                                        guarded,
+                                                    );
+                                                    if idx == 0 {
+                                                        view().w_full().child(row_btn)
+                                                    } else {
+                                                        view()
+                                                            .w_full()
+                                                            .flex_col()
+                                                            .child(style::divider())
+                                                            .child(row_btn)
+                                                    }
+                                                },
+                                            )),
+                                    ),
                             ),
                     )
             };
@@ -1661,6 +1698,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 let tab_focused = stored(Cell::new(false));
                 view()
                     .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
                     .w_full()
                     .on_layout(move |_: &Bounds<Points>| {
@@ -1768,6 +1807,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 let tab_focused = stored(Cell::new(false));
                 view()
                     .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
                     .w_full()
                     .on_layout(move |_: &Bounds<Points>| {

@@ -294,6 +294,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
             let dismiss_close = dismiss.clone();
             effect(move || {
                 let esc = esc.clone();
+                let back = esc.clone();
                 on_key_with(
                     "escape",
                     KeyOptions {
@@ -304,6 +305,10 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                     },
                     move |_| esc(),
                 );
+                on_back_press(move || {
+                    back();
+                    true
+                });
             });
             search_composing.set(false);
             let first_layout = std::cell::Cell::new(true);

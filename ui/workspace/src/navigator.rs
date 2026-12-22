@@ -192,7 +192,9 @@ impl WorkspaceNavigator {
         let secondary_target =
             host_filter.and_then(|key| model.daemons.iter().find(|d| !d.primary && d.key == key));
         let include_primary = secondary_target.is_none()
-            && (primary_daemon.is_some() || !top_level_belongs_to_secondary);
+            && (primary_daemon.is_some()
+                || (!top_level_belongs_to_secondary
+                    && (model.daemons.is_empty() || model.registry_service.is_some())));
 
         let mut groups = Vec::new();
         let mut included_primary_service: Option<ServiceId> = None;

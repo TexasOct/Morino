@@ -440,8 +440,8 @@ pub fn compact_action_button(
             .min_w(px(0.0))
             .min_h(px(ButtonSize::Dense.height()))
             .style_when(style::is_touch_layout, |s| {
-                s.min_h(px(dimension::MOBILE_TOUCH))
-                    .min_w(px(dimension::MOBILE_TOUCH))
+                s.min_h(|| px(style::mobile_touch_target()))
+                    .min_w(|| px(style::mobile_touch_target()))
             })
             .adaptive_rounded(shape::COMPOSER_CONTROL, shape::MOBILE_COMPOSER_CONTROL)
             .bg(AdaptiveColor::TRANSPARENT)

@@ -60,18 +60,39 @@ impl Page {
     }
 }
 fn compact() -> bool {
-    window().width.0 <= breakpoint::COMPACT
+    use_context::<style::MobileSurface>()
+        .map_or_else(|| window().width.0 <= breakpoint::COMPACT, |s| s.0.get())
+}
+pub(in crate::view) fn mobile_pruned() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android"))
+        || (use_context::<style::MobileSurface>().is_some_and(|surface| surface.0.get())
+            && style::is_touch_device())
 }
 const SOLID_ONLY: bool = cfg!(any(target_os = "ios", target_os = "android"));
 
+#[cfg(test)]
 fn sections(solid_only: bool) -> impl Iterator<Item = Section> {
-    Section::ALL
-        .into_iter()
-        .filter(move |section| !solid_only || *section != Section::Material)
+    sections_for(solid_only, false)
+}
+
+pub(super) fn sections_for(solid_only: bool, mobile: bool) -> impl Iterator<Item = Section> {
+    Section::ALL.into_iter().filter(move |section| {
+        (!solid_only || *section != Section::Material)
+            && (!mobile
+                || matches!(
+                    section,
+                    Section::Theme
+                        | Section::Accent
+                        | Section::SyntaxLight
+                        | Section::SyntaxDark
+                        | Section::Updates
+                ))
+    })
 }
 
 fn matches(copy: Copy, page: Page, query: &str) -> bool {
-    sections(SOLID_ONLY)
+    let pruned = mobile_pruned();
+    sections_for(SOLID_ONLY || pruned, pruned)
         .filter(|section| section.page() == page)
         .any(|section| section_matches(copy, section, query))
 }
@@ -96,7 +117,8 @@ fn first_search_result(copy: Copy, query: &str) -> Option<Section> {
     if query.is_empty() {
         return None;
     }
-    sections(SOLID_ONLY).find(|&section| {
+    let pruned = mobile_pruned();
+    sections_for(SOLID_ONLY || pruned, pruned).find(|&section| {
         section_matches(copy, section, query)
             || (section == Section::first(section.page())
                 && matches_caption(&copy.text(section.page().caption()), query))
@@ -411,15 +433,20 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
 }
 
 /// Direct children of the content column: layout origins are content-relative.
-pub(super) fn anchor(
-    panel: &SettingsPanel,
-    section: Section,
-    content: impl IntoElement,
-) -> impl IntoElement {
+pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl IntoElement) -> View {
     let document = panel.document;
     let page = section.page();
     let is_first = section == Section::first(page);
-    let is_last = sections(SOLID_ONLY).filter(|s| s.page() == page).last() == Some(section);
+    let pruned = mobile_pruned();
+    let is_last = sections_for(SOLID_ONLY || pruned, pruned)
+        .filter(|s| s.page() == page)
+        .last()
+        == Some(section);
+    let radius = if compact() {
+        style::shape::MOBILE_CARD
+    } else {
+        style::shape::CARD
+    };
     let mut card = view()
         .flex_col()
         .min_w(px(0.0))
@@ -431,7 +458,7 @@ pub(super) fn anchor(
         .child(content);
     if is_first {
         card = card
-            .rounded_t(px(style::shape::CARD))
+            .rounded_t(px(radius))
             .border_t(px(dimension::BORDER))
             .border_t_color(style::color(ColorRole::SoftBorder));
     } else {
@@ -441,7 +468,7 @@ pub(super) fn anchor(
     }
     if is_last {
         card = card
-            .rounded_b(px(style::shape::CARD))
+            .rounded_b(px(radius))
             .border_b(px(dimension::BORDER))
             .border_b_color(style::color(ColorRole::SoftBorder));
     }
@@ -519,6 +546,77 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let save = panel.clone();
     let blocked = panel.interaction_blocked();
+    let active_page = computed(move || document.active.get().page());
+    let detail = panel.detail;
+    let category_bar = when(compact, move || {
+        let mut row = view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .py(px(space::XS));
+        for target in Page::ALL {
+            if mobile_pruned() && !matches!(target, Page::Appearance | Page::Syntax | Page::About) {
+                continue;
+            }
+            let is_active = move || active_page.get() == target;
+            row = row.child(style::press_feedback(
+                nsh_base::button()
+                    .test_id(format!("settings-cat-{target:?}").to_lowercase().as_str())
+                    .flex_none()
+                    .min_h(px(36.0))
+                    .px(px(14.0))
+                    .hit_slop(nsh_core::EdgeInsets {
+                        top: px(4.0),
+                        right: px(2.0),
+                        bottom: px(4.0),
+                        left: px(2.0),
+                    })
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .border(px(dimension::BORDER))
+                    .border_color(style::line_border())
+                    .bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Muted))
+                    .selected(is_active)
+                    .selected_style(|s| {
+                        s.bg(style::color(ColorRole::Accent))
+                            .border_color(AdaptiveColor::TRANSPARENT)
+                            .text_color(style::color(ColorRole::OnAccent))
+                            .font_weight(weight::EMPHASIS)
+                    })
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || blocked.get())
+                    .on_press(move || {
+                        if !blocked.get_untracked() {
+                            document.jump(Section::first(target));
+                            detail.set(true);
+                        }
+                    })
+                    .child(
+                        text(move || copy.text(target.caption()))
+                            .modern_type(typography::SECONDARY)
+                            .text_color(move || {
+                                style::color(if is_active() {
+                                    ColorRole::OnAccent
+                                } else {
+                                    ColorRole::Muted
+                                })
+                            }),
+                    ),
+                motion::PRESS_SCALE,
+            ));
+        }
+        view()
+            .test_id("settings-mobile-categories")
+            .flex_none()
+            .w_full()
+            .mb(px(space::SM))
+            .pb(px(space::XS))
+            .border_b(px(dimension::BORDER))
+            .border_color(style::line_border())
+            .child(style::quiet_scroll_x().w_full().child(row))
+    });
     octarium_ui_kit::style::quiet_scroll()
         .test_id("settings-document")
         .element_ref(&document.viewport)
@@ -548,51 +646,63 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
                         .py(px(dimension::SETTINGS_INSET_COMPACT_Y))
                 })
+                .child(category_bar)
                 .child(anchor(&panel, Section::Theme, panel.theme()))
                 .child(anchor(
                     &panel,
                     Section::Accent,
                     super::preset::category(panel.clone()),
                 ))
-                .child((!SOLID_ONLY).then(|| {
+                .child({
+                    let pruned = mobile_pruned();
+                    (!SOLID_ONLY && !pruned).then(|| {
+                        anchor(
+                            &panel,
+                            Section::Material,
+                            super::material::controls(panel.clone()),
+                        )
+                    })
+                })
+                .child((!mobile_pruned()).then(|| {
                     anchor(
                         &panel,
-                        Section::Material,
-                        super::material::controls(panel.clone()),
+                        Section::UnifiedFont,
+                        super::fonts::row(
+                            panel.clone(),
+                            octarium_domain::settings::fonts::FontTarget::Unified,
+                        ),
                     )
                 }))
-                .child(anchor(
-                    &panel,
-                    Section::UnifiedFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::Unified,
-                    ),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::UiFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::Ui,
-                    ),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::FileFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::File,
-                    ),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::TerminalFont,
-                    super::fonts::row(
-                        panel.clone(),
-                        octarium_domain::settings::fonts::FontTarget::Terminal,
-                    ),
-                ))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::UiFont,
+                        super::fonts::row(
+                            panel.clone(),
+                            octarium_domain::settings::fonts::FontTarget::Ui,
+                        ),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::FileFont,
+                        super::fonts::row(
+                            panel.clone(),
+                            octarium_domain::settings::fonts::FontTarget::File,
+                        ),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::TerminalFont,
+                        super::fonts::row(
+                            panel.clone(),
+                            octarium_domain::settings::fonts::FontTarget::Terminal,
+                        ),
+                    )
+                }))
                 .child(anchor(
                     &panel,
                     Section::SyntaxLight,
@@ -603,21 +713,27 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     Section::SyntaxDark,
                     super::syntax::row(panel.clone(), true),
                 ))
-                .child(anchor(
-                    &panel,
-                    Section::Resources,
-                    super::syntax::resource_section(panel.clone()),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::Shortcuts,
-                    super::shortcuts::category(panel.clone()),
-                ))
-                .child(anchor(
-                    &panel,
-                    Section::Language,
-                    super::locale::category(panel.clone()),
-                ))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::Resources,
+                        super::syntax::resource_section(panel.clone()),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::Shortcuts,
+                        super::shortcuts::category(panel.clone()),
+                    )
+                }))
+                .child((!mobile_pruned()).then(|| {
+                    anchor(
+                        &panel,
+                        Section::Language,
+                        super::locale::category(panel.clone()),
+                    )
+                }))
                 .child(anchor(
                     &panel,
                     Section::Updates,

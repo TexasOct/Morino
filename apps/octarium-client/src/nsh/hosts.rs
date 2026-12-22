@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use details::{Detail, HostTarget};
 use editor::{action, localize, name_form, profile_form};
 use list::profile_list;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use list::{attached_row, local_row};
 use manager::Page;
 use nsh_core::{keymap::When, prelude::*};
@@ -119,6 +119,28 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                 },
                 move |_| dismiss(),
             );
+            let back_state = state.clone();
+            on_back_press(move || {
+                if composing() || manager.busy.get_untracked() {
+                    return true;
+                }
+                match manager.page.get_untracked() {
+                    Page::List => manager.close(),
+                    Page::PairHost {
+                        target,
+                        return_to_details,
+                    } => {
+                        manager.host_pairing.cancel(&back_state);
+                        if return_to_details {
+                            manager.inspect(target);
+                        } else {
+                            manager.show(Page::List);
+                        }
+                    }
+                    _ => manager.show(Page::List),
+                }
+                true
+            });
             let close = element_ref();
             let focused = stored(std::cell::Cell::new(false));
             let reload = state.clone();
@@ -215,7 +237,10 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         };
                                         match page {
                                             Page::List => {
-                                                #[cfg(not(target_os = "ios"))]
+                                                #[cfg(not(any(
+                                                    target_os = "ios",
+                                                    target_os = "android"
+                                                )))]
                                                 let body = body
                                                     .child(local_row(
                                                         &form_state,

@@ -55,7 +55,8 @@ pub fn field() -> nsh_core::element::Input {
         .min_w(px(0.0))
         .h(px(dimension::DIALOG_FIELD))
         .style_when(touch, |s| {
-            s.h(px(dimension::MOBILE_TOUCH)).px(px(space::MD + 2.0))
+            s.h(|| px(style::mobile_touch_target()))
+                .px(px(space::MD + 2.0))
         })
         .px(px(space::MD))
         .placeholder_color(placeholder_quiet)

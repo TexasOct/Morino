@@ -314,7 +314,7 @@ fn mobile_header_bar(
     state: &ShellState,
     copy: Locale,
     showing_page: Memo<bool>,
-    has_selected_workspace: Memo<bool>,
+    _has_selected_workspace: Memo<bool>,
     drawer_visible: Memo<bool>,
 ) -> View {
     let overlay = state.overlay;
@@ -473,8 +473,8 @@ fn mobile_header_bar(
             .child(
                 view()
                     .flex_none()
-                    .w(px(dimension::MOBILE_TOUCH))
-                    .h(px(dimension::MOBILE_TOUCH))
+                    .w(px(style::mobile_touch_target()))
+                    .h(px(style::mobile_touch_target()))
                     .items_center()
                     .justify_center()
                     .child(dynamic(move || {
@@ -559,8 +559,8 @@ fn mobile_header_bar(
         nsh_base::button()
             .test_id("mobile-search-button")
             .flex_none()
-            .w(px(dimension::MOBILE_TOUCH))
-            .h(px(dimension::MOBILE_TOUCH))
+            .w(px(style::mobile_touch_target()))
+            .h(px(style::mobile_touch_target()))
             .items_center()
             .justify_center()
             .rounded_full()
@@ -606,8 +606,8 @@ fn mobile_header_bar(
         nsh_base::button()
             .test_id("mobile-tools-button")
             .flex_none()
-            .w(px(dimension::MOBILE_TOUCH))
-            .h(px(dimension::MOBILE_TOUCH))
+            .w(px(style::mobile_touch_target()))
+            .h(px(style::mobile_touch_target()))
             .items_center()
             .justify_center()
             .rounded_full()
@@ -651,14 +651,6 @@ fn mobile_header_bar(
         motion::ICON_PRESS_SCALE,
     );
 
-    let add_button = view()
-        .flex_none()
-        .style_when(
-            move || showing_page.get() || overlay.get() || !has_selected_workspace.get(),
-            |s| s.hidden(),
-        )
-        .child(mobile_add_menu(copy, state));
-
     view()
         .test_id("mobile-header-bar")
         .flex_row()
@@ -671,7 +663,6 @@ fn mobile_header_bar(
         .child(workspace_trigger)
         .child(search_button)
         .child(tools_button)
-        .child(add_button)
 }
 
 fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
@@ -713,49 +704,6 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
                     .text_color(style::color(ColorRole::OnAccent)),
             ),
         motion::PRESS_SCALE,
-    );
-    add_menu_with_trigger(copy, state, has_entries, trigger)
-}
-
-fn mobile_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
-    let has_entries =
-        state.read(|s| !s.add_menu_entries().is_empty() || !s.tiling_launch_items().is_empty());
-    let trigger = style::press_feedback(
-        nsh_base::button()
-            .test_id("mobile-add-button")
-            .flex_none()
-            .w(px(dimension::MOBILE_TOUCH))
-            .h(px(dimension::MOBILE_TOUCH))
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
-            })
-            .disabled_style(move |s| {
-                s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))
-            })
-            .accessibility_label(move || Some(tr(copy, T::ShellAddTab).into()))
-            .active(|s| s.opacity(0.84))
-            .child(
-                view()
-                    .w(px(dimension::MOBILE_ADD_CIRCLE))
-                    .h(px(dimension::MOBILE_ADD_CIRCLE))
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(style::color(ColorRole::Accent))
-                    .shadow(style::selected_row_shadows())
-                    .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
-                    .child(
-                        style::icon("plus")
-                            .size(px(dimension::ICON))
-                            .text_color(style::color(ColorRole::OnAccent))
-                            .accessibility_elements_hidden(true),
-                    ),
-            ),
-        motion::ICON_PRESS_SCALE,
     );
     add_menu_with_trigger(copy, state, has_entries, trigger)
 }

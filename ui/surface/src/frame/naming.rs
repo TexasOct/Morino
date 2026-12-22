@@ -86,7 +86,12 @@ pub fn naming_dialog(
         move || {
             if cancellable.get() {
                 let request_dismiss = request_dismiss.clone();
+                let back_dismiss = request_dismiss.clone();
                 on_key_with("escape", key_options, move |_| request_dismiss());
+                on_back_press(move || {
+                    back_dismiss();
+                    true
+                });
             }
         }
     });

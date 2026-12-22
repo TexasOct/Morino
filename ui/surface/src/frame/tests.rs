@@ -711,7 +711,8 @@ fn drawer_segments_width_policy_and_compact_presentation() {
         frame.set_viewport([0.0, 0.0, 800.0, 600.0]);
         assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
         compact.set(true);
-        assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::BottomSheet);
+        assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
+        assert!(frame.drawer_stage().width <= 360.0);
 
         frame.close_drawer();
         assert!(!frame.drawer_stage().visible);
@@ -6639,8 +6640,8 @@ fn bottom_sheet_drawer_mounts_grabber_and_close_button_dismisses() {
             }
         }
     }
-    assert!(ids.contains_key("drawer-bottom-sheet"), "ids: {ids:?}");
-    assert!(ids.contains_key("drawer-sheet-grabber"), "ids: {ids:?}");
+    assert!(ids.contains_key("drawer-right-overlay"), "ids: {ids:?}");
+    assert!(!ids.contains_key("drawer-bottom-sheet"), "ids: {ids:?}");
     let close_id = ids["drawer-sheet-close"];
     assert!(core.component_event(
         close_id,
@@ -6660,7 +6661,7 @@ fn bottom_sheet_drawer_mounts_grabber_and_close_button_dismisses() {
     let _ = core.commit();
     assert!(
         !frame.borrow().layers.drawer.visible,
-        "close button must close bottom sheet drawer"
+        "close button must close right overlay drawer"
     );
 }
 
@@ -6746,6 +6747,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
     #[component]
     fn MobileTabsFixture() -> impl IntoElement {
         let recorder = Rc::new(Recorder::default());
@@ -6791,8 +6793,11 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
                     }),
             )
     }
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock_guard = clock.enter();
     core.mount_root(&Root::new::<MobileTabsFixture>(|| ()));
-    let mut tab_ids = Vec::<NodeId>::new();
+    let mut dropdown_id = None;
+    let mut tab_ids = Vec::<(NodeId, String)>::new();
     let mut drain_id = None;
     let mut has_bar = false;
     for _ in 0..8 {
@@ -6802,7 +6807,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
             if let MountItem::ViewProps { id, props } = item {
                 match props.test_id.as_deref() {
                     Some("mobile-tab-bar") => has_bar = true,
-                    Some("mobile-tab-item") => tab_ids.push(id),
+                    Some("mobile-session-dropdown") => dropdown_id = Some(id),
                     Some("test-drain-commands") => drain_id = Some(id),
                     _ => {}
                 }
@@ -6810,18 +6815,71 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
         }
     }
     assert!(has_bar, "mobile-tab-bar should mount");
-    assert_eq!(tab_ids.len(), 2, "two open stages should appear");
+    assert!(core.component_event(
+        dropdown_id.expect("mobile-session-dropdown"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    for _ in 0..10 {
+        let mut events = Vec::new();
+        core.take_events(&mut events);
+        for event in events {
+            match event {
+                nsh_core::element::JsEvent::LayoutListener {
+                    host,
+                    id,
+                    listener,
+                    frame,
+                } => core.component_layout(host, id, &listener, frame),
+                nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                    core.component_event(id, kind, &payload);
+                }
+                _ => {}
+            }
+        }
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item
+                && props.test_id.as_deref() == Some("mobile-tab-item")
+                && !tab_ids.iter().any(|(existing, _)| *existing == id)
+            {
+                let label = props
+                    .accessibility
+                    .label
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_owned();
+                tab_ids.push((id, label));
+            }
+        }
+    }
+    assert_eq!(
+        tab_ids.len(),
+        2,
+        "two open stages should appear in dropdown"
+    );
     let frame = CAPTURED
         .with(|slot| slot.borrow_mut().take())
         .expect("frame");
     let stages_before = frame.borrow().state.stages().len();
     let panes_before = frame.borrow().state.panes().len();
     let active_before = frame.borrow().state.active_stage();
+    let stage_ids: Vec<_> = frame.borrow().state.stages().iter().map(|s| s.id).collect();
+    let (target_tab, _) = tab_ids
+        .iter()
+        .find(|(_, label)| label.contains("First"))
+        .expect("First tab in mobile dropdown");
+    let target_tab = *target_tab;
     assert!(core.component_event(
-        tab_ids[0],
+        target_tab,
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
+    let queued = frame.borrow().state.queued_commands();
+    core.run_component_tasks();
+    let _ = core.commit();
     assert!(core.component_event(
         drain_id.expect("drain button"),
         nsh_core::EventKind::Press,
@@ -6832,7 +6890,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
     assert_ne!(
         frame.borrow().state.active_stage(),
         active_before,
-        "pressing first mobile tab should switch active stage"
+        "pressing non-active mobile tab in dropdown should switch active stage (stages={stage_ids:?}, tab_ids={tab_ids:?}, target={target_tab:?}, queued_after_press={queued}, active_before={active_before})"
     );
     assert_eq!(frame.borrow().state.stages().len(), stages_before);
     assert_eq!(frame.borrow().state.panes().len(), panes_before);
@@ -6887,7 +6945,7 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
         for item in batch.items {
             match item {
                 MountItem::ViewProps { id, props }
-                    if props.test_id.as_deref() == Some("mobile-tab-item") =>
+                    if props.test_id.as_deref() == Some("mobile-session-dropdown") =>
                 {
                     tab_id = Some(id);
                 }
@@ -6898,17 +6956,19 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
             }
         }
     }
-    let tab = core.measure(tab_id.expect("mobile-tab-item")).unwrap();
+    let tab = core
+        .measure(tab_id.expect("mobile-session-dropdown"))
+        .unwrap();
     let label = core.measure(text_id.expect("tab label")).unwrap();
     let leading_offset = label.page.x.0 - tab.page.x.0;
     assert!(
         leading_offset < tab.frame.size.width.0 / 4.0,
-        "mobile tab content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
+        "mobile session dropdown content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
     );
 }
 
 #[test]
-fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
+fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
     struct ResourceListProvider {
         resources: Rc<RefCell<Vec<crate::plugin::WorkspaceResourceSummary>>>,
     }
@@ -6916,6 +6976,10 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
         fn descriptor(&self) -> PanelDescriptor {
             PanelDescriptor::new("mock.list", SurfaceSlot::Tiling, MountMode::Inline)
                 .primary_candidate(true)
+                .with_launcher(
+                    octarium_i18n::message::MessageId::WorkspaceNewTab,
+                    "message-square",
+                )
         }
         fn workspace_resources(&self) -> Vec<crate::plugin::WorkspaceResourceSummary> {
             self.resources.borrow().clone()
@@ -7018,41 +7082,27 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
             )
     }
     core.mount_root(&Root::new::<MobileOverflowFixture>(|| ()));
-    let mut alert_present = false;
-    let mut actions_id = None;
+    let mut dropdown_id = None;
+    let mut add_id = None;
     let mut drain_id = None;
-    let mut pending_item_id = None;
-    let mut parents = std::collections::HashMap::<NodeId, NodeId>::new();
-    let mut pending_text_id = None;
+    let mut saw_pending_history = false;
+    let mut add_item_id = None;
     for _ in 0..8 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            match item {
-                MountItem::Insert { parent, child, .. } => {
-                    parents.insert(child, parent);
+            if let MountItem::ViewProps { id, props } = item {
+                match props.test_id.as_deref() {
+                    Some("mobile-session-dropdown") => dropdown_id = Some(id),
+                    Some("mobile-tab-add") => add_id = Some(id),
+                    Some("test-drain-commands") => drain_id = Some(id),
+                    _ => {}
                 }
-                MountItem::ViewProps { id, props } => {
-                    if props.accessibility.label.as_deref() == Some("Pending approval session") {
-                        pending_item_id = Some(id);
-                    }
-                    match props.test_id.as_deref() {
-                        Some("mobile-tab-actions-alert") => alert_present = true,
-                        Some("mobile-tab-actions") => actions_id = Some(id),
-                        Some("test-drain-commands") => drain_id = Some(id),
-                        _ => {}
-                    }
-                }
-                _ => {}
             }
         }
     }
-    assert!(
-        alert_present,
-        "unopened attention resource should show alert dot on mobile-tab-actions"
-    );
     assert!(core.component_event(
-        actions_id.expect("actions button"),
+        dropdown_id.expect("mobile-session-dropdown"),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
@@ -7061,45 +7111,39 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            match item {
-                MountItem::Insert { parent, child, .. } => {
-                    parents.insert(child, parent);
-                }
-                MountItem::ViewProps { id, props }
-                    if props.accessibility.label.as_deref() == Some("Pending approval session") =>
-                {
-                    pending_item_id = Some(id);
-                }
-                MountItem::Text { id, text, .. } if text.text == "Pending approval session" => {
-                    pending_text_id = Some(id);
-                }
-                _ => {}
+            if let MountItem::Text { text, .. } = item
+                && text.text == "Pending approval session"
+            {
+                saw_pending_history = true;
             }
         }
     }
-    let item_id = pending_item_id
-        .or_else(|| {
-            let mut cur = pending_text_id?;
-            while let Some(&parent) = parents.get(&cur) {
-                if core.component_event(
-                    parent,
-                    nsh_core::EventKind::Press,
-                    &nsh_core::EventPayload::None,
-                ) {
-                    return Some(parent);
-                }
-                cur = parent;
+    assert!(
+        !saw_pending_history,
+        "unopened history resources must not appear in mobile session dropdown"
+    );
+    assert!(core.component_event(
+        add_id.expect("mobile-tab-add"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    for _ in 0..10 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item
+                && props.test_id.as_deref() == Some("mobile-add-menu-item")
+            {
+                add_item_id = Some(id);
             }
-            None
-        })
-        .expect("unopened session should appear in overflow menu");
-    if pending_item_id.is_some() {
-        assert!(core.component_event(
-            item_id,
-            nsh_core::EventKind::Press,
-            &nsh_core::EventPayload::None,
-        ));
+        }
     }
+    assert!(core.component_event(
+        add_item_id.expect("mobile-add-menu-item should mount in add popover"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
     core.run_component_tasks();
     let _ = core.commit();
     assert!(core.component_event(
@@ -7112,16 +7156,10 @@ fn mobile_tab_bar_exposes_unopened_workspace_resources_and_opens_on_select() {
     let frame = CAPTURED
         .with(|slot| slot.borrow_mut().take())
         .expect("frame");
-    let active_leaf = frame.borrow().state.active_leaf();
-    let selected = frame
-        .borrow()
-        .state
-        .pane(active_leaf)
-        .and_then(|p| p.selected.clone());
     assert_eq!(
-        selected,
-        Some(ResourceKey::new("mock.list", "pending")),
-        "selecting unopened resource should open and focus it"
+        frame.borrow().state.stages().len(),
+        2,
+        "selecting item in mobile add popover should open a new stage"
     );
 }
 

@@ -1145,19 +1145,25 @@ fn user_message(
                             .border_color(style::color(ColorRole::UserMessageBorder))
                             .modern_type(typography::USER_MESSAGE)
                             .font_weight(style::weight::USER_MESSAGE)
-                            .style_when(style::is_mobile_layout, |s| {
-                                s.px(px(18.0))
-                                    .py(px(12.0))
-                                    .modern_type(typography::MOBILE_USER_MESSAGE)
-                            })
-                            .text_color(style::color(ColorRole::Text))
                             .rounded_tl(px(style::shape::MESSAGE))
                             .rounded_tr(px(style::shape::MESSAGE))
                             .rounded_bl(px(style::shape::MESSAGE))
                             .rounded_br(px(style::shape::MESSAGE_TAIL))
-                            .style_when(style::is_touch_layout, |s| {
-                                s.border_curve(BorderCurve::Continuous)
+                            .style_when(style::is_mobile_layout, |s| {
+                                s.px(px(16.0))
+                                    .py(px(10.0))
+                                    .modern_type(typography::MOBILE_USER_MESSAGE)
+                                    .rounded_tl(px(style::shape::MOBILE_MESSAGE))
+                                    .rounded_tr(px(style::shape::MOBILE_MESSAGE))
+                                    .rounded_bl(px(style::shape::MOBILE_MESSAGE))
+                                    .rounded_br(px(style::shape::MESSAGE_TAIL))
+                                    .border_curve(BorderCurve::Continuous)
                             })
+                            .style_when(
+                                || style::is_mobile_layout() && style::is_android(),
+                                |s| s.border_curve(BorderCurve::Circular),
+                            )
+                            .text_color(style::color(ColorRole::Text))
                             .style_when(
                                 move || style_kind == RowStyle::Session,
                                 |s| {
@@ -1165,6 +1171,11 @@ fn user_message(
                                         .max_w(nsh_core::geometry::relative(
                                             dimension::USER_MESSAGE_FRACTION,
                                         ))
+                                        .style_when(style::is_mobile_layout, |s| {
+                                            s.max_w(nsh_core::geometry::relative(
+                                                dimension::MOBILE_USER_MESSAGE_FRACTION,
+                                            ))
+                                        })
                                         .ml(auto())
                                 },
                             )

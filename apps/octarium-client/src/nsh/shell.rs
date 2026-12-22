@@ -508,9 +508,10 @@ impl ShellState {
 
     pub fn mount(&self) -> impl IntoElement {
         let resize = self.clone();
+        let compact = self.compact;
         let content = WorkspaceFrame::mount(self.frame.clone(), self.revision.read_only());
         view()
-            .relative()
+            .style_when(move || !compact.get(), |s| s.relative())
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))

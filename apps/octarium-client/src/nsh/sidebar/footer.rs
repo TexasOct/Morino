@@ -51,8 +51,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                     .style_when(
                         move || compact.get(),
                         |s| {
-                            s.w(px(dimension::MOBILE_TOUCH))
-                                .h(px(dimension::MOBILE_TOUCH))
+                            s.w(|| px(style::mobile_touch_target()))
+                                .h(|| px(style::mobile_touch_target()))
                         },
                     )
                     .disabled(move || archive_disabled.get()),
@@ -81,8 +81,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(dimension::MOBILE_TOUCH))
-                            .h(px(dimension::MOBILE_TOUCH))
+                        s.w(|| px(style::mobile_touch_target()))
+                            .h(|| px(style::mobile_touch_target()))
                     },
                 )
                 .disabled_style(|s| s.opacity(1.0))
@@ -104,8 +104,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(dimension::MOBILE_TOUCH))
-                            .h(px(dimension::MOBILE_TOUCH))
+                        s.w(|| px(style::mobile_touch_target()))
+                            .h(|| px(style::mobile_touch_target()))
                     },
                 )
                 .disabled_style(|s| s.opacity(1.0))
@@ -131,7 +131,16 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
             .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
             .style_when(
                 move || compact.get(),
-                |s| s.px(px(space::LG)).py(px(space::SM)),
+                |s| {
+                    s.px(px(space::LG)).pt(px(space::SM)).pb(move || {
+                        px(space::SM
+                            + if keyboard_height().0 > 0.0 {
+                                0.0
+                            } else {
+                                safe_area().bottom.0
+                            })
+                    })
+                },
             )
             .child(when(
                 move || model.with(|m| !m.connected && m.error.is_some() && !m.reconnect.active),

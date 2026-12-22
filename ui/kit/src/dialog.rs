@@ -110,6 +110,14 @@ pub fn overlay(layer: i32) -> View {
         .pl(move || px(gutter() + safe_area().left.0))
         .pr(move || px(gutter() + safe_area().right.0))
         .pb(move || px(gutter() + keyboard_height().0.max(safe_area().bottom.0)))
+        .style_when(style::is_mobile_layout, |s| {
+            s.items_stretch()
+                .justify_end()
+                .pt(move || px(safe_area().top.0 + space::MD))
+                .pl(px(0.0))
+                .pr(px(0.0))
+                .pb(move || px(keyboard_height().0))
+        })
 }
 
 pub fn gutter() -> f32 {
@@ -166,6 +174,27 @@ pub fn card(width: f32) -> View {
         .border(px(dimension::BORDER))
         .border_color(style::surface_edge(SurfaceRole::Modal))
         .adaptive_rounded(shape::DIALOG, shape::MOBILE_DIALOG)
+        .style_when(style::is_mobile_layout, |s| {
+            s.w_full()
+                .max_h(percentage(0.92))
+                .rounded_t(px(shape::MOBILE_SHEET))
+                .rounded_b(px(0.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_b(px(0.0))
+                .border_l(px(0.0))
+                .border_r(px(0.0))
+                .pb(move || {
+                    if keyboard_height().0 > 0.0 {
+                        px(space::MD)
+                    } else {
+                        px(safe_area().bottom.0.max(space::MD))
+                    }
+                })
+        })
+        .style_when(
+            || style::is_mobile_layout() && style::is_android(),
+            |s| s.border_curve(BorderCurve::Circular),
+        )
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
         .overflow_hidden()
@@ -218,7 +247,7 @@ pub fn close_button() -> ButtonElement {
     icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
         .size(px(dimension::DIALOG_CLOSE))
         .style_when(style::is_touch_layout, |s| {
-            s.size(px(dimension::MOBILE_TOUCH))
+            s.size(|| px(style::mobile_touch_target()))
                 .rounded_full()
                 .bg(style::wash_surface())
         })
@@ -237,12 +266,16 @@ pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
         .h(px(dimension::DIALOG_ACTION))
         .style_when(touch, |s| {
             s.h(px(dimension::MOBILE_DIALOG_ACTION))
-                .min_w(px(dimension::MOBILE_TOUCH))
+                .min_w(|| px(style::mobile_touch_target()))
                 .px(px(space::LG))
                 .rounded(px(shape::MOBILE_DIALOG_ACTION))
                 .border_curve(BorderCurve::Continuous)
                 .modern_type(typography::SEGMENTED)
         })
+        .style_when(
+            || touch() && style::is_android(),
+            |s| s.border_curve(BorderCurve::Circular),
+        )
         .px(px(space::MD))
         .modern_type(typography::TAB)
         .font_weight(weight::MEDIUM)
@@ -254,12 +287,16 @@ pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonEl
         .h(px(dimension::DIALOG_ACTION))
         .style_when(touch, |s| {
             s.h(px(dimension::MOBILE_DIALOG_ACTION))
-                .min_w(px(dimension::MOBILE_TOUCH))
+                .min_w(|| px(style::mobile_touch_target()))
                 .px(px(space::LG))
                 .rounded(px(shape::MOBILE_DIALOG_ACTION))
                 .border_curve(BorderCurve::Continuous)
                 .modern_type(typography::SEGMENTED)
         })
+        .style_when(
+            || touch() && style::is_android(),
+            |s| s.border_curve(BorderCurve::Circular),
+        )
         .px(px(space::MD))
         .modern_type(typography::TAB)
         .font_weight(weight::MEDIUM)
@@ -319,6 +356,13 @@ pub fn confirm_dialog(
 ) -> impl IntoElement {
     let on_cancel = std::rc::Rc::new(on_cancel);
     let backdrop_cancel = on_cancel.clone();
+    let back_cancel = on_cancel.clone();
+    on_back_press(move || {
+        if !pending() {
+            back_cancel();
+        }
+        true
+    });
     let cancel_ref = element_ref();
     let focused = std::cell::Cell::new(false);
     let mut card_view = card(460.0)

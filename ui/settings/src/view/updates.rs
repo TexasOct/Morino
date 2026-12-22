@@ -538,6 +538,9 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .child(text(label))
                 .into_element()
         } else {
+            if super::navigation::mobile_pruned() && model.check.is_none() {
+                return view().hidden().into_element();
+            }
             let checking = matches!(model.status, UpdateStatus::Checking);
             let unavailable = model.check.is_none() || checking;
             let label_id = match model.status {
@@ -712,9 +715,10 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             ),
         );
 
+    let pruned = super::navigation::mobile_pruned();
     view()
         .flex_col()
         .child(hero)
-        .child(channel_row)
-        .child(automatic_row)
+        .children((!pruned).then_some(channel_row))
+        .children((!pruned).then_some(automatic_row))
 }

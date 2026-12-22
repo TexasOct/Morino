@@ -13,7 +13,14 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .flex_wrap()
         .w(px(dimension::SETTINGS_CHOICES))
         .max_w(percentage(1.0))
-        .gap(px(10.0));
+        .gap(px(10.0))
+        .style_when(
+            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+            |s| s.w_full(),
+        )
+        .style_when(super::navigation::mobile_pruned, |s| {
+            s.gap(px(0.0)).gap_y(px(space::XS))
+        });
     for preset in ThemePreset::ALL {
         options = options.child(option(panel.clone(), preset));
     }
@@ -37,6 +44,15 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
         .min_w(px(dimension::SETTINGS_SWATCH_OPTION))
         .px(px(2.0))
         .py(px(space::XS))
+        .style_when(super::navigation::mobile_pruned, |s| {
+            s.w(percentage(0.25))
+                .min_w(px(64.0))
+                .min_h(px(style::mobile_touch_target()))
+                .px(px(4.0))
+                .py(px(space::SM))
+                .rounded(px(style::shape::MOBILE_ROW))
+                .border_curve(style::mobile_border_curve())
+        })
         // A swatch is a circular choice, not a rectangular selectable card.
         .border(px(0.0))
         .bg(AdaptiveColor::TRANSPARENT)
@@ -69,6 +85,9 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(dimension::SETTINGS_SWATCH))
+                        .style_when(super::navigation::mobile_pruned, |s| {
+                            s.w(px(34.0)).h(px(34.0)).rounded_full()
+                        })
                         .border(px(dimension::BORDER))
                         .border_color(style::color(if palette.swatch_strong_border {
                             ColorRole::InputBorder

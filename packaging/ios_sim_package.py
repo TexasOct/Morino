@@ -105,6 +105,7 @@ def info_plist():
     sdk = sdk_version()
     return {
         "CFBundleDevelopmentRegion": "en",
+        "CFBundleLocalizations": ["en", "zh-Hans"],
         "CFBundleDisplayName": "Morino",
         "CFBundleExecutable": EXECUTABLE,
         "CFBundleIcons": {

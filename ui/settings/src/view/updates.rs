@@ -257,6 +257,15 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             .overflow_hidden()
             .px(px(7.0))
             .py(px(2.0))
+            .style_when(style::is_touch_layout, |s| {
+                s.min_h(px(32.0)).px(px(10.0)).py(px(4.0))
+            })
+            .hit_slop(nsh_core::EdgeInsets {
+                top: px(6.0),
+                right: px(4.0),
+                bottom: px(6.0),
+                left: px(4.0),
+            })
             .rounded(px(shape::CONTROL))
             .bg(style::color(ColorRole::Raised))
             .border(px(dimension::BORDER))
@@ -578,6 +587,18 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         }
     });
 
+    let pruned = super::navigation::mobile_pruned();
+    let show_status_line = move || {
+        !pruned
+            || updates.with(|model| {
+                !matches!(model.status, UpdateStatus::Disabled)
+                    || model.check.is_some()
+                    || model.primary.is_some()
+            })
+    };
+    let show_action_slot = move || {
+        !pruned || updates.with(|model| model.primary.is_some() || model.check.is_some())
+    };
     let hero = view()
         .relative()
         .overflow_hidden()
@@ -621,7 +642,10 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                 )
                                 .child(version_pill),
                         )
-                        .child(status_line),
+                        .child(status_line.style_when(
+                            move || !show_status_line(),
+                            |s| s.hidden(),
+                        )),
                 ),
         )
         .child(
@@ -630,6 +654,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .flex_none()
                 .items_center()
                 .justify_end()
+                .style_when(move || !show_action_slot(), |s| s.hidden())
                 .child(action_button),
         )
         .child(edge_progress_bar(
@@ -715,7 +740,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             ),
         );
 
-    let pruned = super::navigation::mobile_pruned();
     view()
         .flex_col()
         .child(hero)

@@ -563,6 +563,29 @@ impl TabStripSignature {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FloatingDrawerMotion {
+    offset_x: Signal<f32>,
+    offset_y: Signal<f32>,
+    scrim_opacity: Signal<f32>,
+    entering: Signal<bool>,
+    animating: Signal<bool>,
+    portal: Signal<bool>,
+}
+
+impl FloatingDrawerMotion {
+    fn new(initially_open: bool) -> Self {
+        Self {
+            offset_x: signal(0.0_f32),
+            offset_y: signal(0.0_f32),
+            scrim_opacity: signal(if initially_open { 1.0_f32 } else { 0.0_f32 }),
+            entering: signal(true),
+            animating: signal(false),
+            portal: signal(false),
+        }
+    }
+}
+
 /// The engine a client mounts: state plus its one retained host.
 pub struct WorkspaceFrame {
     pub(super) state: FrameState,
@@ -576,6 +599,7 @@ pub struct WorkspaceFrame {
     last_main_page: Option<InstanceKey>,
     last_pending_close: usize,
     drag_motion: Rc<Cell<Option<DragMotion>>>,
+    floating_drawer_motion: Rc<Cell<Option<FloatingDrawerMotion>>>,
     pub(super) top_strip_page_geometry: Rc<RefCell<TopStripGeometry>>,
 }
 
@@ -600,6 +624,7 @@ impl WorkspaceFrame {
             last_main_page,
             last_pending_close,
             drag_motion: Rc::new(Cell::new(None)),
+            floating_drawer_motion: Rc::new(Cell::new(None)),
             top_strip_page_geometry: Rc::new(RefCell::new(TopStripGeometry::default())),
         }
     }
@@ -644,6 +669,17 @@ impl WorkspaceFrame {
         } else {
             let motion = DragMotion::new();
             self.drag_motion.set(Some(motion));
+            motion
+        }
+    }
+
+    fn ensure_floating_drawer_motion(&self) -> FloatingDrawerMotion {
+        if let Some(motion) = self.floating_drawer_motion.get() {
+            motion
+        } else {
+            let initially_open = self.layers.drawer.visible && self.state.main_page().is_none();
+            let motion = FloatingDrawerMotion::new(initially_open);
+            self.floating_drawer_motion.set(Some(motion));
             motion
         }
     }
@@ -762,6 +798,61 @@ impl WorkspaceFrame {
         revision: ReadSignal<u64>,
     ) -> AnyElement {
         super::tab_strip::mount_mobile_tab_controls(frame, revision)
+    }
+
+    /// Mount the mobile full-screen right drawer at the shell root so it covers
+    /// the top safe area and header bar.
+    pub fn mount_mobile_drawer(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
+        let (drawer_motion, compact) = {
+            let f = frame.borrow();
+            let motion = f.ensure_floating_drawer_motion();
+            motion.portal.set(true);
+            (motion, f.state.snapshot().compact)
+        };
+        let panel_width_frame = frame.clone();
+        let drawer_panel_width = computed(move || {
+            revision.get();
+            panel_width_frame.borrow().layers.drawer.effective_width()
+        });
+        let closing_frame = frame.clone();
+        let drawer_closing = computed(move || {
+            revision.get();
+            closing_frame.borrow().layers.drawer.closing
+        });
+        let portal_key = frame.clone();
+        let portal_drawer = frame;
+        each(
+            move || {
+                revision.get();
+                vec![(compact.get(), portal_key.borrow().drawer_version)]
+            },
+            |id| *id,
+            move |key, _| {
+                let (is_compact, _) = key.get_untracked();
+                if !is_compact {
+                    return view().hidden();
+                }
+                let frame = portal_drawer.borrow();
+                let stage = &frame.layers.drawer;
+                if stage.is_mounted()
+                    && stage.mode.is_overlay()
+                    && frame.state.main_page().is_none()
+                {
+                    frame.floating_drawer_layer(
+                        stage,
+                        portal_drawer.clone(),
+                        revision,
+                        drawer_panel_width,
+                        drawer_closing,
+                        drawer_motion,
+                        true,
+                    )
+                } else {
+                    view().hidden()
+                }
+            },
+        )
+        .into_element()
     }
 
     /// Keep native bodies outside the changing chrome. A new projection
@@ -1284,15 +1375,13 @@ impl WorkspaceFrame {
         };
 
         let initial_motion = read_motion_state(&drawer.borrow());
-        let floating_offset_x = signal(0.0_f32);
-        let floating_offset_y = signal(0.0_f32);
-        let floating_scrim_opacity =
-            signal(if initial_motion.visible && initial_motion.main_page_none {
-                1.0_f32
-            } else {
-                0.0_f32
-            });
-        let floating_entering = signal(true);
+        let drawer_motion = drawer.borrow().ensure_floating_drawer_motion();
+        let floating_offset_x = drawer_motion.offset_x;
+        let floating_offset_y = drawer_motion.offset_y;
+        let floating_scrim_opacity = drawer_motion.scrim_opacity;
+        let floating_entering = drawer_motion.entering;
+        let floating_animating = drawer_motion.animating;
+        let floating_portal = drawer_motion.portal;
         let enter_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
             Rc::new(RefCell::new(None));
         let close_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
@@ -1333,6 +1422,7 @@ impl WorkspaceFrame {
                 if let Some(handle) = motion_close.borrow_mut().take() {
                     handle.cancel();
                 }
+                floating_animating.set(false);
                 floating_offset_x.set(0.0);
                 floating_offset_y.set(0.0);
                 floating_scrim_opacity.set(if now.visible && now.main_page_none {
@@ -1353,6 +1443,7 @@ impl WorkspaceFrame {
                 if now.closing {
                     sink(HostCommand::FinishCloseDrawer);
                 }
+                floating_animating.set(false);
                 floating_offset_x.set(0.0);
                 floating_offset_y.set(0.0);
                 floating_scrim_opacity.set(0.0);
@@ -1367,6 +1458,7 @@ impl WorkspaceFrame {
                 if let Some(handle) = motion_close.borrow_mut().take() {
                     handle.cancel();
                 }
+                floating_animating.set(false);
                 sink(HostCommand::FinishCloseDrawer);
                 return;
             }
@@ -1381,6 +1473,7 @@ impl WorkspaceFrame {
                 }
                 floating_entering.set(true);
                 if reduce_motion() {
+                    floating_animating.set(false);
                     floating_offset_x.set(0.0);
                     floating_offset_y.set(0.0);
                     floating_scrim_opacity.set(1.0);
@@ -1394,37 +1487,54 @@ impl WorkspaceFrame {
                                 )),
                                 ..nsh_core::LayoutAnimation::default()
                             });
+                            floating_animating.set(false);
                             floating_offset_x.set(0.0);
                             floating_offset_y.set(0.0);
                             floating_scrim_opacity.set(1.0);
                         }
                         DrawerLayoutMode::Overlay => {
+                            let slide_w =
+                                if compact.get_untracked() && floating_portal.get_untracked() {
+                                    window().width.0.max(now.width).max(320.0)
+                                } else {
+                                    now.width
+                                };
                             if prev.closing {
+                                floating_animating.set(true);
                                 floating_offset_x.set(0.0);
                                 floating_scrim_opacity.set(1.0);
                             } else {
-                                floating_offset_x.set(now.width);
+                                floating_animating.set(false);
+                                floating_offset_x.set(slide_w);
                                 floating_scrim_opacity.set(0.0);
-                                *motion_enter.borrow_mut() =
-                                    Some(set_timeout(Duration::ZERO, move || {
+                                *motion_enter.borrow_mut() = Some(set_timeout(
+                                    Duration::from_millis(16),
+                                    move || {
+                                        floating_animating.set(true);
                                         floating_offset_x.set(0.0);
                                         floating_scrim_opacity.set(1.0);
-                                    }));
+                                    },
+                                ));
                             }
                         }
                         DrawerLayoutMode::BottomSheet => {
                             if prev.closing {
+                                floating_animating.set(true);
                                 floating_offset_y.set(0.0);
                                 floating_scrim_opacity.set(1.0);
                             } else {
                                 let sheet_h = bottom_sheet_height(now.viewport_height).max(1.0);
+                                floating_animating.set(false);
                                 floating_offset_y.set(sheet_h);
                                 floating_scrim_opacity.set(0.0);
-                                *motion_enter.borrow_mut() =
-                                    Some(set_timeout(Duration::ZERO, move || {
+                                *motion_enter.borrow_mut() = Some(set_timeout(
+                                    Duration::from_millis(16),
+                                    move || {
+                                        floating_animating.set(true);
                                         floating_offset_y.set(0.0);
                                         floating_scrim_opacity.set(1.0);
-                                    }));
+                                    },
+                                ));
                             }
                         }
                     }
@@ -1442,9 +1552,11 @@ impl WorkspaceFrame {
                 }
                 floating_entering.set(false);
                 if reduce_motion() {
+                    floating_animating.set(false);
                     sink(HostCommand::FinishCloseDrawer);
                     return;
                 }
+                floating_animating.set(true);
                 match now.mode {
                     DrawerLayoutMode::Docked => {
                         animate_layout(nsh_core::LayoutAnimation {
@@ -1456,7 +1568,13 @@ impl WorkspaceFrame {
                         });
                     }
                     DrawerLayoutMode::Overlay => {
-                        floating_offset_x.set(now.width);
+                        let slide_w =
+                            if compact.get_untracked() && floating_portal.get_untracked() {
+                                window().width.0.max(now.width).max(320.0)
+                            } else {
+                                now.width
+                            };
+                        floating_offset_x.set(slide_w);
                         floating_scrim_opacity.set(0.0);
                     }
                     DrawerLayoutMode::BottomSheet => {
@@ -1492,6 +1610,7 @@ impl WorkspaceFrame {
                 if let Some(handle) = motion_close.borrow_mut().take() {
                     handle.cancel();
                 }
+                floating_animating.set(false);
                 floating_offset_x.set(0.0);
                 floating_offset_y.set(0.0);
                 floating_scrim_opacity.set(0.0);
@@ -1565,6 +1684,7 @@ impl WorkspaceFrame {
                                 revision,
                                 None,
                                 None,
+                                false,
                             ))
                     } else {
                         view().hidden()
@@ -1581,10 +1701,17 @@ impl WorkspaceFrame {
         let floating_layer = each(
             move || {
                 revision.get();
-                vec![floating_key.borrow().drawer_version]
+                vec![(
+                    floating_portal.get() && compact.get(),
+                    floating_key.borrow().drawer_version,
+                )]
             },
             |id| *id,
-            move |_, _| {
+            move |key, _| {
+                let (portaled, _) = key.get_untracked();
+                if portaled {
+                    return view().hidden();
+                }
                 let frame = floating_drawer.borrow();
                 let stage = &frame.layers.drawer;
                 if stage.is_mounted()
@@ -1597,10 +1724,8 @@ impl WorkspaceFrame {
                         revision,
                         drawer_panel_width,
                         drawer_closing,
-                        floating_offset_x,
-                        floating_offset_y,
-                        floating_scrim_opacity,
-                        floating_entering,
+                        drawer_motion,
+                        false,
                     )
                 } else {
                     view().hidden()
@@ -2738,11 +2863,14 @@ impl WorkspaceFrame {
         revision: ReadSignal<u64>,
         panel_width: Memo<f32>,
         closing: Memo<bool>,
-        offset_x: Signal<f32>,
-        offset_y: Signal<f32>,
-        scrim_opacity: Signal<f32>,
-        entering: Signal<bool>,
+        motion: FloatingDrawerMotion,
+        portal_full_screen: bool,
     ) -> View {
+        let offset_x = motion.offset_x;
+        let offset_y = motion.offset_y;
+        let scrim_opacity = motion.scrim_opacity;
+        let entering = motion.entering;
+        let animating = motion.animating;
         let drag_x = signal(0.0_f32);
         let overlay_dragging = signal(false);
         let drag_y = signal(0.0_f32);
@@ -2756,12 +2884,15 @@ impl WorkspaceFrame {
             revision,
             is_sheet.then_some((drag_y, sheet_dragging)),
             is_mobile_overlay.then_some((drag_x, overlay_dragging)),
+            portal_full_screen,
         );
         let sink = self.state.command_sink();
         let overlay_mode = stage.mode == DrawerLayoutMode::Overlay;
         let duration = move || {
             if entering.get() {
-                if overlay_mode || is_sheet {
+                if is_mobile_overlay {
+                    motion::DRAWER_ENTER_MS
+                } else if overlay_mode || is_sheet {
                     motion::OVERLAY_DRAWER_ENTER_MS
                 } else {
                     motion::DRAWER_ENTER_MS
@@ -2770,6 +2901,7 @@ impl WorkspaceFrame {
                 motion::DRAWER_EXIT_MS
             }
         };
+        let layer_z = if portal_full_screen { 12 } else { 4 };
         match stage.mode {
             DrawerLayoutMode::Docked => view().hidden(),
             DrawerLayoutMode::Overlay => {
@@ -2794,7 +2926,7 @@ impl WorkspaceFrame {
                     .top(px(0.0))
                     .w(relative(1.0))
                     .h(relative(1.0))
-                    .z_index(4)
+                    .z_index(layer_z)
                     .overflow_hidden()
                     .style_when(
                         move || closing.get(),
@@ -2811,7 +2943,7 @@ impl WorkspaceFrame {
                             .bg(style::drawer_scrim())
                             .opacity(move || scrim_opacity.get())
                             .style_when(
-                                || !reduce_motion(),
+                                move || !reduce_motion() && animating.get(),
                                 move |s| s.transition_opacity().duration(duration).ease_out(),
                             )
                             .on_press(move || sink(HostCommand::CloseDrawer)),
@@ -2827,11 +2959,16 @@ impl WorkspaceFrame {
                             .right(px(0.0))
                             .top(px(0.0))
                             .bottom(px(0.0))
-                            .w(move || px(panel_width.get()))
+                            .style_when(portal_full_screen, |s| s.left(px(0.0)))
+                            .style_when(!portal_full_screen, |s| {
+                                s.w(move || px(panel_width.get()))
+                            })
                             .flex_col()
                             .translate_x(move || px(offset_x.get() + drag_x.get()))
                             .style_when(
-                                move || !reduce_motion() && !overlay_dragging.get(),
+                                move || {
+                                    !reduce_motion() && !overlay_dragging.get() && animating.get()
+                                },
                                 move |s| {
                                     s.transition_transform()
                                         .duration(duration)
@@ -2854,7 +2991,7 @@ impl WorkspaceFrame {
                     .top(px(0.0))
                     .w(relative(1.0))
                     .h(relative(1.0))
-                    .z_index(4)
+                    .z_index(layer_z)
                     .overflow_hidden()
                     .style_when(
                         move || closing.get(),
@@ -2871,7 +3008,7 @@ impl WorkspaceFrame {
                             .bg(style::drawer_scrim())
                             .opacity(move || scrim_opacity.get())
                             .style_when(
-                                || !reduce_motion(),
+                                move || !reduce_motion() && animating.get(),
                                 move |s| s.transition_opacity().duration(duration).ease_out(),
                             )
                             .on_press(move || sink(HostCommand::CloseDrawer)),
@@ -2887,7 +3024,7 @@ impl WorkspaceFrame {
                             .flex_col()
                             .translate_y(move || px(offset_y.get() + drag_y.get()))
                             .style_when(
-                                move || !reduce_motion() && !sheet_dragging.get(),
+                                move || !reduce_motion() && !sheet_dragging.get() && animating.get(),
                                 move |s| {
                                     s.transition_transform()
                                         .duration(duration)
@@ -2907,6 +3044,7 @@ impl WorkspaceFrame {
         revision: ReadSignal<u64>,
         sheet_drag: Option<(Signal<f32>, Signal<bool>)>,
         right_drag: Option<(Signal<f32>, Signal<bool>)>,
+        portal_full_screen: bool,
     ) -> View {
         let sink = self.state.command_sink();
         let locale = self.state.snapshot().locale;
@@ -3209,28 +3347,37 @@ impl WorkspaceFrame {
                 },
             )
             .style_when(is_mobile_overlay, |s| {
-                s.border_l(px(dimension::BORDER))
-                    .border_t(px(0.0))
+                s.border_t(px(0.0))
+                    .border_l(px(dimension::BORDER))
                     .border_r(px(0.0))
                     .border_b(px(0.0))
                     .border_color(style::surface_edge(SurfaceRole::Popover))
-                    .rounded_l(px(shape::MOBILE_PANE))
-                    .rounded_r(px(0.0))
-                    .border_curve(BorderCurve::Continuous)
-                    .pb(move || {
-                        if keyboard_height().0 > 0.0 {
-                            px(0.0)
-                        } else {
-                            safe_area().bottom
-                        }
+                    .rounded(px(0.0))
+                    .style_when(portal_full_screen, |s| {
+                        s.pt(move || safe_area().top)
+                            .pl(move || safe_area().left)
+                            .pr(move || safe_area().right)
+                            .pb(move || {
+                                let kb = keyboard_height().0;
+                                if kb > 0.0 {
+                                    px(kb)
+                                } else {
+                                    safe_area().bottom
+                                }
+                            })
+                    })
+                    .style_when(!portal_full_screen, |s| {
+                        s.pb(move || {
+                            if keyboard_height().0 > 0.0 {
+                                px(0.0)
+                            } else {
+                                safe_area().bottom
+                            }
+                        })
                     })
                     .shadow(style::canvas_shadows())
                     .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
             })
-            .style_when(
-                move || is_mobile_overlay && style::is_android(),
-                |s| s.border_curve(BorderCurve::Circular),
-            )
             .style_when(
                 is_overlay && stage.mode == DrawerLayoutMode::BottomSheet,
                 |s| {

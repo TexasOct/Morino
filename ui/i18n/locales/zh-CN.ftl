@@ -70,6 +70,7 @@ settings-reset = 恢复本页默认
 settings-reset-group = 恢复默认
 settings-immediate = 更改自动生效
 settings-about = 关于与更新
+settings-about-mobile = 关于
 settings-about-version = 版本 { $version }
 settings-updates = 软件更新
 settings-updates-action = 更新

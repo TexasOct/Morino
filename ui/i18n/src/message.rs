@@ -95,6 +95,7 @@ messages! {
     SettingsResetGroup,
     SettingsImmediate,
     SettingsAbout,
+    SettingsAboutMobile,
     SettingsAboutVersion,
     SettingsUpdates,
     SettingsUpdatesAction,

@@ -174,12 +174,8 @@ fn drawer_geometry(
     compact: bool,
 ) -> (f32, f32, f32) {
     if compact && mode == DrawerLayoutMode::Overlay && viewport_width > 0.0 {
-        let cap = (viewport_width * 0.88).min(360.0);
-        let min_w = range.min_width.min(cap);
-        let max_w = cap;
-        let requested = state.width.unwrap_or(cap);
-        let width = requested.clamp(min_w, max_w).min(viewport_width);
-        return (width, min_w, max_w);
+        let min_w = range.min_width.min(viewport_width);
+        return (viewport_width, min_w, viewport_width);
     }
     let min_w = range.min_width;
     let max_w = if mode == DrawerLayoutMode::Docked {

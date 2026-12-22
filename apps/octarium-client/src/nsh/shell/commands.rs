@@ -121,7 +121,6 @@ impl ShellState {
         if self.blocked() {
             return;
         }
-        octarium_ui_kit::style::animate_disclosure();
         if self.sidebar_overlay.get_untracked() {
             let opening = !self.overlay.get_untracked();
             if opening
@@ -134,6 +133,7 @@ impl ShellState {
             }
             self.overlay.set(opening);
         } else {
+            octarium_ui_kit::style::animate_disclosure();
             self.navigation.update(|open| *open = !*open);
         }
     }

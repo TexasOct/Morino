@@ -213,6 +213,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let width = state.width;
     let height = state.height;
     let compact = state.compact;
+    let keyboard_visible = state.keyboard_visible;
     provide_context(style::MobileSurface(compact));
     let sidebar_mode = state.sidebar_mode;
     let sidebar_overlay = state.sidebar_overlay;
@@ -253,6 +254,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let drawer_mounted =
         computed(move || drawer_mounted_state.read(|s| s.drawer_stage().is_mounted()));
     let has_connection = state.link.connection.is_some();
+    let fs_scrim = signal(sidebar::FullScreenSidebarScrim::default());
     let drag = host::Drag::install();
     let gap = move || {
         px(if compact.get() {
@@ -261,14 +263,31 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             dimension::CANVAS_INSET
         })
     };
+    let trailing_gap = move || px(safe_area().right.0 + gap().0);
+    let bottom_gap = move || {
+        let kb = keyboard_height().0;
+        let bottom = if kb > 0.0 {
+            kb
+        } else if compact.get() {
+            0.0
+        } else {
+            safe_area().bottom.0
+        };
+        px(bottom + gap().0)
+    };
     let leading_gap = move || {
-        px(
-            if compact.get() || (!sidebar_overlay.get() && navigation.get()) {
-                0.0
-            } else {
-                dimension::CANVAS_INSET
-            },
-        )
+        let docked_nav = !compact.get() && !sidebar_overlay.get() && navigation.get();
+        let base = if compact.get() || docked_nav {
+            0.0
+        } else {
+            dimension::CANVAS_INSET
+        };
+        let safe = if docked_nav {
+            0.0
+        } else {
+            safe_area().left.0
+        };
+        px(base + safe)
     };
     view()
         .relative()
@@ -293,23 +312,10 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             view()
                 .test_id("shell-safe-area")
                 .relative()
-                .flex_col()
+                .flex_row()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .pt(move || safe_area().top)
-                .pl(move || safe_area().left)
-                .pr(move || safe_area().right)
-                .pb(move || {
-                    let kb = keyboard_height().0;
-                    if kb > 0.0 {
-                        px(kb)
-                    } else if compact.get() {
-                        px(0.0)
-                    } else {
-                        safe_area().bottom
-                    }
-                })
                 .child(titlebar(
                     &state,
                     copy,
@@ -330,42 +336,80 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                         move || naming::resume_button(rename_state.clone(), copy).into_element()
                     },
                 ))
+                .child(sidebar::navigation(state.clone(), copy, nav_width, fs_scrim))
+                .child(when(
+                    move || {
+                        sidebar_mode.get() == super::shell::SidebarPresentation::Overlay
+                            && overlay.get()
+                    },
+                    move || {
+                        view()
+                            .test_id("sidebar-overlay-scrim")
+                            .element_ref(&octarium_ui_kit::occlusion::region(|| true))
+                            .absolute()
+                            .top(move || px(safe_area().top.0 + dimension::WINDOW_HEADER))
+                            .bottom(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .z_index(5)
+                            .bg(style::drawer_scrim())
+                            .on_press(move || overlay.set(false))
+                    },
+                ))
+                .child(when(
+                    move || {
+                        sidebar_mode.get() == super::shell::SidebarPresentation::FullScreen
+                            && fs_scrim.get().mounted
+                    },
+                    move || {
+                        view()
+                            .test_id("sidebar-fullscreen-scrim")
+                            .absolute()
+                            .inset_0()
+                            .z_index(10)
+                            .bg(style::drawer_scrim())
+                            .opacity(move || fs_scrim.get().opacity)
+                            .style_when(
+                                move || !overlay.get(),
+                                |s| s.pointer_events(PointerEvents::None),
+                            )
+                            .style_when(
+                                || !reduce_motion(),
+                                move |s| {
+                                    s.transition_opacity()
+                                        .duration(move || {
+                                            if fs_scrim.get().entering {
+                                                octarium_ui_kit::design::motion::DRAWER_ENTER_MS
+                                            } else {
+                                                octarium_ui_kit::design::motion::DRAWER_EXIT_MS
+                                            }
+                                        })
+                                        .ease_out()
+                                },
+                            )
+                            .on_press(move || overlay.set(false))
+                    },
+                ))
                 .child(
                     view()
+                        .test_id("workspace-canvas")
                         .relative()
-                        .flex_row()
+                        .flex_col()
                         .flex_1()
                         .min_w(px(0.0))
                         .min_h(px(0.0))
-                        .child(sidebar::navigation(state.clone(), copy, nav_width))
-                        .child(when(
-                            move || {
-                                sidebar_mode.get() == super::shell::SidebarPresentation::Overlay
-                                    && overlay.get()
-                            },
-                            move || {
-                                view()
-                                    .test_id("sidebar-overlay-scrim")
-                                    .element_ref(&octarium_ui_kit::occlusion::region(|| true))
-                                    .absolute()
-                                    .inset_0()
-                                    .z_index(5)
-                                    .bg(style::drawer_scrim())
-                                    .on_press(move || overlay.set(false))
-                            },
-                        ))
-                        .child(
-                            view()
-                                .test_id("workspace-canvas")
-                                .relative()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h(px(0.0))
-                                .ml(leading_gap)
-                                .mr(gap)
-                                .mb(gap)
-                                .bg(AdaptiveColor::TRANSPARENT)
+                        .mt(move || {
+                            px(safe_area().top.0
+                                + super::shell::titlebar::titlebar_height(
+                                    compact.get(),
+                                    height.get(),
+                                    keyboard_visible.get(),
+                                ))
+                        })
+                        .ml(leading_gap)
+                        .mr(trailing_gap)
+                        .mb(bottom_gap)
+                        .bg(AdaptiveColor::TRANSPARENT)
                                 .style_when(
                                     move || compact.get(),
                                     |s| {
@@ -576,10 +620,10 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                             ))
                                     },
                                 )),
-                                ),
                         ),
                 ),
         )
+        .child(state.mobile_drawer())
         .child(state.confirmation(copy))
         .child(hosts::modal(state.clone(), copy))
         .children(shell_overlays)
@@ -1832,15 +1876,36 @@ mod tests {
 
         // Open full-screen sidebar via mobile workspace trigger.
         press_test_id(&mut app, "mobile-workspace-trigger");
+        assert_eq!(app.frames[&navigation].origin.y.0, 0.0);
         assert_eq!(app.frames[&navigation].size.width.0, 402.);
+        assert_eq!(app.frames[&navigation].size.height.0, 874.);
+        assert!(app.has_test_id("mobile-sidebar-close"));
+        assert_eq!(app.frames[&app.ids["mobile-tools-button"]].size.width.0, 0.0);
 
-        // Back press dismisses full-screen sidebar first.
+        // Close button dismisses full-screen sidebar cleanly (restores header controls immediately).
+        press_test_id(&mut app, "mobile-sidebar-close");
+        assert_eq!(
+            app.frames[&app.ids["mobile-tools-button"]].size.width.0,
+            dimension::MOBILE_TOUCH
+        );
+
+        // Reopen and confirm back press still dismisses full-screen sidebar.
+        press_test_id(&mut app, "mobile-workspace-trigger");
+        assert_eq!(app.frames[&app.ids["mobile-tools-button"]].size.width.0, 0.0);
         assert!(app.back_press());
-        assert!(app.labels.contains_key("Show sidebar"));
+        assert_eq!(
+            app.frames[&app.ids["mobile-tools-button"]].size.width.0,
+            dimension::MOBILE_TOUCH
+        );
 
-        // Open tools right slide-over drawer.
+        // Open tools right slide-over drawer covering top safe area and header.
         press_test_id(&mut app, "mobile-tools-button");
         assert!(app.has_test_id("drawer-right-overlay"));
+        assert!(app.has_test_id("drawer-sheet-close"));
+        let right_drawer = app.frames[&app.ids["drawer-right-overlay"]];
+        assert_eq!(right_drawer.origin.y.0, 0.0);
+        assert_eq!(right_drawer.size.width.0, 402.);
+        assert_eq!(right_drawer.size.height.0, 874.);
         assert!(app.back_press());
 
         // Typing mode shrinks mobile header to 56pt.

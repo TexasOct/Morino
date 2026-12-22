@@ -5,9 +5,7 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use octarium_domain::settings::locale::LocalePreference;
-use octarium_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
 use octarium_ui_settings::{preferences::Preferences, view::panel::SettingsPanel};
 
 use octarium_ui_kit::style;
@@ -82,6 +80,20 @@ fn preferred_languages() -> Vec<String> {
         .collect()
 }
 
+fn resolve_locale(
+    preference: Option<LocalePreference>,
+    languages: &[String],
+) -> SupportedLocale {
+    match preference {
+        Some(LocalePreference::Explicit(locale)) => locale,
+        Some(LocalePreference::System) => languages
+            .iter()
+            .find_map(|language| SupportedLocale::from_candidate(language))
+            .unwrap_or_default(),
+        None => SupportedLocale::default(),
+    }
+}
+
 pub(super) struct InstalledPreferences {
     pub settings: SettingsPanel,
     pub copy: Locale,
@@ -153,27 +165,8 @@ pub(super) fn install(
         SignalEquals::Never,
     );
     effect(move || {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        let locale = {
-            let _ = preference.get();
-            let languages = preferred_languages();
-            languages
-                .iter()
-                .find_map(|language| SupportedLocale::from_candidate(language))
-                .unwrap_or_default()
-        };
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        let locale = match preference.get() {
-            Some(LocalePreference::Explicit(locale)) => locale,
-            Some(LocalePreference::System) => {
-                let languages = preferred_languages();
-                let locale = languages
-                    .iter()
-                    .find_map(|language| SupportedLocale::from_candidate(language));
-                locale.unwrap_or_default()
-            }
-            None => SupportedLocale::default(),
-        };
+        let languages = preferred_languages();
+        let locale = resolve_locale(preference.get(), &languages);
         i18n.update(|i18n| i18n.borrow_mut().set_locale(locale));
     });
     let copy = i18n.read_only();
@@ -209,3 +202,6 @@ pub(super) fn install(
         syntax: syntax.ok(),
     }
 }
+
+#[cfg(test)]
+mod tests;

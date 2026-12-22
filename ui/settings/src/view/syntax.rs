@@ -574,6 +574,7 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                     .child(
                         view()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap(px(space::SM))

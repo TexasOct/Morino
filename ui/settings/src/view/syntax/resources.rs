@@ -77,6 +77,95 @@ pub(in crate::view) fn attach(
     let metrics = move || style::scale_type(typography::CODE, size.get(), typography::CODE.size);
     panel.set_syntax_preview(Rc::new(move |dark| {
         let selected = computed(move || paints.get()[usize::from(dark)].clone());
+        let badge = view()
+            .flex_none()
+            .max_w(percentage(0.45))
+            .style_when(style::is_mobile_layout, |s| {
+                s.max_w(percentage(1.0)).self_start()
+            })
+            .px(px(7.0))
+            .py(px(2.0))
+            .rounded(px(style::shape::INLINE))
+            .bg(if dark {
+                style::surface_tint().dark
+            } else {
+                style::surface_tint().light
+            })
+            .border(px(dimension::BORDER))
+            .border_color(move || preview_color(ColorRole::SoftBorder, dark))
+            .style_when(
+                move || names.with(|names| names[usize::from(dark)].is_none()),
+                |s| s.hidden(),
+            )
+            .child(
+                text(move || {
+                    names.with(|names| names[usize::from(dark)].clone().unwrap_or_default())
+                })
+                .min_w(px(0.0))
+                .truncate()
+                .modern_type(typography::SETTINGS_NOTE)
+                .text_color(move || preview_color(ColorRole::Muted, dark)),
+            );
+        let code_body = dynamic(move || {
+            let paint = selected.get();
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let _ = &family;
+            let base = text(if paint.runs.is_empty() {
+                preview::SOURCE
+            } else {
+                ""
+            })
+            .flex_1()
+            .min_w(px(0.0))
+            .text_size(move || px(metrics().size))
+            .line_height(move || px(metrics().line_height));
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let base = base.font_family(octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK);
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            let base = base.font_family(move || family.get());
+            base.children(paint.runs.into_iter().map(|run| {
+                let fragment = text(run.text)
+                    .text_color(color_value(run.style.color))
+                    .font_weight(if run.style.bold {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::NORMAL
+                    });
+                let fragment = if run.style.italic {
+                    fragment.italic()
+                } else {
+                    fragment
+                };
+                if run.style.underline {
+                    fragment.underline()
+                } else {
+                    fragment
+                }
+            }))
+        });
+        let sample = view()
+            .flex_row()
+            .items_start()
+            .justify_between()
+            .gap(px(space::SM))
+            .style_when(style::is_mobile_layout, |s| {
+                s.flex_col_reverse().items_stretch().gap(px(space::SM))
+            })
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .style_when(style::is_mobile_layout, |s| s.w_full())
+                    .child(if style::is_mobile_layout() {
+                        style::quiet_scroll_x()
+                            .w_full()
+                            .child(code_body)
+                            .into_element()
+                    } else {
+                        code_body.into_element()
+                    }),
+            )
+            .child(badge);
         view()
             .test_id(if dark {
                 "syntax-preview-dark"
@@ -85,7 +174,8 @@ pub(in crate::view) fn attach(
             })
             .flex_col()
             .min_w(px(0.0))
-            .rounded(px(style::shape::CARD))
+            .adaptive_rounded(style::shape::CARD, style::shape::MOBILE_ROW)
+            .border_curve(style::mobile_border_curve())
             .border(px(dimension::BORDER))
             .border_color(move || preview_color(ColorRole::SoftBorder, dark))
             .overflow_hidden()
@@ -102,81 +192,7 @@ pub(in crate::view) fn attach(
                     .min_w(px(0.0))
                     .px(px(14.0))
                     .py(px(12.0))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_start()
-                            .justify_between()
-                            .gap(px(space::SM))
-                            .child(dynamic(move || {
-                                let paint = selected.get();
-                                text(if paint.runs.is_empty() {
-                                    preview::SOURCE
-                                } else {
-                                    ""
-                                })
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .font_family(move || family.get())
-                                .text_size(move || px(metrics().size))
-                                .line_height(move || px(metrics().line_height))
-                                .children(
-                                    paint.runs.into_iter().map(|run| {
-                                        let fragment = text(run.text)
-                                            .text_color(color_value(run.style.color))
-                                            .font_weight(if run.style.bold {
-                                                FontWeight::BOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            });
-                                        let fragment = if run.style.italic {
-                                            fragment.italic()
-                                        } else {
-                                            fragment
-                                        };
-                                        if run.style.underline {
-                                            fragment.underline()
-                                        } else {
-                                            fragment
-                                        }
-                                    }),
-                                )
-                            }))
-                            .child(
-                                view()
-                                    .flex_none()
-                                    .max_w(percentage(0.45))
-                                    .px(px(7.0))
-                                    .py(px(2.0))
-                                    .rounded(px(style::shape::INLINE))
-                                    .bg(if dark {
-                                        style::surface_tint().dark
-                                    } else {
-                                        style::surface_tint().light
-                                    })
-                                    .border(px(dimension::BORDER))
-                                    .border_color(move || {
-                                        preview_color(ColorRole::SoftBorder, dark)
-                                    })
-                                    .style_when(
-                                        move || {
-                                            names.with(|names| names[usize::from(dark)].is_none())
-                                        },
-                                        |s| s.hidden(),
-                                    )
-                                    .child(
-                                        text(move || {
-                                            names.with(|names| {
-                                                names[usize::from(dark)].clone().unwrap_or_default()
-                                            })
-                                        })
-                                        .min_w(px(0.0))
-                                        .truncate()
-                                        .modern_type(typography::SETTINGS_NOTE)
-                                        .text_color(move || preview_color(ColorRole::Muted, dark)),
-                                    ),
-                            ),
-                    )
+                    .child(sample)
                     .child(
                         text(move || {
                             let paint = selected.get();

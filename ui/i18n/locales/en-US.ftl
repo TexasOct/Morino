@@ -70,6 +70,7 @@ settings-reset = Reset this page
 settings-reset-group = Reset
 settings-immediate = Changes are applied automatically
 settings-about = About & Updates
+settings-about-mobile = About
 settings-about-version = Version { $version }
 settings-updates = Software Updates
 settings-updates-action = Update

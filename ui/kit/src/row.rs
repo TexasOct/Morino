@@ -81,8 +81,9 @@ pub fn setting_row(
     };
     row.style_when(
         || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-        |s| s.flex_col().items_stretch(),
+        |s| s.flex_col().items_stretch().gap(px(space::MD)),
     )
+    .style_when(style::is_touch_layout, |s| s.py(px(space::MD + 2.0)))
     .child(labels)
     .child(control)
 }

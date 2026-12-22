@@ -39,6 +39,18 @@ pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
     attributes
 }
 
+pub(in crate::nsh) fn titlebar_height(compact: bool, height: f32, keyboard_visible: bool) -> f32 {
+    if !compact {
+        dimension::WINDOW_HEADER
+    } else if height <= octarium_ui_kit::design::breakpoint::MOBILE_SHORT_HEIGHT {
+        dimension::MOBILE_HEADER_SHORT
+    } else if keyboard_visible {
+        dimension::MOBILE_HEADER_TYPING
+    } else {
+        dimension::MOBILE_HEADER
+    }
+}
+
 pub(in crate::nsh) fn titlebar(
     state: &ShellState,
     copy: Locale,
@@ -282,20 +294,15 @@ pub(in crate::nsh) fn titlebar(
 
     view()
         .test_id("shell-titlebar")
+        .absolute()
+        .top(move || safe_area().top)
+        .left(move || safe_area().left)
+        .right(move || safe_area().right)
+        .z_index(2)
         .flex_row()
         .flex_none()
         .items_center()
-        .h(move || {
-            px(if !compact.get() {
-                dimension::WINDOW_HEADER
-            } else if height.get() <= octarium_ui_kit::design::breakpoint::MOBILE_SHORT_HEIGHT {
-                dimension::MOBILE_HEADER_SHORT
-            } else if keyboard_visible.get() {
-                dimension::MOBILE_HEADER_TYPING
-            } else {
-                dimension::MOBILE_HEADER
-            })
-        })
+        .h(move || px(titlebar_height(compact.get(), height.get(), keyboard_visible.get())))
         .window_drag(move || !compact.get())
         .child(view().hidden().child(launcher))
         .child(desktop_row)
@@ -451,8 +458,6 @@ fn mobile_header_bar(
                         copy,
                         if showing_page.get() {
                             T::ShellBack
-                        } else if overlay.get() {
-                            T::ShellHideSidebar
                         } else {
                             T::ShellShowSidebar
                         },
@@ -478,11 +483,9 @@ fn mobile_header_bar(
                     .items_center()
                     .justify_center()
                     .child(dynamic(move || {
-                        let is_back = showing_page.get() || overlay.get();
+                        let is_back = showing_page.get();
                         let icon_name = if showing_page.get() {
                             "chevron-left"
-                        } else if overlay.get() {
-                            "arrow-left"
                         } else {
                             "panel-left-open"
                         };
@@ -606,19 +609,7 @@ fn mobile_header_bar(
                 s.bg(style::color(ColorRole::SelectedRow))
                     .text_color(style::color(ColorRole::Text))
             })
-            .accessibility_label(move || {
-                Some(
-                    tr(
-                        copy,
-                        if drawer_visible.get() {
-                            T::ShellHideInspector
-                        } else {
-                            T::ShellShowInspector
-                        },
-                    )
-                    .into(),
-                )
-            })
+            .accessibility_label(move || Some(tr(copy, T::ShellShowInspector).into()))
             .style_when(move || showing_page.get() || overlay.get(), |s| s.hidden())
             .on_press(move || tools_state.toggle_drawer())
             .child(

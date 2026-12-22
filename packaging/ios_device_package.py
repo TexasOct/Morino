@@ -253,6 +253,7 @@ def info_plist(sdk_version: str, sdk_build: str, build_number: str):
     return {
         "CADisableMinimumFrameDurationOnPhone": True,
         "CFBundleDevelopmentRegion": "en",
+        "CFBundleLocalizations": ["en", "zh-Hans"],
         "CFBundleDisplayName": "Morino",
         "CFBundleExecutable": EXECUTABLE,
         "CFBundleIdentifier": BUNDLE_ID,

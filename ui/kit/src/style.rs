@@ -1020,17 +1020,23 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
         .align(Align::End)
         .placement(Placement::Bottom)
         .offset(px(space::XS))
+        .backdrop_style(|s| s.bg(modal_scrim()))
         .popup_style(move |s| {
             if is_sheet_menu() {
                 return s
-                    .modern_menu_card()
                     .w_full()
+                    .min_w(px(0.0))
+                    .bg(surface_fill(SurfaceRole::Modal))
+                    .text_color(color(ColorRole::Text))
+                    .border_t(px(dimension::BORDER))
+                    .border_color(surface_edge(SurfaceRole::Modal))
+                    .shadow(popover_shadows_for(dark()))
                     .rounded_t(px(shape::MOBILE_SHEET))
                     .rounded_b(px(0.0))
                     .border_curve(mobile_border_curve())
                     .pt(px(space::MD))
-                    .px(px(space::SM))
-                    .pb_safe_area_plus(px(space::SM))
+                    .px(px(space::MD))
+                    .pb_safe_area_plus(px(space::LG))
                     .gap(px(space::SM));
             }
             s.modern_menu_card()
@@ -1039,13 +1045,31 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                 .p(px(space::SM))
                 .gap(px(space::SM))
         })
-        .list_style(|s| s.max_h(px(dimension::SETTINGS_PICKER_LIST_MAX)))
-        .item_style(|s| {
-            s.px(px(space::MD))
+        .list_style(move |s| {
+            if is_sheet_menu() {
+                return s.max_h(move || {
+                    px((crate::viewport::size().height.0 * 0.55).clamp(240.0, 440.0))
+                });
+            }
+            s.max_h(px(dimension::SETTINGS_PICKER_LIST_MAX))
+        })
+        .item_style(move |s| {
+            let base = s
+                .px(px(space::MD))
                 .py(px(space::SM))
                 .rounded(px(shape::PICKER_OPTION))
                 .modern_type(typography::SETTINGS_ROW)
-                .text_color(color(ColorRole::Body))
+                .text_color(color(ColorRole::Body));
+            if is_sheet_menu() {
+                return base
+                    .min_h(|| px(mobile_touch_target()))
+                    .px(px(space::MD))
+                    .py(px(space::SM + 2.0))
+                    .rounded(px(shape::MOBILE_ROW))
+                    .border_curve(mobile_border_curve())
+                    .modern_type(typography::MOBILE_SEGMENT);
+            }
+            base
         })
         .item_class(
             "group focus:bg-[var(--secondary)] selected:bg-[var(--accent)] selected:font-medium",
@@ -2092,6 +2116,7 @@ pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
         .py(px(0.0))
         .justify_center()
         .px(px(dimension::SEGMENTED_INSET_X))
+        .style_when(is_touch_device, |s| s.h(px(36.0)).px(px(space::MD)))
         .hover(|s| {
             s.bg(wash_surface())
                 .text_color(color(ColorRole::Text))

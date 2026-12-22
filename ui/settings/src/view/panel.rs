@@ -724,6 +724,7 @@ impl SettingsPanel {
                     || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
                     |s| s.w_full(),
                 )
+                .style_when(style::is_mobile_layout, |s| s.gap(px(8.0)))
                 .child(self.option(AppearancePreference::Light, T::AppearanceLight))
                 .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
                 .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
@@ -740,7 +741,8 @@ impl SettingsPanel {
             .border_color(style::surface_edge(style::SurfaceRole::Card))
             .px(px(6.0))
             .py(px(6.0))
-            .rounded(px(shape::CONTROL))
+            .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
+            .border_curve(style::mobile_border_curve())
             .modern_type(style::typography::SETTINGS_ROW)
             .hover(|s| {
                 s.bg(style::wash_surface())
@@ -767,7 +769,13 @@ impl SettingsPanel {
                         .items_center()
                         .justify_between()
                         .gap(px(space::XS))
-                        .child(text(move || copy.text(label)).flex_1().min_w(px(0.0)))
+                        .child(
+                            text(move || copy.text(label))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .number_of_lines(1u32)
+                                .truncate(),
+                        )
                         .child(
                             view()
                                 .size(px(16.0))
@@ -2034,6 +2042,8 @@ mod tests {
             let title = panel.title();
             view()
                 .flex_row()
+                .flex_1()
+                .min_h(px(0.0))
                 .child(panel.sidebar())
                 .child(panel.page())
                 .child(text(move || format!("{:?}", title.get())))
@@ -2041,11 +2051,16 @@ mod tests {
         } else {
             view()
                 .flex_row()
+                .flex_1()
+                .min_h(px(0.0))
                 .child(panel.sidebar())
                 .child(panel.page())
                 .into_element()
         };
         view()
+            .flex_col()
+            .w_full()
+            .h_full()
             .child(panel.trigger())
             .child(destination)
             .child(sibling())
@@ -2090,6 +2105,7 @@ mod tests {
                 nsh_core::Size::new(Points(1000.0), Points(800.0)),
             );
             core.set_components(nsh_base::registry());
+            core.set_content_culling(false);
             core.mount_root(&Root::new::<Fixture>(|| ()));
             let mut ui = Self {
                 core,

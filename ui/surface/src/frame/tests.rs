@@ -712,7 +712,8 @@ fn drawer_segments_width_policy_and_compact_presentation() {
         assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
         compact.set(true);
         assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
-        assert!(frame.drawer_stage().width <= 360.0);
+        assert_eq!(frame.drawer_stage().width, 800.0);
+        compact.set(false);
 
         frame.close_drawer();
         assert!(!frame.drawer_stage().visible);
@@ -6642,6 +6643,13 @@ fn bottom_sheet_drawer_mounts_grabber_and_close_button_dismisses() {
     }
     assert!(ids.contains_key("drawer-right-overlay"), "ids: {ids:?}");
     assert!(!ids.contains_key("drawer-bottom-sheet"), "ids: {ids:?}");
+    let overlay_frame = core
+        .measure(ids["drawer-right-overlay"])
+        .expect("drawer-right-overlay frame");
+    assert_eq!(
+        overlay_frame.frame.size.width.0, 402.0,
+        "mobile right drawer should fill full viewport width"
+    );
     let close_id = ids["drawer-sheet-close"];
     assert!(core.component_event(
         close_id,

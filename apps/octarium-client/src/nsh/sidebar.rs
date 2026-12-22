@@ -41,7 +41,29 @@ pub(super) fn tr(copy: Locale, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
 
-pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Memo<f32>) -> View {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::nsh) struct FullScreenSidebarScrim {
+    pub mounted: bool,
+    pub opacity: f32,
+    pub entering: bool,
+}
+
+impl Default for FullScreenSidebarScrim {
+    fn default() -> Self {
+        Self {
+            mounted: false,
+            opacity: 0.0,
+            entering: true,
+        }
+    }
+}
+
+pub(in crate::nsh) fn navigation(
+    state: ShellState,
+    copy: Locale,
+    nav_width: Memo<f32>,
+    fs_scrim: Signal<FullScreenSidebarScrim>,
+) -> View {
     let model = state.link.model;
     let compact = state.compact;
     let sidebar_mode = state.sidebar_mode;
@@ -53,6 +75,129 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
             overlay.get()
         } else {
             navigation.get()
+        }
+    });
+    let fs_mounted = signal(false);
+    let fs_closing = signal(false);
+    let fs_animating = signal(false);
+    let fs_offset_x = signal(0.0_f32);
+    let fs_drag_x = signal(0.0_f32);
+    let fs_dragging = signal(false);
+    let fs_entering = signal(true);
+    let fs_enter_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        Rc::new(RefCell::new(None));
+    let fs_close_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        Rc::new(RefCell::new(None));
+    let cleanup_enter = fs_enter_timer.clone();
+    let cleanup_close = fs_close_timer.clone();
+    cleanup(move || {
+        if let Some(handle) = cleanup_enter.borrow_mut().take() {
+            handle.cancel();
+        }
+        if let Some(handle) = cleanup_close.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+    effect(move || {
+        let mode = sidebar_mode.get();
+        let is_open = overlay.get();
+        if let Some(handle) = fs_enter_timer.borrow_mut().take() {
+            handle.cancel();
+        }
+        if let Some(handle) = fs_close_timer.borrow_mut().take() {
+            handle.cancel();
+        }
+        if mode != crate::nsh::shell::SidebarPresentation::FullScreen {
+            fs_mounted.set(false);
+            fs_closing.set(false);
+            fs_animating.set(false);
+            fs_offset_x.set(0.0);
+            fs_drag_x.set(0.0);
+            fs_dragging.set(false);
+            fs_entering.set(true);
+            fs_scrim.set(FullScreenSidebarScrim::default());
+            return;
+        }
+        fs_drag_x.set(0.0);
+        fs_dragging.set(false);
+        let slide_w = nav_width.get_untracked().max(window().width.0).max(320.0);
+        if is_open {
+            fs_entering.set(true);
+            if reduce_motion() {
+                fs_animating.set(false);
+                fs_closing.set(false);
+                fs_mounted.set(true);
+                fs_offset_x.set(0.0);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 1.0,
+                    entering: true,
+                });
+            } else if fs_closing.get_untracked() {
+                fs_closing.set(false);
+                fs_animating.set(true);
+                fs_offset_x.set(0.0);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 1.0,
+                    entering: true,
+                });
+            } else if !fs_mounted.get_untracked() {
+                fs_animating.set(false);
+                fs_closing.set(false);
+                fs_offset_x.set(-slide_w);
+                fs_mounted.set(true);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 0.0,
+                    entering: true,
+                });
+                *fs_enter_timer.borrow_mut() = Some(set_timeout(
+                    std::time::Duration::from_millis(16),
+                    move || {
+                        fs_animating.set(true);
+                        fs_offset_x.set(0.0);
+                        fs_scrim.set(FullScreenSidebarScrim {
+                            mounted: true,
+                            opacity: 1.0,
+                            entering: true,
+                        });
+                    },
+                ));
+            }
+        } else {
+            if !fs_mounted.get_untracked() {
+                return;
+            }
+            if reduce_motion() {
+                fs_animating.set(false);
+                fs_closing.set(false);
+                fs_mounted.set(false);
+                fs_offset_x.set(0.0);
+                fs_scrim.set(FullScreenSidebarScrim::default());
+            } else {
+                fs_entering.set(false);
+                fs_closing.set(true);
+                fs_animating.set(true);
+                fs_offset_x.set(-slide_w);
+                fs_scrim.set(FullScreenSidebarScrim {
+                    mounted: true,
+                    opacity: 0.0,
+                    entering: false,
+                });
+                let finish_ms = motion::DRAWER_EXIT_MS as u64 + 16;
+                *fs_close_timer.borrow_mut() = Some(set_timeout(
+                    std::time::Duration::from_millis(finish_ms),
+                    move || {
+                        if fs_closing.get_untracked() {
+                            fs_closing.set(false);
+                            fs_animating.set(false);
+                            fs_mounted.set(false);
+                            fs_scrim.set(FullScreenSidebarScrim::default());
+                        }
+                    },
+                ));
+            }
         }
     });
 
@@ -74,7 +219,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     let search_query = state.sidebar_search;
     let searching = computed(move || !search_query.get().trim().is_empty());
     effect(move || {
-        if floating.get() && !visible.get() && !search_query.get_untracked().is_empty() {
+        if floating.get()
+            && !visible.get()
+            && !fs_mounted.get()
+            && !search_query.get_untracked().is_empty()
+        {
             search_query.set(String::new());
         }
     });
@@ -261,29 +410,43 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
 
     view()
         .test_id("workspace-navigation")
-        .element_ref(&region(move || floating.get() && visible.get()))
+        .element_ref(&region(move || floating.get() && (visible.get() || fs_mounted.get())))
         .relative()
         .flex_col()
         .flex_none()
         .w(move || {
-            px(if visible.get() || floating.get() {
-                nav_width.get()
+            if sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen {
+                Length::from(relative(1.0))
+            } else if visible.get() || floating.get() {
+                Length::from(px(nav_width.get()))
             } else {
-                0.0
-            })
+                Length::from(px(0.0))
+            }
         })
-        .h_full()
         .min_h(px(0.0))
         .overflow_hidden()
         .style_when(
-            move || {
-                if floating.get() {
-                    !overlay.get()
-                } else {
-                    !navigation.get()
-                }
+            move || match sidebar_mode.get() {
+                crate::nsh::shell::SidebarPresentation::FullScreen => !fs_mounted.get(),
+                crate::nsh::shell::SidebarPresentation::Overlay => !overlay.get(),
+                crate::nsh::shell::SidebarPresentation::Docked => !navigation.get(),
             },
             |s| s.hidden(),
+        )
+        .style_when(
+            move || sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::Docked,
+            |s| {
+                s.mt(move || px(safe_area().top.0 + dimension::WINDOW_HEADER))
+                    .ml(move || safe_area().left)
+                    .mb(move || {
+                        let kb = keyboard_height().0;
+                        if kb > 0.0 {
+                            px(kb)
+                        } else {
+                            safe_area().bottom
+                        }
+                    })
+            },
         )
         .style_when(
             move || {
@@ -291,9 +454,16 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
             },
             |s| {
                 s.absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .left(px(0.0))
+                    .top(move || px(safe_area().top.0 + dimension::WINDOW_HEADER))
+                    .bottom(move || {
+                        let kb = keyboard_height().0;
+                        if kb > 0.0 {
+                            px(kb)
+                        } else {
+                            safe_area().bottom
+                        }
+                    })
+                    .left(move || safe_area().left)
                     .z_index(6)
                     .rounded_r(px(shape::PANE))
                     .bg(style::surface_fill(SurfaceRole::Popover))
@@ -316,8 +486,59 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
             |s| {
                 s.absolute()
                     .inset_0()
-                    .z_index(6)
-                    .bg(style::surface_fill(SurfaceRole::Shell))
+                    .z_index(11)
+                    .pt(move || safe_area().top)
+                    .pl(move || safe_area().left)
+                    .pr(move || safe_area().right)
+                    .pb(move || px(keyboard_height().0))
+                    .rounded(px(0.0))
+                    .bg(style::surface_fill(SurfaceRole::Popover))
+                    .border_r(px(dimension::BORDER))
+                    .border_t(px(0.0))
+                    .border_l(px(0.0))
+                    .border_b(px(0.0))
+                    .border_color(style::surface_edge(SurfaceRole::Popover))
+                    .shadow(style::canvas_shadows())
+            },
+        )
+        .style_when(
+            move || {
+                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                    && dark()
+            },
+            |s| s.shadow(style::canvas_shadows_for(true)),
+        )
+        .translate_x(move || {
+            if sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen {
+                px(fs_offset_x.get() + fs_drag_x.get())
+            } else {
+                px(0.0)
+            }
+        })
+        .style_when(
+            move || {
+                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                    && fs_closing.get()
+            },
+            |s| s.pointer_events(PointerEvents::None),
+        )
+        .style_when(
+            move || {
+                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                    && !reduce_motion()
+                    && !fs_dragging.get()
+                    && fs_animating.get()
+            },
+            move |s| {
+                s.transition_transform()
+                    .duration(move || {
+                        if fs_entering.get() {
+                            motion::DRAWER_ENTER_MS
+                        } else {
+                            motion::DRAWER_EXIT_MS
+                        }
+                    })
+                    .ease_bezier(0.22, 1.0, 0.36, 1.0)
             },
         )
         .child(when(
@@ -344,25 +565,80 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .child(when(
                     move || {
                         sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                            && fs_mounted.get()
                             && active_page.get().is_none()
                     },
                     {
                         let host_state = state.clone();
                         move || {
+                            let target = style::mobile_touch_target();
+                            let header_row = attach_left_drawer_drag(
+                                view()
+                                    .flex_row()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .items_center()
+                                    .px(inset)
+                                    .gap(px(space::XS))
+                                    .modern_type(typography::MOBILE_HOST)
+                                    .font_weight(weight::BRAND)
+                                    .child(crate::nsh::hosts::host_menu_pill(
+                                        host_state.clone(),
+                                        host_filter,
+                                        copy,
+                                    ))
+                                    .child(view().flex_1().min_w(px(0.0)))
+                                    .child(
+                                        button()
+                                            .test_id("mobile-sidebar-close")
+                                            .flex_none()
+                                            .w(px(target))
+                                            .h(px(target))
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_full()
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .focus_visible(|s| {
+                                                s.outline(px(dimension::FOCUS_RING))
+                                                    .outline_color(style::color(ColorRole::Focus))
+                                            })
+                                            .accessibility_label(move || {
+                                                Some(tr(copy, MessageId::ShellHideSidebar).into())
+                                            })
+                                            .on_press(move || overlay.set(false))
+                                            .child(
+                                                view()
+                                                    .w(px(30.0))
+                                                    .h(px(30.0))
+                                                    .rounded_full()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .bg(style::wash_surface())
+                                                    .border(px(dimension::BORDER))
+                                                    .border_color(style::line_border())
+                                                    .hover(|s| {
+                                                        s.bg(style::tile_surface()).text_color(
+                                                            style::color(ColorRole::Text),
+                                                        )
+                                                    })
+                                                    .child(
+                                                        style::icon("close")
+                                                            .size(px(dimension::FILE_TREE_ICON))
+                                                            .accessibility_elements_hidden(true),
+                                                    ),
+                                            ),
+                                    ),
+                                fs_drag_x,
+                                fs_dragging,
+                                overlay,
+                            );
                             view()
                                 .test_id("mobile-sidebar-host-row")
-                                .flex_row()
+                                .flex_col()
                                 .flex_none()
-                                .items_center()
-                                .h(px(dimension::MOBILE_PROJECT_ROW))
-                                .px(inset)
-                                .modern_type(typography::MOBILE_HOST)
-                                .font_weight(weight::BRAND)
-                                .child(crate::nsh::hosts::host_menu_pill(
-                                    host_state.clone(),
-                                    host_filter,
-                                    copy,
-                                ))
+                                .h(px(target + 12.0))
+                                .child(header_row)
+                                .child(style::divider())
                         }
                     },
                 ))
@@ -374,7 +650,9 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                         .pb(px(dimension::DETAIL_GAP))
                         .style_when(move || compact.get(), |s| s.pt(px(space::XS)))
                         .child(when(
-                            move || visible.get() && active_page.get().is_none(),
+                            move || {
+                                (visible.get() || fs_mounted.get()) && active_page.get().is_none()
+                            },
                             {
                                 let search_state = search_state.clone();
                                 move || search::search_bar(search_query, search_state.clone(), copy)
@@ -965,5 +1243,64 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 .child(updates::banner(copy))
                 .child(footer(state.clone(), copy)),
         )
+        .child(when(
+            move || {
+                sidebar_mode.get() == crate::nsh::shell::SidebarPresentation::FullScreen
+                    && fs_mounted.get()
+            },
+            move || {
+                attach_left_drawer_drag(
+                    view()
+                        .test_id("sidebar-left-edge-grip")
+                        .absolute()
+                        .right(px(0.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .w(px(14.0))
+                        .z_index(2),
+                    fs_drag_x,
+                    fs_dragging,
+                    overlay,
+                )
+            },
+        ))
         .child(resize_edge_grip(state, floating, visible, nav_width, copy))
+}
+
+fn attach_left_drawer_drag(
+    view: View,
+    drag_x: Signal<f32>,
+    dragging: Signal<bool>,
+    overlay: Signal<bool>,
+) -> View {
+    let start_x = Rc::new(std::cell::Cell::new(0.0_f32));
+    let grant_start = start_x.clone();
+    let move_start = start_x.clone();
+    view.claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+        let delta = request.event.gesture.delta;
+        if delta.x.0 < -7.0 && delta.x.0.abs() > delta.y.0.abs() {
+            request.claim();
+        }
+    }))
+    .keep_touches(true)
+    .on_responder_grant(move |event: &ResponderEvent| {
+        grant_start.set(event.page.x.0);
+        dragging.set(true);
+    })
+    .on_responder_move(move |event: &ResponderEvent| {
+        let dx = (event.page.x.0 - move_start.get()).min(0.0);
+        drag_x.set(dx);
+    })
+    .on_responder_release(move |event: &ResponderEvent| {
+        let dx = (event.page.x.0 - start_x.get()).min(0.0);
+        dragging.set(false);
+        drag_x.set(0.0);
+        if dx < -dimension::MOBILE_SHEET_DISMISS_THRESHOLD || event.gesture.vx < -600.0 {
+            overlay.set(false);
+        }
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+        dragging.set(false);
+        drag_x.set(0.0);
+    })
 }

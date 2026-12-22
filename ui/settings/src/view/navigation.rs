@@ -58,6 +58,13 @@ impl Page {
             Self::About => T::SettingsAbout,
         }
     }
+    pub(super) fn caption_for(self, mobile: bool) -> T {
+        if mobile && self == Self::About {
+            T::SettingsAboutMobile
+        } else {
+            self.caption()
+        }
+    }
 }
 fn compact() -> bool {
     use_context::<style::MobileSurface>()
@@ -452,6 +459,9 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
         .flex_col()
         .min_w(px(0.0))
         .px(px(18.0))
+        .style_when(compact, |s| {
+            s.px(px(16.0)).border_curve(style::mobile_border_curve())
+        })
         .bg(style::surface_fill(style::SurfaceRole::Card))
         .border_l(px(dimension::BORDER))
         .border_r(px(dimension::BORDER))
@@ -492,6 +502,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
     let blocked = panel.interaction_blocked();
     let reset = panel.clone();
     let modified = panel.page_is_modified(page);
+    let caption = move || page.caption_for(mobile_pruned());
     view()
         .flex_row()
         .items_center()
@@ -502,10 +513,17 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         } else {
             dimension::SETTINGS_GROUP_GAP
         }))
+        .style_when(compact, |s| {
+            s.pt(px(if page == Page::Appearance {
+                space::XS
+            } else {
+                space::XL
+            }))
+        })
         .pb(px(space::SM))
         .px(px(4.0))
         .child(
-            text(move || copy.text(page.caption()))
+            text(move || copy.text(caption()))
                 .modern_type(typography::SETTINGS_TITLE)
                 .font_weight(weight::STRONG)
                 .text_color(style::color(ColorRole::Text))
@@ -515,6 +533,13 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .child((page != Page::About).then(|| {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
+                .style_when(compact, |s| s.min_h(px(36.0)).px(px(space::SM)))
+                .hit_slop(nsh_core::EdgeInsets {
+                    top: px(4.0),
+                    right: px(2.0),
+                    bottom: px(4.0),
+                    left: px(2.0),
+                })
                 .text_color(style::color(ColorRole::Quiet))
                 .style_when(move || !modified.get(), |s| s.hidden())
                 .disabled_style(|s| s.opacity(1.0))
@@ -524,7 +549,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                         format!(
                             "{} · {}",
                             copy.text(T::SettingsResetGroup),
-                            copy.text(page.caption())
+                            copy.text(caption())
                         )
                         .into(),
                     )
@@ -580,6 +605,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .rounded_full()
+                    .border_curve(style::mobile_border_curve())
                     .border(px(dimension::BORDER))
                     .border_color(style::line_border())
                     .bg(style::wash_surface())
@@ -600,7 +626,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         }
                     })
                     .child(
-                        text(move || copy.text(target.caption()))
+                        text(move || copy.text(target.caption_for(mobile_pruned())))
                             .modern_type(typography::SECONDARY)
                             .text_color(move || {
                                 style::color(if is_active() {
@@ -617,13 +643,14 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .test_id("settings-mobile-categories")
             .flex_none()
             .w_full()
-            .mb(px(space::SM))
-            .pb(px(space::XS))
+            .px(px(dimension::SETTINGS_INSET_COMPACT_X))
+            .py(px(space::XS))
+            .bg(style::surface_fill(style::SurfaceRole::Canvas))
             .border_b(px(dimension::BORDER))
             .border_color(style::line_border())
             .child(style::quiet_scroll_x().w_full().child(row))
     });
-    octarium_ui_kit::style::quiet_scroll()
+    let doc_scroll = octarium_ui_kit::style::quiet_scroll()
         .test_id("settings-document")
         .element_ref(&document.viewport)
         .on_layout(move |bounds: &Bounds<Points>| document.viewport_layout(bounds))
@@ -650,10 +677,9 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                 )
                 .style_when(compact, |s| {
                     s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
-                        .pt(px(dimension::SETTINGS_INSET_COMPACT_Y))
+                        .pt(px(space::MD))
                         .pb(move || px(dimension::SETTINGS_INSET_COMPACT_Y + safe_area().bottom.0))
                 })
-                .child(category_bar)
                 .child(anchor(&panel, Section::Theme, panel.theme()))
                 .child(anchor(
                     &panel,
@@ -770,5 +796,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                             .child(text(move || copy.text(T::SettingsRetrySave))),
                         ),
                 ),
-        )
+        );
+    view()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .child(category_bar)
+        .child(doc_scroll)
 }

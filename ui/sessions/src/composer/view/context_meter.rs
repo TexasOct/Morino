@@ -69,11 +69,17 @@ fn meter_from_usage(
                             style::surface::COMPOSER_INACTIVE_INK
                         }
                     })
-                    .child(style::progress_ring(
-                        ratio,
-                        dimension::COMPOSER_CONTEXT_METER,
-                        move || status_color(ratio()),
-                    )),
+                    .child(
+                        style::progress_ring(
+                            ratio,
+                            dimension::COMPOSER_CONTEXT_METER,
+                            move || status_color(ratio()),
+                        )
+                        .style_when(style::is_touch_layout, |s| {
+                            s.w(px(dimension::MOBILE_COMPOSER_CONTEXT_METER))
+                                .h(px(dimension::MOBILE_COMPOSER_CONTEXT_METER))
+                        }),
+                    ),
             )
             .accessibility_label(move || Some(context_label(copy, usage.get()).into()))
             .test_id("session-context-meter"),

@@ -800,6 +800,14 @@ impl WorkspaceFrame {
         super::tab_strip::mount_mobile_tab_controls(frame, revision)
     }
 
+    /// Mount the centered mobile empty-workspace guidance view with launch actions.
+    pub fn mount_mobile_empty_workspace(
+        frame: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+    ) -> AnyElement {
+        super::tab_strip::mount_mobile_empty_workspace(frame, revision)
+    }
+
     /// Mount the mobile full-screen right drawer at the shell root so it covers
     /// the top safe area and header bar.
     pub fn mount_mobile_drawer(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
@@ -3156,14 +3164,15 @@ impl WorkspaceFrame {
                 );
             if is_mobile_overlay {
                 seg = seg
-                    .h(px((style::mobile_touch_target() - 8.0).max(36.0)))
+                    .h(px(dimension::MOBILE_SEGMENT_HEIGHT))
                     .style_when(
                         move || active_index.get() != index,
                         |s| {
+                            let target = style::mobile_touch_target();
                             s.flex_none()
-                                .min_w(px(44.0))
-                                .w(px(44.0))
-                                .max_w(px(44.0))
+                                .min_w(px(target))
+                                .w(px(target))
+                                .max_w(px(target))
                                 .px(px(0.0))
                         },
                     )
@@ -3178,20 +3187,8 @@ impl WorkspaceFrame {
         }
         let close_sheet = mobile_chrome.then(|| {
             let close_sink = sink.clone();
-            let target = style::mobile_touch_target();
-            nsh_base::button()
-                .test_id("drawer-sheet-close")
-                .flex_none()
-                .w(px(target))
-                .h(px(target))
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .text_color(style::color(ColorRole::Muted))
-                .focus_visible(|s| {
-                    s.outline(px(dimension::FOCUS_RING))
-                        .outline_color(style::color(ColorRole::Focus))
-                })
+            style::mobile_close_button("drawer-sheet-close")
+                .mr(px(-4.0))
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
@@ -3202,26 +3199,6 @@ impl WorkspaceFrame {
                     )
                 })
                 .on_press(move || close_sink(HostCommand::CloseDrawer))
-                .child(
-                    view()
-                        .w(px(30.0))
-                        .h(px(30.0))
-                        .rounded_full()
-                        .items_center()
-                        .justify_center()
-                        .bg(style::wash_surface())
-                        .border(px(dimension::BORDER))
-                        .border_color(style::line_border())
-                        .hover(|s| {
-                            s.bg(style::tile_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .child(
-                            style::icon("close")
-                                .size(px(dimension::FILE_TREE_ICON))
-                                .accessibility_elements_hidden(true),
-                        ),
-                )
         });
         let grabber = sheet_drag.map(|(drag_y, dragging)| {
             let dismiss_sink = sink.clone();
@@ -3253,11 +3230,15 @@ impl WorkspaceFrame {
             .min_h(px(0.0))
             .items_center()
             .px(px(if is_mobile_overlay {
-                space::SM + 2.0
+                space::MOBILE_PAGE_X
             } else {
                 dimension::INSPECTOR_HEADER_INSET_X
             }))
-            .gap(px(space::XS))
+            .gap(px(if is_mobile_overlay {
+                space::MOBILE_TOOLBAR_GAP
+            } else {
+                space::XS
+            }))
             .child(tabs)
             .children(close_sheet);
         if let Some((drag_y, dragging)) = sheet_drag {
@@ -3271,7 +3252,7 @@ impl WorkspaceFrame {
             .h(px(if is_sheet {
                 dimension::MOBILE_TOUCH + 22.0
             } else if is_mobile_overlay {
-                style::mobile_touch_target() + 12.0
+                style::mobile_touch_target() + 14.0
             } else {
                 dimension::PANE_HEADER
             }))

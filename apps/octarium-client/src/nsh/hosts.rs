@@ -22,7 +22,7 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_kit::button::with_availability;
 use octarium_ui_kit::{
     occlusion::{modal as occlusion_modal, region},
-    style::{self, ColorRole, dimension, space},
+    style::{self, ColorRole, dimension, motion, space},
 };
 use octarium_ui_surface::{
     frame::dialog,
@@ -143,6 +143,27 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
             });
             let close = element_ref();
             let focused = stored(std::cell::Cell::new(false));
+            let subpage_motion = motion();
+            let mounted_page = stored(std::cell::Cell::new(false));
+            effect(move || {
+                manager.page.get();
+                if mounted_page.with(|m| m.replace(true)) && !reduce_motion() {
+                    subpage_motion.value(MotionChannel::Opacity).set(0.0);
+                    subpage_motion
+                        .value(MotionChannel::TranslateY)
+                        .set(motion::TAB_CONTENT_SLIDE);
+                    let _ = subpage_motion.play(
+                        MotionSpec::new(
+                            KeyframeTiming::new(motion::FAST_MS).easing(Easing::EaseOut),
+                        )
+                        .values(MotionChannel::Opacity, [0.0, 1.0])
+                        .values(
+                            MotionChannel::TranslateY,
+                            [motion::TAB_CONTENT_SLIDE, 0.0],
+                        ),
+                    );
+                }
+            });
             let reload = state.clone();
             let form_state = state.clone();
             let page_title = move || {
@@ -224,9 +245,12 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )
                                         },
                                     ))
-                                    .child(dynamic(move || {
-                                        let page = manager.page.get();
-                                        let body = view().flex_col().gap(px(space::MD)).w_full();
+                                    .child(
+                                        view().w_full().bind_motion(&subpage_motion).child(dynamic(
+                                            move || {
+                                                let page = manager.page.get();
+                                                let body =
+                                                    view().flex_col().gap(px(space::MD)).w_full();
                                         let catalog = manager.catalog.get();
                                         let blocked = move || manager.busy.get() || composing();
                                         let detail = Detail {
@@ -343,6 +367,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             }
                                         }
                                     })),
+                                    ),
                             ),
                         ),
                 )

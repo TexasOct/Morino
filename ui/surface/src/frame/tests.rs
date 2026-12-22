@@ -7298,6 +7298,179 @@ fn mobile_tab_controls_show_zero_without_placeholder_bar_when_empty() {
 }
 
 #[test]
+fn mobile_empty_workspace_renders_centered_actions_and_dispatches_launch() {
+    struct EmptyDraftProvider {
+        calls: Rc<RefCell<Vec<(&'static str, PlacementHint)>>>,
+        kind: &'static str,
+    }
+    impl PanelProvider for EmptyDraftProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.kind, SurfaceSlot::Tiling, MountMode::Inline)
+                .primary_candidate(true)
+        }
+        fn mount_empty(&self, _host: HostBridge, _leaf: u64) -> Option<AnyElement> {
+            Some(view().test_id("desktop-empty-draft").into_element())
+        }
+        fn add_menu_entries(&self, _host: &HostBridge) -> Vec<crate::plugin::AddMenuEntry> {
+            vec![
+                crate::plugin::AddMenuEntry {
+                    id: "create-session",
+                    section: crate::plugin::AddMenuSection::Primary,
+                    order: 0,
+                    icon: crate::plugin::AddMenuIcon::Named("message-square"),
+                    label: UiText::verbatim("Create session"),
+                    disabled: false,
+                },
+                crate::plugin::AddMenuEntry {
+                    id: "open-terminal",
+                    section: crate::plugin::AddMenuSection::Primary,
+                    order: 10,
+                    icon: crate::plugin::AddMenuIcon::Named("terminal"),
+                    label: UiText::verbatim("Open terminal"),
+                    disabled: false,
+                },
+            ]
+        }
+        fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, _host: HostBridge) {
+            self.calls.borrow_mut().push((id, placement));
+        }
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            struct Blank;
+            impl PanelInstance for Blank {
+                fn mount(&self) -> AnyElement {
+                    view().into_element()
+                }
+            }
+            Box::new(Blank)
+        }
+    }
+
+    thread_local! {
+        static CALLS: RefCell<Option<Rc<RefCell<Vec<(&'static str, PlacementHint)>>>>> =
+            const { RefCell::new(None) };
+        static FRAME: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
+            const { RefCell::new(None) };
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+
+    #[component]
+    fn MobileEmptyWorkspaceFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut registry = mock_registry(&recorder, &outcome);
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        registry
+            .register_provider(Rc::new(EmptyDraftProvider {
+                calls: calls.clone(),
+                kind: "mock.empty",
+            }))
+            .unwrap();
+        let state = FrameState::new(
+            registry,
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        CALLS.with(|slot| *slot.borrow_mut() = Some(calls));
+        FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_empty_workspace(
+                frame.clone(),
+                revision.read_only(),
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("drain-commands")
+                    .hidden()
+                    .on_press(move || {
+                        frame.borrow_mut().state.drain_commands();
+                    }),
+            )
+    }
+
+    core.mount_root(&Root::new::<MobileEmptyWorkspaceFixture>(|| ()));
+    let mut saw_root = false;
+    let mut saw_draft = false;
+    let mut primary_id = None;
+    let mut secondary_id = None;
+    let mut drain_id = None;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item {
+                match props.test_id.as_deref() {
+                    Some("mobile-empty-workspace") => saw_root = true,
+                    Some("desktop-empty-draft") => saw_draft = true,
+                    Some("mobile-empty-primary-action") => primary_id = Some(id),
+                    Some("mobile-empty-secondary-action") => secondary_id = Some(id),
+                    Some("drain-commands") => drain_id = Some(id),
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(saw_root, "mobile empty workspace root should mount");
+    assert!(!saw_draft, "mobile empty workspace must not mount desktop draft composer");
+    let primary_id = primary_id.expect("primary launch action");
+    let secondary_id = secondary_id.expect("secondary launch action");
+    let drain_id = drain_id.expect("drain commands button");
+    assert!(
+        core.component_event(
+            primary_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ),
+        "primary launch action should be pressable"
+    );
+    assert!(
+        core.component_event(
+            secondary_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ),
+        "secondary launch action should be pressable"
+    );
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert!(
+        core.component_event(
+            drain_id,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        ),
+        "drain button should be pressable"
+    );
+    core.run_component_tasks();
+    let _ = core.commit();
+    CALLS.with(|slot| {
+        let calls = slot.borrow().as_ref().unwrap().borrow().clone();
+        assert_eq!(
+            calls,
+            vec![
+                ("create-session", PlacementHint::NewStage),
+                ("open-terminal", PlacementHint::NewStage),
+            ]
+        );
+    });
+}
+
+#[test]
 fn retire_panel_removes_panel_and_clears_close_prompt_without_begin_close() {
     in_owner(|| {
         let recorder = Rc::new(Recorder::default());

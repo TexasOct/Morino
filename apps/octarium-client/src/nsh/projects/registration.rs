@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, labeled_button, toolbar_icon_button, with_availability},
+    button::{ButtonSize, ButtonTone, button, toolbar_icon_button, with_availability},
     menu::tooltip,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
@@ -77,7 +77,7 @@ pub(in crate::nsh) fn add_project_button(
         .min_w(px(0.0))
         .tooltip(tooltip(move || tr(copy, T::NavigatorAddProjectFolder)))
         .child(
-            labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "folder-plus")
+            button(ButtonTone::Ghost, ButtonSize::Compact)
                 .test_id("sidebar-add-project")
                 .modern_type(typography::WORKSPACE)
                 .font_weight(weight::MEDIUM)
@@ -94,6 +94,8 @@ pub(in crate::nsh) fn add_project_button(
                         s.h(px(dimension::MOBILE_DIALOG_ACTION))
                             .min_h(px(dimension::MOBILE_DIALOG_ACTION))
                             .px(px(space::MD))
+                            .gap(px(space::SM))
+                            .modern_type(typography::MOBILE_SEGMENT)
                             .bg(style::surface_fill(SurfaceRole::Card))
                     },
                 )
@@ -109,6 +111,14 @@ pub(in crate::nsh) fn add_project_button(
                     let preferred = host_filter.get_untracked();
                     add_project.open(&state, preferred, on_added.clone());
                 })
+                .child(
+                    style::adaptive_icon(
+                        "folder-plus",
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .accessibility_elements_hidden(true),
+                )
                 .child(
                     text(move || tr(copy, T::NavigatorAddProject))
                         .min_w(px(0.0))

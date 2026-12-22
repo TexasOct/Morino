@@ -209,15 +209,16 @@ pub(super) fn status(
                 }
             })
             .child(
-                style::icon("trash")
-                    .w(px(dimension::COMPACT_ICON))
-                    .h(px(dimension::COMPACT_ICON))
+                style::adaptive_icon("trash", dimension::COMPACT_ICON, dimension::MOBILE_ICON_SM)
                     .text_color(style::color(ColorRole::Muted))
                     .accessibility_elements_hidden(true),
             )
             .child(
                 text(move || tr(copy, MessageId::SessionQueueClear, &[]))
                     .modern_type(typography::COMPOSER_HINT)
+                    .style_when(style::is_touch_layout, |s| {
+                        s.modern_type(typography::MOBILE_META)
+                    })
                     .text_color(style::color(ColorRole::Muted)),
             )
     };
@@ -230,6 +231,9 @@ pub(super) fn status(
         .flex_none()
         .gap(px(space::XS))
         .p(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.p(px(space::MD)).gap(px(space::MOBILE_TOOLBAR_GAP))
+        })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
         .border_color(style::line_border())
@@ -253,15 +257,20 @@ pub(super) fn status(
                         .gap(px(space::XS))
                         .min_w(px(0.0))
                         .child(
-                            style::icon("list")
-                                .w(px(dimension::COMPACT_ICON))
-                                .h(px(dimension::COMPACT_ICON))
-                                .text_color(style::color(ColorRole::Quiet))
-                                .accessibility_elements_hidden(true),
+                            style::adaptive_icon(
+                                "list",
+                                dimension::COMPACT_ICON,
+                                dimension::MOBILE_ICON_SM,
+                            )
+                            .text_color(style::color(ColorRole::Quiet))
+                            .accessibility_elements_hidden(true),
                         )
                         .child(
                             text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
                                 .modern_type(typography::COMPOSER_HINT)
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.modern_type(typography::MOBILE_META)
+                                })
                                 .font_weight(weight::MEDIUM)
                                 .text_color(style::color(ColorRole::Muted)),
                         )
@@ -302,16 +311,21 @@ pub(super) fn status(
                             .min_w(px(0.0))
                             .gap(px(space::XS + space::XXS))
                             .child(
-                                style::icon("alert-circle")
-                                    .w(px(dimension::COMPACT_ICON))
-                                    .h(px(dimension::COMPACT_ICON))
-                                    .flex_none()
-                                    .text_color(style::color(ColorRole::Warning))
-                                    .accessibility_elements_hidden(true),
+                                style::adaptive_icon(
+                                    "alert-circle",
+                                    dimension::COMPACT_ICON,
+                                    dimension::MOBILE_ICON_SM,
+                                )
+                                .flex_none()
+                                .text_color(style::color(ColorRole::Warning))
+                                .accessibility_elements_hidden(true),
                             )
                             .child(
                                 text(move || tr(copy, pause_message(pause_reason.get()), &[]))
                                     .modern_type(typography::COMPOSER_HINT)
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.modern_type(typography::MOBILE_META)
+                                    })
                                     .text_color(style::color(ColorRole::Body))
                                     .min_w(px(0.0))
                                     .truncate(),
@@ -375,16 +389,21 @@ pub(super) fn status(
                                             }
                                         })
                                         .child(
-                                            style::icon("play")
-                                                .w(px(dimension::COMPACT_ICON))
-                                                .h(px(dimension::COMPACT_ICON))
-                                                .accessibility_elements_hidden(true),
+                                            style::adaptive_icon(
+                                                "play",
+                                                dimension::COMPACT_ICON,
+                                                dimension::MOBILE_ICON_SM,
+                                            )
+                                            .accessibility_elements_hidden(true),
                                         )
                                         .child(
                                             text(move || {
                                                 tr(copy, MessageId::SessionQueueResume, &[])
                                             })
                                             .modern_type(typography::COMPOSER_HINT)
+                                            .style_when(style::is_touch_layout, |s| {
+                                                s.modern_type(typography::MOBILE_META)
+                                            })
                                             .font_weight(weight::MEDIUM),
                                         )
                                 },

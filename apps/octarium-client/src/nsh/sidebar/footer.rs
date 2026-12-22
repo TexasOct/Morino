@@ -132,14 +132,16 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
             .style_when(
                 move || compact.get(),
                 |s| {
-                    s.px(px(space::LG)).pt(px(space::SM)).pb(move || {
-                        px(space::SM
-                            + if keyboard_height().0 > 0.0 {
-                                0.0
-                            } else {
-                                safe_area().bottom.0
-                            })
-                    })
+                    s.px(px(space::MOBILE_PAGE_X))
+                        .pt(px(space::MOBILE_SECTION_GAP))
+                        .pb(move || {
+                            px(space::MOBILE_SECTION_GAP
+                                + if keyboard_height().0 > 0.0 {
+                                    0.0
+                                } else {
+                                    safe_area().bottom.0
+                                })
+                        })
                 },
             )
             .child(when(
@@ -169,6 +171,10 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                     .items_center()
                     .justify_start()
                     .gap(px(space::XS))
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.gap(px(space::MOBILE_TOOLBAR_GAP)),
+                    )
                     .child(settings_button)
                     .child(archive_button)
                     .child(theme_button),
@@ -183,7 +189,9 @@ pub(super) fn view_switcher(
 ) -> impl IntoElement {
     let option = move |value, icon, label| {
         view().tooltip(tooltip(move || tr(copy, label))).child(
-            style::ghost_icon(icon)
+            ui_button(ButtonTone::Ghost, ButtonSize::Default)
+                .px(px(0.0))
+                .border(px(0.0))
                 .w(px(dimension::DIALOG_CLOSE))
                 .h(px(
                     dimension::TITLEBAR_ACTION - 2.0 * dimension::SEGMENTED_TRACK_INSET
@@ -211,7 +219,11 @@ pub(super) fn view_switcher(
                     |s| s.shadow(style::selected_row_shadows_for(true)),
                 )
                 .accessibility_label(move || Some(tr(copy, label).into()))
-                .on_press(move || mode.set(value)),
+                .on_press(move || mode.set(value))
+                .child(
+                    style::adaptive_icon(icon, dimension::ICON, dimension::MOBILE_ICON_MD)
+                        .accessibility_elements_hidden(true),
+                ),
         )
     };
     segmented_track()

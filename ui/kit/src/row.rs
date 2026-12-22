@@ -36,6 +36,9 @@ pub fn key_value_row(
         .gap(px(dimension::AGENT_FACT_GAP))
         .py(px(dimension::AGENT_FACT_INSET_Y))
         .modern_type(typography::AGENT_FACT)
+        .style_when(style::is_touch_layout, |s| {
+            s.modern_type(typography::MOBILE_META)
+        })
         .child(
             text(key)
                 .flex_none()
@@ -98,23 +101,34 @@ pub fn collapsible_header(
         .w_full()
         .justify_start()
         .px(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.min_h(|| px(style::mobile_touch_target()))
+                .px(px(space::SM))
+                .gap(px(space::SM))
+        })
         .min_w(px(0.0))
         .accessibility_label(move || Some(label().into()))
         .on_press(on_toggle)
         .child(
-            style::icon("chevron-right")
-                .w(px(dimension::COMPACT_ICON))
-                .h(px(dimension::COMPACT_ICON))
-                .text_color(style::color(ColorRole::Quiet))
-                .rotate(move || deg(if open() { 90.0 } else { 0.0 }))
-                .style_when(style::animations_active, |s| {
-                    s.transition().duration(motion::FEEDBACK_MS).ease_out()
-                })
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                "chevron-right",
+                dimension::COMPACT_ICON,
+                dimension::MOBILE_ICON_XS,
+            )
+            .text_color(style::color(ColorRole::Quiet))
+            .rotate(move || deg(if open() { 90.0 } else { 0.0 }))
+            .style_when(style::animations_active, |s| {
+                s.transition().duration(motion::FEEDBACK_MS).ease_out()
+            })
+            .accessibility_elements_hidden(true),
         )
         .child(
             text(label)
                 .modern_secondary()
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_META)
+                        .text_color(style::color(ColorRole::Muted))
+                })
                 .font_weight(weight::SELECTED_ROW)
                 .flex_1()
                 .truncate(),

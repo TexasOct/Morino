@@ -25,6 +25,11 @@ fn tool() -> nsh_core::element::View {
         .justify_center()
         .w(px(style::dimension::COMPACT_CONTROL_HEIGHT))
         .h(px(style::dimension::COMPACT_CONTROL_HEIGHT))
+        .style_when(style::is_touch_layout, |s| {
+            s.w(|| px(style::mobile_touch_target()))
+                .h(|| px(style::mobile_touch_target()))
+                .rounded(px(style::shape::MOBILE_CONTROL))
+        })
         .px(px(0.0))
         .rounded(px(style::shape::CONTROL))
         .bg(clear)
@@ -44,7 +49,18 @@ fn tool() -> nsh_core::element::View {
         .text_color(style::color(ColorRole::Muted))
 }
 fn small(name: &str) -> impl IntoElement {
-    style::icon(name).size(px(style::dimension::FILE_TREE_ICON))
+    style::adaptive_icon(
+        name,
+        style::dimension::FILE_TREE_ICON,
+        style::dimension::MOBILE_ICON_MD,
+    )
+}
+fn sort_arrow(name: &str) -> impl IntoElement {
+    style::adaptive_icon(
+        name,
+        style::dimension::FILE_TREE_ICON,
+        style::dimension::MOBILE_ICON_XS,
+    )
 }
 
 type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
@@ -137,6 +153,9 @@ pub(super) fn toolbar(
                 octarium_ui_kit::row::pane_toolbar()
                     .py(px(space::SM))
                     .gap(px(space::XXS))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.py(px(space::MOBILE_SECTION_GAP)).gap(px(space::XS))
+                    })
                     .child(
                         octarium_ui_kit::occlusion::menu()
                             .placement(Placement::Bottom)
@@ -148,6 +167,14 @@ pub(super) fn toolbar(
                                     .flex_none()
                                     .w(auto())
                                     .px(px(space::SM))
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.w(auto())
+                                            .h(|| px(style::mobile_touch_target()))
+                                            .px(px(space::MD))
+                                            .gap(px(space::SM))
+                                            .modern_type(style::typography::MOBILE_SEGMENT)
+                                            .rounded(px(style::shape::MOBILE_CONTROL))
+                                    })
                                     .bg(style::wash_surface())
                                     .label(move || {
                                         format!(
@@ -168,7 +195,7 @@ pub(super) fn toolbar(
                                     .child(text(move || label(copy, field_id(preferences().field))))
                                     .gap(px(space::XS))
                                     .child(dynamic(move || {
-                                        small(match preferences().direction {
+                                        sort_arrow(match preferences().direction {
                                             Direction::Ascending => "arrow-up",
                                             Direction::Descending => "arrow-down",
                                         })
@@ -356,7 +383,21 @@ pub(super) fn toolbar(
                             .on_press(move || {
                                 dispatch.with(|dispatch| dispatch(FilesAction::Refresh))
                             })
-                            .child(small("refresh-cw")),
+                            .child(
+                                style::adaptive_icon(
+                                    "refresh-cw",
+                                    style::dimension::FILE_TREE_ICON,
+                                    style::dimension::MOBILE_ICON_MD,
+                                )
+                                .style_when(
+                                    move || {
+                                        model.with(|m| m.files().loading.is_some())
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
+                                .accessibility_elements_hidden(true),
+                            ),
                     )
             },
         ))

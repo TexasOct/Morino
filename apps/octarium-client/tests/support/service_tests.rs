@@ -5,13 +5,10 @@
 //! private runtime state behind it are wrapped instead of widened.
 #![doc(hidden)]
 #![allow(clippy::needless_pass_by_value)]
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use std::{
-    path::PathBuf,
-    sync::{atomic::AtomicBool, mpsc::Receiver},
-};
+use std::sync::{atomic::AtomicBool, mpsc::Receiver};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octarium_api::snapshots::RegistrySnapshot;

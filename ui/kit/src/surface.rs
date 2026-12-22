@@ -134,13 +134,25 @@ pub fn pane_notice(tone: ColorRole, message: impl Fn() -> String + 'static) -> V
                 .border(px(dimension::BORDER))
                 .border_color(style::tint(tone, 0.28))
                 .child(
-                    style::icon("alert-circle")
-                        .size(px(dimension::COMPACT_ICON))
-                        .flex_none()
-                        .text_color(style::color(tone))
-                        .accessibility_elements_hidden(true),
+                    style::adaptive_icon(
+                        "alert-circle",
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_SM,
+                    )
+                    .flex_none()
+                    .text_color(style::color(tone))
+                    .accessibility_elements_hidden(true),
                 )
-                .child(text(message).modern_secondary().flex_1().min_w(px(0.0))),
+                .child(
+                    text(message)
+                        .modern_secondary()
+                        .style_when(style::is_touch_layout, |s| {
+                            s.modern_type(typography::MOBILE_META)
+                                .text_color(style::color(ColorRole::Muted))
+                        })
+                        .flex_1()
+                        .min_w(px(0.0)),
+                ),
         )
 }
 
@@ -160,19 +172,32 @@ pub fn empty_state(
         .gap(px(space::SM))
         .p(px(space::XL))
         .child(
-            style::icon(icon_name)
-                .w(px(dimension::EMPTY_STATE_ICON))
-                .h(px(dimension::EMPTY_STATE_ICON))
-                .text_color(style::color(ColorRole::Quiet))
-                .accessibility_elements_hidden(true),
+            style::adaptive_icon(
+                icon_name,
+                dimension::EMPTY_STATE_ICON,
+                dimension::MOBILE_EMPTY_STATE_ICON,
+            )
+            .text_color(style::color(ColorRole::Quiet))
+            .accessibility_elements_hidden(true),
         )
         .child(
             text(title)
                 .modern_type(typography::HEADING)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_BAR_TITLE)
+                })
                 .text_color(style::color(ColorRole::Text))
                 .text_center(),
         )
-        .child(text(detail).modern_secondary().text_center())
+        .child(
+            text(detail)
+                .modern_secondary()
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_META)
+                        .text_color(style::color(ColorRole::Muted))
+                })
+                .text_center(),
+        )
 }
 
 /// Centered loading view with localized status text.
@@ -190,13 +215,26 @@ pub fn loading_state(label: impl Fn() -> String + 'static) -> View {
             view()
                 .flex_none()
                 .text_color(style::color(ColorRole::Muted))
-                .child(spinner(dimension::ICON)),
+                .child(
+                    spinner(dimension::ICON).style_when(style::is_touch_layout, |s| {
+                        s.w(px(dimension::MOBILE_ICON_LG))
+                            .h(px(dimension::MOBILE_ICON_LG))
+                    }),
+                ),
         )
-        .child(text(label).modern_secondary().text_center())
+        .child(
+            text(label)
+                .modern_secondary()
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_META)
+                        .text_color(style::color(ColorRole::Muted))
+                })
+                .text_center(),
+        )
 }
 
 /// Spinning circular loader respecting Reduce Motion.
-pub fn spinner(size: f32) -> impl IntoElement {
+pub fn spinner(size: f32) -> nsh_core::element::Svg {
     style::icon("loader-circle")
         .w(px(size))
         .h(px(size))

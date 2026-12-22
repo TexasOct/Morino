@@ -812,6 +812,20 @@ pub mod space {
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 24.0;
+    /// Unified mobile spacing & rhythm tokens (4pt/2pt base grid).
+    pub const MOBILE_PAGE_X: f32 = 16.0;
+    pub const MOBILE_COMPOSER_X: f32 = 12.0;
+    pub const MOBILE_COMPOSER_BOTTOM: f32 = 10.0;
+    pub const MOBILE_SECTION_GAP: f32 = 12.0;
+    pub const MOBILE_GROUP_GAP: f32 = 16.0;
+    pub const MOBILE_LIST_GAP: f32 = 4.0;
+    pub const MOBILE_ROW_INSET_X: f32 = 14.0;
+    pub const MOBILE_ROW_INSET_Y: f32 = 10.0;
+    pub const MOBILE_ROW_TEXT_GAP: f32 = 6.0;
+    pub const MOBILE_INLINE_GAP: f32 = 6.0;
+    pub const MOBILE_META_GAP: f32 = 12.0;
+    pub const MOBILE_TOOLBAR_GAP: f32 = 8.0;
+    pub const MOBILE_ACTION_GAP: f32 = 4.0;
 }
 
 pub mod shape {
@@ -826,6 +840,7 @@ pub mod shape {
     pub const MOBILE_INPUT: f32 = 12.0;
     pub const MOBILE_COMPOSER_CONTROL: f32 = 10.0;
     pub const MOBILE_ROW: f32 = 12.0;
+    pub const MOBILE_HEADER_BADGE: f32 = 4.0;
     pub const MOBILE_CARD: f32 = 16.0;
     pub const MOBILE_MEDIA: f32 = 12.0;
     pub const MOBILE_TOOL_GROUP: f32 = 12.0;
@@ -941,8 +956,28 @@ pub mod typography {
         line_height: 21.6,
     };
     pub const MOBILE_USER_MESSAGE: TypeRole = TypeRole {
-        size: 14.0,
-        line_height: 22.4,
+        size: 15.0,
+        line_height: 23.0,
+    };
+    pub const MOBILE_UI: TypeRole = TypeRole {
+        size: 15.0,
+        line_height: 21.0,
+    };
+    pub const MOBILE_META: TypeRole = TypeRole {
+        size: 12.5,
+        line_height: 17.0,
+    };
+    pub const MOBILE_HEADER_BADGE: TypeRole = TypeRole {
+        size: 10.5,
+        line_height: 12.0,
+    };
+    pub const MOBILE_INLINE_CODE: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 21.0,
+    };
+    pub const MOBILE_CODE: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 21.0,
     };
     pub const CODE: TypeRole = TypeRole {
         size: 13.0,
@@ -995,11 +1030,11 @@ pub mod typography {
     };
     pub const MOBILE_BAR_TITLE: TypeRole = TypeRole {
         size: 16.0,
-        line_height: 20.0,
+        line_height: 21.0,
     };
     pub const MOBILE_BAR_SUBTITLE: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 15.0,
+        size: 12.5,
+        line_height: 16.5,
     };
     pub const MOBILE_HOST: TypeRole = TypeRole {
         size: 18.0,
@@ -1147,6 +1182,23 @@ pub mod dimension {
     pub const MOBILE_TOUCH: f32 = 44.0;
     /// Minimum hit area for primary phone controls on Android.
     pub const ANDROID_TOUCH: f32 = 48.0;
+    /// Unified mobile icon scale (iOS & Android touch layouts).
+    pub const MOBILE_ICON_XS: f32 = 14.0;
+    pub const MOBILE_ICON_SM: f32 = 16.0;
+    pub const MOBILE_ICON_MD: f32 = 18.0;
+    pub const MOBILE_ICON_LG: f32 = 20.0;
+    pub const MOBILE_BRAND_MARK: f32 = 18.0;
+    pub const MOBILE_EMPTY_STATE_ICON: f32 = 32.0;
+    pub const MOBILE_HEADER_BADGE: f32 = 16.0;
+    pub const MOBILE_HEADER_BADGE_BORDER: f32 = 1.5;
+    pub const MOBILE_CLOSE_CIRCLE: f32 = 36.0;
+    pub const MOBILE_COMPOSER_CONTEXT_METER: f32 = 20.0;
+    pub const MOBILE_COMPOSER_STOP_MARK: f32 = 10.0;
+    pub const MOBILE_SEGMENT_HEIGHT: f32 = 38.0;
+    pub const MOBILE_ROW_HEIGHT: f32 = 48.0;
+    pub const MOBILE_ROW_TALL_HEIGHT: f32 = 60.0;
+    pub const MOBILE_TREE_DEPTH: f32 = 18.0;
+    pub const MOBILE_REMOVE_TARGET: f32 = 24.0;
     /// User message bubble max width ratio on mobile phones.
     pub const MOBILE_USER_MESSAGE_FRACTION: f32 = 0.84;
     pub const MOBILE_HEADER: f32 = 60.0;
@@ -1157,16 +1209,16 @@ pub mod dimension {
     pub const MOBILE_TAB_BUTTON: f32 = 38.0;
     pub const MOBILE_ADD_CIRCLE: f32 = 32.0;
     /// Visual diameter of circular composer actions centered inside a `MOBILE_TOUCH` hit target.
-    pub const MOBILE_COMPOSER_ACTION: f32 = 32.0;
+    pub const MOBILE_COMPOSER_ACTION: f32 = 36.0;
     /// Visual height of compact inline/card buttons (permissions, extension actions)
     /// centered inside a `MOBILE_TOUCH` hit target.
-    pub const MOBILE_COMPACT_ACTION: f32 = 32.0;
+    pub const MOBILE_COMPACT_ACTION: f32 = 34.0;
     /// Vertical transparent hit halo above and below a `MOBILE_COMPACT_ACTION` cap
     /// inside a `MOBILE_TOUCH` touch target.
     pub const MOBILE_COMPACT_ACTION_HALO_Y: f32 = (MOBILE_TOUCH - MOBILE_COMPACT_ACTION) / 2.0;
     /// Visual height of dialog, CTA, and compact toolbar buttons on touch layouts.
-    pub const MOBILE_DIALOG_ACTION: f32 = 36.0;
-    pub const MOBILE_HEADER_ICON: f32 = 19.0;
+    pub const MOBILE_DIALOG_ACTION: f32 = 40.0;
+    pub const MOBILE_HEADER_ICON: f32 = MOBILE_ICON_LG;
     pub const MOBILE_INSET_X: f32 = 6.0;
     pub const MOBILE_INSET_BOTTOM: f32 = 6.0;
     pub const MOBILE_READING_INSET_X: f32 = 18.0;
@@ -1968,14 +2020,72 @@ mod tests {
         assert_eq!(dimension::DENSE_CONTROL_HEIGHT, 28.0);
         assert_eq!(dimension::COMPOSER_ACTION, 30.0);
         assert_eq!(dimension::MOBILE_ADD_CIRCLE, 32.0);
-        assert_eq!(dimension::MOBILE_COMPOSER_ACTION, 32.0);
-        assert_eq!(dimension::MOBILE_COMPACT_ACTION, 32.0);
-        assert_eq!(dimension::MOBILE_COMPACT_ACTION_HALO_Y, 6.0);
-        assert_eq!(dimension::MOBILE_DIALOG_ACTION, 36.0);
+        assert_eq!(dimension::MOBILE_COMPOSER_ACTION, 36.0);
+        assert_eq!(dimension::MOBILE_COMPACT_ACTION, 34.0);
+        assert_eq!(dimension::MOBILE_COMPACT_ACTION_HALO_Y, 5.0);
+        assert_eq!(dimension::MOBILE_DIALOG_ACTION, 40.0);
         assert!(dimension::MOBILE_COMPACT_ACTION < dimension::MOBILE_DIALOG_ACTION);
         assert!(dimension::MOBILE_DIALOG_ACTION < dimension::MOBILE_TOUCH);
         assert_eq!(dimension::STATUS_DOT, 6.0);
         assert_eq!(state::DISABLED_OPACITY, 0.45);
+    }
+
+    #[test]
+    fn mobile_icon_and_element_scales_are_strictly_ordered() {
+        assert!(dimension::MOBILE_ICON_XS < dimension::MOBILE_ICON_SM);
+        assert!(dimension::MOBILE_ICON_SM < dimension::MOBILE_ICON_MD);
+        assert!(dimension::MOBILE_ICON_MD < dimension::MOBILE_ICON_LG);
+        assert_eq!(dimension::MOBILE_HEADER_ICON, dimension::MOBILE_ICON_LG);
+        assert!(dimension::MOBILE_HEADER_BADGE >= 15.0);
+        assert!(dimension::MOBILE_HEADER_BADGE < dimension::MOBILE_HEADER_ICON);
+        assert!(typography::MOBILE_HEADER_BADGE.size < typography::MOBILE_META.size);
+        assert!(
+            typography::MOBILE_HEADER_BADGE.line_height
+                <= dimension::MOBILE_HEADER_BADGE - dimension::MOBILE_HEADER_BADGE_BORDER * 2.0
+        );
+        assert!(dimension::MOBILE_ICON_LG < dimension::MOBILE_EMPTY_STATE_ICON);
+        assert!(dimension::MOBILE_BRAND_MARK >= dimension::COMPOSER_AGENT_MARK);
+        assert!(dimension::MOBILE_CLOSE_CIRCLE >= dimension::DIALOG_CLOSE);
+        assert!(dimension::MOBILE_CLOSE_CIRCLE < dimension::MOBILE_TOUCH);
+        assert!(dimension::MOBILE_SEGMENT_HEIGHT < dimension::MOBILE_ROW_HEIGHT);
+        assert!(dimension::MOBILE_ROW_HEIGHT < dimension::MOBILE_ROW_TALL_HEIGHT);
+        assert!(dimension::MOBILE_TREE_DEPTH > dimension::FILE_TREE_DEPTH);
+        assert!(dimension::MOBILE_REMOVE_TARGET > dimension::COMPOSER_REMOVE_TARGET);
+        assert!(typography::MOBILE_META.size < typography::MOBILE_INLINE_CODE.size);
+        assert!(typography::MOBILE_INLINE_CODE.size < typography::MOBILE_UI.size);
+        assert!(typography::MOBILE_UI.size <= typography::MOBILE_BODY.size);
+        assert!(typography::MOBILE_CODE.size == typography::MOBILE_INLINE_CODE.size);
+        assert!(typography::MOBILE_BAR_SUBTITLE.size == typography::MOBILE_META.size);
+        assert!(typography::MOBILE_BAR_TITLE.size > typography::MOBILE_UI.size);
+    }
+
+    #[test]
+    fn mobile_spacing_tokens_follow_grid_and_hierarchy() {
+        for step in [
+            space::MOBILE_PAGE_X,
+            space::MOBILE_COMPOSER_X,
+            space::MOBILE_COMPOSER_BOTTOM,
+            space::MOBILE_SECTION_GAP,
+            space::MOBILE_GROUP_GAP,
+            space::MOBILE_LIST_GAP,
+            space::MOBILE_ROW_INSET_X,
+            space::MOBILE_ROW_INSET_Y,
+            space::MOBILE_ROW_TEXT_GAP,
+            space::MOBILE_INLINE_GAP,
+            space::MOBILE_META_GAP,
+            space::MOBILE_TOOLBAR_GAP,
+            space::MOBILE_ACTION_GAP,
+        ] {
+            assert_eq!(step % 2.0, 0.0, "{step} is off the two-pixel grid");
+        }
+        assert!(space::MOBILE_LIST_GAP < space::MOBILE_ROW_TEXT_GAP);
+        assert!(space::MOBILE_ROW_TEXT_GAP < space::MOBILE_TOOLBAR_GAP);
+        assert!(space::MOBILE_TOOLBAR_GAP < space::MOBILE_SECTION_GAP);
+        assert!(space::MOBILE_SECTION_GAP < space::MOBILE_GROUP_GAP);
+        assert!(space::MOBILE_INLINE_GAP < space::MOBILE_META_GAP);
+        assert!(space::MOBILE_COMPOSER_X < space::MOBILE_PAGE_X);
+        assert!(space::MOBILE_ROW_INSET_Y < space::MOBILE_ROW_INSET_X);
+        assert_eq!(space::MOBILE_ACTION_GAP, space::XS);
     }
 
     #[test]

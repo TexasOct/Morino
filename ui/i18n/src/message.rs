@@ -716,6 +716,7 @@ messages! {
     WorkspaceNewTab,
     WorkspaceTabs,
     WorkspaceNoOpenTabs,
+    WorkspaceNoOpenTabsDetail,
     WorkspaceNewSession,
     WorkspaceNewTerminal,
     WorkspaceSplitRightNew,

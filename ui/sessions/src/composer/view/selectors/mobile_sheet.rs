@@ -226,15 +226,15 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .flex_shrink(1.0)
                 .number_of_lines(1u32)
                 .truncate()
-                .modern_type(typography::COMPOSER_PICKER)
+                .modern_type(typography::MOBILE_SEGMENT)
                 .font_weight(style::weight::SELECTED_ROW)
                 .text_color(style::color(ColorRole::Text)),
         );
         if has_thinking && !is_loading {
             button = button.child(
                 style::icon("brain")
-                    .w(px(12.0))
-                    .h(px(12.0))
+                    .w(px(dimension::MOBILE_ICON_XS))
+                    .h(px(dimension::MOBILE_ICON_XS))
                     .flex_none()
                     .text_color(style::color(ColorRole::Accent))
                     .accessibility_elements_hidden(true),
@@ -243,8 +243,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
         if !is_loading {
             button = button.child(
                 style::icon("chevron-down")
-                    .w(px(dimension::COMPACT_ICON))
-                    .h(px(dimension::COMPACT_ICON))
+                    .w(px(dimension::MOBILE_ICON_XS))
+                    .h(px(dimension::MOBILE_ICON_XS))
                     .flex_none()
                     .text_color(style::color(ColorRole::Quiet))
                     .accessibility_elements_hidden(true),
@@ -313,8 +313,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .flex_none()
                 .items_center()
                 .justify_between()
-                .px(px(space::SM))
-                .py(px(space::XS))
+                .px(px(space::MOBILE_PAGE_X))
+                .py(px(space::SM))
                 .child(
                     view()
                         .flex_row()
@@ -325,13 +325,18 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                         .child(when(
                             move || page.get() != SheetPage::Overview,
                             move || {
-                                let target_size = style::mobile_touch_target();
                                 style::press_feedback(
                                     nsh_base::button()
                                         .test_id("mobile-agent-settings-back")
                                         .flex_none()
-                                        .w(px(target_size))
-                                        .h(px(target_size))
+                                        .w(px(dimension::MOBILE_CLOSE_CIRCLE))
+                                        .h(px(dimension::MOBILE_CLOSE_CIRCLE))
+                                        .hit_slop(nsh_core::EdgeInsets {
+                                            top: px(4.0),
+                                            right: px(4.0),
+                                            bottom: px(4.0),
+                                            left: px(4.0),
+                                        })
                                         .items_center()
                                         .justify_center()
                                         .rounded_full()
@@ -355,7 +360,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                                         })
                                         .child(
                                             style::icon("chevron-left")
-                                                .size(px(dimension::ICON))
+                                                .size(px(dimension::MOBILE_ICON_MD))
                                                 .accessibility_elements_hidden(true),
                                         ),
                                     motion::ICON_PRESS_SCALE,
@@ -378,46 +383,22 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                                 }
                             })
                             .px(px(space::SM))
-                            .modern_type(typography::HEADING)
+                            .modern_type(typography::MOBILE_BAR_TITLE)
                             .font_weight(weight::STRONG)
                             .text_color(style::color(ColorRole::Text))
                             .truncate(),
                         ),
                 )
-                .child(style::press_feedback(
-                    nsh_base::button()
-                        .test_id("mobile-agent-settings-close")
-                        .flex_none()
-                        .w(px(style::mobile_touch_target()))
-                        .h(px(style::mobile_touch_target()))
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(style::wash_surface())
-                        .text_color(style::color(ColorRole::Muted))
-                        .hover(|s| {
-                            s.bg(style::tile_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .active(|s| s.bg(style::line_border()))
-                        .focus_visible(|s| {
-                            s.outline(px(dimension::FOCUS_RING))
-                                .outline_color(style::color(ColorRole::Focus))
-                        })
+                .child(
+                    style::mobile_close_button("mobile-agent-settings-close")
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::SessionListClose, &[]).into())
                         })
                         .on_press(move || {
                             open.set(false);
                             reset();
-                        })
-                        .child(
-                            style::icon("close")
-                                .size(px(dimension::ICON))
-                                .accessibility_elements_hidden(true),
-                        ),
-                    motion::ICON_PRESS_SCALE,
-                ));
+                        }),
+                );
 
             let body = view()
                 .flex_1()
@@ -497,9 +478,9 @@ fn overview_body(
             .flex_col()
             .w_full()
             .min_w(px(0.0))
-            .px(px(space::LG))
-            .py(px(space::MD))
-            .gap(px(space::MD))
+            .px(px(space::MOBILE_PAGE_X))
+            .py(px(space::MOBILE_SECTION_GAP))
+            .gap(px(space::MOBILE_SECTION_GAP))
             .child(dynamic(move || {
                 let Some(data) = settings.get() else {
                     return view().into_element();
@@ -568,7 +549,7 @@ fn agent_card(
             .min_w(px(0.0))
             .flex_shrink(1.0)
             .truncate()
-            .modern_type(typography::UI)
+            .modern_type(typography::MOBILE_UI)
             .text_color(style::color(ColorRole::Muted)),
     );
     if count > 4 {
@@ -576,7 +557,7 @@ fn agent_card(
     }
     right = right.child(
         style::icon("chevron-right")
-            .size(px(dimension::FILE_TREE_ICON))
+            .size(px(dimension::MOBILE_ICON_XS))
             .flex_none()
             .text_color(style::color(ColorRole::Quiet))
             .accessibility_elements_hidden(true),
@@ -588,7 +569,7 @@ fn agent_card(
             .items_center()
             .w_full()
             .min_w(px(0.0))
-            .min_h(px(48.0))
+            .min_h(px(dimension::MOBILE_ROW_HEIGHT))
             .px(px(space::MD))
             .py(px(space::SM))
             .gap(px(space::SM))
@@ -610,7 +591,7 @@ fn agent_card(
             })
             .child(
                 style::icon("layers")
-                    .size(px(dimension::ICON))
+                    .size(px(dimension::MOBILE_ICON_MD))
                     .flex_none()
                     .text_color(style::color(ColorRole::Muted))
                     .accessibility_elements_hidden(true),
@@ -618,7 +599,7 @@ fn agent_card(
             .child(
                 text(move || tr(copy, MessageId::WorkspaceDraftAgent, &[]))
                     .flex_none()
-                    .modern_type(typography::UI)
+                    .modern_type(typography::MOBILE_UI)
                     .font_weight(weight::MEDIUM)
                     .text_color(style::color(ColorRole::Text)),
             )
@@ -660,7 +641,7 @@ fn model_card(
             .min_w(px(0.0))
             .flex_shrink(1.0)
             .truncate()
-            .modern_type(typography::UI)
+            .modern_type(typography::MOBILE_UI)
             .text_color(style::color(ColorRole::Muted)),
     );
     if count > 4 {
@@ -668,7 +649,7 @@ fn model_card(
     }
     right = right.child(
         style::icon("chevron-right")
-            .size(px(dimension::FILE_TREE_ICON))
+            .size(px(dimension::MOBILE_ICON_XS))
             .flex_none()
             .text_color(style::color(ColorRole::Quiet))
             .accessibility_elements_hidden(true),
@@ -680,7 +661,7 @@ fn model_card(
             .items_center()
             .w_full()
             .min_w(px(0.0))
-            .min_h(px(48.0))
+            .min_h(px(dimension::MOBILE_ROW_HEIGHT))
             .px(px(space::MD))
             .py(px(space::SM))
             .gap(px(space::SM))
@@ -703,7 +684,7 @@ fn model_card(
             .child(
                 text(move || tr(copy, MessageId::WorkspaceDraftModel, &[]))
                     .flex_none()
-                    .modern_type(typography::UI)
+                    .modern_type(typography::MOBILE_UI)
                     .font_weight(weight::MEDIUM)
                     .text_color(style::color(ColorRole::Text)),
             )
@@ -742,14 +723,14 @@ fn thinking_card(
                 .gap(px(space::SM))
                 .child(
                     style::icon("brain")
-                        .size(px(dimension::ICON))
+                        .size(px(dimension::MOBILE_ICON_MD))
                         .flex_none()
                         .text_color(style::color(ColorRole::Accent))
                         .accessibility_elements_hidden(true),
                 )
                 .child(
                     text(move || tr(copy, MessageId::WorkspaceDraftThinking, &[]))
-                        .modern_type(typography::UI)
+                        .modern_type(typography::MOBILE_UI)
                         .font_weight(weight::MEDIUM)
                         .text_color(style::color(ColorRole::Text)),
                 )
@@ -1061,7 +1042,7 @@ fn options_card(
             }
             right = right.child(
                 style::icon("chevron-right")
-                    .size(px(dimension::FILE_TREE_ICON))
+                    .size(px(dimension::MOBILE_ICON_XS))
                     .flex_none()
                     .text_color(style::color(ColorRole::Quiet))
                     .accessibility_elements_hidden(true),
@@ -1073,7 +1054,7 @@ fn options_card(
                     .items_center()
                     .w_full()
                     .min_w(px(0.0))
-                    .min_h(px(48.0))
+                    .min_h(px(dimension::MOBILE_ROW_HEIGHT))
                     .px(px(space::MD))
                     .py(px(space::SM))
                     .gap(px(space::SM))
@@ -1088,7 +1069,7 @@ fn options_card(
                     .child(
                         text(heading)
                             .flex_none()
-                            .modern_type(typography::UI)
+                            .modern_type(typography::MOBILE_UI)
                             .font_weight(weight::MEDIUM)
                             .text_color(style::color(ColorRole::Text)),
                     )
@@ -1133,7 +1114,7 @@ fn options_card(
             {
                 content = content.child(
                     text(description.clone())
-                        .modern_type(typography::PICKER_DETAIL)
+                        .modern_type(typography::MOBILE_META)
                         .text_color(style::color(ColorRole::Muted))
                         .truncate(),
                 );
@@ -1144,7 +1125,7 @@ fn options_card(
                     .items_center()
                     .w_full()
                     .min_w(px(0.0))
-                    .min_h(px(style::mobile_touch_target()))
+                    .min_h(px(dimension::MOBILE_ROW_HEIGHT))
                     .px(px(space::SM))
                     .py(px(space::XS))
                     .gap(px(space::SM))
@@ -1172,7 +1153,7 @@ fn options_card(
             if selected {
                 row = row.child(
                     style::icon("check")
-                        .size(px(dimension::FILE_TREE_ICON))
+                        .size(px(dimension::MOBILE_ICON_MD))
                         .flex_none()
                         .text_color(style::color(ColorRole::Accent))
                         .accessibility_elements_hidden(true),
@@ -1323,11 +1304,15 @@ fn choice_list_body(
                 .flex_col()
                 .w_full()
                 .min_w(px(0.0))
-                .px(px(space::LG))
-                .py(px(space::SM))
-                .gap(px(space::SM));
+                .px(px(space::MOBILE_PAGE_X))
+                .py(px(space::MOBILE_SECTION_GAP))
+                .gap(px(space::MOBILE_SECTION_GAP));
             for (group_label, choices) in groups {
-                let mut section = view().flex_col().w_full().min_w(px(0.0));
+                let mut section = view()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(space::MOBILE_LIST_GAP));
                 if show_group_headers && let Some(label) = group_label {
                     section = section.child(
                         text(label)
@@ -1384,10 +1369,10 @@ fn choice_list_body(
                             .items_center()
                             .w_full()
                             .min_w(px(0.0))
-                            .min_h(px(style::mobile_touch_target()))
-                            .px(px(space::SM))
-                            .py(px(space::XS))
-                            .gap(px(space::SM))
+                            .min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                            .px(px(space::MOBILE_ROW_INSET_X))
+                            .py(px(space::MOBILE_ROW_INSET_Y))
+                            .gap(px(space::SM + 2.0))
                             .rounded(px(shape::MOBILE_ROW))
                             .border_curve(style::mobile_border_curve())
                             .bg(if selected {
@@ -1413,8 +1398,8 @@ fn choice_list_body(
                     if let Some(mark) = mark {
                         row = row.child(
                             octarium_ui_kit::brand::mark_icon(mark)
-                                .w(px(dimension::MENU_ICON))
-                                .h(px(dimension::MENU_ICON))
+                                .w(px(dimension::MOBILE_BRAND_MARK))
+                                .h(px(dimension::MOBILE_BRAND_MARK))
                                 .flex_none()
                                 .text_color(style::color(ColorRole::Body))
                                 .accessibility_elements_hidden(true),
@@ -1424,7 +1409,7 @@ fn choice_list_body(
                     if selected {
                         row = row.child(
                             style::icon("check")
-                                .size(px(dimension::FILE_TREE_ICON))
+                                .size(px(dimension::MOBILE_ICON_MD))
                                 .flex_none()
                                 .text_color(style::color(ColorRole::Accent))
                                 .accessibility_elements_hidden(true),

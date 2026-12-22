@@ -183,15 +183,17 @@ pub(super) fn metadata(
                     },
                     |name| *name,
                     move |name, _| {
-                        style::icon(name.get_untracked())
-                            .w(px(dimension::TOOL_ICON))
-                            .h(px(dimension::TOOL_ICON))
-                            .text_color(move || {
-                                style::color(row.with(|row| {
-                                    outcome(row).map_or(ColorRole::Quiet, |(_, color)| color)
-                                }))
-                            })
-                            .accessibility_elements_hidden(true)
+                        style::adaptive_icon(
+                            name.get_untracked(),
+                            dimension::TOOL_ICON,
+                            dimension::MOBILE_ICON_SM,
+                        )
+                        .text_color(move || {
+                            style::color(row.with(|row| {
+                                outcome(row).map_or(ColorRole::Quiet, |(_, color)| color)
+                            }))
+                        })
+                        .accessibility_elements_hidden(true)
                     },
                 ))
                 .style_when(

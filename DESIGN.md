@@ -99,6 +99,45 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，界面字体/字号/快捷键默认跟随系统设置（`system-ui`），终端与代码视图自动使用内嵌 `Hack Nerd Font Mono`（iOS & Android 均内置 Regular/Bold 字重）；移动端顶部保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）、`Language`（多语言设置）与 `About` 四个分类胶囊。
 - **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (22)`，确保原生编辑器裁剪与外框完全贴合。
 
+### 移动端元素、图标与排版尺寸规范
+
+所有取值集中定义在 `ui/kit/src/design.rs`，通过 `style::is_touch_layout` / `style::is_mobile_layout` 仅在移动端触控布局生效，桌面端几何保持 100% 不变：
+
+- **图标阶梯**：
+  - `MOBILE_ICON_XS`（`14pt`）：披露箭头、行内元信息（分支/主机/worktree）、紧凑下拉箭头
+  - `MOBILE_ICON_SM`（`16pt`）：次级操作（回复复制、停止、权限/队列/扩展行图标、标签关闭、拖拽握柄）
+  - `MOBILE_ICON_MD`（`18pt`）：列表与文件树行图标、Git 变更/历史图标、搜索图标、工具栏按钮、Sheet 行图标、关闭圆钮内 `×`
+  - `MOBILE_ICON_LG` / `MOBILE_HEADER_ICON`（`20pt`）：主顶栏图标、抽屉主导航、新建标签快捷项、浏览器工具栏
+  - `MOBILE_BRAND_MARK`（`18pt`）：Composer 与移动端 Agent 选择器品牌标
+  - `MOBILE_EMPTY_STATE_ICON`（`32pt`）：空态主图标
+- **控件与热区**：
+  - 最小可点击热区：iOS `44pt`（`MOBILE_TOUCH`）、Android `48dp`（`ANDROID_TOUCH`）
+  - 抽屉圆形关闭按钮：`MOBILE_CLOSE_CIRCLE`（`36pt` 视觉圆 + `18pt` `close` 图标，外层 `44/48pt` 热区）
+  - Composer 主圆钮：`MOBILE_COMPOSER_ACTION`（`36pt` 视觉圆，外层 `44/48pt` 热区）、上下文用量环 `MOBILE_COMPOSER_CONTEXT_METER`（`20pt`）、停止方块 `MOBILE_COMPOSER_STOP_MARK`（`10pt`）
+  - 紧凑胶囊按钮（权限/扩展/队列）：`MOBILE_COMPACT_ACTION`（`34pt` 视觉高 + `5pt` 上下透明热区光晕）
+  - 对话框主按钮 / 视图切换器 / 添加项目 / 排序胶囊：`MOBILE_DIALOG_ACTION`（`40pt`）
+  - 分段控件：`MOBILE_SEGMENT_HEIGHT`（`38pt`）
+  - 顶栏标签计数徽章：`MOBILE_HEADER_BADGE`（`16pt` 高 / 最小宽 `16pt`、`1.5pt` 描边、`4pt` 圆角、`10.5 / 12pt` 等宽数字，对齐 `20pt` Tabler 图标 `15pt` 光学关键线，外层保持 `44/48pt` 热区）
+  - 附件角标移除按钮：`MOBILE_REMOVE_TARGET`（`24pt`）
+- **行高与缩进**：
+  - 标准列表/文件树/Git 变更/搜索/标签/选择器选项行：`MOBILE_ROW_HEIGHT`（`48pt`）
+  - 双行高密度行（工作区、Git 提交历史、子代理）：`MOBILE_ROW_TALL_HEIGHT`（`60pt`）
+  - 文件树与 Git 变更缩进：`MOBILE_TREE_DEPTH`（`18pt`）
+- **排版阶梯**：
+  - 正文 `MOBILE_BODY`（`15.5 / 25.6`）、用户输入 `MOBILE_COMPOSER`（`16 / 24`）
+  - 用户气泡 `MOBILE_USER_MESSAGE`（`15 / 23`）、顶栏标题 `MOBILE_BAR_TITLE`（`16 / 21`）
+  - 列表/行/菜单/弹窗标题 `MOBILE_UI`（`15 / 21`）、分段/按钮标签 `MOBILE_SEGMENT`（`14 / 20`）
+  - 行内代码与代码块 `MOBILE_INLINE_CODE` / `MOBILE_CODE`（`13.5 / 21`）
+  - 元信息与副标题 `MOBILE_META` / `MOBILE_BAR_SUBTITLE`（`12.5 / 17` & `12.5 / 16.5`）
+- **覆盖范围（可见与不可见页面）**：
+  - 可见四页：左抽屉（主机/搜索/视图切换/项目与工作区行/页脚）、主画布（单行顶栏/正文行内代码/回复复制/Composer）、右抽屉 Git（全宽分段 + 独立可横滚工具栏行 + 变更/提交树）、右抽屉 Files（排序胶囊 + 工具栏 + 文件树）
+  - 不可见页面：标签页 Sheet & 新建标签页、空工作区居中引导与启动按钮（移动端 `0` 标签不显示桌面草稿 Composer）、Agent/Model/Options Sheet、子代理列表、文件编辑器与查看器、浏览器工具栏与地址栏、设置页、对话框/确认框、弹出菜单与选择器、队列/权限/扩展卡片、空态/加载/错误提示。
+- **移动端间隙与节奏规范（`space::MOBILE_*`，2pt/4pt 网格）**：
+  - 页面与浮层水平外边距：`MOBILE_PAGE_X`（`16pt`，抽屉/Sheet/对话框统一左/右基准线），浮影 Composer 外边距 `MOBILE_COMPOSER_X`（`12pt`）+ 底部呼吸 `MOBILE_COMPOSER_BOTTOM`（`10pt`）
+  - 块级与分组纵向节奏：块间 `MOBILE_SECTION_GAP`（`12pt`，分割线→搜索→工具栏→列表、Sheet 卡片间）、分组间 `MOBILE_GROUP_GAP`（`16pt`，侧栏项目组、设置分区、Git 分组）、相邻列表行间 `MOBILE_LIST_GAP`（`4pt`）
+  - 行内与卡片内边距：标准行/卡片 `MOBILE_ROW_INSET_X` × `MOBILE_ROW_INSET_Y`（`14 × 10pt`），标题与副标题/元信息行距 `MOBILE_ROW_TEXT_GAP`（`6pt`）
+  - 元信息与操作间距：图标与自身文字 `MOBILE_INLINE_GAP`（`6pt`）、不同元信息片段之间 `MOBILE_META_GAP`（`12pt`，如分支与主机名、耗时与复制）、工具栏/页脚/弹窗按钮间 `MOBILE_TOOLBAR_GAP`（`8pt`）、行卡片外缘与外部伴随操作（`+`、拖拽握柄）间 `MOBILE_ACTION_GAP`（`4pt`）。
+
 ### 图标规范
 
 - **四套图标族与归属边界**：
@@ -116,7 +155,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - `PICKER_SEARCH_ICON`（`14.25pt`）：选择器搜索框图标
   - `TOP_TAB_ICON` / `PICKER_OPTION_MARK` / `ACTIVITY_ICON`（`15pt`）：顶栏标签、选择器选项品牌标与活动状态图标
   - `ICON` / `COMPOSER_AGENT_MARK` / `COMPOSER_ACTION_ICON`（`16pt`）：通用控件图标、Composer 品牌标与主操作按钮图标
-  - `MOBILE_HEADER_ICON`（`19pt`）：移动端顶栏图标（外层可点击命中区仍须 ≥ `MOBILE_TOUCH` `44pt`）
+  - `MOBILE_HEADER_ICON`（`20pt`）：移动端顶栏图标（外层可点击命中区仍须 ≥ `MOBILE_TOUCH` `44pt`）
   - `EMPTY_STATE_ICON`（`24pt`）：空态主图标
 - **画布与视觉关键线（Optical Keyline）**：
   - 所有内置 SVG 必须采用正方形、原点 `0 0` 的 `viewBox` 并纯矢量绘制；Tabler 与归一化后的 ACP 品牌标统一为 `viewBox="0 0 24 24"`（直接引用的未改动原始品牌标保留其正方形原点 `0 0` 视图框），禁用 `<text>`、`<image>`、`<script>`、`<foreignObject>` 与 `<style>`，且须以 `<svg` 开头（不保留 XML 声明或 DOCTYPE）。

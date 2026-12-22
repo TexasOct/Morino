@@ -641,6 +641,7 @@ workspace-detach-pane = 拆出为独立标签
 workspace-new-tab = 新建标签
 workspace-tabs = Workspace 标签
 workspace-no-open-tabs = 暂无打开的标签页
+workspace-no-open-tabs-detail = 新建会话、终端或其他标签页，开始当前工作区。
 workspace-new-session = 新建会话
 workspace-new-terminal = 新建终端
 workspace-split-right-new = 向右切分

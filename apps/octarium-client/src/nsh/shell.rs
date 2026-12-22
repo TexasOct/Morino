@@ -394,6 +394,10 @@ impl ShellState {
         WorkspaceFrame::mount_mobile_tab_controls(self.frame.clone(), self.revision.read_only())
     }
 
+    pub fn mobile_empty_workspace(&self) -> AnyElement {
+        WorkspaceFrame::mount_mobile_empty_workspace(self.frame.clone(), self.revision.read_only())
+    }
+
     pub fn mobile_drawer(&self) -> AnyElement {
         WorkspaceFrame::mount_mobile_drawer(self.frame.clone(), self.revision.read_only())
     }

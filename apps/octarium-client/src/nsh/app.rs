@@ -521,13 +521,32 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                             .child(when(
                                                 move || {
                                                     !loading.get()
+                                                        && !compact.get()
                                                         && model.with(|m| {
                                                             m.connected && m.selected.is_some()
                                                         })
                                                 },
+                                                {
+                                                    let idle = idle.clone();
+                                                    move || {
+                                                        idle.read(|s| s.primary_empty())
+                                                            .unwrap_or_else(|| {
+                                                                view().into_element()
+                                                            })
+                                                    }
+                                                },
+                                            ))
+                                            .child(when(
                                                 move || {
-                                                    idle.read(|s| s.primary_empty())
-                                                        .unwrap_or_else(|| view().into_element())
+                                                    !loading.get()
+                                                        && compact.get()
+                                                        && model.with(|m| {
+                                                            m.connected && m.selected.is_some()
+                                                        })
+                                                },
+                                                {
+                                                    let idle = idle.clone();
+                                                    move || idle.mobile_empty_workspace()
                                                 },
                                             ))
                                             .child(when(
@@ -2041,6 +2060,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mobile_empty_workspace_replaces_desktop_draft_composer() {
+        let insets = nsh_core::EdgeInsets {
+            top: Points(59.0),
+            right: Points(0.0),
+            bottom: Points(34.0),
+            left: Points(0.0),
+        };
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let mobile = Harness::phone(&Root::new::<SeededShell>(|| ()), 402., 874., insets, 0.0);
+        assert!(
+            mobile.has_test_id("mobile-empty-workspace"),
+            "connected empty mobile workspace should show centered guidance"
+        );
+        assert!(
+            !mobile.has_test_id("composer-input"),
+            "empty mobile workspace must not render the draft composer"
+        );
+
+        let (snap, _, _, _) = connected_fixture();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        let desktop = Harness::new(&Root::new::<SeededShell>(|| ()), 1440., 900.);
+        assert!(
+            !desktop.has_test_id("mobile-empty-workspace"),
+            "desktop empty workspace must keep primary_empty() instead of mobile guidance"
+        );
+    }
+
     fn touch_path(app: &Harness, mut id: nsh_core::NodeId) -> Vec<nsh_core::NodeId> {
         let mut path = vec![id];
         while let Some(&parent) = app.parents.get(&id) {
@@ -2512,7 +2560,7 @@ mod tests {
         let find_handle = |app: &Harness, row_y: f32| -> (nsh_core::NodeId, nsh_core::NodeId) {
             let is_handle_box = |node: nsh_core::NodeId| {
                 app.core.measure(node).is_some_and(|m| {
-                    m.frame.size.width.0 == 32.0
+                    m.frame.size.width.0 == 36.0
                         && m.frame.size.height.0 == dimension::MOBILE_TOUCH
                         && (m.page.y.0 - row_y).abs() < 24.0
                 })

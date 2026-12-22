@@ -10,10 +10,10 @@ use nsh_core::prelude::*;
 use octarium_api::ServiceId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::{
-    badge::connection_dot,
+    badge::{connection_dot, count_badge},
     button::{ButtonSize, ButtonTone, reactive_button, with_availability},
-    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
-    surface::item_card,
+    style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography, weight},
+    surface::{item_card, progress_bar},
 };
 use octarium_ui_surface::{
     frame::dialog::{self, Action},
@@ -93,6 +93,7 @@ pub(super) struct HostPairing {
     pub(super) pending: Signal<Option<WirePendingPair>>,
     pub(super) devices: Signal<Vec<WirePairedDevice>>,
     remaining_secs: Signal<u64>,
+    total_secs: Signal<u64>,
     pub(super) busy: Signal<bool>,
     pub(super) error: Signal<Option<String>>,
     confirm_self_revoke: Signal<bool>,
@@ -115,6 +116,7 @@ impl HostPairing {
             pending: signal(None),
             devices: signal(Vec::new()),
             remaining_secs: signal(0),
+            total_secs: signal(180),
             busy: signal(false),
             error: signal(None),
             confirm_self_revoke: signal(false),
@@ -134,6 +136,7 @@ impl HostPairing {
         self.pending.set(None);
         self.devices.set(Vec::new());
         self.remaining_secs.set(0);
+        self.total_secs.set(180);
         self.error.set(None);
         self.busy.set(false);
         self.confirm_self_revoke.set(false);
@@ -330,6 +333,7 @@ impl HostPairing {
             match result {
                 Ok(Ok(session)) => {
                     self.remaining_secs.set(session.expires_in_secs);
+                    self.total_secs.set(session.expires_in_secs.max(1));
                     self.expires_at.with(|c| {
                         c.set(Some(
                             octarium_ui_core::runtime::clock::ContinuousDeadline::after(
@@ -337,6 +341,7 @@ impl HostPairing {
                             ),
                         ));
                     });
+                    style::animate_disclosure();
                     self.active.set(Some(session));
                     self.pending.set(None);
                     self.error.set(None);
@@ -356,6 +361,9 @@ impl HostPairing {
         {
             if let Some(session) = &status.active {
                 self.remaining_secs.set(session.expires_in_secs);
+                if self.total_secs.get_untracked() < session.expires_in_secs {
+                    self.total_secs.set(session.expires_in_secs.max(1));
+                }
                 self.expires_at.with(|c| {
                     c.set(Some(
                         octarium_ui_core::runtime::clock::ContinuousDeadline::after(
@@ -365,6 +373,11 @@ impl HostPairing {
                 });
             } else {
                 self.expires_at.with(|c| c.set(None));
+            }
+            if status.pending.is_some() != self.pending.with_untracked(Option::is_some)
+                || status.active.is_some() != self.active.with_untracked(Option::is_some)
+            {
+                style::animate_disclosure();
             }
             self.active.set(status.active);
             self.pending.set(status.pending);
@@ -457,13 +470,13 @@ impl HostPairing {
                     .items_center()
                     .gap(px(space::SM))
                     .px(px(space::MD))
-                    .py(px(space::XS))
-                    .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
-                    .bg(style::neutral(style::surface::BADGE))
+                    .py(px(space::SM))
+                    .adaptive_rounded(shape::CONTROL, shape::MOBILE_CARD)
+                    .bg(style::surface_tint())
+                    .border(px(dimension::BORDER))
+                    .border_color(style::surface_border())
                     .child(
-                        style::icon("server")
-                            .w(px(dimension::ICON))
-                            .h(px(dimension::ICON))
+                        style::adaptive_icon("server", dimension::ICON, dimension::MOBILE_ICON_MD)
                             .text_color(style::color(ColorRole::Muted))
                             .accessibility_elements_hidden(true),
                     )
@@ -477,6 +490,9 @@ impl HostPairing {
                             )
                         })
                         .modern_type(typography::PROJECT)
+                        .style_when(style::is_touch_layout, |s| {
+                            s.modern_type(typography::MOBILE_UI)
+                        })
                         .truncate(),
                     ),
             );
@@ -534,10 +550,12 @@ impl HostPairing {
                     let regen_target = regen_target.clone();
                     view()
                         .flex_col()
-                        .gap(px(space::SM))
+                        .gap(px(space::MD))
                         .p(px(space::LG))
-                        .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
-                        .bg(style::neutral(style::surface::BADGE))
+                        .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                        .bg(style::surface_tint())
+                        .border(px(dimension::BORDER))
+                        .border_color(style::surface_border())
                         .child(
                             view()
                                 .flex_row()
@@ -546,52 +564,136 @@ impl HostPairing {
                                 .gap(px(space::SM))
                                 .child(
                                     text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
-                                        .modern_secondary(),
+                                        .modern_type(typography::SECONDARY)
+                                        .style_when(style::is_touch_layout, |s| {
+                                            s.modern_type(typography::MOBILE_META)
+                                        })
+                                        .font_weight(weight::MEDIUM)
+                                        .text_color(style::color(ColorRole::Muted)),
                                 )
                                 .child(
-                                    text(move || {
-                                        tr_args(
-                                            copy,
-                                            MessageId::NavigatorPairExpiresIn,
-                                            &[(
-                                                "seconds",
-                                                UiValue::Text(
-                                                    self.remaining_secs.get().to_string(),
-                                                ),
-                                            )],
+                                    view()
+                                        .flex_row()
+                                        .flex_none()
+                                        .items_center()
+                                        .gap(px(space::XS))
+                                        .px(px(space::SM))
+                                        .py(px(space::XXS))
+                                        .rounded_full()
+                                        .bg(style::wash_surface())
+                                        .child(
+                                            style::icon("clock")
+                                                .w(px(dimension::COMPACT_ICON))
+                                                .h(px(dimension::COMPACT_ICON))
+                                                .text_color(move || {
+                                                    style::color(
+                                                        if self.remaining_secs.get() <= 30 {
+                                                            ColorRole::Warning
+                                                        } else {
+                                                            ColorRole::Muted
+                                                        },
+                                                    )
+                                                })
+                                                .accessibility_elements_hidden(true),
                                         )
-                                    })
-                                    .modern_secondary()
-                                    .tabular_nums(),
+                                        .child(
+                                            text(move || {
+                                                tr_args(
+                                                    copy,
+                                                    MessageId::NavigatorPairExpiresIn,
+                                                    &[(
+                                                        "seconds",
+                                                        UiValue::Text(
+                                                            self.remaining_secs.get().to_string(),
+                                                        ),
+                                                    )],
+                                                )
+                                            })
+                                            .modern_secondary()
+                                            .text_color(move || {
+                                                style::color(if self.remaining_secs.get() <= 30 {
+                                                    ColorRole::Warning
+                                                } else {
+                                                    ColorRole::Muted
+                                                })
+                                            })
+                                            .tabular_nums(),
+                                        ),
                                 ),
                         )
                         .child(
-                            text(move || {
-                                self.active.with(|s| {
-                                    s.as_ref().map(|s| format_code(&s.code)).unwrap_or_default()
-                                })
-                            })
-                            .test_id("pair-host-code")
-                            .font_family(typography::KEYBOARD_FAMILY)
-                            .tabular_nums()
-                            .text_size(px(34.0))
-                            .line_height(px(44.0))
-                            .font_weight(weight::STRONG)
-                            .text_color(style::color(ColorRole::Text)),
+                            view()
+                                .w_full()
+                                .items_center()
+                                .justify_center()
+                                .py(px(space::MD))
+                                .px(px(space::LG))
+                                .modern_inset()
+                                .border(px(dimension::BORDER))
+                                .border_color(style::line_border())
+                                .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
+                                .child(
+                                    text(move || {
+                                        self.active.with(|s| {
+                                            s.as_ref()
+                                                .map(|s| format_code(&s.code))
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .test_id("pair-host-code")
+                                    .font_family(typography::KEYBOARD_FAMILY)
+                                    .tabular_nums()
+                                    .text_size(px(34.0))
+                                    .line_height(px(44.0))
+                                    .font_weight(weight::STRONG)
+                                    .text_color(style::color(ColorRole::Text))
+                                    .text_center(),
+                                ),
                         )
+                        .child(progress_bar(
+                            move || {
+                                let total = self.total_secs.get().max(1) as f32;
+                                (self.remaining_secs.get() as f32 / total).clamp(0.0, 1.0)
+                            },
+                            move || {
+                                style::color(if self.remaining_secs.get() <= 30 {
+                                    ColorRole::Warning
+                                } else {
+                                    ColorRole::Accent
+                                })
+                                .into()
+                            },
+                            None,
+                        ))
                         .child(
                             text(move || tr(copy, MessageId::NavigatorPairCodeHint))
-                                .modern_secondary(),
+                                .modern_secondary()
+                                .text_center(),
                         )
                         .child(
                             dialog::actions()
+                                .justify_center()
                                 .child(with_availability(
-                                    dialog::action("refresh-cw", Action::Neutral)
+                                    dialog::text_action(|| Action::Neutral)
                                         .test_id("pair-host-regenerate")
                                         .disabled(blocked)
                                         .on_press(move || {
                                             self.begin(&regen_state, regen_target.clone())
                                         })
+                                        .child(
+                                            style::adaptive_icon(
+                                                "refresh-cw",
+                                                dimension::ICON,
+                                                dimension::MOBILE_ICON_MD,
+                                            )
+                                            .style_when(
+                                                move || {
+                                                    self.busy.get() && style::animations_active()
+                                                },
+                                                |s| s.animate_spin(),
+                                            )
+                                            .accessibility_elements_hidden(true),
+                                        )
                                         .child(text(move || {
                                             tr(copy, MessageId::NavigatorPairNewCode)
                                         })),
@@ -632,9 +734,18 @@ impl HostPairing {
                 move || {
                     let allow_state = decide_state.clone();
                     let decline_state = decide_state.clone();
-                    item_card()
-                        .test_id("pair-host-pending")
-                        .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
+                    let pending_enter = motion().entering(
+                        MotionSpec::new(
+                            KeyframeTiming::new(motion::FAST_MS).easing(Easing::EaseOut),
+                        )
+                        .values(MotionChannel::Opacity, [0.0, 1.0])
+                        .values(MotionChannel::TranslateY, [8.0, 0.0]),
+                    );
+                    let mut card = item_card().test_id("pair-host-pending");
+                    if !reduce_motion() {
+                        card = card.bind_motion(&pending_enter);
+                    }
+                    card.adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
                         .border(px(dimension::BORDER))
                         .border_color(style::tint(ColorRole::Accent, 0.5))
                         .bg(style::tint(ColorRole::Accent, 0.08))
@@ -764,8 +875,9 @@ impl HostPairing {
                     self.begin(&header_regen_state, header_regen_target.clone());
                 })),
             ))
+            .child(style::divider())
             .child(
-                dialog::actions().child(with_availability(
+                dialog::actions().justify_start().child(with_availability(
                     dialog::action("arrow-left", Action::Neutral)
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::NavigatorHostBack).into())
@@ -791,7 +903,7 @@ impl HostPairing {
         let has_new_code = on_new_code.is_some();
         view()
             .flex_col()
-            .gap(px(space::XS))
+            .gap(px(space::SM))
             .child(
                 view()
                     .flex_row()
@@ -799,8 +911,26 @@ impl HostPairing {
                     .justify_between()
                     .gap(px(space::SM))
                     .child(
-                        text(move || tr(copy, MessageId::NavigatorPairDevicesTitle))
-                            .modern_type(typography::HEADING),
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .child(
+                                text(move || tr(copy, MessageId::NavigatorPairDevicesTitle))
+                                    .modern_type(typography::HEADING)
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.modern_type(typography::MOBILE_UI)
+                                            .font_weight(weight::STRONG)
+                                    }),
+                            )
+                            .child(when(
+                                move || !self.devices.with(Vec::is_empty),
+                                move || {
+                                    count_badge(move || {
+                                        self.devices.with(|d| d.len().to_string())
+                                    })
+                                },
+                            )),
                     )
                     .child(when(
                         move || has_new_code && self.active.get().is_none() && !self.busy.get(),
@@ -848,46 +978,90 @@ impl HostPairing {
                                     current_device_id.as_deref() == Some(device.device_id.as_str());
                                 item_card()
                                     .test_id("pair-device-row")
-                                    .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
-                                    .border(px(0.0))
-                                    .bg(style::neutral(style::surface::BADGE))
+                                    .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                                    .border(px(dimension::BORDER))
+                                    .border_color(style::surface_border())
+                                    .bg(style::surface_tint())
+                                    .px(px(space::MD))
+                                    .py(px(space::SM + 2.0))
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.px(px(space::MOBILE_ROW_INSET_X))
+                                            .py(px(space::MOBILE_ROW_INSET_Y))
+                                    })
                                     .flex_row()
                                     .items_center()
                                     .gap(px(space::SM))
-                                    .child(connection_dot(move || online))
+                                    .child(
+                                        view()
+                                            .flex_none()
+                                            .size(px(dimension::CONTROL_HEIGHT))
+                                            .items_center()
+                                            .justify_center()
+                                            .adaptive_rounded(
+                                                shape::CONTROL,
+                                                shape::MOBILE_CONTROL,
+                                            )
+                                            .bg(style::wash_surface())
+                                            .child(
+                                                style::adaptive_icon(
+                                                    "server",
+                                                    dimension::ICON,
+                                                    dimension::MOBILE_ICON_MD,
+                                                )
+                                                .text_color(style::color(if online {
+                                                    ColorRole::Accent
+                                                } else {
+                                                    ColorRole::Muted
+                                                }))
+                                                .accessibility_elements_hidden(true),
+                                            ),
+                                    )
                                     .child(
                                         view()
                                             .flex_col()
                                             .flex_1()
                                             .min_w(px(0.0))
+                                            .gap(px(space::XXS))
                                             .child(
                                                 text(device.device_name)
                                                     .modern_type(typography::PROJECT)
+                                                    .style_when(style::is_touch_layout, |s| {
+                                                        s.modern_type(typography::MOBILE_UI)
+                                                    })
+                                                    .font_weight(weight::MEDIUM)
                                                     .truncate(),
                                             )
                                             .child(
-                                                text(move || {
-                                                    let status = tr(
-                                                        copy,
-                                                        if online {
-                                                            MessageId::NavigatorHostOnline
-                                                        } else {
-                                                            MessageId::NavigatorHostOffline
-                                                        },
-                                                    );
-                                                    if is_this_device {
-                                                        format!(
-                                                            "{status} · {}",
-                                                            tr(
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(dimension::DETAIL_GAP))
+                                                    .child(connection_dot(move || online))
+                                                    .child(
+                                                        text(move || {
+                                                            let status = tr(
                                                                 copy,
-                                                                MessageId::NavigatorPairThisDevice
-                                                            )
-                                                        )
-                                                    } else {
-                                                        status
-                                                    }
-                                                })
-                                                .modern_secondary(),
+                                                                if online {
+                                                                    MessageId::NavigatorHostOnline
+                                                                } else {
+                                                                    MessageId::NavigatorHostOffline
+                                                                },
+                                                            );
+                                                            if is_this_device {
+                                                                format!(
+                                                                    "{status} · {}",
+                                                                    tr(
+                                                                        copy,
+                                                                        MessageId::NavigatorPairThisDevice
+                                                                    )
+                                                                )
+                                                            } else {
+                                                                status
+                                                            }
+                                                        })
+                                                        .modern_secondary()
+                                                        .truncate(),
+                                                    ),
                                             ),
                                     )
                                     .child(with_availability(
@@ -988,6 +1162,7 @@ impl ClientPairing {
 
     fn begin_pair(self, input: PairInput, label: String) {
         self.error.set(None);
+        style::animate_disclosure();
         self.waiting_host.set(Some(label.clone()));
         let dir = client_directory();
         let (tx, rx) = mpsc::sync_channel(1);
@@ -1113,6 +1288,7 @@ impl ClientPairing {
         if let Some(result) = discovered {
             self.discovering.set(false);
             if let Some(found) = result {
+                style::animate_disclosure();
                 if found.len() == 1 && self.selected_pin.get_untracked().is_none() {
                     self.selected_pin.set(Some(found[0].pin.clone()));
                 } else if let Some(sel) = self.selected_pin.get_untracked()
@@ -1247,124 +1423,244 @@ impl ClientPairing {
                 )
             }))
             .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(space::SM))
+                item_card()
+                    .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                    .border(px(dimension::BORDER))
+                    .border_color(style::surface_border())
+                    .bg(style::surface_tint())
+                    .gap(px(space::MD))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.gap(px(space::MOBILE_SECTION_GAP))
+                    })
                     .child(
-                        text(move || tr(copy, MessageId::NavigatorPairNearbyHosts))
-                            .modern_type(typography::HEADING),
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(space::SM))
+                            .child(
+                                text(move || tr(copy, MessageId::NavigatorPairNearbyHosts))
+                                    .modern_type(typography::HEADING)
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.modern_type(typography::MOBILE_UI)
+                                            .font_weight(weight::STRONG)
+                                    }),
+                            )
+                            .child(with_availability(
+                                dialog::text_action(|| Action::Neutral)
+                                    .test_id("pair-refresh-nearby")
+                                    .disabled(move || disabled() || self.discovering.get())
+                                    .on_press(move || self.start_discovery())
+                                    .child(
+                                        style::adaptive_icon(
+                                            "refresh-cw",
+                                            dimension::ICON,
+                                            dimension::MOBILE_ICON_MD,
+                                        )
+                                        .style_when(
+                                            move || {
+                                                self.discovering.get()
+                                                    && style::animations_active()
+                                            },
+                                            |s| s.animate_spin(),
+                                        )
+                                        .accessibility_elements_hidden(true),
+                                    )
+                                    .child(text(move || tr(copy, MessageId::NavigatorPairRefresh))),
+                                computed(move || waiting() || self.discovering.get()),
+                            )),
                     )
-                    .child(with_availability(
-                        dialog::action("refresh-cw", Action::Neutral)
-                            .test_id("pair-refresh-nearby")
-                            .disabled(move || disabled() || self.discovering.get())
-                            .on_press(move || self.start_discovery())
-                            .child(text(move || tr(copy, MessageId::NavigatorPairRefresh))),
-                        computed(move || waiting() || self.discovering.get()),
+                    .child(when(
+                        move || self.discovering.get() && self.hosts.with(Vec::is_empty),
+                        move || {
+                            dialog::notice(
+                                "loader-circle",
+                                move || tr(copy, MessageId::NavigatorPairSearching),
+                                ColorRole::Muted,
+                            )
+                        },
+                    ))
+                    .child(dynamic(move || {
+                        let hosts = self.hosts.get();
+                        if hosts.is_empty() && !self.discovering.get() {
+                            return text(move || tr(copy, MessageId::NavigatorPairNoNearbyHosts))
+                                .modern_secondary()
+                                .into_element();
+                        }
+                        view()
+                            .flex_col()
+                            .gap(px(space::XS))
+                            .children(
+                                hosts
+                                    .into_iter()
+                                    .map(|host| {
+                                        let pin = host.pin.clone();
+                                        let sel_pin = host.pin.clone();
+                                        let selected = computed(move || {
+                                            self.selected_pin.get().as_deref()
+                                                == Some(sel_pin.as_str())
+                                        });
+                                        let endpoint = host
+                                            .endpoints
+                                            .first()
+                                            .map(|e| format!("{e}:{}", host.port))
+                                            .unwrap_or_default();
+                                        let label_name = host.host_name.clone();
+                                        let label_endpoint = endpoint.clone();
+                                        reactive_button(
+                                            move || {
+                                                if selected.get() {
+                                                    ButtonTone::AccentSoft
+                                                } else {
+                                                    ButtonTone::Surface
+                                                }
+                                            },
+                                            ButtonSize::Default,
+                                        )
+                                        .test_id("pair-nearby-host")
+                                        .accessibility_label(move || {
+                                            Some(format!("{label_name} {label_endpoint}").into())
+                                        })
+                                        .w_full()
+                                        .h(px(dimension::MOBILE_TOUCH + space::MD))
+                                        .px(px(space::MD))
+                                        .py(px(space::SM))
+                                        .gap(px(space::SM))
+                                        .justify_start()
+                                        .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                                        .disabled(disabled)
+                                        .disabled_style(|s| s.opacity(1.0))
+                                        .on_press(move || {
+                                            if !waiting() {
+                                                style::animate_disclosure();
+                                                self.selected_pin.set(Some(pin.clone()));
+                                            }
+                                        })
+                                        .child(
+                                            view()
+                                                .flex_none()
+                                                .size(px(dimension::CONTROL_HEIGHT))
+                                                .items_center()
+                                                .justify_center()
+                                                .adaptive_rounded(
+                                                    shape::CONTROL,
+                                                    shape::MOBILE_CONTROL,
+                                                )
+                                                .bg(style::wash_surface())
+                                                .child(
+                                                    style::adaptive_icon(
+                                                        "server",
+                                                        dimension::ICON,
+                                                        dimension::MOBILE_ICON_MD,
+                                                    )
+                                                    .text_color(style::color(ColorRole::Accent))
+                                                    .accessibility_elements_hidden(true),
+                                                ),
+                                        )
+                                        .child(
+                                            view()
+                                                .flex_col()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .gap(px(space::XXS))
+                                                .items_start()
+                                                .child(
+                                                    text(host.host_name)
+                                                        .modern_type(typography::PROJECT)
+                                                        .style_when(style::is_touch_layout, |s| {
+                                                            s.modern_type(typography::MOBILE_UI)
+                                                        })
+                                                        .font_weight(weight::STRONG)
+                                                        .truncate(),
+                                                )
+                                                .child(
+                                                    text(endpoint)
+                                                        .modern_secondary()
+                                                        .font_family(typography::KEYBOARD_FAMILY)
+                                                        .tabular_nums()
+                                                        .truncate(),
+                                                ),
+                                        )
+                                        .child(when(
+                                            move || selected.get(),
+                                            move || {
+                                                style::adaptive_icon(
+                                                    "check",
+                                                    dimension::ICON,
+                                                    dimension::MOBILE_ICON_MD,
+                                                )
+                                                .flex_none()
+                                                .text_color(style::color(ColorRole::Accent))
+                                                .accessibility_elements_hidden(true)
+                                            },
+                                        ))
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                            .into_element()
+                    }))
+                    .child(when(
+                        move || self.selected_pin.get().is_some(),
+                        move || {
+                            let code_enter = motion().entering(
+                                MotionSpec::new(
+                                    KeyframeTiming::new(motion::FAST_MS).easing(Easing::EaseOut),
+                                )
+                                .values(MotionChannel::Opacity, [0.0, 1.0])
+                                .values(MotionChannel::TranslateY, [8.0, 0.0]),
+                            );
+                            let mut panel = view()
+                                .flex_col()
+                                .gap(px(space::XS))
+                                .pt(px(space::SM))
+                                .border_t(px(dimension::BORDER))
+                                .border_color(style::line_border());
+                            if !reduce_motion() {
+                                panel = panel.bind_motion(&code_enter);
+                            }
+                            panel
+                                .child(
+                                    text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
+                                        .modern_secondary(),
+                                )
+                                .child(
+                                    dialog::field()
+                                        .test_id("pair-code-input")
+                                        .font_family(typography::KEYBOARD_FAMILY)
+                                        .tabular_nums()
+                                        .placeholder(move || {
+                                            tr(copy, MessageId::NavigatorPairCodePlaceholder)
+                                        })
+                                        .label(move || tr(copy, MessageId::NavigatorPairCodeLabel))
+                                        .value(move || self.code.get())
+                                        .disabled(disabled)
+                                        .disabled_style(|s| s.opacity(1.0))
+                                        .on_composition_change(move |e: &Composition| {
+                                            input_composing.set(e.composing)
+                                        })
+                                        .on_blur(move || input_composing.set(false))
+                                        .on_submit(move |_: &str| {
+                                            if !input_composing.get_untracked() {
+                                                self.submit_code(copy);
+                                            }
+                                        })
+                                        .on_change(move |s: &str| self.code.set(s.to_owned())),
+                                )
+                                .child(
+                                    dialog::actions().child(with_availability(
+                                        dialog::action("link", Action::Primary)
+                                            .test_id("pair-submit-code")
+                                            .disabled(disabled)
+                                            .on_press(move || self.submit_code(copy))
+                                            .child(text(move || {
+                                                tr(copy, MessageId::NavigatorPairSubmit)
+                                            })),
+                                        busy,
+                                    )),
+                                )
+                        },
                     )),
             )
-            .child(when(
-                move || self.discovering.get() && self.hosts.with(Vec::is_empty),
-                move || {
-                    dialog::notice(
-                        "loader-circle",
-                        move || tr(copy, MessageId::NavigatorPairSearching),
-                        ColorRole::Muted,
-                    )
-                },
-            ))
-            .child(dynamic(move || {
-                let hosts = self.hosts.get();
-                if hosts.is_empty() && !self.discovering.get() {
-                    return text(move || tr(copy, MessageId::NavigatorPairNoNearbyHosts))
-                        .modern_secondary()
-                        .into_element();
-                }
-                view()
-                    .flex_col()
-                    .gap(px(space::XS))
-                    .children(
-                        hosts
-                            .into_iter()
-                            .map(|host| {
-                                let pin = host.pin.clone();
-                                let sel_pin = host.pin.clone();
-                                let selected = computed(move || {
-                                    self.selected_pin.get().as_deref() == Some(sel_pin.as_str())
-                                });
-                                let endpoint = host
-                                    .endpoints
-                                    .first()
-                                    .map(|e| format!("{e}:{}", host.port))
-                                    .unwrap_or_default();
-                                let label_name = host.host_name.clone();
-                                let label_endpoint = endpoint.clone();
-                                reactive_button(
-                                    move || {
-                                        if selected.get() {
-                                            ButtonTone::AccentSoft
-                                        } else {
-                                            ButtonTone::Surface
-                                        }
-                                    },
-                                    ButtonSize::Default,
-                                )
-                                .test_id("pair-nearby-host")
-                                .accessibility_label(move || {
-                                    Some(format!("{label_name} {label_endpoint}").into())
-                                })
-                                .w_full()
-                                .h(px(dimension::MOBILE_TOUCH + space::MD))
-                                .px(px(space::MD))
-                                .py(px(space::SM))
-                                .justify_start()
-                                .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
-                                .disabled(disabled)
-                                .disabled_style(|s| s.opacity(1.0))
-                                .on_press(move || {
-                                    if !waiting() {
-                                        self.selected_pin.set(Some(pin.clone()));
-                                    }
-                                })
-                                .child(
-                                    style::icon("server")
-                                        .w(px(dimension::ICON))
-                                        .h(px(dimension::ICON))
-                                        .flex_none()
-                                        .text_color(style::color(ColorRole::Accent))
-                                        .accessibility_elements_hidden(true),
-                                )
-                                .child(
-                                    view()
-                                        .flex_col()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .items_start()
-                                        .child(
-                                            text(host.host_name)
-                                                .modern_type(typography::PROJECT)
-                                                .truncate(),
-                                        )
-                                        .child(text(endpoint).modern_secondary().truncate()),
-                                )
-                                .child(when(
-                                    move || selected.get(),
-                                    move || {
-                                        style::icon("check")
-                                            .w(px(dimension::ICON))
-                                            .h(px(dimension::ICON))
-                                            .flex_none()
-                                            .text_color(style::color(ColorRole::Accent))
-                                            .accessibility_elements_hidden(true)
-                                    },
-                                ))
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .into_element()
-            }))
             .child(
                 view()
                     .flex_col()
@@ -1386,59 +1682,23 @@ impl ClientPairing {
                             .on_change(move |s: &str| self.device_name.set(s.to_owned())),
                     ),
             )
-            .child(when(
-                move || self.selected_pin.get().is_some(),
-                move || {
-                    view()
-                        .flex_col()
-                        .gap(px(space::XS))
-                        .child(
-                            text(move || tr(copy, MessageId::NavigatorPairCodeLabel))
-                                .modern_secondary(),
-                        )
-                        .child(
-                            dialog::field()
-                                .test_id("pair-code-input")
-                                .font_family(typography::KEYBOARD_FAMILY)
-                                .tabular_nums()
-                                .placeholder(move || {
-                                    tr(copy, MessageId::NavigatorPairCodePlaceholder)
-                                })
-                                .label(move || tr(copy, MessageId::NavigatorPairCodeLabel))
-                                .value(move || self.code.get())
-                                .disabled(disabled)
-                                .disabled_style(|s| s.opacity(1.0))
-                                .on_composition_change(move |e: &Composition| {
-                                    input_composing.set(e.composing)
-                                })
-                                .on_blur(move || input_composing.set(false))
-                                .on_submit(move |_: &str| {
-                                    if !input_composing.get_untracked() {
-                                        self.submit_code(copy);
-                                    }
-                                })
-                                .on_change(move |s: &str| self.code.set(s.to_owned())),
-                        )
-                        .child(
-                            dialog::actions().child(with_availability(
-                                dialog::action("link", Action::Primary)
-                                    .test_id("pair-submit-code")
-                                    .disabled(disabled)
-                                    .on_press(move || self.submit_code(copy))
-                                    .child(text(move || tr(copy, MessageId::NavigatorPairSubmit))),
-                                busy,
-                            )),
-                        )
-                },
-            ))
-            .child(style::divider())
             .child(
-                view()
-                    .flex_col()
-                    .gap(px(space::XS))
+                item_card()
+                    .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                    .border(px(dimension::BORDER))
+                    .border_color(style::surface_border())
+                    .bg(style::surface_tint())
+                    .gap(px(space::SM))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.gap(px(space::MOBILE_SECTION_GAP))
+                    })
                     .child(
                         text(move || tr(copy, MessageId::NavigatorPairLinkHeading))
-                            .modern_type(typography::HEADING),
+                            .modern_type(typography::HEADING)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_UI)
+                                    .font_weight(weight::STRONG)
+                            }),
                     )
                     .child(
                         dialog::field()
@@ -1463,7 +1723,6 @@ impl ClientPairing {
                         view()
                             .flex_col()
                             .gap(px(space::XS))
-                            .mt(px(space::SM))
                             .child(
                                 text(move || tr(copy, MessageId::NavigatorPairRemoteAddress))
                                     .modern_secondary(),
@@ -1493,10 +1752,10 @@ impl ClientPairing {
                             ),
                     ),
             )
+            .child(style::divider())
             .child(
                 dialog::actions()
                     .justify_between()
-                    .mt(px(space::SM))
                     .child(with_availability(
                         dialog::action("arrow-left", Action::Neutral)
                             .accessibility_label(move || {

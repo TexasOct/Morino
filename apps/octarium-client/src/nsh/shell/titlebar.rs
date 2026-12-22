@@ -507,6 +507,7 @@ fn mobile_header_bar(
                     .items_start()
                     .justify_center()
                     .gap(px(space::XXS))
+                    .style_when(style::is_touch_layout, |s| s.gap(px(3.0)))
                     .child(
                         view()
                             .test_id("mobile-header-title")
@@ -627,8 +628,8 @@ fn mobile_header_bar(
         .min_w(px(0.0))
         .h_full()
         .items_center()
-        .px(px(dimension::MOBILE_INSET_X))
-        .gap(px(0.0))
+        .px(px(space::SM))
+        .gap(px(space::XXS))
         .child(workspace_trigger)
         .child(tab_controls)
         .child(tools_button)

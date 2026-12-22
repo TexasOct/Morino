@@ -7,7 +7,7 @@ pub fn progress_ring(
     ratio: impl Fn() -> Option<f64> + 'static,
     size: f32,
     tone: impl Fn() -> ColorRole + 'static,
-) -> impl IntoElement {
+) -> View {
     view()
         .relative()
         .flex_none()

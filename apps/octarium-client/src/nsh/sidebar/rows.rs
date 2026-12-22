@@ -94,6 +94,9 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
         .w_full()
         .min_w(px(0.0))
         .gap(px(space::XXS))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_ROW_TEXT_GAP))
+        })
         .child(
             view()
                 .flex_row()
@@ -101,25 +104,28 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(7.0))
+                .style_when(style::is_touch_layout, |s| s.gap(px(space::SM)))
                 .child(if project {
-                    style::icon("chevron-right")
-                        .w(px(dimension::DISCLOSURE_ICON))
-                        .h(px(dimension::DISCLOSURE_ICON))
-                        .flex_none()
-                        .text_color(style::color(ColorRole::Muted))
-                        .rotate(move || {
-                            deg(if row.with(|row| row.expanded) {
-                                90.0
-                            } else {
-                                0.0
-                            })
+                    style::adaptive_icon(
+                        "chevron-right",
+                        dimension::DISCLOSURE_ICON,
+                        dimension::MOBILE_ICON_XS,
+                    )
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Muted))
+                    .rotate(move || {
+                        deg(if row.with(|row| row.expanded) {
+                            90.0
+                        } else {
+                            0.0
                         })
-                        .style_when(
-                            || !reduce_motion(),
-                            |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                        )
-                        .accessibility_elements_hidden(true)
-                        .into_element()
+                    })
+                    .style_when(
+                        || !reduce_motion(),
+                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
+                    )
+                    .accessibility_elements_hidden(true)
+                    .into_element()
                 } else {
                     view().hidden().into_element()
                 })
@@ -190,6 +196,9 @@ fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(space::SM))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_META_GAP))
+        })
         .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
@@ -213,22 +222,27 @@ fn metadata_fact(
     view()
         .flex_row()
         .min_w(px(0.0))
-        .flex_1()
+        .flex_shrink(1.0)
         .items_center()
         .gap(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_INLINE_GAP))
+        })
         .text_color(style::color(ColorRole::Muted))
         .style_when(move || value().is_none(), |s| s.hidden())
         .child(
-            style::icon(icon)
-                .size(px(dimension::COMPACT_ICON))
+            style::adaptive_icon(icon, dimension::COMPACT_ICON, dimension::MOBILE_ICON_XS)
                 .flex_none()
                 .accessibility_elements_hidden(true),
         )
         .child(
             text(move || value().unwrap_or_default())
-                .flex_1()
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
                 .modern_type(typography::WORKSPACE_METADATA)
+                .style_when(style::is_touch_layout, |s| {
+                    s.modern_type(typography::MOBILE_META)
+                })
                 .font_weight(weight::REGULAR)
                 .truncate(),
         )

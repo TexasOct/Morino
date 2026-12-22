@@ -853,6 +853,7 @@ mod tests {
 
         #[component]
         fn BrandedAgentPillFixture() -> impl IntoElement {
+            provide_context(octarium_ui_kit::style::MobileSurface(computed(|| false)));
             let mut pi = SettingChoice::new(
                 "session-agent-option-pi",
                 "Pi",
@@ -881,7 +882,14 @@ mod tests {
 
         #[test]
         fn branded_agent_pill_mounts_agent_logo_and_centers_all_parts() {
-            let mut core = Core::new(ApproxTextEngine, Size::new(Points(300.0), Points(150.0)));
+            let size = Size::new(Points(300.0), Points(150.0));
+            let mut core = Core::new(ApproxTextEngine, size);
+            core.set_environment(nsh_core::element::Environment {
+                window: size,
+                os: nsh_core::platform::Os::MacOs,
+                idiom: nsh_core::platform::Idiom::Desktop,
+                ..Default::default()
+            });
             core.set_components(nsh_base::registry());
             core.mount_root(&Root::new::<BrandedAgentPillFixture>(|| ()));
             let mut frames = HashMap::new();

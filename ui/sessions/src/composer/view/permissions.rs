@@ -254,8 +254,9 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         .px(px(dimension::COMPOSER_INSET_X))
         .py(px(space::MD))
         .style_when(style::is_touch_layout, |s| {
-            s.pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
-                .gap(px(space::SM - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+            s.p(px(space::MD))
+                .pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+                .gap(px(space::MOBILE_TOOLBAR_GAP - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
         })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
@@ -360,13 +361,19 @@ fn operation(
                         .items_center()
                         .gap(px(space::XS))
                         .child(
-                            style::icon("wrench")
-                                .size(px(dimension::COMPACT_ICON))
-                                .accessibility_elements_hidden(true),
+                            style::adaptive_icon(
+                                "wrench",
+                                dimension::COMPACT_ICON,
+                                dimension::MOBILE_ICON_SM,
+                            )
+                            .accessibility_elements_hidden(true),
                         )
                         .child(
                             text(move || tr(copy, MessageId::ComposerPermissionTitle, &[]))
                                 .modern_type(typography::COMPOSER_PICKER)
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.modern_type(typography::MOBILE_SEGMENT)
+                                })
                                 .font_weight(style::weight::MEDIUM),
                         )
                         .text_color(style::color(ColorRole::Muted)),
@@ -380,6 +387,9 @@ fn operation(
                         .child(
                             text(tool)
                                 .modern_type(typography::COMPOSER_HINT)
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.modern_type(typography::MOBILE_META)
+                                })
                                 .text_color(style::color(ColorRole::Muted)),
                         ),
                 )

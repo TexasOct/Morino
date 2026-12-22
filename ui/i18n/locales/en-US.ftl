@@ -698,6 +698,7 @@ workspace-detach-pane = Move to own tab
 workspace-new-tab = New tab
 workspace-tabs = Workspace tabs
 workspace-no-open-tabs = No open tabs
+workspace-no-open-tabs-detail = Start a session, terminal, or another tab in this workspace.
 workspace-new-session = New session
 workspace-new-terminal = New terminal
 workspace-split-right-new = Split right

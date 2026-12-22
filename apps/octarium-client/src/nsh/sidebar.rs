@@ -582,51 +582,27 @@ pub(in crate::nsh) fn navigation(
                                     .gap(px(space::XS))
                                     .modern_type(typography::MOBILE_HOST)
                                     .font_weight(weight::BRAND)
-                                    .child(crate::nsh::hosts::host_menu_pill(
-                                        host_state.clone(),
-                                        host_filter,
-                                        copy,
-                                    ))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .flex_shrink(1.0)
+                                            .min_w(px(0.0))
+                                            .ml(px(-space::SM))
+                                            .child(crate::nsh::hosts::host_menu_pill(
+                                                host_state.clone(),
+                                                host_filter,
+                                                copy,
+                                            )),
+                                    )
                                     .child(view().flex_1().min_w(px(0.0)))
                                     .child(
-                                        button()
-                                            .test_id("mobile-sidebar-close")
-                                            .flex_none()
-                                            .w(px(target))
-                                            .h(px(target))
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded_full()
-                                            .text_color(style::color(ColorRole::Muted))
-                                            .focus_visible(|s| {
-                                                s.outline(px(dimension::FOCUS_RING))
-                                                    .outline_color(style::color(ColorRole::Focus))
-                                            })
+                                        style::mobile_close_button("mobile-sidebar-close")
+                                            .mr(px(-4.0))
                                             .accessibility_label(move || {
                                                 Some(tr(copy, MessageId::ShellHideSidebar).into())
                                             })
-                                            .on_press(move || overlay.set(false))
-                                            .child(
-                                                view()
-                                                    .w(px(30.0))
-                                                    .h(px(30.0))
-                                                    .rounded_full()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .bg(style::wash_surface())
-                                                    .border(px(dimension::BORDER))
-                                                    .border_color(style::line_border())
-                                                    .hover(|s| {
-                                                        s.bg(style::tile_surface()).text_color(
-                                                            style::color(ColorRole::Text),
-                                                        )
-                                                    })
-                                                    .child(
-                                                        style::icon("close")
-                                                            .size(px(dimension::FILE_TREE_ICON))
-                                                            .accessibility_elements_hidden(true),
-                                                    ),
-                                            ),
+                                            .on_press(move || overlay.set(false)),
                                     ),
                                 fs_drag_x,
                                 fs_dragging,
@@ -636,7 +612,7 @@ pub(in crate::nsh) fn navigation(
                                 .test_id("mobile-sidebar-host-row")
                                 .flex_col()
                                 .flex_none()
-                                .h(px(target + 12.0))
+                                .h(px(target + 14.0))
                                 .child(header_row)
                                 .child(style::divider())
                         }
@@ -648,7 +624,13 @@ pub(in crate::nsh) fn navigation(
                         .pt(px(4.0))
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
-                        .style_when(move || compact.get(), |s| s.pt(px(space::XS)))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.pt(px(space::MOBILE_SECTION_GAP))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            },
+                        )
                         .child(when(
                             move || {
                                 (visible.get() || fs_mounted.get()) && active_page.get().is_none()
@@ -667,7 +649,13 @@ pub(in crate::nsh) fn navigation(
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
                         .style_when(move || searching.get(), |s| s.hidden())
-                        .style_when(move || compact.get(), |s| s.pb(px(space::MD)))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.gap(px(space::MOBILE_TOOLBAR_GAP))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            },
+                        )
                         .child(view_switcher(mode, compact, copy))
                         .child(view().flex_1().min_w(px(0.0)))
                         .child(projects::add_project_button(
@@ -761,6 +749,14 @@ pub(in crate::nsh) fn navigation(
                             view()
                                 .flex_col()
                                 .w_full()
+                                .style_when(
+                                    move || compact.get(),
+                                    |s| {
+                                        s.pt(px(space::MOBILE_LIST_GAP))
+                                            .pb(px(space::MOBILE_GROUP_GAP))
+                                            .gap(px(space::MOBILE_LIST_GAP))
+                                    },
+                                )
                                 .style_when(move || searching.get(), |s| s.hidden())
                                 .child(each(
                             move || rows.get(),
@@ -855,18 +851,35 @@ pub(in crate::nsh) fn navigation(
                                     .gap(px(3.0))
                                     .py(px(dimension::SIDEBAR_ROW_INSET_Y))
                                     .pr(move || {
+                                        let action_w = if compact.get() {
+                                            style::mobile_touch_target()
+                                        } else {
+                                            dimension::SIDEBAR_ROW_ACTION + 4.0
+                                        };
                                         px(dimension::SIDEBAR_ROW_INSET_X
-                                            + if show_options.get() {
-                                                dimension::SIDEBAR_ROW_ACTION + 4.0
-                                            } else {
-                                                0.0
-                                            })
+                                            + if show_options.get() { action_w } else { 0.0 })
                                     })
                                     .pl(px(if is_project {
                                         dimension::SIDEBAR_ROW_INSET_X
                                     } else {
                                         dimension::WORKSPACE_INDENT
                                     }))
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| {
+                                            s.gap(px(space::MOBILE_ROW_TEXT_GAP))
+                                                .py(px(if is_project {
+                                                    space::SM
+                                                } else {
+                                                    space::MOBILE_ROW_INSET_Y
+                                                }))
+                                                .pl(px(if is_project {
+                                                    space::SM
+                                                } else {
+                                                    space::MOBILE_ROW_INSET_X
+                                                }))
+                                        },
+                                    )
                                     .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
                                     .border(px(dimension::BORDER))
                                     .border_color(AdaptiveColor::TRANSPARENT)
@@ -875,6 +888,10 @@ pub(in crate::nsh) fn navigation(
                                     } else {
                                         typography::WORKSPACE
                                     })
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| s.modern_type(typography::MOBILE_UI),
+                                    )
                                     .text_color(style::color(if is_project {
                                         ColorRole::SidebarGroup
                                     } else {
@@ -1077,7 +1094,15 @@ pub(in crate::nsh) fn navigation(
                                     )
                                     .style_when(
                                         move || is_project && index.get() > 0,
-                                        |s| s.pt(px(dimension::SIDEBAR_GROUP_GAP)),
+                                        |s| {
+                                            s.pt(move || {
+                                                px(if compact.get() {
+                                                    space::MOBILE_GROUP_GAP
+                                                } else {
+                                                    dimension::SIDEBAR_GROUP_GAP
+                                                })
+                                            })
+                                        },
                                     )
                                     .accessibility_state(move || AccessibilityState {
                                         expanded: is_project.then(|| row.get().expanded),
@@ -1093,6 +1118,10 @@ pub(in crate::nsh) fn navigation(
                                             .w_full()
                                             .flex_row()
                                             .items_center()
+                                            .style_when(
+                                                move || compact.get(),
+                                                |s| s.gap(px(space::MOBILE_ACTION_GAP)),
+                                            )
                                             .child(view().relative().flex_1().min_w(px(0.0)).on_mouse_enter(
                                                 move |_: &MouseEvent| hovered.set(true),
                                             )
@@ -1108,6 +1137,10 @@ pub(in crate::nsh) fn navigation(
                                                     } else {
                                                         2.0
                                                     }))
+                                                    .style_when(
+                                                        move || compact.get() && !is_project,
+                                                        |s| s.right(px(space::XS)),
+                                                    )
                                                     .items_center()
                                                     .justify_center()
                                                     .style_when(
@@ -1136,16 +1169,16 @@ pub(in crate::nsh) fn navigation(
                                                             view()
                                                                 .test_id("sidebar-drag-handle")
                                                                 .flex_none()
-                                                                .w(px(32.0))
-                                                                .h(px(dimension::MOBILE_TOUCH))
+                                                                .w(px(36.0))
+                                                                .h(px(style::mobile_touch_target()))
                                                                 .items_center()
                                                                 .justify_center()
                                                                 .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                                                                 .hit_slop(nsh_core::EdgeInsets {
                                                                     top: px(0.0),
-                                                                    right: px(6.0),
+                                                                    right: px(4.0),
                                                                     bottom: px(0.0),
-                                                                    left: px(6.0),
+                                                                    left: px(4.0),
                                                                 })
                                                                 .optional_label(move || {
                                                                     Some(
@@ -1173,7 +1206,7 @@ pub(in crate::nsh) fn navigation(
                                                                 )
                                                                 .child(
                                                                     style::icon("grip-vertical")
-                                                                        .size(px(14.0))
+                                                                        .size(px(dimension::MOBILE_ICON_SM))
                                                                         .accessibility_elements_hidden(
                                                                             true,
                                                                         ),

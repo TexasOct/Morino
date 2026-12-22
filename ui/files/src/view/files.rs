@@ -58,6 +58,11 @@ pub fn files_panel(
         .gap(px(space::XS))
         .px(px(style::dimension::FILE_TREE_INSET_X))
         .pb(px(space::SM))
+        .style_when(style::is_mobile_layout, |s| {
+            s.gap(px(space::SM))
+                .px(px(space::MOBILE_PAGE_X))
+                .pb(move || px(safe_area().bottom.0.max(space::MOBILE_GROUP_GAP)))
+        })
         .style_when(move || !visible.get(), |s| s.hidden())
         .child(contents(model, submit, open, create, copy))
 }
@@ -517,8 +522,8 @@ fn tree_row(
         .items_center()
         .min_w(px(0.0))
         .h(move || {
-            px(if style::is_touch_layout() {
-                style::dimension::MOBILE_TOUCH
+            px(if style::is_mobile_layout() {
+                style::dimension::MOBILE_ROW_HEIGHT
             } else {
                 style::dimension::FILE_TREE_ROW_HEIGHT
             })
@@ -632,6 +637,9 @@ fn tree_row(
                         }
                     })
                     .size(px(style::dimension::FILE_TREE_ICON))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.size(px(style::dimension::MOBILE_ICON_MD))
+                    })
                     .text_color(move || {
                         row.with(|row| {
                             style::color(if core_folder(&row.1) {

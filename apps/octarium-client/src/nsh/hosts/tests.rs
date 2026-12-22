@@ -138,7 +138,13 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     wait_for(&clock, &mut app, |app| app.labels.contains_key("Add host"));
     assert!(!app.labels.contains_key("Remove host"));
 
-    app.press("View host");
+    let local_details = app.ids["host-local-details"];
+    assert!(app.core.component_event(
+        local_details,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
     assert!(app.labels.contains_key("Secure listener"));
     assert_eq!(
         app.inputs.len(),
@@ -171,8 +177,14 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     );
 
     app.press("Remove host");
-    assert!(app.labels.contains_key("Remove host"));
-    app.press("Remove host");
+    assert!(app.has_test_id("host-form-confirm"));
+    let confirm_id = app.ids["host-form-confirm"];
+    assert!(app.core.component_event(
+        confirm_id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
     wait_for(&clock, &mut app, |app| {
         !app.labels.contains_key("Remove host") && store.load().unwrap().profiles.is_empty()
     });

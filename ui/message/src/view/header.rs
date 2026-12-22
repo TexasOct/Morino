@@ -164,7 +164,11 @@ pub(super) fn header(
                         },
                     )
                     .style_when(style::is_touch_layout, |s| {
-                        s.min_h(px(dimension::MOBILE_TOUCH))
+                        s.min_h(|| px(style::mobile_touch_target()))
+                            .px(px(space::MD))
+                            .py(px(space::SM))
+                            .gap(px(space::SM + 2.0))
+                            .modern_type(typography::MOBILE_SEGMENT)
                     })
                     .style_when(
                         move || {
@@ -241,10 +245,12 @@ pub(super) fn header(
                                 move || vec![icon.get()],
                                 |name| *name,
                                 move |name, _| {
-                                    style::icon(name.get_untracked())
-                                        .w(px(dimension::DISCLOSURE_ICON))
-                                        .h(px(dimension::DISCLOSURE_ICON))
-                                        .accessibility_elements_hidden(true)
+                                    style::adaptive_icon(
+                                        name.get_untracked(),
+                                        dimension::DISCLOSURE_ICON,
+                                        dimension::MOBILE_ICON_SM,
+                                    )
+                                    .accessibility_elements_hidden(true)
                                 },
                             )),
                     )

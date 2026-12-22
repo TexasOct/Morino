@@ -235,8 +235,8 @@ pub(in crate::nsh) fn host_menu_pill(
                 .style_when(
                     move || compact.get(),
                     |s| {
-                        s.w(px(16.0))
-                            .h(px(16.0))
+                        s.w(px(dimension::MOBILE_ICON_SM))
+                            .h(px(dimension::MOBILE_ICON_SM))
                             .text_color(style::color(ColorRole::Muted))
                     },
                 ),

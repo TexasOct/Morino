@@ -340,6 +340,14 @@ impl Details {
                             style::icon(state_label(state, attention).1)
                                 .w(px(dimension::DISCLOSURE_ICON))
                                 .h(px(dimension::DISCLOSURE_ICON))
+                                .style_when(
+                                    move || {
+                                        state == SubagentState::Running
+                                            && !attention
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
                                 .text_color(style::color(if state == SubagentState::Complete {
                                     ColorRole::Success
                                 } else if attention

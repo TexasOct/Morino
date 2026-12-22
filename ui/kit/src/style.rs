@@ -589,7 +589,9 @@ pub trait ModernStyled: Styled + Sized {
             .border_color(line_border())
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
             .style_when(is_touch_layout, |s| {
-                s.min_h(|| px(mobile_touch_target())).px(px(space::MD))
+                s.min_h(|| px(mobile_touch_target()))
+                    .px(px(space::MD))
+                    .modern_type(typography::MOBILE_UI)
             })
     }
 
@@ -607,7 +609,9 @@ pub trait ModernStyled: Styled + Sized {
             .border_color(line_border())
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
             .style_when(is_touch_layout, |s| {
-                s.min_h(|| px(mobile_touch_target())).px(px(space::MD))
+                s.min_h(|| px(mobile_touch_target()))
+                    .px(px(space::MD))
+                    .modern_type(typography::MOBILE_UI)
             })
     }
 
@@ -751,9 +755,78 @@ pub fn glass_icon(name: &str) -> nsh_base::ButtonElement {
 /// Quiet icon-only footer command. The caller supplies the tooltip,
 /// accessibility name, state and press target.
 pub fn sidebar_footer_button(name: &str) -> nsh_base::ButtonElement {
-    ghost_icon(name)
-        .w(px(dimension::SIDEBAR_FOOTER_BUTTON))
-        .h(px(dimension::SIDEBAR_FOOTER_BUTTON))
+    press_feedback(
+        quiet_button()
+            .size(px(dimension::SIDEBAR_FOOTER_BUTTON))
+            .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
+            .style_when(is_touch_layout, |s| {
+                s.size(|| px(mobile_touch_target()))
+            })
+            .hover(|s| {
+                s.bg(neutral(crate::design::surface::GHOST_HOVER))
+                    .text_color(color(ColorRole::Text))
+            })
+            .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(color(ColorRole::Focus))
+            })
+            .child(adaptive_icon(
+                name,
+                dimension::ICON,
+                dimension::MOBILE_ICON_LG,
+            )),
+        motion::ICON_PRESS_SCALE,
+    )
+}
+
+/// Product icon that scales smoothly from `desktop` to `mobile` on touch layouts.
+pub fn adaptive_icon(name: &str, desktop: f32, mobile: f32) -> Svg {
+    icon(name)
+        .w(px(desktop))
+        .h(px(desktop))
+        .style_when(is_touch_layout, move |s| s.w(px(mobile)).h(px(mobile)))
+}
+
+/// Unified circular close button for mobile full-screen drawers (`36pt` circle + `18pt` icon
+/// inside a `MOBILE_TOUCH` hit target).
+pub fn mobile_close_button(test_id: &'static str) -> nsh_base::ButtonElement {
+    press_feedback(
+        nsh_base::button()
+            .test_id(test_id)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .size(move || px(mobile_touch_target()))
+            .rounded_full()
+            .bg(AdaptiveColor::TRANSPARENT)
+            .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
+            .active(|s| s.bg(AdaptiveColor::TRANSPARENT))
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(color(ColorRole::Focus))
+            })
+            .child(
+                view()
+                    .flex_none()
+                    .size(px(dimension::MOBILE_CLOSE_CIRCLE))
+                    .rounded_full()
+                    .bg(wash_surface())
+                    .border(px(dimension::BORDER))
+                    .border_color(line_border())
+                    .items_center()
+                    .justify_center()
+                    .text_color(color(ColorRole::Muted))
+                    .hover(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
+                    .child(
+                        icon("close")
+                            .size(px(dimension::MOBILE_ICON_MD))
+                            .accessibility_elements_hidden(true),
+                    ),
+            ),
+        motion::ICON_PRESS_SCALE,
+    )
 }
 
 fn glass_control(fill: AdaptiveColor, edge: AdaptiveColor) -> nsh_base::ButtonElement {
@@ -851,7 +924,10 @@ pub fn files_tree_row() -> View {
                 || use_context::<MobileSurface>().is_some_and(|surface| surface.0.get()),
                 |s| {
                     s.h(auto())
-                        .min_h(|| px(mobile_touch_target()))
+                        .min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                        .gap(px(space::SM + 2.0))
+                        .px(px(space::SM + 2.0))
+                        .modern_type(typography::MOBILE_UI)
                         .rounded(px(shape::MOBILE_ROW))
                         .border_curve(BorderCurve::Continuous)
                 },
@@ -902,6 +978,7 @@ pub fn git_tree_guides(depth: usize) -> View {
             view()
                 .relative()
                 .w(px(dimension::GIT_TREE_DEPTH))
+                .style_when(is_touch_layout, |s| s.w(px(dimension::MOBILE_TREE_DEPTH)))
                 .h_full()
                 .flex_none()
                 .child(
@@ -910,6 +987,9 @@ pub fn git_tree_guides(depth: usize) -> View {
                         .top(px(0.0))
                         .bottom(px(0.0))
                         .left(px(dimension::GIT_TREE_GUIDE_X))
+                        .style_when(is_touch_layout, |s| {
+                            s.left(px(dimension::MOBILE_TREE_DEPTH - dimension::BORDER))
+                        })
                         .w(px(dimension::BORDER))
                         .bg(line_border())
                         .pointer_events(PointerEvents::None),
@@ -924,15 +1004,18 @@ pub fn files_tree_guides(depth: usize) -> View {
 /// Rotating disclosure chevron (`chevron-right`, 0° -> 90° on expand)
 /// shared by Files and Git drawer trees.
 pub fn tree_disclosure_chevron(expanded: impl Fn() -> bool + Copy + 'static) -> Svg {
-    icon("chevron-right")
-        .size(px(dimension::COMPACT_ICON))
-        .flex_none()
-        .text_color(color(ColorRole::Quiet))
-        .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
-        .style_when(animations_active, |s| {
-            s.transition().duration(motion::FEEDBACK_MS).ease_out()
-        })
-        .accessibility_elements_hidden(true)
+    adaptive_icon(
+        "chevron-right",
+        dimension::COMPACT_ICON,
+        dimension::MOBILE_ICON_XS,
+    )
+    .flex_none()
+    .text_color(color(ColorRole::Quiet))
+    .rotate(move || deg(if expanded() { 90.0 } else { 0.0 }))
+    .style_when(animations_active, |s| {
+        s.transition().duration(motion::FEEDBACK_MS).ease_out()
+    })
+    .accessibility_elements_hidden(true)
 }
 
 /// Fixed-width leading disclosure slot so folders (with a chevron) and leaf
@@ -940,6 +1023,9 @@ pub fn tree_disclosure_chevron(expanded: impl Fn() -> bool + Copy + 'static) -> 
 pub fn tree_disclosure_slot() -> View {
     view()
         .size(px(dimension::COMPACT_ICON))
+        .style_when(is_touch_layout, |s| {
+            s.size(px(dimension::MOBILE_ICON_XS))
+        })
         .flex_none()
         .items_center()
         .justify_center()
@@ -954,6 +1040,7 @@ fn tree_guides(depth: usize, step: f32) -> View {
         .children((0..depth).map(move |_| {
             view()
                 .w(px(step))
+                .style_when(is_touch_layout, |s| s.w(px(dimension::MOBILE_TREE_DEPTH)))
                 .h_full()
                 .flex_none()
                 .border_r(px(dimension::FILE_TREE_GUIDE_WIDTH))
@@ -1034,10 +1121,10 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                     .rounded_t(px(shape::MOBILE_SHEET))
                     .rounded_b(px(0.0))
                     .border_curve(mobile_border_curve())
-                    .pt(px(space::MD))
-                    .px(px(space::MD))
+                    .pt(px(space::MOBILE_SECTION_GAP))
+                    .px(px(space::MOBILE_PAGE_X))
                     .pb_safe_area_plus(px(space::LG))
-                    .gap(px(space::SM));
+                    .gap(px(space::MOBILE_LIST_GAP));
             }
             s.modern_menu_card()
                 .w(px(popup_width))
@@ -1067,7 +1154,7 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                     .py(px(space::SM + 2.0))
                     .rounded(px(shape::MOBILE_ROW))
                     .border_curve(mobile_border_curve())
-                    .modern_type(typography::MOBILE_SEGMENT);
+                    .modern_type(typography::MOBILE_UI);
             }
             base
         })
@@ -1085,7 +1172,10 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                     view()
                         .flex_none()
                         .app_class(Some("opacity-0 group-selected:opacity-100".into()))
-                        .child(icon("check").text_color(color(ColorRole::Accent))),
+                        .child(
+                            adaptive_icon("check", dimension::ICON, dimension::MOBILE_ICON_SM)
+                                .text_color(color(ColorRole::Accent)),
+                        ),
                 )
         })
 }
@@ -1133,9 +1223,15 @@ pub fn toolbar_icon_action(
     hint: impl Fn() -> String + Clone + 'static,
 ) -> nsh_base::ButtonElement {
     let label = hint.clone();
+    let mobile_icon = icon_size.max(dimension::MOBILE_ICON_MD);
     icon_action_base()
         .w(px(dimension::COMPACT_CONTROL_HEIGHT))
         .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .style_when(is_touch_layout, |s| {
+            s.w(|| px(mobile_touch_target()))
+                .h(|| px(mobile_touch_target()))
+                .rounded(px(shape::MOBILE_CONTROL))
+        })
         .accessibility_label(move || Some(label().into()))
         .hover(|style| style.bg(wash_surface()).text_color(color(ColorRole::Text)))
         .selected_style(|style| {
@@ -1154,7 +1250,7 @@ pub fn toolbar_icon_action(
                     text(hint).modern_secondary().into_element(),
                     350.0,
                 ))
-                .child(icon(name).size(px(icon_size))),
+                .child(adaptive_icon(name, icon_size, mobile_icon)),
         )
 }
 
@@ -1252,15 +1348,21 @@ pub fn toolbar_copy_action(
     on_copy: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
     let label = hint.clone();
+    let mobile_icon = icon_size.max(dimension::MOBILE_ICON_MD);
     let base = icon_action_base()
         .w(px(dimension::COMPACT_CONTROL_HEIGHT))
         .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .style_when(is_touch_layout, |s| {
+            s.w(|| px(mobile_touch_target()))
+                .h(|| px(mobile_touch_target()))
+                .rounded(px(shape::MOBILE_CONTROL))
+        })
         .accessibility_label(move || Some(label().into()));
-    copy_feedback(base, icon_size, Some(Box::new(hint)), on_copy)
+    copy_feedback_adaptive(base, icon_size, mobile_icon, Some(Box::new(hint)), on_copy)
 }
 
 pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::ButtonElement {
-    copy_feedback(
+    copy_feedback_adaptive(
         quiet_button()
             .justify_start()
             .h(px(typography::REPLY_ACTION.line_height))
@@ -1276,10 +1378,13 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::Butt
                     .outline_color(color(ColorRole::Focus))
             })
             .style_when(is_touch_layout, |s| {
-                s.min_w(px(dimension::MOBILE_TOUCH))
-                    .min_h(px(dimension::MOBILE_TOUCH))
+                s.min_w(|| px(mobile_touch_target()))
+                    .min_h(|| px(mobile_touch_target()))
+                    .modern_type(typography::MOBILE_META)
+                    .gap(px(space::XS + 2.0))
             }),
         dimension::COMPACT_ICON,
+        dimension::MOBILE_ICON_SM,
         None,
         on_copy,
     )
@@ -1288,6 +1393,16 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::Butt
 fn copy_feedback(
     base: nsh_base::ButtonElement,
     icon_size: f32,
+    hint: Option<Box<dyn Fn() -> String>>,
+    on_copy: impl Fn() -> bool + 'static,
+) -> nsh_base::ButtonElement {
+    copy_feedback_adaptive(base, icon_size, icon_size, hint, on_copy)
+}
+
+fn copy_feedback_adaptive(
+    base: nsh_base::ButtonElement,
+    icon_size: f32,
+    mobile_icon_size: f32,
     hint: Option<Box<dyn Fn() -> String>>,
     on_copy: impl Fn() -> bool + 'static,
 ) -> nsh_base::ButtonElement {
@@ -1304,12 +1419,13 @@ fn copy_feedback(
         .relative()
         .w(px(icon_size))
         .h(px(icon_size))
+        .style_when(is_touch_layout, move |s| {
+            s.w(px(mobile_icon_size)).h(px(mobile_icon_size))
+        })
         .items_center()
         .justify_center()
         .child(
-            icon("copy")
-                .w(px(icon_size))
-                .h(px(icon_size))
+            adaptive_icon("copy", icon_size, mobile_icon_size)
                 .opacity(move || if copied.get() { 0.0_f32 } else { 1.0_f32 })
                 .scale(move || if copied.get() { 0.6_f32 } else { 1.0_f32 })
                 .style_when(
@@ -1318,11 +1434,9 @@ fn copy_feedback(
                 ),
         )
         .child(
-            icon("check")
+            adaptive_icon("check", icon_size, mobile_icon_size)
                 .absolute()
                 .inset(px(0.0))
-                .w(px(icon_size))
-                .h(px(icon_size))
                 .text_color(color(ColorRole::Success))
                 .opacity(move || if copied.get() { 1.0_f32 } else { 0.0_f32 })
                 .scale(move || if copied.get() { 1.0_f32 } else { 0.6_f32 })
@@ -1423,12 +1537,20 @@ pub fn picker_option() -> nsh_base::MenuItemElement {
             .py(px(dimension::PICKER_OPTION_INSET_Y))
             .adaptive_rounded(shape::PICKER_OPTION, shape::MOBILE_ROW)
             .modern_type(typography::PICKER_OPTION)
+            .style_when(is_touch_layout, |s| {
+                s.min_h(|| px(mobile_touch_target()))
+                    .modern_type(typography::MOBILE_UI)
+            })
             .text_color(color(ColorRole::Body))
             .outline(px(0.0))
             .indicator_style(|s| {
                 s.flex_none()
                     .w(px(dimension::PICKER_OPTION_MARK))
                     .h(px(dimension::PICKER_OPTION_MARK))
+                    .style_when(is_touch_layout, |s| {
+                        s.w(px(dimension::MOBILE_ICON_SM))
+                            .h(px(dimension::MOBILE_ICON_SM))
+                    })
             })
             .hover(|s| s.bg(color(ColorRole::Hover)))
             .active(|s| s.bg(color(ColorRole::Raised)))
@@ -1520,10 +1642,12 @@ pub fn empty_state(name: &str, title: &str, detail: &str) -> View {
         .gap(px(space::SM))
         .p(px(space::XL))
         .child(
-            icon(name)
-                .w(px(dimension::EMPTY_STATE_ICON))
-                .h(px(dimension::EMPTY_STATE_ICON))
-                .text_color(color(ColorRole::Quiet)),
+            adaptive_icon(
+                name,
+                dimension::EMPTY_STATE_ICON,
+                dimension::MOBILE_EMPTY_STATE_ICON,
+            )
+            .text_color(color(ColorRole::Quiet)),
         )
         .child(
             text(title.to_owned())
@@ -1649,6 +1773,9 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         .gap(px(dimension::SEGMENTED_GAP))
         .adaptive_rounded(shape::SEGMENTED, shape::MOBILE_SEGMENTED)
         .modern_type(typography::SEGMENTED)
+        .style_when(is_touch_layout, |s| {
+            s.modern_type(typography::MOBILE_SEGMENT)
+        })
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)
         .hover(|style| {
@@ -1665,10 +1792,7 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
                 .font_weight(weight::EMPHASIS)
         })
         .child(
-            self::icon(icon)
-                .flex_none()
-                .w(px(dimension::SEGMENTED_ICON))
-                .h(px(dimension::SEGMENTED_ICON)),
+            adaptive_icon(icon, dimension::SEGMENTED_ICON, dimension::MOBILE_ICON_MD).flex_none(),
         )
 }
 
@@ -1902,35 +2026,43 @@ pub fn composer_send_action(
                         .relative()
                         .w(px(dimension::COMPOSER_ACTION_ICON))
                         .h(px(dimension::COMPOSER_ACTION_ICON))
+                        .style_when(is_touch_layout, |s| {
+                            s.w(px(dimension::MOBILE_ICON_MD))
+                                .h(px(dimension::MOBILE_ICON_MD))
+                        })
                         .items_center()
                         .justify_center()
                         .child(
-                            icon("arrow-up")
-                                .w(px(dimension::COMPOSER_ACTION_ICON))
-                                .h(px(dimension::COMPOSER_ACTION_ICON))
-                                .opacity(move || if sending.get() { 0.0_f32 } else { 1.0_f32 })
-                                .scale(move || if sending.get() { 0.6_f32 } else { 1.0_f32 })
-                                .style_when(
-                                    || !reduce_motion(),
-                                    |s| s.transition().duration(motion::FAST_MS).ease_out(),
-                                ),
+                            adaptive_icon(
+                                "arrow-up",
+                                dimension::COMPOSER_ACTION_ICON,
+                                dimension::MOBILE_ICON_MD,
+                            )
+                            .opacity(move || if sending.get() { 0.0_f32 } else { 1.0_f32 })
+                            .scale(move || if sending.get() { 0.6_f32 } else { 1.0_f32 })
+                            .style_when(
+                                || !reduce_motion(),
+                                |s| s.transition().duration(motion::FAST_MS).ease_out(),
+                            ),
                         )
                         .child(
-                            icon("loader-circle")
-                                .absolute()
-                                .inset(px(0.0))
-                                .w(px(dimension::COMPOSER_ACTION_ICON))
-                                .h(px(dimension::COMPOSER_ACTION_ICON))
-                                .opacity(move || if sending.get() { 1.0_f32 } else { 0.0_f32 })
-                                .scale(move || if sending.get() { 1.0_f32 } else { 0.6_f32 })
-                                .style_when(
-                                    || !reduce_motion(),
-                                    |s| s.transition().duration(motion::FAST_MS).ease_out(),
-                                )
-                                .style_when(
-                                    move || sending.get() && animations_active(),
-                                    |s| s.animate_spin(),
-                                ),
+                            adaptive_icon(
+                                "loader-circle",
+                                dimension::COMPOSER_ACTION_ICON,
+                                dimension::MOBILE_ICON_MD,
+                            )
+                            .absolute()
+                            .inset(px(0.0))
+                            .opacity(move || if sending.get() { 1.0_f32 } else { 0.0_f32 })
+                            .scale(move || if sending.get() { 1.0_f32 } else { 0.6_f32 })
+                            .style_when(
+                                || !reduce_motion(),
+                                |s| s.transition().duration(motion::FAST_MS).ease_out(),
+                            )
+                            .style_when(
+                                move || sending.get() && animations_active(),
+                                |s| s.animate_spin(),
+                            ),
                         ),
                 ),
         )
@@ -1959,6 +2091,9 @@ pub fn stop_action() -> nsh_base::ButtonElement {
                 .child(
                     view()
                         .size(px(dimension::COMPOSER_STOP_MARK))
+                        .style_when(is_touch_layout, |s| {
+                            s.size(px(dimension::MOBILE_COMPOSER_STOP_MARK))
+                        })
                         .rounded(px(shape::STOP_MARK))
                         .bg(color(ColorRole::StopMark)),
                 ),
@@ -1979,9 +2114,12 @@ pub fn composer_attach_action() -> nsh_base::ButtonElement {
                     |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                 )
                 .child(
-                    icon("paperclip")
-                        .size(px(dimension::COMPACT_ICON))
-                        .accessibility_elements_hidden(true),
+                    adaptive_icon(
+                        "paperclip",
+                        dimension::COMPACT_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .accessibility_elements_hidden(true),
                 ),
         )
 }
@@ -2017,6 +2155,9 @@ pub fn attachment_remove() -> nsh_base::ButtonElement {
     press_feedback(
         quiet_button()
             .size(px(dimension::COMPOSER_REMOVE_TARGET))
+            .style_when(is_touch_layout, |s| {
+                s.size(px(dimension::MOBILE_REMOVE_TARGET))
+            })
             .rounded_full()
             .border(px(dimension::BORDER))
             .border_color(neutral(surface::REMOVE_EDGE))
@@ -2026,7 +2167,11 @@ pub fn attachment_remove() -> nsh_base::ButtonElement {
                 s.bg(color(ColorRole::AttachmentRemoveHover))
                     .text_color(color(ColorRole::AttachmentRemoveInk))
             })
-            .child(icon("close").size(px(dimension::COMPOSER_REMOVE_ICON))),
+            .child(adaptive_icon(
+                "close",
+                dimension::COMPOSER_REMOVE_ICON,
+                dimension::MOBILE_ICON_XS,
+            )),
         motion::ICON_PRESS_SCALE,
     )
 }
@@ -2089,13 +2234,12 @@ pub fn elevated_round_icon_button(icon_name: &str) -> nsh_base::ButtonElement {
                     |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
                 )
                 .child(
-                    icon(icon_name)
-                        .w(px(dimension::FILE_TREE_ICON))
-                        .h(px(dimension::FILE_TREE_ICON))
-                        .style_when(is_touch_layout, |s| {
-                            s.w(px(dimension::ICON)).h(px(dimension::ICON))
-                        })
-                        .accessibility_elements_hidden(true),
+                    adaptive_icon(
+                        icon_name,
+                        dimension::FILE_TREE_ICON,
+                        dimension::MOBILE_ICON_MD,
+                    )
+                    .accessibility_elements_hidden(true),
                 ),
         )
 }
@@ -2116,7 +2260,9 @@ pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
         .py(px(0.0))
         .justify_center()
         .px(px(dimension::SEGMENTED_INSET_X))
-        .style_when(is_touch_device, |s| s.h(px(36.0)).px(px(space::MD)))
+        .style_when(is_touch_layout, |s| {
+            s.h(px(dimension::MOBILE_SEGMENT_HEIGHT)).px(px(space::MD))
+        })
         .hover(|s| {
             s.bg(wash_surface())
                 .text_color(color(ColorRole::Text))

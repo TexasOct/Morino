@@ -347,6 +347,11 @@ impl Panel {
                                     .flex_col()
                                     .min_w(px(0.0))
                                     .px(px(dimension::AGENT_LIST_INSET_X))
+                                    .style_when(style::is_mobile_layout, |s| {
+                                        s.px(px(space::MOBILE_PAGE_X))
+                                            .py(px(space::MOBILE_SECTION_GAP))
+                                            .gap(px(space::MOBILE_LIST_GAP))
+                                    })
                                     .child(each(
                                         move || self.rows.get(),
                                         |row| (row.identity.clone(), row.generation),
@@ -400,6 +405,10 @@ impl Panel {
                 style::row()
                     .flex_none()
                     .w(px(dimension::CONTROL_HEIGHT))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.w(|| px(style::mobile_touch_target()))
+                            .h(|| px(style::mobile_touch_target()))
+                    })
                     .px(px(0.0))
                     .justify_center()
                     .role(AccessibilityRole::Button)
@@ -427,13 +436,17 @@ impl Panel {
                         }
                     })
                     .child(
-                        style::icon("chevron-right")
-                            .rotate(move || deg(if expanded.get() { 90.0 } else { 0.0 }))
-                            .style_when(style::animations_active, |s| {
-                                s.transition()
-                                    .duration(style::motion::FEEDBACK_MS)
-                                    .ease_out()
-                            }),
+                        style::adaptive_icon(
+                            "chevron-right",
+                            dimension::ICON,
+                            dimension::MOBILE_ICON_XS,
+                        )
+                        .rotate(move || deg(if expanded.get() { 90.0 } else { 0.0 }))
+                        .style_when(style::animations_active, |s| {
+                            s.transition()
+                                .duration(style::motion::FEEDBACK_MS)
+                                .ease_out()
+                        }),
                     ),
             )
             .child(
@@ -445,12 +458,17 @@ impl Panel {
                     .h(auto())
                     .style_when(
                         style::is_touch_layout,
-                        |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                        |s| s.min_h(px(dimension::MOBILE_ROW_TALL_HEIGHT)),
                     )
                     .min_w(px(0.0))
                     .px(px(dimension::AGENT_ROW_INSET_X))
                     .py(px(space::SM))
                     .gap(px(dimension::AGENT_TITLE_GAP))
+                    .style_when(style::is_mobile_layout, |s| {
+                        s.px(px(space::MOBILE_ROW_INSET_X))
+                            .py(px(space::MOBILE_ROW_INSET_Y))
+                            .gap(px(space::MOBILE_ROW_TEXT_GAP))
+                    })
                     .style_when(
                         move || selected.get(),
                         |s| {
@@ -493,6 +511,9 @@ impl Panel {
                     .child(
                         text(move || row.get().label)
                             .modern_type(typography::AGENT_TITLE)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_UI)
+                            })
                             .font_weight(style::weight::MEDIUM)
                             .style_when(
                                 move || selected.get(),
@@ -506,13 +527,26 @@ impl Panel {
                             .items_center()
                             .gap(px(space::XS))
                             .modern_type(typography::AGENT_META)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_META)
+                            })
                             .text_color(style::color(ColorRole::Muted))
                             .child(dynamic(move || {
                                 let row = row.get();
-                                style::icon(state_icon.get())
-                                    .w(px(dimension::AGENT_STEP_ICON))
-                                    .h(px(dimension::AGENT_STEP_ICON))
-                                    .text_color(style::color(state_tone(row.state, row.attention)))
+                                style::adaptive_icon(
+                                    state_icon.get(),
+                                    dimension::AGENT_STEP_ICON,
+                                    dimension::MOBILE_ICON_SM,
+                                )
+                                .style_when(
+                                    move || {
+                                        row.state == SubagentState::Running
+                                            && !row.attention
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
+                                .text_color(style::color(state_tone(row.state, row.attention)))
                             }))
                             .child(text(move || {
                                 let row = row.get();

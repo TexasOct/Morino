@@ -1513,15 +1513,19 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                         .gap(px(space::SM))
                                                         .p(px(space::MD))
                                                         .child(
-                                                            style::icon("loader-circle")
-                                                                .w(px(dimension::ICON))
-                                                                .h(px(dimension::ICON))
-                                                                .text_color(style::color(
-                                                                    ColorRole::Muted,
-                                                                ))
-                                                                .accessibility_elements_hidden(
-                                                                    true,
-                                                                ),
+                                                            style::adaptive_icon(
+                                                                "loader-circle",
+                                                                dimension::ICON,
+                                                                dimension::MOBILE_ICON_MD,
+                                                            )
+                                                            .style_when(
+                                                                style::animations_active,
+                                                                |s| s.animate_spin(),
+                                                            )
+                                                            .text_color(style::color(
+                                                                ColorRole::Muted,
+                                                            ))
+                                                            .accessibility_elements_hidden(true),
                                                         )
                                                         .child(
                                                             text(move || {

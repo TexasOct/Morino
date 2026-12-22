@@ -96,13 +96,16 @@ pub(super) fn profile_form(
                 move || manager.busy.get(),
                 move || manager.show(Page::List),
             ))
-            .child(action(
-                copy,
-                confirm,
-                unavailable,
-                intrinsically_unavailable,
-                submit,
-            )),
+            .child(
+                action(
+                    copy,
+                    confirm,
+                    unavailable,
+                    intrinsically_unavailable,
+                    submit,
+                )
+                .test_id("host-form-confirm"),
+            ),
     )
 }
 

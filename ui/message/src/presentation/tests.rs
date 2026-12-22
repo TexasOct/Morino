@@ -178,7 +178,7 @@ fn committed_source_identity_adoption_retains_rows_but_not_a_stale_cached_source
 }
 
 #[test]
-fn compaction_summary_has_stable_disclosure_and_preserves_full_text() {
+fn compaction_summary_is_static_and_preserves_full_text() {
     let summary = "## Context\n\nKeep every detail.\n\t中文 summary\n".repeat(30);
     let timeline = vec![
         TimelineItem::Message(NormalizedMessage::new(
@@ -203,8 +203,8 @@ fn compaction_summary_has_stable_disclosure_and_preserves_full_text() {
         info.kind,
         InformationKind::Message(MessageRole::CompactionSummary)
     );
-    assert!(info.kind.supports_disclosure());
-    assert!(info.expandable);
+    assert!(!info.kind.supports_disclosure());
+    assert!(!info.expandable);
     assert_eq!(info.sections[0].contents[0].text.as_ref(), summary);
     let DisplayBody::Information(notice) = &presentation.rows[1].body else {
         panic!("notification must remain informational");

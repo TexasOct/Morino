@@ -26,6 +26,13 @@ use self::scroll::{ScrollCommand, ScrollController, ScrollEnv};
 pub use self::state::{DORMANT_GRACE, admitted_source, admitted_source_with_dormancy};
 use self::state::{retire_disclosures, set_follow};
 
+fn transcript_column() -> View {
+    octarium_ui_kit::surface::reading_column().style_when(style::is_mobile_layout, |s| {
+        s.max_w(px(dimension::COMPOSER_MAX))
+            .px(px(space::MOBILE_COMPOSER_X))
+    })
+}
+
 type CommandSink = Rc<dyn Fn(&[ScrollCommand])>;
 
 /// Exact reading identity: session, history generation and row scope.
@@ -1332,7 +1339,6 @@ fn transcript_inner<Feedback: IntoElement>(
     let last_rows: std::cell::RefCell<Option<Arc<Vec<TranscriptRow>>>> =
         std::cell::RefCell::new(None);
     let last_follow_request = std::cell::Cell::new(follow_request.get_untracked());
-    let active_follow_was = std::cell::Cell::new(false);
     let mutation_controller = controller.clone();
     let mutation_env = env_for.clone();
     let mutation_commands = apply_commands.clone();
@@ -1417,10 +1423,7 @@ fn transcript_inner<Feedback: IntoElement>(
         let request_changed = request_now != last_follow_request.replace(request_now);
         let active_following =
             is_active && source_now.as_ref() == Some(&mutation_source) && is_following;
-        let became_active_following =
-            active_following && !active_follow_was.replace(active_following);
         if !active_following {
-            active_follow_was.set(false);
             return;
         }
         let env = mutation_env(now);
@@ -1431,10 +1434,9 @@ fn transcript_inner<Feedback: IntoElement>(
             }
             return;
         }
-        // A row mutation, stream growth or becoming the active followed
-        // reading requests one tail pin after the next frame has measured the
-        // new rows; other re-renders only observe layout.
-        if mutated || became_active_following {
+        // Resuming follow at the bottom needs no second pin. On reactivation
+        // on_layout still repairs a measured gap, even without a row update.
+        if mutated {
             schedule_tail();
             return;
         }
@@ -1603,7 +1605,7 @@ fn transcript_inner<Feedback: IntoElement>(
                 .w_full()
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
-                .child(octarium_ui_kit::surface::reading_column().child(each(
+                .child(transcript_column().child(each(
                     move || bound.get().into_iter().collect::<Vec<_>>(),
                     |row| row.id,
                     move |row, _| {
@@ -1918,16 +1920,20 @@ pub fn jump_latest(
     // inset clears its floating hit region.
     octarium_ui_kit::style::elevated_round_icon_button("arrow-down")
         .style_when(
-            move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
+            move || {
+                !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty()))
+            },
             |s| s.hidden(),
         )
-        .accessibility_label(move || Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into()))
+        .accessibility_label(move || {
+            Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
+        })
         .on_press(move || {
-        let Some(source) = source.get_untracked() else {
-            return;
-        };
-        scroll_to_latest(source, reading, &navigation, detached.get_untracked());
-    })
+            let Some(source) = source.get_untracked() else {
+                return;
+            };
+            scroll_to_latest(source, reading, &navigation, detached.get_untracked());
+        })
 }
 
 /// Resume live follow for an explicit reader action, including sending a message.

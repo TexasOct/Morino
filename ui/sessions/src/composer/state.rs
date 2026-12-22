@@ -590,12 +590,16 @@ impl Composer {
         self.session_settings_unavailable(intent)
     }
 
-    pub fn session_settings(&self, mut intent: SettingsSubmission) {
+    pub fn session_settings(&self, intent: SettingsSubmission) {
+        self.try_session_settings(intent);
+    }
+
+    pub(super) fn try_session_settings(&self, mut intent: SettingsSubmission) -> bool {
         if self.session_settings_disabled(&intent) {
-            return;
+            return false;
         }
         let Some(submission) = self.sequencer.next_after(self.settings_sequence.get()) else {
-            return;
+            return false;
         };
         intent.submission = submission;
         if let Some(port) = &self.port {
@@ -605,10 +609,12 @@ impl Composer {
                     self.settings_sequence.set(submission);
                     self.settings_awaiting
                         .set(Some((submission, switches_agent)));
+                    return true;
                 }
                 Err(error) => self.model.update(|model| model.set_error(error)),
             }
         }
+        false
     }
 
     fn desired_source(&self) -> Option<Source> {

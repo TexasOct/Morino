@@ -105,6 +105,10 @@ impl Summary {
         }
     }
 
+    pub(crate) fn commands_only(&self) -> bool {
+        !self.entries.is_empty() && self.counts[Action::Command as usize] == self.entries.len()
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         !self.active.is_empty()
     }

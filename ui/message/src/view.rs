@@ -517,7 +517,9 @@ fn standard_message(
         })
         // No clipping here: the disclosure button owns its focus ring.
         .style_when(
-            move || compact.get() && (!disclosable.get() || open.get()),
+            move || {
+                compact.get() && !row.with(|r| r.status_only) && (!disclosable.get() || open.get())
+            },
             octarium_ui_kit::surface::style_code_box,
         )
         // A folded failure or warning keeps a quiet tone wash instead of an

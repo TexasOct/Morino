@@ -121,6 +121,7 @@ pub(super) fn header(
             // A folded notice keeps its tone icon until the pointer offers the
             // disclosure affordance; opening shows the chevron instead.
             Some(level) if !open.get() && !hovered.get() => level.icon(),
+            _ if row.command_group && !open.get() && !hovered.get() => "square-terminal",
             _ => visual_icon(row.activity_visual, open.get(), hovered.get()),
         })
     });
@@ -316,6 +317,39 @@ pub(super) fn header(
                     .child(activity::metadata(row, open, grouped))
             })
             .otherwise(move || {
+                if row.with(|r| r.status_only) {
+                    return view()
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .modern_type(typography::UI)
+                        .min_h(px(dimension::TOOL_ROW_MIN))
+                        .px(px(dimension::TOOL_ROW_INSET_X))
+                        .py(px(dimension::TOOL_ROW_INSET_Y))
+                        .gap(px(dimension::TOOL_ROW_GAP))
+                        .adaptive_rounded(style::shape::TOOL_GROUP, style::shape::MOBILE_TOOL_GROUP)
+                        .bg(style::surface_fill(style::SurfaceRole::ToolGroup))
+                        .text_color(style::color(ColorRole::Muted))
+                        .child(
+                            style::adaptive_icon(
+                                "fold",
+                                dimension::DISCLOSURE_ICON,
+                                dimension::MOBILE_ICON_SM,
+                            )
+                            .accessibility_elements_hidden(true),
+                        )
+                        .child(
+                            text(move || row.with(|r| r.title.clone()))
+                                .flex_1()
+                                .truncate(),
+                        )
+                        .child(
+                            text(move || row.with(|r| r.status.clone()))
+                                .modern_type(typography::TOOL_META),
+                        )
+                        .into_element();
+                }
                 // Notices remain readable without inventing an action. Only an
                 // actual start instant authorizes the running indicator.
                 view()
@@ -358,6 +392,7 @@ pub(super) fn header(
                                 })
                         },
                     ))
+                    .into_element()
             }),
         )
         .into_element()

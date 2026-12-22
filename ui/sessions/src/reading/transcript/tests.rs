@@ -56,3 +56,59 @@ fn upward_user_move_pauses_follow_only_outside_programmatic_scrolls() {
     assert!(!should_pause_follow_on_upward_move(true, 1));
     assert!(!should_pause_follow_on_upward_move(false, 0));
 }
+
+#[test]
+fn mobile_transcript_and_composer_share_the_same_content_width() {
+    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root, prelude::*};
+    use std::collections::HashMap;
+
+    #[component]
+    fn MobileColumns() -> impl IntoElement {
+        provide_context(octarium_ui_kit::style::MobileSurface(computed(|| true)));
+        view()
+            .flex_col()
+            .w_full()
+            .child(super::transcript_column().child(view().w_full().h(px(20.0)).test_id("stream")))
+            .child(
+                crate::composer::view::composer_column()
+                    .child(view().w_full().h(px(20.0)).test_id("composer")),
+            )
+    }
+
+    for width in [390.0, 820.0] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(width), Points(900.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<MobileColumns>(|| ()));
+        let mut ids = HashMap::new();
+        let mut frames = HashMap::new();
+        for _ in 0..4 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(name) = props.test_id.as_deref() {
+                                ids.insert(name.to_owned(), id);
+                            }
+                        }
+                        MountItem::Frame { id, frame } => {
+                            frames.insert(id, frame);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let stream = frames[&ids["stream"]];
+        let composer = frames[&ids["composer"]];
+        assert_eq!(stream.size.width, composer.size.width);
+        assert_eq!(stream.origin.x, composer.origin.x);
+        assert_eq!(
+            stream.size.width.0,
+            width.min(super::dimension::COMPOSER_MAX) - 2.0 * super::space::MOBILE_COMPOSER_X
+        );
+    }
+}

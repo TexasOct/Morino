@@ -191,6 +191,8 @@ pub struct RowRecord {
     pub(crate) status_is_activity: bool,
     /// Explicit informational kinds, not ordinary system/custom prose.
     pub(crate) compact_info: bool,
+    pub(crate) status_only: bool,
+    pub(crate) command_group: bool,
     pub activity_state: Option<ActivityState>,
     /// Localized active group state, separate from its neutral operation count.
     pub activity_status: String,
@@ -246,6 +248,7 @@ pub fn project(
                 native.summary.clear();
                 native.sections.clear();
                 native.group = true;
+                native.command_group = group.summary.commands_only();
                 native.activity_visual = ActivityVisual::Group;
                 native.compact_info = false;
                 native.status_is_activity = false;
@@ -382,6 +385,8 @@ fn native_row(
         status: String::new(),
         status_is_activity: false,
         compact_info: false,
+        status_only: false,
+        command_group: false,
         activity_state: None,
         activity_status: String::new(),
         execution_duration: None,
@@ -552,8 +557,18 @@ fn native_row(
                     .status
                     .push_str(&format!(" · {}", crate::work_time::duration_text(timing)));
             }
-            native.expandable = info.expandable;
             native.error = info.error;
+            // Keep compaction details in the source model only. A plain
+            // non-disclosable row would otherwise show all sections inline.
+            if matches!(
+                info.kind,
+                InformationKind::Compaction
+                    | InformationKind::Message(MessageRole::CompactionSummary)
+            ) {
+                native.status_only = true;
+                return TranscriptRow(Arc::new(native));
+            }
+            native.expandable = info.expandable;
             let mut sections = info
                 .sections
                 .iter()

@@ -1205,7 +1205,6 @@ pub mod dimension {
     pub const MOBILE_HEADER_ICON: f32 = MOBILE_ICON_LG;
     pub const MOBILE_INSET_X: f32 = 6.0;
     pub const MOBILE_INSET_BOTTOM: f32 = 6.0;
-    pub const MOBILE_READING_INSET_X: f32 = 18.0;
     pub const MOBILE_PROJECT_ROW: f32 = 48.0;
     pub const MOBILE_WORKSPACE_ROW: f32 = 60.0;
     pub const MOBILE_SESSION_ROW: f32 = 46.0;

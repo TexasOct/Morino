@@ -174,6 +174,25 @@ fn source_editor_inner(
         ))
 }
 
+/// UIKit already owns the live selection when the same draft is echoed.
+/// An explicit insertion or a different draft still needs a native write.
+#[cfg(any(target_os = "ios", test))]
+fn ios_selection_write(
+    same_source: bool,
+    same_text: bool,
+    request: &crate::composer::protocol::EditorRequest,
+) -> Option<crate::composer::protocol::Selection> {
+    use crate::composer::protocol::Selection;
+    if request.selection.is_some() || (same_source && same_text) {
+        return request.selection;
+    }
+    let end = request.text.encode_utf16().count();
+    Some(Selection {
+        anchor: end,
+        head: end,
+    })
+}
+
 /// UIKit has no AppKit editor view: the composer is NSH's own multiline text
 /// input, and this host turns its value, selection and return key into the same
 /// adoption/edit/send observations the retained binding already consumes.
@@ -250,13 +269,19 @@ fn source_editor_inner(
         {
             return;
         }
-        let length = request.text.encode_utf16().count();
-        let caret = request.selection.unwrap_or(Selection {
-            anchor: length,
-            head: length,
-        });
-        text.set(request.text.clone());
-        selection.set(caret);
+        let same_source = adopting
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, source, _)| source == &next.source);
+        let same_text = text.with_untracked(|current| current == &request.text);
+        let write = ios_selection_write(same_source, same_text, &request);
+        let caret = write.unwrap_or_else(|| selection.get_untracked());
+        if !same_text {
+            text.set(request.text.clone());
+        }
+        if write.is_some() {
+            selection.set(caret);
+        }
         editable.set(request.editable);
         *adopting.borrow_mut() = Some((
             request.request_id,
@@ -280,7 +305,12 @@ fn source_editor_inner(
         // the proposal: report it once the commit is out, as the native host
         // does from its own callback.
         spawn(async move {
-            field.set_selection(caret.anchor as u32, caret.head as u32);
+            if write.is_some()
+                && selection.get_untracked() == caret
+                && text.with_untracked(|value| value == &adoption.current.text)
+            {
+                field.set_selection(caret.anchor as u32, caret.head as u32);
+            }
             event(SourceEditorEvent::Editor(adoption));
         });
     });
@@ -445,6 +475,18 @@ mod tests {
         },
         protocol::{EditorSnapshot, EventKind, Selection},
     };
+
+    #[test]
+    fn ios_draft_echo_leaves_the_native_caret_and_range_alone() {
+        let mut request = proposal("中🙂文").request;
+        request.selection = None;
+        assert_eq!(ios_selection_write(true, true, &request), None);
+        let end = Some(Selection { anchor: 4, head: 4 });
+        assert_eq!(ios_selection_write(false, true, &request), end);
+        assert_eq!(ios_selection_write(true, false, &request), end);
+        request.selection = Some(Selection { anchor: 1, head: 3 });
+        assert_eq!(ios_selection_write(true, true, &request), request.selection);
+    }
 
     #[test]
     fn a_keyless_source_still_requires_exact_correlated_native_adoption() {

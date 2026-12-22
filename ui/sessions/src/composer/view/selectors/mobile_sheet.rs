@@ -31,6 +31,14 @@ enum SheetPage {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+struct PendingThinking {
+    target: AgentTarget,
+    previous: String,
+    requested: String,
+    prior_status: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct MobileSettings {
     target: AgentTarget,
     agent: Option<SettingControl>,
@@ -126,7 +134,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
     let open = signal(false);
     let page = signal(SheetPage::Overview);
     let choice_query = signal(String::new());
-    let preview_index = signal(None::<usize>);
+    let pending_thinking = signal(None::<PendingThinking>);
 
     let data_state = state.clone();
     let settings = computed(move || {
@@ -147,10 +155,41 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
         })
     });
 
+    // The mailbox receipt can precede the settings snapshot. Keep the
+    // requested stop until the value changes or the controller reports failure.
+    let pending_state = state.clone();
+    effect(move || {
+        let Some(pending) = pending_thinking.get() else {
+            return;
+        };
+        let waiting = pending_state.current().with(|row| {
+            row.as_ref().is_some_and(|row| {
+                let settings = &row.session_settings;
+                settings
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| pending.target.same_authority(target))
+                    && (settings.status.is_empty() || settings.status == pending.prior_status)
+                    && settings.thinking.as_ref().is_some_and(|control| {
+                        control.error.is_none()
+                            && (control.loading
+                                || (control.value == pending.previous
+                                    && control
+                                        .choices
+                                        .iter()
+                                        .any(|c| c.id == pending.requested && !c.selected)))
+                    })
+            })
+        });
+        if !waiting {
+            pending_thinking.set(None);
+        }
+    });
+
     let reset = move || {
         page.set(SheetPage::Overview);
         choice_query.set(String::new());
-        preview_index.set(None);
+        pending_thinking.set(None);
     };
 
     effect(move || {
@@ -205,6 +244,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 })
                 .accessibility_label(Some(a11y_label.into()))
                 .on_press(move || {
+                    dismiss_keyboard();
                     reset();
                     open.set(true);
                 }),
@@ -276,16 +316,23 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
         )
         .backdrop_style(|s| s.bg(style::modal_scrim()))
         .popup_style(move |s| {
-            let kb = keyboard_height().0;
-            let vh = octarium_ui_kit::viewport::size().height.0;
-            let avail = (vh - kb).max(260.0);
-            let height = (avail * dimension::MOBILE_SHEET_HEIGHT_RATIO)
-                .min(dimension::MOBILE_SHEET_MAX_HEIGHT)
-                .max(260.0_f32.min(avail));
+            // Track the keyboard in the size bindings, so dismissal resizes
+            // the open sheet without rebuilding its owning toolbar.
             s.flex_col()
                 .w_full()
-                .h(px(height))
-                .max_h(percentage(if kb > 0.0 { 0.92 } else { 0.85 }))
+                .h(move || {
+                    let vh = octarium_ui_kit::viewport::size().height.0;
+                    let avail = (vh - keyboard_height().0).max(260.0);
+                    px((avail * dimension::MOBILE_SHEET_HEIGHT_RATIO)
+                        .clamp(260.0, dimension::MOBILE_SHEET_MAX_HEIGHT))
+                })
+                .max_h(move || {
+                    percentage(if keyboard_height().0 > 0.0 {
+                        0.92
+                    } else {
+                        0.85
+                    })
+                })
                 .rounded_t(px(style::shape::MOBILE_SHEET))
                 .rounded_b(px(0.0))
                 .border_curve(style::mobile_border_curve())
@@ -408,7 +455,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                             settings,
                             page,
                             choice_query,
-                            preview_index,
+                            pending_thinking,
                             copy,
                         )
                     }
@@ -462,7 +509,7 @@ fn overview_body(
     settings: Memo<Option<MobileSettings>>,
     page: Signal<SheetPage>,
     choice_query: Signal<String>,
-    preview_index: Signal<Option<usize>>,
+    pending_thinking: Signal<Option<PendingThinking>>,
     copy: Translations,
 ) -> impl IntoElement {
     let thinking_state = state.clone();
@@ -495,7 +542,7 @@ fn overview_body(
                         thinking_state.clone(),
                         data.target.clone(),
                         thinking,
-                        preview_index,
+                        pending_thinking,
                         copy,
                     ));
                 }
@@ -687,7 +734,7 @@ fn thinking_card(
     state: Composer,
     target: AgentTarget,
     control: SettingControl,
-    preview_index: Signal<Option<usize>>,
+    pending_thinking: Signal<Option<PendingThinking>>,
     copy: Translations,
 ) -> impl IntoElement {
     let choices = control.choices.clone();
@@ -695,9 +742,25 @@ fn thinking_card(
     let fallback_label = control.value.clone();
     let labels: Vec<String> = choices.iter().map(|c| c.label.clone()).collect();
     let header_labels = labels.clone();
-    let active_idx = move || preview_index.get().unwrap_or(selected_index);
+    let drag = signal(None::<usize>);
+    let preview_choices = choices.clone();
+    let preview_target = target.clone();
+    let preview = computed(move || {
+        drag.get().or_else(|| {
+            pending_thinking.with(|pending| {
+                let pending = pending.as_ref()?;
+                if !pending.target.same_authority(&preview_target) {
+                    return None;
+                }
+                preview_choices
+                    .iter()
+                    .position(|c| c.id == pending.requested)
+            })
+        })
+    });
+    let active_idx = move || preview.get().unwrap_or(selected_index);
     let active_value_label = move || {
-        preview_index
+        preview
             .get()
             .and_then(|idx| header_labels.get(idx).cloned())
             .unwrap_or_else(|| fallback_label.clone())
@@ -754,8 +817,30 @@ fn thinking_card(
         let first_label = labels.first().cloned().unwrap_or_default();
         let last_label = labels.last().cloned().unwrap_or_default();
         let commit_state = state.clone();
-        let commit_choices = choices.clone();
-        let slider_scope = scope.clone();
+        let commit_scope = scope.clone();
+        let commit = std::rc::Rc::new(move |idx: usize| {
+            if let Some(choice) = commit_scope.control.choices.get(idx)
+                && choice.enabled
+                && !choice.selected
+            {
+                let command = submission(&commit_scope, choice);
+                let prior_status = commit_state
+                    .current()
+                    .get_untracked()
+                    .map(|row| row.session_settings.status.clone())
+                    .unwrap_or_default();
+                if commit_state.try_session_settings(command) {
+                    pending_thinking.set(Some(PendingThinking {
+                        target: commit_scope.target.clone(),
+                        previous: commit_scope.control.value.clone(),
+                        requested: choice.id.clone(),
+                        prior_status,
+                    }));
+                }
+            }
+            drag.set(None);
+        });
+        let finish_drag = commit.clone();
 
         let mut ticks_inner = view().relative().w_full().h_full();
         for idx in 0..count {
@@ -818,52 +903,32 @@ fn thinking_card(
                     .rounded_full()
                     .bg(style::color(ColorRole::Accent))
             })
-            .thumb_class(move || {
-                Some(SharedString::from(if reduce_motion() {
-                    ""
-                } else {
-                    "active:scale-110 data-dragging:scale-110"
-                }))
-            })
             .thumb_style(|s| {
                 s.w(px(24.0))
                     .h(px(24.0))
                     .rounded_full()
                     .bg(style::color(ColorRole::ControlThumb))
                     .shadow(style::popover_shadows())
-                    .style_when(
-                        || !reduce_motion(),
-                        |s| {
-                            s.transition_transform()
-                                .duration(motion::FEEDBACK_MS)
-                                .ease_bezier(0.22, 1.0, 0.36, 1.0)
-                        },
-                    )
             })
             .render_thumb(|_: &nsh_base::SliderThumbContext| {
-                view().size_full().items_center().justify_center().child(
-                    view()
-                        .size(px(6.0))
-                        .rounded_full()
-                        .bg(style::color(ColorRole::Accent)),
-                )
+                view()
+                    .test_id("mobile-thinking-thumb-content")
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        view()
+                            .size(px(6.0))
+                            .rounded_full()
+                            .bg(style::color(ColorRole::Accent)),
+                    )
             })
             .on_change(move |val: &nsh_base::SliderValue| {
                 let idx = val.start().round().max(0.0) as usize;
-                preview_index.set(Some(idx));
+                drag.set(Some(idx));
             })
             .on_change_end(move |val: &nsh_base::SliderValue| {
-                preview_index.set(None);
-                let idx = val.start().round().max(0.0) as usize;
-                if let Some(choice) = commit_choices.get(idx)
-                    && choice.enabled
-                    && !choice.selected
-                {
-                    let command = submission(&slider_scope, choice);
-                    if !commit_state.session_settings_disabled(&command) {
-                        commit_state.session_settings(command);
-                    }
-                }
+                finish_drag(val.start().round().max(0.0) as usize);
             });
 
         let stops = if count <= 5 {
@@ -877,9 +942,8 @@ fn thinking_card(
                 let command = submission(&scope, choice);
                 let enabled_command = command.clone();
                 let enabled_state = state.clone();
-                let press_state = state.clone();
+                let press = commit.clone();
                 let advertised = choice.enabled;
-                let is_selected = choice.selected;
                 let choice_enabled = move || {
                     advertised && !enabled_state.session_settings_disabled(&enabled_command)
                 };
@@ -896,12 +960,7 @@ fn thinking_card(
                     .disabled_style(move |s| {
                         s.opacity(move || style::availability_opacity(!advertised, 1.0))
                     })
-                    .on_press(move || {
-                        preview_index.set(None);
-                        if !is_selected && !press_state.session_settings_disabled(&command) {
-                            press_state.session_settings(command.clone());
-                        }
-                    });
+                    .on_press(move || press(idx));
                 button = if idx == 0 {
                     button.justify_start()
                 } else if idx + 1 == count {

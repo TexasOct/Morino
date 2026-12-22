@@ -123,11 +123,9 @@ impl InformationKind {
                     | Self::Notice(_)
                     | Self::Diagnostic(_)
                     | Self::MessageError
-                    | Self::Compaction
                     | Self::Hook { .. }
                     | Self::ExecutionCode
                     | Self::CodePreview
-                    | Self::Message(MessageRole::CompactionSummary)
                     | Self::Raw
             )
     }
@@ -830,7 +828,7 @@ impl Presentation {
                 sources: atom.row.sources.clone(),
                 contents,
             });
-            info.expandable = true;
+            info.expandable = info.kind.supports_disclosure();
             atom.visible = true;
         } else {
             atoms.push(self.atom(

@@ -1371,6 +1371,7 @@ mod tests {
 
         #[derive(Default)]
         struct Mounted {
+            keyboard_dismissed: bool,
             labels: HashMap<String, NodeId>,
             hints: HashMap<NodeId, String>,
             test_ids: HashMap<String, NodeId>,
@@ -1411,6 +1412,10 @@ mod tests {
                     };
                     for item in batch.items {
                         match item {
+                            MountItem::Command {
+                                command: nsh_core::Command::Blur,
+                                ..
+                            } => self.keyboard_dismissed = true,
                             MountItem::ViewProps { id, props } => {
                                 self.labels.retain(|_, v| *v != id);
                                 self.test_ids.retain(|_, v| *v != id);
@@ -1728,12 +1733,14 @@ mod tests {
         fn mobile_composer_consolidates_settings_into_sheet_and_swaps_send_and_stop() {
             let size = Size::new(Points(402.0), Points(874.0));
             let mut core = Core::new(ApproxTextEngine, size);
-            core.set_environment(nsh_core::element::Environment {
+            let environment = |keyboard_height| nsh_core::element::Environment {
                 os: nsh_core::platform::Os::Ios,
                 idiom: nsh_core::platform::Idiom::Phone,
                 window: size,
+                keyboard_height: Points(keyboard_height),
                 ..Default::default()
-            });
+            };
+            core.set_environment(environment(320.0));
             core.set_components(nsh_base::registry());
             core.mount_root(&Root::new::<MobilePanelFixture>(|| ()));
             let mut m = Mounted::default();
@@ -1756,6 +1763,16 @@ mod tests {
             // Open the consolidated Agent settings bottom sheet.
             core.component_event(trigger, EventKind::Press, &EventPayload::None);
             m.pump(&mut core);
+            assert!(m.keyboard_dismissed);
+            // UIKit reports the keyboard sliding out after the single tap.
+            for height in [160.0, 0.0] {
+                core.set_environment(environment(height));
+                m.pump(&mut core);
+                assert!(
+                    m.test_ids.contains_key("mobile-agent-settings-sheet"),
+                    "sheet closed during keyboard dismissal at {height}"
+                );
+            }
             let sheet_id = m.test_ids["mobile-agent-settings-sheet"];
             assert!(
                 core.measure(sheet_id).unwrap().frame.size.height.0 > 0.0,
@@ -1771,9 +1788,12 @@ mod tests {
             assert!(m.test_ids.contains_key("mobile-sheet-thinking-badge"));
             assert!(m.test_ids.contains_key("mobile-sheet-thinking-ticks"));
             assert!(m.test_ids.contains_key("mobile-sheet-thinking-stops"));
-            let slider_id = m.test_ids["mobile-sheet-thinking-slider"];
+            assert!(m.test_ids.contains_key("mobile-sheet-thinking-slider"));
             assert!(m.test_ids.contains_key("mobile-sheet-options-card"));
 
+            let thumb =
+                |m: &Mounted| m.parents[&m.parents[&m.test_ids["mobile-thinking-thumb-content"]]];
+            let high_x = core.measure(thumb(&m)).unwrap().frame.origin.x.0;
             // Tap a discrete thinking level stop directly.
             let low_text = m
                 .texts
@@ -1783,6 +1803,84 @@ mod tests {
             let low_btn = m.parents[&low_text];
             core.component_event(low_btn, EventKind::Press, &EventPayload::None);
             m.pump(&mut core);
+
+            let shows_level = |m: &Mounted, level: &str| {
+                let badge = m.test_ids["mobile-sheet-thinking-badge"];
+                m.texts
+                    .iter()
+                    .any(|(id, label)| m.parents.get(id) == Some(&badge) && label == level)
+            };
+            assert!(
+                shows_level(&m, "Low"),
+                "keep the requested level while pending"
+            );
+
+            let low_x = core.measure(thumb(&m)).unwrap().frame.origin.x.0;
+            assert!(
+                low_x < high_x,
+                "thumb should move left: {low_x} vs {high_x}"
+            );
+            // The mailbox can acknowledge before the refreshed settings arrive.
+            let composer = MOBILE_COMPOSER.with(|slot| slot.borrow().clone().unwrap());
+            let engine = m.labels["panel engine action"];
+            let (_, port) = STATE.with(|slot| slot.borrow().clone().unwrap());
+            let settings = port.0.borrow().last().unwrap().submission;
+            let ack = composer.clone();
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    ack.observe_watermarks(crate::controller::mailbox::Watermarks {
+                        settings,
+                        ..Default::default()
+                    });
+                }));
+            });
+            core.component_event(engine, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert_eq!(core.measure(thumb(&m)).unwrap().frame.origin.x.0, low_x);
+            assert!(shows_level(&m, "Low"));
+            let model = composer.model();
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    model.update(|model| {
+                        let control =
+                            std::sync::Arc::make_mut(&mut model.sessions[0].session_settings)
+                                .thinking
+                                .as_mut()
+                                .unwrap();
+                        control.value = "Low".into();
+                        for choice in std::sync::Arc::make_mut(&mut control.choices) {
+                            choice.selected = choice.label == "Low";
+                        }
+                    });
+                }));
+            });
+            core.component_event(engine, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert_eq!(core.measure(thumb(&m)).unwrap().frame.origin.x.0, low_x);
+            assert!(shows_level(&m, "Low"));
+
+            // A genuine refusal must restore the confirmed position.
+            let max_text = m
+                .texts
+                .iter()
+                .find_map(|(id, text)| (text == "Max").then_some(*id))
+                .unwrap();
+            core.component_event(m.parents[&max_text], EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert!(core.measure(thumb(&m)).unwrap().frame.origin.x.0 > high_x);
+            ACTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    model.update(|model| {
+                        std::sync::Arc::make_mut(&mut model.sessions[0].session_settings).status =
+                            "Rejected".into();
+                    });
+                }));
+            });
+            core.component_event(engine, EventKind::Press, &EventPayload::None);
+            m.pump(&mut core);
+            assert_eq!(core.measure(thumb(&m)).unwrap().frame.origin.x.0, low_x);
+            assert!(shows_level(&m, "Low"));
+            let model_row = m.test_ids["mobile-sheet-model-row"];
 
             // Navigate into Model sub-page, search, and pick Model B.
             core.component_event(model_row, EventKind::Press, &EventPayload::None);
@@ -1809,8 +1907,6 @@ mod tests {
             m.pump(&mut core);
 
             // Check the slider mounted and stop press submitted Thinking.
-            let _ = slider_id;
-            let (_, port) = STATE.with(|slot| slot.borrow().clone().unwrap());
             {
                 let submitted = port.0.borrow();
                 assert!(
@@ -1843,8 +1939,6 @@ mod tests {
 
             // Running with non-empty text draft: Send replaces Stop.
             let (model, _) = STATE.with(|slot| slot.borrow().clone().unwrap());
-            let composer = MOBILE_COMPOSER.with(|slot| slot.borrow().clone().unwrap());
-            let engine = m.labels["panel engine action"];
             let adopt_composer = composer.clone();
             ACTION.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || {

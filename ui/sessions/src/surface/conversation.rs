@@ -198,7 +198,8 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let compact = context.host.snapshot.compact;
     let inset = computed(move || {
         if compact.get() {
-            dimension::MOBILE_READING_INSET_X
+            // Mobile transcript and composer columns already supply their own inset.
+            0.0
         } else {
             dimension::pane_inset(bounds.get().map_or(0.0, |r| r[2]))
         }
@@ -618,7 +619,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     },
                     |s| s.hidden(),
                 )
-                .px(move || px(if compact.get() { 0.0 } else { inset.get() }))
+                .px(move || px(inset.get()))
                 .child(panel(
                     host.composer.clone(),
                     view()

@@ -963,6 +963,7 @@ fn FailedCommandGroup() -> impl IntoElement {
     let mut groups = ActivityGroups::default();
     groups.rebuild(&[failed_command], |_| false);
     let projected = rows::project(2105, &groups, &SessionLocale::new(Default::default()), None);
+    assert!(projected[0].command_group);
     let source = signal(projected.into_iter().next().unwrap());
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(

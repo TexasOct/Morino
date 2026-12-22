@@ -904,6 +904,23 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                 let expected =
                     rows::project(421, &groups, &SessionLocale::new(Default::default()), None)
                         .remove(0);
+                if matches!(variant, 5 | 7) {
+                    assert!(expected.status_only);
+                    assert!(!expected.disclosure && !expected.expandable);
+                    assert!(expected.sections.is_empty());
+                    let title = m.text(&expected.title);
+                    assert!(
+                        !m.expanded
+                            .iter()
+                            .any(|(&id, expanded)| expanded.is_some() && m.within(title, id))
+                    );
+                    assert!(
+                        !m.texts
+                            .values()
+                            .any(|text| text.text.contains("complete detail"))
+                    );
+                    continue;
+                }
                 let header = expected.disclosure.then(|| m.header(&expected.title));
                 let detail = if let Some(header) = header {
                     press(&mut core, &mut m, header);
@@ -913,7 +930,7 @@ fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
                 };
                 assert_eq!(
                     expected.disclosure,
-                    matches!(variant, 0..=7),
+                    matches!(variant, 0..=4 | 6),
                     "notices, diagnostics and failures fold by kind"
                 );
                 for span in &m.texts[&detail].spans {

@@ -455,6 +455,18 @@ class FormalReleaseTests(unittest.TestCase):
                 ver = args[args.index("--app-version") + 1]
                 self.write_nsh_bundle(out_dir, bundle_id, ver)
                 return ""
+            if args[:2] == ("xcrun", "actool"):
+                compile_dir = Path(args[args.index("--compile") + 1])
+                compile_dir.mkdir(parents=True, exist_ok=True)
+                (compile_dir / "Assets.car").write_bytes(b"car fixture")
+                (compile_dir / "AppIcon.icns").write_bytes(b"icns")
+                partial_path = Path(args[args.index("--output-partial-info-plist") + 1])
+                with partial_path.open("wb") as stream:
+                    plistlib.dump(
+                        {"CFBundleIconFile": "AppIcon", "CFBundleIconName": "AppIcon"},
+                        stream,
+                    )
+                return ""
             if args[0] == "file":
                 return "Mach-O executable" if args[-1].name in {"Morino", "morino-daemon", "morino-supervisor"} else "text"
             if args[:2] == ("hdiutil", "create"):
@@ -512,6 +524,9 @@ class FormalReleaseTests(unittest.TestCase):
                 info = plistlib.load(info_stream)
             self.assertEqual(info["CFBundleExecutable"], "Morino")
             self.assertEqual(info["CFBundleIdentifier"], self.config["MORINO_BUNDLE_ID"])
+            self.assertEqual(info["CFBundleIconFile"], "AppIcon")
+            self.assertEqual(info["CFBundleIconName"], "AppIcon")
+            self.assertTrue((app / "Contents/Resources/Assets.car").is_file())
             updater_cfg = json.loads(
                 (app / "Contents/Resources/nsh/assets/nsh-updater.json").read_text()
             )

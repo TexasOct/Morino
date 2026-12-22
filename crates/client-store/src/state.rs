@@ -203,7 +203,7 @@ impl ClientStateV4 {
             version: CLIENT_STATE_VERSION,
             generation,
             appearance: AppearancePreference::System,
-            theme_preset: ThemePreset::Blue,
+            theme_preset: ThemePreset::default(),
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
             fonts: Default::default(),

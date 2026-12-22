@@ -85,6 +85,7 @@ pub(super) fn sections_for(solid_only: bool, mobile: bool) -> impl Iterator<Item
                         | Section::Accent
                         | Section::SyntaxLight
                         | Section::SyntaxDark
+                        | Section::Language
                         | Section::Updates
                 ))
     })
@@ -555,7 +556,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .gap(px(6.0))
             .py(px(space::XS));
         for target in Page::ALL {
-            if mobile_pruned() && !matches!(target, Page::Appearance | Page::Syntax | Page::About) {
+            if mobile_pruned()
+                && !matches!(
+                    target,
+                    Page::Appearance | Page::Syntax | Page::Language | Page::About
+                )
+            {
                 continue;
             }
             let is_active = move || active_page.get() == target;
@@ -728,13 +734,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         super::shortcuts::category(panel.clone()),
                     )
                 }))
-                .child((!mobile_pruned()).then(|| {
-                    anchor(
-                        &panel,
-                        Section::Language,
-                        super::locale::category(panel.clone()),
-                    )
-                }))
+                .child(anchor(
+                    &panel,
+                    Section::Language,
+                    super::locale::category(panel.clone()),
+                ))
                 .child(anchor(
                     &panel,
                     Section::Updates,

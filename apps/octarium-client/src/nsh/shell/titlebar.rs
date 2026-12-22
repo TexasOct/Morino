@@ -415,7 +415,7 @@ fn mobile_header_bar(
         })
     });
     let switch_state = state.clone();
-    let search_state = state.clone();
+    let title_state = state.clone();
     let tools_state = state.clone();
     let workspace_trigger = style::press_feedback(
         nsh_base::button()
@@ -513,6 +513,17 @@ fn mobile_header_bar(
                                 text(move || {
                                     if showing_page.get() {
                                         tr(copy, T::SettingsTitle)
+                                    } else if !overlay.get()
+                                        && header_info.with(|info| info.has_workspace)
+                                    {
+                                        title_state
+                                            .read(|s| s.active_tab_title_memo())
+                                            .map(|(memo, fallback)| {
+                                                memo.map_or(fallback, |m| m.get())
+                                            })
+                                            .unwrap_or_else(|| {
+                                                header_info.with(|info| info.title.clone())
+                                            })
                                     } else {
                                         header_info.with(|info| info.title.clone())
                                     }
@@ -555,52 +566,19 @@ fn mobile_header_bar(
         motion::ROW_PRESS_SCALE,
     );
 
-    let search_button = style::press_feedback(
-        nsh_base::button()
-            .test_id("mobile-search-button")
-            .flex_none()
-            .w(px(style::mobile_touch_target()))
-            .h(px(style::mobile_touch_target()))
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .text_color(style::color(ColorRole::Muted))
-            .hover(|s| {
-                s.bg(style::wash_surface())
-                    .text_color(style::color(ColorRole::Text))
-            })
-            .active(|s| s.bg(style::line_border()))
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
-            })
-            .disabled_style(|s| s.opacity(1.0))
-            .disabled(move || blocked.get())
-            .accessibility_label(move || Some(tr(copy, T::NavigatorSearchPlaceholder).into()))
-            .style_when(
-                move || {
-                    showing_page.get() || overlay.get() || !header_info.with(|info| info.connected)
-                },
-                |s| s.hidden(),
-            )
-            .on_press(move || {
-                if search_state.blocked() {
-                    return;
-                }
-                if !search_state.overlay.get_untracked() {
-                    search_state.toggle_sidebar();
-                }
-                search_state
-                    .sidebar_search_focus_seq
-                    .update(|seq| *seq = seq.wrapping_add(1));
-            })
-            .child(
-                style::icon("search")
-                    .size(px(dimension::MOBILE_HEADER_ICON))
-                    .accessibility_elements_hidden(true),
-            ),
-        motion::ICON_PRESS_SCALE,
-    );
+    let tab_controls = view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .style_when(
+            move || {
+                showing_page.get()
+                    || overlay.get()
+                    || !header_info.with(|info| info.connected && info.has_workspace)
+            },
+            |s| s.hidden(),
+        )
+        .child(state.mobile_tab_controls());
 
     let tools_button = style::press_feedback(
         nsh_base::button()
@@ -661,7 +639,7 @@ fn mobile_header_bar(
         .px(px(dimension::MOBILE_INSET_X))
         .gap(px(0.0))
         .child(workspace_trigger)
-        .child(search_button)
+        .child(tab_controls)
         .child(tools_button)
 }
 

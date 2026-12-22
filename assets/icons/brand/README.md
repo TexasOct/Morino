@@ -59,9 +59,11 @@ appears in Terminal Profiles only if it maps to an adapted terminal kind.
 
 ## Morino app icons (Monochrome Equilateral Triad)
 
-- `AppIcon.icns`: Morino's macOS application icon (monochrome soft-rounded equilateral-triangle triad),
-  embedded into `Morino.app/Contents/Resources/AppIcon.icns` by
-  [the packager](../../../packaging/distribute.py).
+- `AppIcon.icns`: Legacy/fallback macOS application icon (monochrome
+  soft-rounded equilateral-triangle triad); formal macOS and iOS bundles compile
+  the shared Light/Dark/Tinted Icon Composer bundle at
+  [`../morino/platforms/AppIcon.icon`](../morino/platforms/AppIcon.icon) via
+  `xcrun actool` (`packaging/apple_icons.py`).
 - `morino-tray.pdf`: Morino's macOS menu-bar monochrome template icon (`18×18pt`, three-plane alpha triad),
   embedded by the client tray host.
 - `morino.svg`: Morino's launcher mark, installed on Linux by

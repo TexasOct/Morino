@@ -1073,6 +1073,33 @@ impl FrameState {
         self.current_stage().active_leaf
     }
 
+    /// Return the reactive tab title (and initial fallback string) for the
+    /// active open tab, or the first open tab in stage order when the active
+    /// leaf is empty.
+    pub fn active_tab_title_memo(&self) -> Option<(Option<Memo<String>>, String)> {
+        let stage = self.current_stage();
+        let resource = stage
+            .panes
+            .get(&stage.active_leaf)
+            .and_then(|pane| pane.selected.as_ref().or_else(|| pane.items.first()))
+            .or_else(|| {
+                self.stages.iter().find_map(|s| {
+                    s.leaf_order().into_iter().find_map(|leaf| {
+                        let pane = s.panes.get(&leaf)?;
+                        pane.selected.as_ref().or_else(|| pane.items.first())
+                    })
+                })
+            })?;
+        let pres = self
+            .instance_for_resource(resource)
+            .and_then(|inst| inst.instance.tab_presentation());
+        let fallback = pres
+            .as_ref()
+            .map(|p| p.title.get_untracked())
+            .unwrap_or_else(|| resource.key.clone());
+        Some((pres.map(|p| p.title), fallback))
+    }
+
     pub fn maximized_leaf(&self) -> Option<LeafId> {
         self.current_stage().maximized_leaf
     }

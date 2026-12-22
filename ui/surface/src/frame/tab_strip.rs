@@ -199,177 +199,102 @@ pub(super) fn mount_tab_strip(
     .into_element()
 }
 
-/// Mount the mobile segmented open-tabs strip (`WorkspaceFrame::mount_mobile_tab_bar`).
-pub(super) fn mount_mobile_tab_bar(
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum TabsSheetPage {
+    Tabs,
+    NewTab,
+}
+
+/// Mount the mobile header tab-count badge, add/more trigger, and Paseo-style
+/// `Workspace tabs` bottom sheet (`WorkspaceFrame::mount_mobile_tab_controls`).
+pub(super) fn mount_mobile_tab_controls(
     frame: Rc<RefCell<WorkspaceFrame>>,
     revision: ReadSignal<u64>,
 ) -> AnyElement {
-    let bar_frame = frame.clone();
-    let key_frame = frame;
-    each(
-        move || {
-            revision.get();
-            let frame = key_frame.borrow();
-            if frame.state.main_page().is_some() {
-                Vec::new()
-            } else {
-                vec![frame.tab_strip_version]
-            }
-        },
-        |version| *version,
-        move |_, _| render_mobile_tab_bar(bar_frame.clone(), revision),
-    )
-    .into_element()
-}
-
-fn render_mobile_tab_bar(
-    frame: Rc<RefCell<WorkspaceFrame>>,
-    revision: ReadSignal<u64>,
-) -> impl IntoElement {
-    let (specs, tucked, sink, locale, guards, closing) = {
+    let (sink, locale, guards) = {
         let f = frame.borrow();
         (
-            collect_stage_specs(&f),
-            f.layers.tucked.clone(),
             f.state.command_sink(),
             f.state.snapshot().locale,
             f.state.guards().clone(),
-            f.state.close_queue().pending() > 0,
         )
     };
     let changes = guards.snapshot();
+    let blocked_frame = frame.clone();
     let blocked = computed(move || {
         revision.get();
         changes.get();
+        let closing = blocked_frame.borrow().state.close_queue().pending() > 0;
         closing || navigation_blocked(&guards)
     });
-    let flat_panes: Vec<(StageId, LeafTabSpec)> = specs
-        .into_iter()
-        .flat_map(|spec| {
-            let stage_id = spec.stage_id;
-            spec.leaves.into_iter().map(move |leaf| (stage_id, leaf))
-        })
-        .collect();
-    let total_open = flat_panes.len() + tucked.len();
-    let has_add_entries = {
-        let f = frame.borrow();
+    let main_page_frame = frame.clone();
+    let main_page_open = computed(move || {
+        revision.get();
+        main_page_frame.borrow().state.main_page().is_some()
+    });
+    let count_frame = frame.clone();
+    let total_open = computed(move || {
+        revision.get();
+        let f = count_frame.borrow();
+        let pane_count: usize = collect_stage_specs(&f)
+            .into_iter()
+            .map(|spec| spec.leaves.len())
+            .sum();
+        pane_count + f.layers.tucked.len()
+    });
+    let has_add_frame = frame.clone();
+    let has_add_entries = computed(move || {
+        revision.get();
+        let f = has_add_frame.borrow();
         !f.state.add_menu_entries().is_empty() || !f.state.tiling_launch_items().is_empty()
-    };
-
+    });
     let active_frame = frame.clone();
     let active_pair = computed(move || {
         revision.get();
         let f = active_frame.borrow();
         (f.state.active_stage(), f.state.active_leaf())
     });
+    let version_frame = frame.clone();
+    let strip_version = computed(move || {
+        revision.get();
+        version_frame.borrow().tab_strip_version
+    });
 
-    let session_popup = Popup::new();
-    let session_open = signal(false);
-    let session_opening = signal(0_u64);
-    let add_popup = Popup::new();
-    let add_open = signal(false);
-    let add_opening = signal(0_u64);
+    let sheet_open = signal(false);
+    let sheet_page = signal(TabsSheetPage::Tabs);
+    let opened_from_tabs = signal(false);
+    let sheet_nonce = signal(0_u64);
 
     effect(move || {
-        if blocked.get() {
-            if session_open.get() {
-                session_open.set(false);
-            }
-            if add_open.get() {
-                add_open.set(false);
-            }
+        if (blocked.get() || main_page_open.get()) && sheet_open.get() {
+            sheet_open.set(false);
         }
     });
     effect(move || {
-        if !has_add_entries && add_open.get() {
-            add_open.set(false);
+        if sheet_open.get() {
+            on_back_press(move || {
+                if sheet_page.get_untracked() == TabsSheetPage::NewTab
+                    && opened_from_tabs.get_untracked()
+                {
+                    sheet_page.set(TabsSheetPage::Tabs);
+                } else {
+                    sheet_open.set(false);
+                }
+                true
+            });
         }
     });
 
-    let active_spec = flat_panes
-        .iter()
-        .find(|(stage_id, leaf)| (*stage_id, leaf.leaf) == active_pair.get_untracked())
-        .or_else(|| flat_panes.first());
-
-    let (active_leading, active_title_text) = if let Some((_, leaf)) = active_spec {
-        let (
-            _drag_policy,
-            tab_status,
-            decoration_renders_status,
-            title,
-            _close_title,
-            _a11y_label,
-            dirty,
-            decoration,
-            _menu_entries,
-        ) = read_tab_meta(&frame, &leaf.resource);
-        let fallback_title = leaf.title.clone();
-        let leading = view()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap(px(4.0))
-            .children(tab_leading_badges(
-                tab_status,
-                decoration,
-                decoration_renders_status,
-                dirty,
-                false,
-            ));
-        let title_el = text(move || {
-            title
-                .as_ref()
-                .map_or_else(|| fallback_title.clone(), |t| t.get())
-        })
-        .flex_1()
-        .min_w(px(0.0))
-        .truncate()
-        .modern_type(typography::MOBILE_SEGMENT)
-        .font_weight(weight::EMPHASIS)
-        .text_color(style::color(ColorRole::Text));
-        (leading, title_el)
-    } else {
-        let leading = view().flex_none().child(
-            style::icon("message-square")
-                .size(px(dimension::ICON))
-                .text_color(style::color(ColorRole::Muted))
-                .accessibility_elements_hidden(true),
-        );
-        let title_el =
-            text(move || locale.with(|i| i.borrow_mut().tr(MessageId::ShellNoSessions, &[])))
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .modern_type(typography::MOBILE_SEGMENT)
-                .font_weight(weight::MEDIUM)
-                .text_color(style::color(ColorRole::Muted));
-        (leading, title_el)
-    };
-
-    let session_trigger = style::press_feedback(
+    let switcher_button = style::press_feedback(
         nsh_base::button()
-            .test_id("mobile-session-dropdown")
-            .flex_row()
-            .flex_1()
-            .min_w(px(0.0))
+            .test_id("mobile-tab-switcher")
+            .flex_none()
+            .w(px(style::mobile_touch_target()))
             .h(px(style::mobile_touch_target()))
-            .px(px(space::MD))
-            .gap(px(space::SM))
             .items_center()
-            .justify_start()
-            .rounded(px(shape::MOBILE_INPUT))
-            .border_curve(style::mobile_border_curve())
-            .bg(style::wash_surface())
-            .border(px(dimension::BORDER))
-            .border_color(style::line_border())
-            .style_when(
-                move || session_open.get(),
-                |s| {
-                    s.bg(style::color(ColorRole::SelectedRow))
-                        .border_color(style::tint(ColorRole::Accent, 0.6))
-                },
-            )
-            .hover(|s| s.bg(style::tile_surface()))
+            .justify_center()
+            .rounded_full()
+            .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::line_border()))
             .focus_visible(|s| {
                 s.outline(px(dimension::FOCUS_RING))
@@ -380,368 +305,62 @@ fn render_mobile_tab_bar(
             .accessibility_label(move || {
                 Some(
                     locale
-                        .with(|i| i.borrow_mut().tr(MessageId::WorkspaceSwitchPane, &[]))
+                        .with(|i| i.borrow_mut().tr(MessageId::WorkspaceTabs, &[]))
                         .into(),
                 )
             })
-            .child(active_leading)
-            .child(active_title_text)
-            .child(when(
-                move || total_open > 0,
-                move || {
-                    view()
-                        .flex_none()
-                        .px(px(7.0))
-                        .py(px(1.0))
-                        .rounded_full()
-                        .bg(style::surface_fill(SurfaceRole::Canvas))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::line_border())
-                        .child(
-                            text(total_open.to_string())
-                                .modern_type(typography::TOOL_META)
-                                .font_weight(weight::MEDIUM)
-                                .text_color(style::color(ColorRole::Muted)),
-                        )
-                },
-            ))
+            .on_press(move || {
+                if blocked.get_untracked() {
+                    return;
+                }
+                opened_from_tabs.set(false);
+                sheet_page.set(TabsSheetPage::Tabs);
+                sheet_nonce.update(|n| *n = n.wrapping_add(1));
+                sheet_open.set(true);
+            })
             .child(
-                style::icon("chevron-down")
-                    .size(px(dimension::FILE_TREE_ICON))
-                    .flex_none()
-                    .text_color(move || {
-                        style::color(if session_open.get() {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Muted
-                        })
+                view()
+                    .w(px(21.0))
+                    .h(px(21.0))
+                    .rounded(px(5.0))
+                    .border(px(1.5))
+                    .border_color(move || {
+                        style::color(
+                            if sheet_open.get() && sheet_page.get() == TabsSheetPage::Tabs {
+                                ColorRole::Text
+                            } else {
+                                ColorRole::Muted
+                            },
+                        )
                     })
-                    .rotate(move || deg(if session_open.get() { 180.0 } else { 0.0 }))
-                    .style_when(
-                        || !reduce_motion(),
-                        |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                    )
-                    .accessibility_elements_hidden(true),
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(move || {
+                            let n = total_open.get();
+                            if n > 99 {
+                                "99+".to_owned()
+                            } else {
+                                n.to_string()
+                            }
+                        })
+                        .modern_type(typography::TOOL_META)
+                        .font_weight(weight::STRONG)
+                        .text_color(move || {
+                            style::color(
+                                if sheet_open.get() && sheet_page.get() == TabsSheetPage::Tabs {
+                                    ColorRole::Text
+                                } else {
+                                    ColorRole::Muted
+                                },
+                            )
+                        }),
+                    ),
             ),
-        motion::ROW_PRESS_SCALE,
+        motion::ICON_PRESS_SCALE,
     );
 
-    let session_list_frame = frame.clone();
-    let session_sink = sink.clone();
-    let session_changed = session_popup.clone();
-    let session_opened = session_popup.clone();
-    let session_closed = session_popup.clone();
-    let session_canceled = session_popup.clone();
-    let session_placed = session_popup.clone();
-    let session_dropdown = nsh_base::popover()
-        .open(move || Some(session_open.get()))
-        .on_open_change(move |event: &nsh_base::PopoverEvent| {
-            if let nsh_base::PopoverEvent::OpenChange(next, _) = event {
-                let next = *next && !blocked.get_untracked();
-                if next && !session_open.get_untracked() {
-                    add_open.set(false);
-                    session_opening.update(|n| *n = n.wrapping_add(1));
-                }
-                session_changed.open_change(next);
-                session_open.set(next);
-            }
-        })
-        .on_open(move || session_opened.opened())
-        .on_close(move || session_closed.closed())
-        .on_cancel(move || session_canceled.canceled())
-        .on_position(move |event: &nsh_base::PopoverEvent| {
-            if let nsh_base::PopoverEvent::Position(_, bounds, _) = event {
-                session_placed.set_bounds(bounds);
-            }
-        })
-        .placement(Placement::Bottom)
-        .align(Align::Start)
-        .offset(Points(space::XS))
-        .popup_style(move |s| {
-            let width = (window().width.0 - 20.0).clamp(240.0, 420.0);
-            s.modern_popover()
-                .w(px(width))
-                .rounded(px(shape::MOBILE_CARD))
-                .border_curve(style::mobile_border_curve())
-                .overflow_hidden()
-        })
-        .trigger(session_trigger)
-        .child(each(
-            move || vec![session_opening.get()],
-            |opening| *opening,
-            move |_, _| {
-                let mut rows = view()
-                    .flex_col()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .p(px(6.0))
-                    .gap(px(2.0));
-                for (stage_id, leaf) in &flat_panes {
-                    let stage_id = *stage_id;
-                    let leaf_id = leaf.leaf;
-                    let is_active = computed(move || active_pair.get() == (stage_id, leaf_id));
-                    let (
-                        _drag_policy,
-                        tab_status,
-                        decoration_renders_status,
-                        title,
-                        _close_title,
-                        a11y_label,
-                        dirty,
-                        decoration,
-                        _menu_entries,
-                    ) = read_tab_meta(&session_list_frame, &leaf.resource);
-                    let fallback_title = leaf.title.clone();
-                    let select_sink = session_sink.clone();
-                    let mut row_el = view()
-                        .flex_row()
-                        .items_center()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .rounded(px(shape::MOBILE_ROW))
-                        .border_curve(style::mobile_border_curve())
-                        .style_when(
-                            move || is_active.get(),
-                            |s| s.bg(style::selection_surface()),
-                        );
-                    let select_btn = style::press_feedback(
-                        nsh_base::button()
-                            .test_id("mobile-tab-item")
-                            .flex_row()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .min_h(px(style::mobile_touch_target()))
-                            .px(px(10.0))
-                            .gap(px(8.0))
-                            .items_center()
-                            .justify_start()
-                            .rounded(px(shape::MOBILE_ROW))
-                            .border_curve(style::mobile_border_curve())
-                            .hover(|s| s.bg(style::wash_surface()))
-                            .active(|s| s.bg(style::tile_surface()))
-                            .selected(move || is_active.get())
-                            .accessibility_state(move || nsh_core::AccessibilityState {
-                                selected: is_active.get(),
-                                ..nsh_core::AccessibilityState::default()
-                            })
-                            .accessibility_label(tab_a11y_closure(
-                                a11y_label,
-                                leaf.title.clone(),
-                                tab_status,
-                                locale,
-                            ))
-                            .disabled_style(|s| s.opacity(1.0))
-                            .disabled(move || blocked.get())
-                            .on_press(move || {
-                                session_open.set(false);
-                                select_sink(HostCommand::FocusStageLeaf {
-                                    stage: stage_id,
-                                    leaf: leaf_id,
-                                });
-                            })
-                            .children(tab_leading_badges(
-                                tab_status,
-                                decoration,
-                                decoration_renders_status,
-                                dirty,
-                                false,
-                            ))
-                            .child(
-                                text(move || {
-                                    title
-                                        .as_ref()
-                                        .map_or_else(|| fallback_title.clone(), |t| t.get())
-                                })
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .modern_type(typography::MOBILE_SEGMENT)
-                                .text_color(move || {
-                                    style::color(if is_active.get() {
-                                        ColorRole::Text
-                                    } else {
-                                        ColorRole::Body
-                                    })
-                                })
-                                .style_when(
-                                    move || is_active.get(),
-                                    |s| s.font_weight(weight::EMPHASIS),
-                                ),
-                            )
-                            .child(when(
-                                move || is_active.get(),
-                                || {
-                                    style::icon("check")
-                                        .size(px(dimension::FILE_TREE_ICON))
-                                        .flex_none()
-                                        .text_color(style::color(ColorRole::Accent))
-                                        .accessibility_elements_hidden(true)
-                                },
-                            )),
-                        motion::ROW_PRESS_SCALE,
-                    );
-                    row_el = row_el.child(select_btn);
-                    if total_open > 1 {
-                        let close_sink = session_sink.clone();
-                        row_el = row_el.child(
-                            nsh_base::button()
-                                .test_id("mobile-tab-close")
-                                .flex_none()
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .mr(px(4.0))
-                                .hit_slop(nsh_core::EdgeInsets {
-                                    top: px(6.0),
-                                    right: px(4.0),
-                                    bottom: px(6.0),
-                                    left: px(4.0),
-                                })
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .text_color(style::color(ColorRole::Muted))
-                                .hover(|s| {
-                                    s.bg(style::tile_surface())
-                                        .text_color(style::color(ColorRole::Text))
-                                })
-                                .active(|s| s.bg(style::line_border()))
-                                .disabled_style(|s| s.opacity(1.0))
-                                .disabled(move || blocked.get())
-                                .accessibility_label(move || {
-                                    Some(
-                                        locale
-                                            .with(|i| {
-                                                i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[])
-                                            })
-                                            .into(),
-                                    )
-                                })
-                                .on_press(move || {
-                                    session_open.set(false);
-                                    close_sink(HostCommand::CloseLeaf(leaf_id));
-                                })
-                                .child(
-                                    style::icon("close")
-                                        .size(px(dimension::COMPACT_ICON))
-                                        .accessibility_elements_hidden(true),
-                                ),
-                        );
-                    }
-                    rows = rows.child(row_el);
-                }
-                for item in &tucked {
-                    let res = item.resource.clone();
-                    let row_sink = session_sink.clone();
-                    rows = rows.child(style::press_feedback(
-                        nsh_base::button()
-                            .test_id("mobile-tab-tucked-item")
-                            .flex_row()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .min_h(px(style::mobile_touch_target()))
-                            .px(px(10.0))
-                            .gap(px(8.0))
-                            .items_center()
-                            .justify_start()
-                            .rounded(px(shape::MOBILE_ROW))
-                            .border_curve(style::mobile_border_curve())
-                            .hover(|s| s.bg(style::wash_surface()))
-                            .active(|s| s.bg(style::tile_surface()))
-                            .disabled_style(|s| s.opacity(1.0))
-                            .disabled(move || blocked.get())
-                            .on_press(move || {
-                                session_open.set(false);
-                                row_sink(HostCommand::RestoreTucked(res.clone()));
-                            })
-                            .child(
-                                style::icon(item.icon.unwrap_or("panel-left-open"))
-                                    .size(px(dimension::ICON))
-                                    .flex_none()
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .accessibility_elements_hidden(true),
-                            )
-                            .child(
-                                text(item.title.clone())
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .modern_type(typography::MOBILE_SEGMENT)
-                                    .text_color(style::color(ColorRole::Body)),
-                            ),
-                        motion::ROW_PRESS_SCALE,
-                    ));
-                }
-
-                let footer = when(
-                    move || has_add_entries,
-                    move || {
-                        view()
-                            .flex_col()
-                            .flex_none()
-                            .border_t(px(dimension::BORDER))
-                            .border_color(style::line_border())
-                            .p(px(6.0))
-                            .child(style::press_feedback(
-                                nsh_base::button()
-                                    .test_id("mobile-session-dropdown-add")
-                                    .flex_row()
-                                    .w_full()
-                                    .min_h(px(style::mobile_touch_target()))
-                                    .px(px(10.0))
-                                    .gap(px(8.0))
-                                    .items_center()
-                                    .justify_start()
-                                    .rounded(px(shape::MOBILE_ROW))
-                                    .border_curve(style::mobile_border_curve())
-                                    .text_color(style::color(ColorRole::Accent))
-                                    .hover(|s| s.bg(style::wash_surface()))
-                                    .active(|s| s.bg(style::tile_surface()))
-                                    .disabled_style(|s| s.opacity(1.0))
-                                    .disabled(move || blocked.get())
-                                    .on_press(move || {
-                                        session_open.set(false);
-                                        add_opening.update(|n| *n = n.wrapping_add(1));
-                                        add_open.set(true);
-                                    })
-                                    .child(
-                                        style::icon("plus")
-                                            .size(px(dimension::ICON))
-                                            .flex_none()
-                                            .text_color(style::color(ColorRole::Accent))
-                                            .accessibility_elements_hidden(true),
-                                    )
-                                    .child(
-                                        text(move || {
-                                            locale.with(|i| {
-                                                i.borrow_mut().tr(MessageId::ShellAddTab, &[])
-                                            })
-                                        })
-                                        .modern_type(typography::MOBILE_SEGMENT)
-                                        .font_weight(weight::MEDIUM)
-                                        .text_color(style::color(ColorRole::Accent)),
-                                    ),
-                                motion::ROW_PRESS_SCALE,
-                            ))
-                    },
-                );
-
-                view()
-                    .test_id("mobile-session-dropdown-panel")
-                    .flex_col()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .child(session_popup.guard())
-                    .child(
-                        style::quiet_scroll()
-                            .max_h(move || px((window().height.0 - 180.0).clamp(160.0, 320.0)))
-                            .w_full()
-                            .child(rows),
-                    )
-                    .child(footer)
-            },
-        ));
-
-    let add_trigger = style::press_feedback(
+    let add_button = style::press_feedback(
         nsh_base::button()
             .test_id("mobile-tab-add")
             .flex_none()
@@ -750,14 +369,20 @@ fn render_mobile_tab_bar(
             .items_center()
             .justify_center()
             .rounded_full()
+            .text_color(style::color(ColorRole::Muted))
+            .hover(|s| {
+                s.bg(style::wash_surface())
+                    .text_color(style::color(ColorRole::Text))
+            })
+            .active(|s| s.bg(style::line_border()))
             .focus_visible(|s| {
                 s.outline(px(dimension::FOCUS_RING))
                     .outline_color(style::color(ColorRole::Focus))
             })
             .disabled_style(move |s| {
-                s.opacity(move || style::availability_opacity(!has_add_entries, 1.0))
+                s.opacity(move || style::availability_opacity(!has_add_entries.get(), 1.0))
             })
-            .disabled(move || blocked.get() || !has_add_entries)
+            .disabled(move || blocked.get() || !has_add_entries.get())
             .accessibility_label(move || {
                 Some(
                     locale
@@ -765,128 +390,731 @@ fn render_mobile_tab_bar(
                         .into(),
                 )
             })
+            .on_press(move || {
+                if blocked.get_untracked() || !has_add_entries.get_untracked() {
+                    return;
+                }
+                opened_from_tabs.set(false);
+                sheet_page.set(TabsSheetPage::NewTab);
+                sheet_nonce.update(|n| *n = n.wrapping_add(1));
+                sheet_open.set(true);
+            })
             .child(
-                view()
-                    .w(px(34.0))
-                    .h(px(34.0))
-                    .rounded_full()
-                    .items_center()
-                    .justify_center()
-                    .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
-                    .hover(|s| s.bg(style::tile_surface()))
-                    .style_when(
-                        move || add_open.get(),
-                        |s| {
-                            s.bg(style::color(ColorRole::SelectedRow))
-                                .border_color(style::tint(ColorRole::Accent, 0.6))
-                        },
-                    )
-                    .child(
-                        style::icon("plus")
-                            .size(px(dimension::ICON))
-                            .text_color(style::color(ColorRole::Muted))
-                            .accessibility_elements_hidden(true),
-                    ),
+                style::icon("ellipsis")
+                    .size(px(dimension::MOBILE_HEADER_ICON))
+                    .accessibility_elements_hidden(true),
             ),
         motion::ICON_PRESS_SCALE,
     );
 
-    let add_frame = frame;
-    let add_sink = sink;
-    let add_changed = add_popup.clone();
-    let add_opened = add_popup.clone();
-    let add_closed = add_popup.clone();
-    let add_canceled = add_popup.clone();
-    let add_placed = add_popup.clone();
-    let add_dropdown = nsh_base::popover()
-        .open(move || Some(add_open.get()))
-        .on_open_change(move |event: &nsh_base::PopoverEvent| {
-            if let nsh_base::PopoverEvent::OpenChange(next, _) = event {
-                let next = *next && !blocked.get_untracked() && has_add_entries;
-                if next && !add_open.get_untracked() {
-                    session_open.set(false);
-                    add_opening.update(|n| *n = n.wrapping_add(1));
-                }
-                add_changed.open_change(next);
-                add_open.set(next);
-            }
+    let sheet_frame = frame;
+    let sheet_sink = sink;
+    let sheet = nsh_base::sheet()
+        .open(move || Some(sheet_open.get()))
+        .side(Placement::Bottom)
+        .close_on_escape(true)
+        .close_on_backdrop_press(true)
+        .close_on_swipe(true)
+        .grabber(true)
+        .grabber_style(|s| {
+            s.w_full()
+                .pt(px(space::SM))
+                .pb(px(space::XS))
+                .items_center()
+                .justify_center()
         })
-        .on_open(move || add_opened.opened())
-        .on_close(move || add_closed.closed())
-        .on_cancel(move || add_canceled.canceled())
-        .on_position(move |event: &nsh_base::PopoverEvent| {
-            if let nsh_base::PopoverEvent::Position(_, bounds, _) = event {
-                add_placed.set_bounds(bounds);
-            }
-        })
-        .placement(Placement::Bottom)
-        .align(Align::End)
-        .offset(Points(space::XS))
+        .grabber_content(
+            view()
+                .w(px(dimension::MOBILE_SHEET_HANDLE_WIDTH))
+                .h(px(dimension::MOBILE_SHEET_HANDLE_HEIGHT))
+                .rounded_full()
+                .bg(style::line_border())
+                .accessibility_elements_hidden(true),
+        )
+        .backdrop_style(|s| s.bg(style::modal_scrim()))
         .popup_style(move |s| {
-            let width = 236.0_f32.min((window().width.0 - 20.0).max(180.0));
-            s.modern_popover()
-                .w(px(width))
-                .rounded(px(shape::MOBILE_CARD))
+            let kb = keyboard_height().0;
+            let vh = octarium_ui_kit::viewport::size().height.0;
+            let avail = (vh - kb).max(280.0);
+            let height = (avail * 0.62).clamp(320.0_f32.min(avail), 560.0);
+            s.flex_col()
+                .w_full()
+                .h(px(height))
+                .max_h(percentage(0.85))
+                .rounded_t(px(shape::MOBILE_SHEET))
+                .rounded_b(px(0.0))
                 .border_curve(style::mobile_border_curve())
+                .bg(style::surface_fill(SurfaceRole::Modal))
+                .border_t(px(dimension::BORDER))
+                .border_color(style::surface_edge(SurfaceRole::Modal))
+                .shadow(style::popover_shadows_for(dark()))
                 .overflow_hidden()
         })
-        .trigger(add_trigger)
-        .child(each(
-            move || vec![add_opening.get()],
-            |opening| *opening,
-            move |_, _| {
-                let close: Rc<dyn Fn()> = Rc::new(move || add_open.set(false));
-                let rows = {
-                    let f = add_frame.borrow();
-                    mobile_popover_add_rows(
-                        &f.state,
-                        PlacementHint::NewStage,
-                        locale,
-                        blocked,
-                        add_sink.clone(),
-                        close,
+        .accessibility_label(move || {
+            Some(
+                locale
+                    .with(|i| {
+                        i.borrow_mut().tr(
+                            if sheet_page.get() == TabsSheetPage::Tabs {
+                                MessageId::WorkspaceTabs
+                            } else {
+                                MessageId::ShellAddTab
+                            },
+                            &[],
+                        )
+                    })
+                    .into(),
+            )
+        })
+        .on_open_change(move |event: &nsh_base::SheetEvent| {
+            if let nsh_base::SheetEvent::OpenChange(next, _) = event {
+                let next = *next && !blocked.get_untracked() && !main_page_open.get_untracked();
+                sheet_open.set(next);
+            }
+        })
+        .child(
+            view()
+                .test_id("mobile-tabs-sheet")
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .pb(move || px(safe_area().bottom.0.max(space::LG)))
+                .child(when(|| true, occlusion_modal))
+                .child(each(
+                    move || {
+                        if sheet_open.get() {
+                            vec![(sheet_page.get(), strip_version.get(), sheet_nonce.get())]
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                    |key| *key,
+                    move |key, _| match key.get_untracked().0 {
+                        TabsSheetPage::Tabs => render_tabs_sheet_page(
+                            sheet_frame.clone(),
+                            active_pair,
+                            total_open,
+                            has_add_entries,
+                            blocked,
+                            locale,
+                            sheet_sink.clone(),
+                            sheet_open,
+                            sheet_page,
+                            opened_from_tabs,
+                        ),
+                        TabsSheetPage::NewTab => render_new_tab_sheet_page(
+                            sheet_frame.clone(),
+                            blocked,
+                            locale,
+                            sheet_sink.clone(),
+                            sheet_open,
+                            sheet_page,
+                            opened_from_tabs,
+                        ),
+                    },
+                )),
+        );
+
+    view()
+        .test_id("mobile-tab-controls")
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .child(switcher_button)
+        .child(add_button)
+        .child(sheet)
+        .into_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_tabs_sheet_page(
+    frame: Rc<RefCell<WorkspaceFrame>>,
+    active_pair: Memo<(StageId, LeafId)>,
+    total_open: Memo<usize>,
+    has_add_entries: Memo<bool>,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+    sheet_open: Signal<bool>,
+    sheet_page: Signal<TabsSheetPage>,
+    opened_from_tabs: Signal<bool>,
+) -> AnyElement {
+    let (specs, tucked, session_entry, terminal_entry) = {
+        let f = frame.borrow();
+        let entries = f.state.add_menu_entries();
+        let session_entry = entries
+            .iter()
+            .find(|(_, e)| e.id == "create-session")
+            .map(|(kind, e)| (*kind, e.id, e.disabled));
+        let terminal_entry = entries
+            .iter()
+            .find(|(_, e)| e.id == "open-terminal")
+            .map(|(kind, e)| (*kind, e.id, e.disabled));
+        (
+            collect_stage_specs(&f),
+            f.layers.tucked.clone(),
+            session_entry,
+            terminal_entry,
+        )
+    };
+    let flat_panes: Vec<(StageId, LeafTabSpec)> = specs
+        .into_iter()
+        .flat_map(|spec| {
+            let stage_id = spec.stage_id;
+            spec.leaves.into_iter().map(move |leaf| (stage_id, leaf))
+        })
+        .collect();
+
+    let header = view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .px(px(space::LG))
+        .pt(px(space::XS))
+        .pb(px(space::MD))
+        .child(
+            text(move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceTabs, &[])))
+                .modern_type(typography::MOBILE_BAR_TITLE)
+                .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Text))
+                .truncate(),
+        )
+        .child(when(
+            move || has_add_entries.get(),
+            move || {
+                style::press_feedback(
+                    nsh_base::button()
+                        .test_id("mobile-tabs-sheet-more")
+                        .flex_none()
+                        .w(px(style::mobile_touch_target()))
+                        .h(px(style::mobile_touch_target()))
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .text_color(style::color(ColorRole::Muted))
+                        .hover(|s| {
+                            s.bg(style::wash_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .active(|s| s.bg(style::line_border()))
+                        .focus_visible(|s| {
+                            s.outline(px(dimension::FOCUS_RING))
+                                .outline_color(style::color(ColorRole::Focus))
+                        })
+                        .disabled_style(|s| s.opacity(1.0))
+                        .disabled(move || blocked.get())
+                        .accessibility_label(move || {
+                            Some(
+                                locale
+                                    .with(|i| i.borrow_mut().tr(MessageId::ShellAddTab, &[]))
+                                    .into(),
+                            )
+                        })
+                        .on_press(move || {
+                            opened_from_tabs.set(true);
+                            sheet_page.set(TabsSheetPage::NewTab);
+                        })
+                        .child(
+                            style::icon("plus")
+                                .size(px(dimension::MOBILE_HEADER_ICON))
+                                .accessibility_elements_hidden(true),
+                        ),
+                    motion::ICON_PRESS_SCALE,
+                )
+            },
+        ));
+
+    let mut rows = view()
+        .flex_col()
+        .w_full()
+        .min_w(px(0.0))
+        .px(px(space::MD))
+        .gap(px(space::XXS));
+
+    if flat_panes.is_empty() && tucked.is_empty() {
+        rows = rows.child(
+            view()
+                .w_full()
+                .py(px(space::XL))
+                .items_center()
+                .justify_center()
+                .child(
+                    text(move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNoOpenTabs, &[]))
+                    })
+                    .modern_type(typography::SECONDARY)
+                    .text_color(style::color(ColorRole::Muted)),
+                ),
+        );
+    } else {
+        for (stage_id, leaf) in &flat_panes {
+            let stage_id = *stage_id;
+            let leaf_id = leaf.leaf;
+            let is_active = computed(move || active_pair.get() == (stage_id, leaf_id));
+            let (
+                _drag_policy,
+                tab_status,
+                decoration_renders_status,
+                title,
+                _close_title,
+                a11y_label,
+                dirty,
+                decoration,
+                _menu_entries,
+            ) = read_tab_meta(&frame, &leaf.resource);
+            let fallback_title = leaf.title.clone();
+            let select_sink = sink.clone();
+            let close_sink = sink.clone();
+            let row_el = view()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .min_w(px(0.0))
+                .rounded(px(shape::MOBILE_ROW))
+                .border_curve(style::mobile_border_curve())
+                .style_when(
+                    move || is_active.get(),
+                    |s| s.bg(style::wash_surface()),
+                )
+                .child(style::press_feedback(
+                    nsh_base::button()
+                        .test_id("mobile-tab-item")
+                        .flex_row()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(48.0))
+                        .px(px(space::SM))
+                        .gap(px(10.0))
+                        .items_center()
+                        .justify_start()
+                        .rounded(px(shape::MOBILE_ROW))
+                        .border_curve(style::mobile_border_curve())
+                        .hover(|s| s.bg(style::wash_surface()))
+                        .active(|s| s.bg(style::tile_surface()))
+                        .selected(move || is_active.get())
+                        .accessibility_state(move || nsh_core::AccessibilityState {
+                            selected: is_active.get(),
+                            ..nsh_core::AccessibilityState::default()
+                        })
+                        .accessibility_label(tab_a11y_closure(
+                            a11y_label,
+                            leaf.title.clone(),
+                            tab_status,
+                            locale,
+                        ))
+                        .disabled_style(|s| s.opacity(1.0))
+                        .disabled(move || blocked.get())
+                        .on_press(move || {
+                            sheet_open.set(false);
+                            select_sink(HostCommand::FocusStageLeaf {
+                                stage: stage_id,
+                                leaf: leaf_id,
+                            });
+                        })
+                        .children(tab_leading_badges(
+                            tab_status,
+                            decoration,
+                            decoration_renders_status,
+                            dirty,
+                            false,
+                        ))
+                        .child(
+                            text(move || {
+                                title
+                                    .as_ref()
+                                    .map_or_else(|| fallback_title.clone(), |t| t.get())
+                            })
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .modern_type(typography::MOBILE_SEGMENT)
+                            .text_color(move || {
+                                style::color(if is_active.get() {
+                                    ColorRole::Text
+                                } else {
+                                    ColorRole::Body
+                                })
+                            })
+                            .style_when(
+                                move || is_active.get(),
+                                |s| s.font_weight(weight::EMPHASIS),
+                            ),
+                        )
+                        .child(when(
+                            move || is_active.get(),
+                            || {
+                                style::icon("check")
+                                    .size(px(dimension::ICON))
+                                    .flex_none()
+                                    .text_color(style::color(ColorRole::Text))
+                                    .accessibility_elements_hidden(true)
+                            },
+                        )),
+                    motion::ROW_PRESS_SCALE,
+                ))
+                .child(
+                    nsh_base::button()
+                        .test_id("mobile-tab-close")
+                        .flex_none()
+                        .w(px(34.0))
+                        .h(px(34.0))
+                        .mr(px(4.0))
+                        .hit_slop(nsh_core::EdgeInsets {
+                            top: px(5.0),
+                            right: px(5.0),
+                            bottom: px(5.0),
+                            left: px(5.0),
+                        })
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .text_color(style::color(ColorRole::Muted))
+                        .hover(|s| {
+                            s.bg(style::tile_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .active(|s| s.bg(style::line_border()))
+                        .disabled_style(|s| s.opacity(1.0))
+                        .disabled(move || blocked.get())
+                        .accessibility_label(move || {
+                            Some(
+                                locale
+                                    .with(|i| {
+                                        i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[])
+                                    })
+                                    .into(),
+                            )
+                        })
+                        .on_press(move || {
+                            if total_open.get_untracked() <= 1 {
+                                sheet_open.set(false);
+                            }
+                            close_sink(HostCommand::CloseLeaf(leaf_id));
+                        })
+                        .child(
+                            style::icon("close")
+                                .size(px(dimension::COMPACT_ICON))
+                                .accessibility_elements_hidden(true),
+                        ),
+                );
+            rows = rows.child(row_el);
+        }
+        for item in &tucked {
+            let res = item.resource.clone();
+            let row_sink = sink.clone();
+            rows = rows.child(style::press_feedback(
+                nsh_base::button()
+                    .test_id("mobile-tab-tucked-item")
+                    .flex_row()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .min_h(px(48.0))
+                    .px(px(space::SM))
+                    .gap(px(10.0))
+                    .items_center()
+                    .justify_start()
+                    .rounded(px(shape::MOBILE_ROW))
+                    .border_curve(style::mobile_border_curve())
+                    .hover(|s| s.bg(style::wash_surface()))
+                    .active(|s| s.bg(style::tile_surface()))
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || blocked.get())
+                    .on_press(move || {
+                        sheet_open.set(false);
+                        row_sink(HostCommand::RestoreTucked(res.clone()));
+                    })
+                    .child(
+                        style::icon(item.icon.unwrap_or("panel-left-open"))
+                            .size(px(dimension::ICON))
+                            .flex_none()
+                            .text_color(style::color(ColorRole::Muted))
+                            .accessibility_elements_hidden(true),
                     )
-                };
+                    .child(
+                        text(item.title.clone())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .modern_type(typography::MOBILE_SEGMENT)
+                            .text_color(style::color(ColorRole::Body)),
+                    ),
+                motion::ROW_PRESS_SCALE,
+            ));
+        }
+    }
+
+    let make_pill = |test_id: &'static str,
+                     icon_name: &'static str,
+                     label_id: MessageId,
+                     disabled: bool,
+                     on_press: Rc<dyn Fn()>| {
+        style::press_feedback(
+            nsh_base::button()
+                .test_id(test_id)
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(46.0))
+                .px(px(space::MD))
+                .gap(px(space::SM))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(style::tile_surface())
+                .border(px(dimension::BORDER))
+                .border_color(style::line_border())
+                .hover(|s| s.bg(style::wash_surface()))
+                .active(|s| s.bg(style::line_border()))
+                .focus_visible(|s| {
+                    s.outline(px(dimension::FOCUS_RING))
+                        .outline_color(style::color(ColorRole::Focus))
+                })
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(disabled, 1.0))
+                })
+                .disabled(move || disabled || blocked.get())
+                .on_press(move || {
+                    if !blocked.get_untracked() {
+                        on_press();
+                    }
+                })
+                .child(
+                    style::icon(icon_name)
+                        .size(px(17.0))
+                        .flex_none()
+                        .text_color(style::color(ColorRole::Text))
+                        .accessibility_elements_hidden(true),
+                )
+                .child(
+                    text(move || locale.with(|i| i.borrow_mut().tr(label_id, &[])))
+                        .modern_type(typography::MOBILE_SEGMENT)
+                        .font_weight(weight::MEDIUM)
+                        .text_color(style::color(ColorRole::Text))
+                        .truncate(),
+                ),
+            motion::PRESS_SCALE,
+        )
+    };
+
+    let mut footer = view()
+        .flex_row()
+        .flex_none()
+        .w_full()
+        .px(px(space::LG))
+        .pt(px(space::MD))
+        .gap(px(space::MD))
+        .border_t(px(dimension::BORDER))
+        .border_color(style::surface_edge(SurfaceRole::Modal));
+
+    let has_quick_pills = session_entry.is_some() || terminal_entry.is_some();
+    if let Some((kind, id, entry_disabled)) = session_entry {
+        let item_sink = sink.clone();
+        footer = footer.child(make_pill(
+            "mobile-sheet-new-session",
+            "pencil",
+            MessageId::WorkspaceNewSession,
+            entry_disabled,
+            Rc::new(move || {
+                sheet_open.set(false);
+                item_sink(HostCommand::InvokeAddMenu {
+                    kind,
+                    id,
+                    placement: PlacementHint::NewStage,
+                });
+            }),
+        ));
+    }
+    if let Some((kind, id, entry_disabled)) = terminal_entry {
+        let item_sink = sink;
+        footer = footer.child(make_pill(
+            "mobile-sheet-new-terminal",
+            "square-terminal",
+            MessageId::WorkspaceNewTerminal,
+            entry_disabled,
+            Rc::new(move || {
+                sheet_open.set(false);
+                item_sink(HostCommand::InvokeAddMenu {
+                    kind,
+                    id,
+                    placement: PlacementHint::NewStage,
+                });
+            }),
+        ));
+    }
+    if !has_quick_pills && has_add_entries.get_untracked() {
+        footer = footer.child(make_pill(
+            "mobile-sheet-new-tab",
+            "plus",
+            MessageId::ShellAddTab,
+            false,
+            Rc::new(move || {
+                opened_from_tabs.set(true);
+                sheet_page.set(TabsSheetPage::NewTab);
+            }),
+        ));
+    }
+
+    let show_footer = has_quick_pills || has_add_entries.get_untracked();
+    let mut root = view()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .child(header)
+        .child(scroll().flex_1().min_h(px(0.0)).w_full().child(rows));
+    if show_footer {
+        root = root.child(footer);
+    }
+    root.into_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_new_tab_sheet_page(
+    frame: Rc<RefCell<WorkspaceFrame>>,
+    blocked: Memo<bool>,
+    locale: LocaleSignal,
+    sink: Rc<dyn Fn(HostCommand)>,
+    sheet_open: Signal<bool>,
+    sheet_page: Signal<TabsSheetPage>,
+    opened_from_tabs: Signal<bool>,
+) -> AnyElement {
+    let close: Rc<dyn Fn()> = Rc::new(move || sheet_open.set(false));
+    let rows = {
+        let f = frame.borrow();
+        mobile_popover_add_rows(
+            &f.state,
+            PlacementHint::NewStage,
+            locale,
+            blocked,
+            sink,
+            close,
+        )
+    };
+    let header = view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .px(px(space::MD))
+        .pt(px(space::XS))
+        .pb(px(space::SM))
+        .child(
+            view()
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(space::XS))
+                .child(when(
+                    move || opened_from_tabs.get(),
+                    move || {
+                        style::press_feedback(
+                            nsh_base::button()
+                                .test_id("mobile-tabs-sheet-back")
+                                .flex_none()
+                                .w(px(style::mobile_touch_target()))
+                                .h(px(style::mobile_touch_target()))
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(style::wash_surface())
+                                .text_color(style::color(ColorRole::Muted))
+                                .hover(|s| {
+                                    s.bg(style::tile_surface())
+                                        .text_color(style::color(ColorRole::Text))
+                                })
+                                .active(|s| s.bg(style::line_border()))
+                                .focus_visible(|s| {
+                                    s.outline(px(dimension::FOCUS_RING))
+                                        .outline_color(style::color(ColorRole::Focus))
+                                })
+                                .accessibility_label(move || {
+                                    Some(
+                                        locale
+                                            .with(|i| {
+                                                i.borrow_mut()
+                                                    .tr(MessageId::NavigatorHostBack, &[])
+                                            })
+                                            .into(),
+                                    )
+                                })
+                                .on_press(move || sheet_page.set(TabsSheetPage::Tabs))
+                                .child(
+                                    style::icon("chevron-left")
+                                        .size(px(dimension::ICON))
+                                        .accessibility_elements_hidden(true),
+                                ),
+                            motion::ICON_PRESS_SCALE,
+                        )
+                    },
+                ))
+                .child(
+                    text(move || locale.with(|i| i.borrow_mut().tr(MessageId::ShellAddTab, &[])))
+                        .px(px(space::XS))
+                        .modern_type(typography::MOBILE_BAR_TITLE)
+                        .font_weight(weight::STRONG)
+                        .text_color(style::color(ColorRole::Text))
+                        .truncate(),
+                ),
+        )
+        .child(style::press_feedback(
+            nsh_base::button()
+                .test_id("mobile-tabs-sheet-close")
+                .flex_none()
+                .w(px(style::mobile_touch_target()))
+                .h(px(style::mobile_touch_target()))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(style::wash_surface())
+                .text_color(style::color(ColorRole::Muted))
+                .hover(|s| {
+                    s.bg(style::tile_surface())
+                        .text_color(style::color(ColorRole::Text))
+                })
+                .active(|s| s.bg(style::line_border()))
+                .focus_visible(|s| {
+                    s.outline(px(dimension::FOCUS_RING))
+                        .outline_color(style::color(ColorRole::Focus))
+                })
+                .accessibility_label(move || {
+                    Some(
+                        locale
+                            .with(|i| i.borrow_mut().tr(MessageId::SessionListClose, &[]))
+                            .into(),
+                    )
+                })
+                .on_press(move || sheet_open.set(false))
+                .child(
+                    style::icon("close")
+                        .size(px(dimension::ICON))
+                        .accessibility_elements_hidden(true),
+                ),
+            motion::ICON_PRESS_SCALE,
+        ));
+    view()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .child(header)
+        .child(style::divider())
+        .child(
+            scroll().flex_1().min_h(px(0.0)).w_full().child(
                 view()
                     .test_id("mobile-tab-add-panel")
                     .flex_col()
                     .w_full()
                     .min_w(px(0.0))
-                    .child(add_popup.guard())
-                    .child(
-                        style::quiet_scroll()
-                            .max_h(move || px((window().height.0 - 150.0).clamp(180.0, 400.0)))
-                            .w_full()
-                            .child(
-                                view()
-                                    .flex_col()
-                                    .w_full()
-                                    .min_w(px(0.0))
-                                    .p(px(6.0))
-                                    .gap(px(2.0))
-                                    .children(rows),
-                            ),
-                    )
-            },
-        ));
-
-    view()
-        .test_id("mobile-tab-bar")
-        .flex_row()
-        .flex_none()
-        .w_full()
-        .min_w(px(0.0))
-        .items_center()
-        .px(px(10.0))
-        .py(px(7.0))
-        .gap(px(6.0))
-        .bg(style::surface_fill(SurfaceRole::Canvas))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Canvas))
-        .child(view().flex_1().min_w(px(0.0)).child(session_dropdown))
-        .child(add_dropdown)
+                    .px(px(space::MD))
+                    .py(px(space::SM))
+                    .gap(px(space::XXS))
+                    .children(rows),
+            ),
+        )
+        .into_element()
 }
 
 fn render_strip(

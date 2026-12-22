@@ -6731,7 +6731,7 @@ fn hides_compact_header_hides_pane_header_only_in_compact_mode() {
 }
 
 #[test]
-fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
+fn mobile_tab_controls_list_open_stages_and_switch_without_mutating_tree() {
     thread_local! {
         static CAPTURED: RefCell<Option<Rc<RefCell<crate::frame::WorkspaceFrame>>>> =
             const { RefCell::new(None) };
@@ -6779,7 +6779,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
         view()
             .w_full()
             .h_full()
-            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
                 frame,
                 revision.read_only(),
             ))
@@ -6796,27 +6796,37 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _clock_guard = clock.enter();
     core.mount_root(&Root::new::<MobileTabsFixture>(|| ()));
-    let mut dropdown_id = None;
+    let mut switcher_id = None;
     let mut tab_ids = Vec::<(NodeId, String)>::new();
     let mut drain_id = None;
     let mut has_bar = false;
+    let mut saw_count_two = false;
+    let mut saw_sheet = false;
     for _ in 0..8 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            if let MountItem::ViewProps { id, props } = item {
-                match props.test_id.as_deref() {
+            match item {
+                MountItem::ViewProps { id, props } => match props.test_id.as_deref() {
                     Some("mobile-tab-bar") => has_bar = true,
-                    Some("mobile-session-dropdown") => dropdown_id = Some(id),
+                    Some("mobile-tab-switcher") => switcher_id = Some(id),
                     Some("test-drain-commands") => drain_id = Some(id),
                     _ => {}
+                },
+                MountItem::Text { text, .. } if text.text == "2" => {
+                    saw_count_two = true;
                 }
+                _ => {}
             }
         }
     }
-    assert!(has_bar, "mobile-tab-bar should mount");
+    assert!(!has_bar, "second-row mobile-tab-bar must not mount");
+    assert!(
+        saw_count_two,
+        "mobile-tab-switcher badge should display open count '2'"
+    );
     assert!(core.component_event(
-        dropdown_id.expect("mobile-session-dropdown"),
+        switcher_id.expect("mobile-tab-switcher"),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
@@ -6841,24 +6851,29 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
-            if let MountItem::ViewProps { id, props } = item
-                && props.test_id.as_deref() == Some("mobile-tab-item")
-                && !tab_ids.iter().any(|(existing, _)| *existing == id)
-            {
-                let label = props
-                    .accessibility
-                    .label
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_owned();
-                tab_ids.push((id, label));
+            if let MountItem::ViewProps { id, props } = item {
+                if props.test_id.as_deref() == Some("mobile-tabs-sheet") {
+                    saw_sheet = true;
+                }
+                if props.test_id.as_deref() == Some("mobile-tab-item")
+                    && !tab_ids.iter().any(|(existing, _)| *existing == id)
+                {
+                    let label = props
+                        .accessibility
+                        .label
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned();
+                    tab_ids.push((id, label));
+                }
             }
         }
     }
+    assert!(saw_sheet, "mobile-tabs-sheet should open on press");
     assert_eq!(
         tab_ids.len(),
         2,
-        "two open stages should appear in dropdown"
+        "two open stages should appear in tabs sheet"
     );
     let frame = CAPTURED
         .with(|slot| slot.borrow_mut().take())
@@ -6870,7 +6885,7 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
     let (target_tab, _) = tab_ids
         .iter()
         .find(|(_, label)| label.contains("First"))
-        .expect("First tab in mobile dropdown");
+        .expect("First tab in mobile tabs sheet");
     let target_tab = *target_tab;
     assert!(core.component_event(
         target_tab,
@@ -6890,14 +6905,14 @@ fn mobile_tab_bar_lists_open_stages_and_switches_without_mutating_tree() {
     assert_ne!(
         frame.borrow().state.active_stage(),
         active_before,
-        "pressing non-active mobile tab in dropdown should switch active stage (stages={stage_ids:?}, tab_ids={tab_ids:?}, target={target_tab:?}, queued_after_press={queued}, active_before={active_before})"
+        "pressing non-active mobile tab in sheet should switch active stage (stages={stage_ids:?}, tab_ids={tab_ids:?}, target={target_tab:?}, queued_after_press={queued}, active_before={active_before})"
     );
     assert_eq!(frame.borrow().state.stages().len(), stages_before);
     assert_eq!(frame.borrow().state.panes().len(), panes_before);
 }
 
 #[test]
-fn mobile_tab_items_left_align_content_inside_tab_pills() {
+fn mobile_tab_items_left_align_content_inside_sheet_rows() {
     let mut core = Core::new(
         ApproxTextEngine,
         nsh_core::Size::new(Points(402.0), Points(844.0)),
@@ -6909,6 +6924,8 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
         ..Default::default()
     });
     core.set_components(nsh_base::registry());
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock_guard = clock.enter();
     #[component]
     fn MobileLeftAlignTabsFixture() -> impl IntoElement {
         let recorder = Rc::new(Recorder::default());
@@ -6931,21 +6948,55 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
         view()
             .w_full()
             .h_full()
-            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
                 frame,
                 revision.read_only(),
             ))
     }
     core.mount_root(&Root::new::<MobileLeftAlignTabsFixture>(|| ()));
+    let mut switcher_id = None;
     let mut tab_id = None;
     let mut text_id = None;
     for _ in 0..8 {
         core.run_component_tasks();
         let Some(batch) = core.commit() else { continue };
         for item in batch.items {
+            if let MountItem::ViewProps { id, props } = item
+                && props.test_id.as_deref() == Some("mobile-tab-switcher")
+            {
+                switcher_id = Some(id);
+            }
+        }
+    }
+    assert!(core.component_event(
+        switcher_id.expect("mobile-tab-switcher"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    clock.advance_to(nsh_core::time::now() + std::time::Duration::from_millis(300));
+    for _ in 0..10 {
+        let mut events = Vec::new();
+        core.take_events(&mut events);
+        for event in events {
+            match event {
+                nsh_core::element::JsEvent::LayoutListener {
+                    host,
+                    id,
+                    listener,
+                    frame,
+                } => core.component_layout(host, id, &listener, frame),
+                nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                    core.component_event(id, kind, &payload);
+                }
+                _ => {}
+            }
+        }
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
             match item {
                 MountItem::ViewProps { id, props }
-                    if props.test_id.as_deref() == Some("mobile-session-dropdown") =>
+                    if props.test_id.as_deref() == Some("mobile-tab-item") =>
                 {
                     tab_id = Some(id);
                 }
@@ -6956,19 +7007,17 @@ fn mobile_tab_items_left_align_content_inside_tab_pills() {
             }
         }
     }
-    let tab = core
-        .measure(tab_id.expect("mobile-session-dropdown"))
-        .unwrap();
+    let tab = core.measure(tab_id.expect("mobile-tab-item")).unwrap();
     let label = core.measure(text_id.expect("tab label")).unwrap();
     let leading_offset = label.page.x.0 - tab.page.x.0;
     assert!(
         leading_offset < tab.frame.size.width.0 / 4.0,
-        "mobile session dropdown content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
+        "mobile tab sheet row content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
     );
 }
 
 #[test]
-fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
+fn mobile_tab_controls_exclude_unopened_history_and_expose_desktop_add_entries() {
     struct ResourceListProvider {
         resources: Rc<RefCell<Vec<crate::plugin::WorkspaceResourceSummary>>>,
     }
@@ -7067,7 +7116,7 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
         view()
             .w_full()
             .h_full()
-            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_bar(
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
                 frame,
                 revision.read_only(),
             ))
@@ -7082,7 +7131,7 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
             )
     }
     core.mount_root(&Root::new::<MobileOverflowFixture>(|| ()));
-    let mut dropdown_id = None;
+    let mut switcher_id = None;
     let mut add_id = None;
     let mut drain_id = None;
     let mut saw_pending_history = false;
@@ -7093,7 +7142,7 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
         for item in batch.items {
             if let MountItem::ViewProps { id, props } = item {
                 match props.test_id.as_deref() {
-                    Some("mobile-session-dropdown") => dropdown_id = Some(id),
+                    Some("mobile-tab-switcher") => switcher_id = Some(id),
                     Some("mobile-tab-add") => add_id = Some(id),
                     Some("test-drain-commands") => drain_id = Some(id),
                     _ => {}
@@ -7102,7 +7151,7 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
         }
     }
     assert!(core.component_event(
-        dropdown_id.expect("mobile-session-dropdown"),
+        switcher_id.expect("mobile-tab-switcher"),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
@@ -7120,7 +7169,7 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
     }
     assert!(
         !saw_pending_history,
-        "unopened history resources must not appear in mobile session dropdown"
+        "unopened history resources must not appear in mobile tabs sheet"
     );
     assert!(core.component_event(
         add_id.expect("mobile-tab-add"),
@@ -7140,7 +7189,7 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
         }
     }
     assert!(core.component_event(
-        add_item_id.expect("mobile-add-menu-item should mount in add popover"),
+        add_item_id.expect("mobile-add-menu-item should mount in add sheet"),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
@@ -7159,7 +7208,82 @@ fn mobile_tab_bar_excludes_unopened_history_and_exposes_desktop_add_entries() {
     assert_eq!(
         frame.borrow().state.stages().len(),
         2,
-        "selecting item in mobile add popover should open a new stage"
+        "selecting item in mobile add sheet should open a new stage"
+    );
+}
+
+#[test]
+fn mobile_tab_controls_show_zero_without_placeholder_bar_when_empty() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(402.0), Points(844.0)),
+    );
+    core.set_environment(nsh_core::element::Environment {
+        window: nsh_core::Size::new(Points(402.0), Points(844.0)),
+        os: nsh_core::platform::Os::Ios,
+        idiom: nsh_core::platform::Idiom::Phone,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    #[component]
+    fn MobileEmptyTabBarFixture() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let state = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| true)),
+            FrameServices::default(),
+            [0.0, 0.0, 402.0, 844.0],
+        );
+        let revision = signal(0_u64);
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        view()
+            .w_full()
+            .h_full()
+            .child(crate::frame::WorkspaceFrame::mount_mobile_tab_controls(
+                frame,
+                revision.read_only(),
+            ))
+    }
+    core.mount_root(&Root::new::<MobileEmptyTabBarFixture>(|| ()));
+    let mut saw_add = false;
+    let mut saw_switcher = false;
+    let mut saw_bar = false;
+    let mut saw_zero = false;
+    let mut saw_placeholder = false;
+    for _ in 0..8 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            match item {
+                MountItem::ViewProps { props, .. } => match props.test_id.as_deref() {
+                    Some("mobile-tab-add") => saw_add = true,
+                    Some("mobile-tab-switcher") => saw_switcher = true,
+                    Some("mobile-tab-bar") => saw_bar = true,
+                    _ => {}
+                },
+                MountItem::Text { text, .. } => {
+                    if text.text == "0" {
+                        saw_zero = true;
+                    }
+                    if text.text.contains("No sessions yet") {
+                        saw_placeholder = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_add, "empty mobile header must keep the more/add button");
+    assert!(
+        saw_switcher,
+        "empty mobile header must keep the tab-count switcher button"
+    );
+    assert!(saw_zero, "empty mobile tab-count badge must show '0'");
+    assert!(!saw_bar, "second-row mobile-tab-bar must not mount");
+    assert!(
+        !saw_placeholder,
+        "empty mobile controls must not render 'No sessions yet'"
     );
 }
 

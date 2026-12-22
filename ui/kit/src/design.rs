@@ -338,13 +338,13 @@ pub const fn preset_palette(
     &PRESET_PALETTES[preset as usize]
 }
 
-/// Resolves the coherent surface palette for `preset` (`None` uses the default Blue preset).
+/// Resolves the coherent surface palette for `preset` (`None` uses the default Original preset).
 pub(crate) const fn surface_palette(
     preset: Option<octarium_domain::settings::appearance::ThemePreset>,
 ) -> SurfacePalette {
     use octarium_domain::settings::appearance::ThemePreset;
     match preset {
-        Some(ThemePreset::Original) => SurfacePalette {
+        Some(ThemePreset::Original) | None => SurfacePalette {
             sky_top: cp(0xe6e6e8, 0x222225),
             shell: cp(0xebebed, 0x1b1b1e),
             sky_warm: cp(0xf3f2f0, 0x242426),
@@ -364,7 +364,7 @@ pub(crate) const fn surface_palette(
             user_message: cp(0xe4e4e7, 0x333338),
             ink: cp(0x18181b, 0xf0f0f2),
         },
-        Some(ThemePreset::Blue) | None => SurfacePalette {
+        Some(ThemePreset::Blue) => SurfacePalette {
             sky_top: cp(0xbed7e8, 0x284154),
             shell: cp(0xcde3f0, 0x213443),
             sky_warm: cp(0xf4eee0, 0x323b38),
@@ -2151,7 +2151,7 @@ mod tests {
         assert_eq!(dark_panes.len(), ThemePreset::ALL.len());
         assert_eq!(
             super::surface_palette(None),
-            super::surface_palette(Some(ThemePreset::Blue))
+            super::surface_palette(Some(ThemePreset::Original))
         );
     }
 

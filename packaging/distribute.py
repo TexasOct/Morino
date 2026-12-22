@@ -21,6 +21,7 @@ import urllib.request
 from contextlib import nullcontext
 from pathlib import Path
 
+import apple_icons
 import chromium
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -380,6 +381,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     if not built_app.is_dir():
         raise RuntimeError("nsh package did not produce Morino.app")
     shutil.move(str(built_app), str(app))
+    apple_icons.install_macos_icon(app, run_cmd=run)
     entitlements = nsh_stage / "Morino.entitlements"
     entitlements_path = None
     if entitlements.is_file():

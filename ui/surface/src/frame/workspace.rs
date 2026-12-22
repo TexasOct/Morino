@@ -756,9 +756,12 @@ impl WorkspaceFrame {
         super::tab_strip::mount_tab_strip(frame, revision)
     }
 
-    /// Mount the mobile segmented open-tabs strip below the mobile header bar.
-    pub fn mount_mobile_tab_bar(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
-        super::tab_strip::mount_mobile_tab_bar(frame, revision)
+    /// Mount the mobile header tab-count badge, add trigger, and tabs bottom sheet.
+    pub fn mount_mobile_tab_controls(
+        frame: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+    ) -> AnyElement {
+        super::tab_strip::mount_mobile_tab_controls(frame, revision)
     }
 
     /// Keep native bodies outside the changing chrome. A new projection

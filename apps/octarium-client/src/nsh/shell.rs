@@ -389,8 +389,8 @@ impl ShellState {
         WorkspaceFrame::mount_tab_strip(self.frame.clone(), self.revision.read_only())
     }
 
-    pub fn mobile_tab_bar(&self) -> AnyElement {
-        WorkspaceFrame::mount_mobile_tab_bar(self.frame.clone(), self.revision.read_only())
+    pub fn mobile_tab_controls(&self) -> AnyElement {
+        WorkspaceFrame::mount_mobile_tab_controls(self.frame.clone(), self.revision.read_only())
     }
 
     pub fn sidebar_sections(&self) -> Vec<AnyElement> {

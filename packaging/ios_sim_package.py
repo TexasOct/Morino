@@ -25,6 +25,8 @@ import sys
 import time
 from pathlib import Path
 
+import apple_icons
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-client-ios-sim"
 APP = OUT / "Morino.app"
@@ -158,11 +160,12 @@ def assemble(binary):
     staged = APP / EXECUTABLE
     shutil.copy2(binary, staged)
     staged.chmod(0o755)
-    for icon_name in IOS_ICON_FILES:
-        shutil.copy2(IOS_ICON_DIR / icon_name, APP / icon_name)
+    icon_plist = apple_icons.install_ios_icon(APP, simulator=True)
     (APP / "PkgInfo").write_text("APPL????")
+    plist = info_plist()
+    plist.update(icon_plist)
     with (APP / "Info.plist").open("wb") as f:
-        plistlib.dump(info_plist(), f, sort_keys=True)
+        plistlib.dump(plist, f, sort_keys=True)
     return APP
 
 

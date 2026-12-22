@@ -214,7 +214,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let height = state.height;
     let compact = state.compact;
     provide_context(style::MobileSurface(compact));
-    let keyboard_visible = state.keyboard_visible;
     let sidebar_mode = state.sidebar_mode;
     let sidebar_overlay = state.sidebar_overlay;
     let navigation = state.navigation;
@@ -254,10 +253,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let drawer_mounted =
         computed(move || drawer_mounted_state.read(|s| s.drawer_stage().is_mounted()));
     let has_connection = state.link.connection.is_some();
-    let page_check = state.clone();
-    let showing_page = computed(move || page_check.read(|s| s.main_page().is_some()));
-    let has_selected_workspace = computed(move || model.with(|m| m.selected.is_some()));
-    let mobile_tabs_state = state.clone();
     let drag = host::Drag::install();
     let gap = move || {
         px(if compact.get() {
@@ -387,16 +382,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                     move || compact.get() && style::is_android(),
                                     |s| s.border_curve(BorderCurve::Circular),
                                 )
-                                .child(when(
-                                    move || {
-                                        compact.get()
-                                            && !overlay.get()
-                                            && !showing_page.get()
-                                            && !keyboard_visible.get()
-                                            && has_selected_workspace.get()
-                                    },
-                                    move || mobile_tabs_state.mobile_tab_bar(),
-                                ))
                                 .child(
                                     view()
                                         .flex_col()
@@ -1930,7 +1915,7 @@ mod tests {
                 .is_none_or(|frame| frame.size.width.0 == 0.0)
         };
 
-        // Disconnected phone: title above subtitle, search hidden, tools stays visible until sidebar opens.
+        // Disconnected phone: title above subtitle, tab controls hidden, tools stays visible until sidebar opens.
         let mut offline =
             Harness::phone(&Root::new::<OfflineShell>(|| ()), 402., 874., insets, 0.0);
         let offline_title = offline
@@ -1945,16 +1930,19 @@ mod tests {
             offline_title.page.y.0 < offline_subtitle.page.y.0,
             "mobile header title must sit above status subtitle"
         );
-        assert!(is_hidden(&offline, "mobile-search-button"));
-        assert!(!is_hidden(&offline, "mobile-tools-button"));
+        assert!(!offline.has_test_id("mobile-tab-bar"));
+        assert!(!offline.has_test_id("mobile-search-button"));
         assert!(!offline.has_test_id("mobile-add-button"));
+        assert!(is_hidden(&offline, "mobile-tab-switcher"));
+        assert!(is_hidden(&offline, "mobile-tab-add"));
+        assert!(!is_hidden(&offline, "mobile-tools-button"));
 
         press_test_id(&mut offline, "mobile-workspace-trigger");
         assert!(is_hidden(&offline, "mobile-tools-button"));
         assert!(offline.back_press());
         assert!(!is_hidden(&offline, "mobile-tools-button"));
 
-        // Connected phone with workspace: title above subtitle, header actions visible, '+' lives in session bar.
+        // Connected phone with workspace: single-row header with tab-count badge, more/add, and tools buttons.
         let (snap, _, _, _) = connected_fixture();
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         let mut connected =
@@ -1971,15 +1959,16 @@ mod tests {
             title.page.y.0 < subtitle.page.y.0,
             "connected mobile header title must sit above metadata subtitle"
         );
-        for id in ["mobile-search-button", "mobile-tools-button"] {
+        assert!(!connected.has_test_id("mobile-tab-bar"));
+        assert!(!connected.has_test_id("mobile-search-button"));
+        assert!(!connected.has_test_id("mobile-add-button"));
+        for id in ["mobile-tab-switcher", "mobile-tab-add", "mobile-tools-button"] {
             let width = connected.frames[&connected.ids[id]].size.width.0;
             assert_eq!(width, dimension::MOBILE_TOUCH, "{id} should be visible");
         }
-        assert!(!connected.has_test_id("mobile-add-button"));
-        assert!(connected.has_test_id("mobile-tab-add"));
 
         press_test_id(&mut connected, "mobile-workspace-trigger");
-        for id in ["mobile-search-button", "mobile-tools-button"] {
+        for id in ["mobile-tab-switcher", "mobile-tab-add", "mobile-tools-button"] {
             assert!(
                 is_hidden(&connected, id),
                 "{id} must hide while full-screen sidebar is open"

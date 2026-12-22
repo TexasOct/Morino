@@ -70,8 +70,8 @@ pub fn composer_column() -> View {
         .px(px(dimension::COMPOSER_WRAP_INSET_X))
         .pb(px(dimension::COMPOSER_WRAP_INSET_BOTTOM))
         .style_when(style::is_mobile_layout, |s| {
-            s.px(px(space::SM)).pb(move || {
-                px(space::SM
+            s.px(px(space::MOBILE_COMPOSER_X)).pb(move || {
+                px(space::MOBILE_COMPOSER_BOTTOM
                     + if keyboard_height().0 > 0.0 {
                         0.0
                     } else {
@@ -117,10 +117,10 @@ pub fn composer_toolbar() -> View {
         .px(px(dimension::COMPOSER_TOOLBAR_INSET_X))
         .pb(px(dimension::COMPOSER_TOOLBAR_INSET_BOTTOM))
         .style_when(style::is_mobile_layout, |s| {
-            s.gap(px(space::XXS))
-                .pt(px(0.0))
-                .px(px(space::XS))
-                .pb(px(space::XS))
+            s.gap(px(space::XS))
+                .pt(px(space::XS))
+                .px(px(space::SM))
+                .pb(px(space::SM))
         })
         .style_when(
             move || density.get() == ComposerDensity::Tight,

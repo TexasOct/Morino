@@ -39,7 +39,10 @@ use crate::{
             tab_leading_badges,
         },
     },
-    plugin::{AddMenuIcon, DragPolicy, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
+    plugin::{
+        AddMenuIcon, AddMenuSection, DragPolicy, HostCommand, PlacementHint, ResourceKey,
+        SurfaceSlot,
+    },
 };
 
 #[derive(Clone, PartialEq)]
@@ -320,10 +323,12 @@ pub(super) fn mount_mobile_tab_controls(
             })
             .child(
                 view()
-                    .w(px(dimension::MOBILE_HEADER_BADGE))
+                    .min_w(px(dimension::MOBILE_HEADER_BADGE))
                     .h(px(dimension::MOBILE_HEADER_BADGE))
-                    .rounded(px(6.0))
-                    .border(px(1.5))
+                    .px(px(space::XXS + 0.5))
+                    .rounded(px(shape::MOBILE_HEADER_BADGE))
+                    .border_curve(BorderCurve::Continuous)
+                    .border(px(dimension::MOBILE_HEADER_BADGE_BORDER))
                     .border_color(move || {
                         style::color(
                             if sheet_open.get() && sheet_page.get() == TabsSheetPage::Tabs {
@@ -344,8 +349,9 @@ pub(super) fn mount_mobile_tab_controls(
                                 n.to_string()
                             }
                         })
-                        .modern_type(typography::MOBILE_META)
+                        .modern_type(typography::MOBILE_HEADER_BADGE)
                         .font_weight(weight::STRONG)
+                        .tabular_nums()
                         .text_color(move || {
                             style::color(
                                 if sheet_open.get() && sheet_page.get() == TabsSheetPage::Tabs {
@@ -571,9 +577,9 @@ fn render_tabs_sheet_page(
         .flex_none()
         .items_center()
         .justify_between()
-        .px(px(space::LG))
-        .pt(px(space::XS))
-        .pb(px(space::MD))
+        .px(px(space::MOBILE_PAGE_X))
+        .pt(px(space::SM))
+        .pb(px(space::MOBILE_SECTION_GAP))
         .child(
             text(move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceTabs, &[])))
                 .modern_type(typography::MOBILE_BAR_TITLE)
@@ -630,8 +636,8 @@ fn render_tabs_sheet_page(
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .px(px(space::MD))
-        .gap(px(space::XXS));
+        .px(px(space::MOBILE_PAGE_X))
+        .gap(px(space::MOBILE_LIST_GAP));
 
     if flat_panes.is_empty() && tucked.is_empty() {
         rows = rows.child(
@@ -685,7 +691,7 @@ fn render_tabs_sheet_page(
                         .flex_1()
                         .min_w(px(0.0))
                         .min_h(px(dimension::MOBILE_ROW_HEIGHT))
-                        .px(px(space::SM))
+                        .px(px(space::MOBILE_ROW_INSET_X))
                         .gap(px(space::SM + 2.0))
                         .items_center()
                         .justify_start()
@@ -902,9 +908,9 @@ fn render_tabs_sheet_page(
         .flex_row()
         .flex_none()
         .w_full()
-        .px(px(space::LG))
-        .pt(px(space::MD))
-        .gap(px(space::MD))
+        .px(px(space::MOBILE_PAGE_X))
+        .pt(px(space::MOBILE_SECTION_GAP))
+        .gap(px(space::MOBILE_SECTION_GAP))
         .border_t(px(dimension::BORDER))
         .border_color(style::surface_edge(SurfaceRole::Modal));
 
@@ -970,6 +976,285 @@ fn render_tabs_sheet_page(
     root.into_element()
 }
 
+/// Mount the centered mobile empty-workspace guidance view with launch actions
+/// instead of the desktop floating draft composer (`0` open tabs).
+pub(super) fn mount_mobile_empty_workspace(
+    frame: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+) -> AnyElement {
+    let (sink, locale, guards) = {
+        let f = frame.borrow();
+        (
+            f.state.command_sink(),
+            f.state.snapshot().locale,
+            f.state.guards().clone(),
+        )
+    };
+    let changes = guards.snapshot();
+    let blocked_frame = frame.clone();
+    let blocked = computed(move || {
+        revision.get();
+        changes.get();
+        let closing = blocked_frame.borrow().state.close_queue().pending() > 0;
+        closing || navigation_blocked(&guards)
+    });
+
+    enum EmptyAction {
+        AddMenu {
+            kind: &'static str,
+            id: &'static str,
+            icon: AddMenuIcon,
+            label: String,
+            disabled: bool,
+        },
+        TilingLaunch {
+            icon: &'static str,
+            label: String,
+            resource: ResourceKey,
+        },
+    }
+
+    let make_action_button = move |test_id: &'static str,
+                                   primary: bool,
+                                   action: EmptyAction,
+                                   sink: Rc<dyn Fn(HostCommand)>|
+     -> AnyElement {
+        let (icon_el, label, entry_disabled, on_press): (
+            AnyElement,
+            String,
+            bool,
+            Rc<dyn Fn()>,
+        ) = match action {
+            EmptyAction::AddMenu {
+                kind,
+                id,
+                icon,
+                label,
+                disabled,
+            } => {
+                let icon_color = if primary {
+                    ColorRole::OnAccent
+                } else {
+                    ColorRole::Muted
+                };
+                let leading = match icon {
+                    AddMenuIcon::Named(name) => style::icon(name)
+                        .size(px(dimension::MOBILE_ICON_MD))
+                        .flex_none()
+                        .text_color(style::color(icon_color))
+                        .accessibility_elements_hidden(true)
+                        .into_element(),
+                    AddMenuIcon::Element(el) => *el,
+                };
+                let item_sink = sink;
+                (
+                    leading,
+                    label,
+                    disabled,
+                    Rc::new(move || {
+                        item_sink(HostCommand::InvokeAddMenu {
+                            kind,
+                            id,
+                            placement: PlacementHint::NewStage,
+                        });
+                    }),
+                )
+            }
+            EmptyAction::TilingLaunch {
+                icon,
+                label,
+                resource,
+            } => {
+                let icon_color = if primary {
+                    ColorRole::OnAccent
+                } else {
+                    ColorRole::Muted
+                };
+                let leading = style::icon(icon)
+                    .size(px(dimension::MOBILE_ICON_MD))
+                    .flex_none()
+                    .text_color(style::color(icon_color))
+                    .accessibility_elements_hidden(true)
+                    .into_element();
+                let item_sink = sink;
+                (
+                    leading,
+                    label,
+                    false,
+                    Rc::new(move || {
+                        item_sink(HostCommand::OpenPanel {
+                            slot: SurfaceSlot::Tiling,
+                            resource: resource.clone(),
+                            placement: PlacementHint::NewStage,
+                        });
+                    }),
+                )
+            }
+        };
+
+        let mut btn = nsh_base::button()
+            .test_id(test_id)
+            .flex_row()
+            .min_w(px(0.0))
+            .min_h(px(style::mobile_touch_target()))
+            .gap(px(space::SM))
+            .items_center()
+            .justify_center()
+            .rounded(px(shape::MOBILE_DIALOG_ACTION))
+            .border_curve(style::mobile_border_curve())
+            .focus_visible(|s| {
+                s.outline(px(dimension::FOCUS_RING))
+                    .outline_color(style::color(ColorRole::Focus))
+            })
+            .disabled_style(move |s| {
+                s.opacity(move || style::availability_opacity(entry_disabled, 1.0))
+            })
+            .disabled(move || entry_disabled || blocked.get())
+            .on_press(move || {
+                if !blocked.get_untracked() {
+                    on_press();
+                }
+            })
+            .child(icon_el);
+
+        if primary {
+            btn = btn
+                .w_full()
+                .max_w(px(260.0))
+                .px(px(space::MOBILE_PAGE_X))
+                .bg(style::color(ColorRole::Accent))
+                .hover(|s| s.bg(style::color(ColorRole::AccentHover)))
+                .active(|s| s.bg(style::color(ColorRole::AccentHover)))
+                .text_color(style::color(ColorRole::OnAccent))
+                .child(
+                    text(label)
+                        .modern_type(typography::MOBILE_SEGMENT)
+                        .font_weight(weight::STRONG)
+                        .text_color(style::color(ColorRole::OnAccent))
+                        .truncate(),
+                );
+        } else {
+            btn = btn
+                .px(px(space::MOBILE_ROW_INSET_X))
+                .bg(style::tile_surface())
+                .border(px(dimension::BORDER))
+                .border_color(style::line_border())
+                .hover(|s| s.bg(style::wash_surface()))
+                .active(|s| s.bg(style::line_border()))
+                .text_color(style::color(ColorRole::Text))
+                .child(
+                    text(label)
+                        .modern_type(typography::MOBILE_SEGMENT)
+                        .font_weight(weight::MEDIUM)
+                        .text_color(style::color(ColorRole::Text))
+                        .truncate(),
+                );
+        }
+
+        style::press_feedback(btn, motion::PRESS_SCALE).into_element()
+    };
+
+    let actions = dynamic(move || {
+        revision.get();
+        let f = frame.borrow();
+        let all_entries = f.state.add_menu_entries();
+        let mut items: Vec<EmptyAction> = Vec::new();
+        let has_primary = all_entries
+            .iter()
+            .any(|(_, e)| e.section == AddMenuSection::Primary);
+        let selected_entries: Vec<_> = if has_primary {
+            all_entries
+                .into_iter()
+                .filter(|(_, e)| e.section == AddMenuSection::Primary)
+                .collect()
+        } else {
+            all_entries
+        };
+        if !selected_entries.is_empty() {
+            for (kind, entry) in selected_entries {
+                let label = match entry.id {
+                    "create-session" => {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewSession, &[]))
+                    }
+                    "open-terminal" => {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNewTerminal, &[]))
+                    }
+                    _ => locale.with(|i| i.borrow_mut().render(&entry.label)),
+                };
+                items.push(EmptyAction::AddMenu {
+                    kind,
+                    id: entry.id,
+                    icon: entry.icon,
+                    label,
+                    disabled: entry.disabled,
+                });
+            }
+        } else {
+            for (descriptor, resource) in f.state.tiling_launch_items() {
+                let label = locale.with(|i| match descriptor.label {
+                    Some(id) => i.borrow_mut().tr(id, &[]),
+                    None => descriptor.kind.to_owned(),
+                });
+                items.push(EmptyAction::TilingLaunch {
+                    icon: descriptor.icon.unwrap_or("plus"),
+                    label,
+                    resource,
+                });
+            }
+        }
+        drop(f);
+
+        if items.is_empty() {
+            return view().into_element();
+        }
+        let mut iter = items.into_iter();
+        let first = iter.next().expect("non-empty actions");
+        let rest: Vec<EmptyAction> = iter.collect();
+        let mut stack = view()
+            .flex_col()
+            .items_center()
+            .w_full()
+            .max_w(px(320.0))
+            .mt(px(space::MOBILE_GROUP_GAP))
+            .gap(px(space::MOBILE_SECTION_GAP))
+            .child(make_action_button(
+                "mobile-empty-primary-action",
+                true,
+                first,
+                sink.clone(),
+            ));
+        if !rest.is_empty() {
+            let mut row = view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .gap(px(space::MOBILE_TOOLBAR_GAP));
+            for action in rest {
+                row = row.child(make_action_button(
+                    "mobile-empty-secondary-action",
+                    false,
+                    action,
+                    sink.clone(),
+                ));
+            }
+            stack = stack.child(row);
+        }
+        stack.into_element()
+    });
+
+    octarium_ui_kit::surface::empty_state(
+        "layout-dashboard",
+        move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNoOpenTabs, &[])),
+        move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceNoOpenTabsDetail, &[])),
+    )
+    .test_id("mobile-empty-workspace")
+    .pb(move || px(safe_area().bottom.0 + space::XL))
+    .child(actions)
+    .into_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_new_tab_sheet_page(
     frame: Rc<RefCell<WorkspaceFrame>>,
@@ -997,9 +1282,9 @@ fn render_new_tab_sheet_page(
         .flex_none()
         .items_center()
         .justify_between()
-        .px(px(space::MD))
-        .pt(px(space::XS))
-        .pb(px(space::SM))
+        .px(px(space::MOBILE_PAGE_X))
+        .pt(px(space::SM))
+        .pb(px(space::MOBILE_SECTION_GAP))
         .child(
             view()
                 .flex_row()
@@ -1090,9 +1375,9 @@ fn render_new_tab_sheet_page(
                     .flex_col()
                     .w_full()
                     .min_w(px(0.0))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .gap(px(space::XXS))
+                    .px(px(space::MOBILE_PAGE_X))
+                    .py(px(space::MOBILE_SECTION_GAP))
+                    .gap(px(space::MOBILE_LIST_GAP))
                     .children(rows),
             ),
         )
@@ -2272,7 +2557,7 @@ fn mobile_popover_add_rows(
                     .w_full()
                     .min_w(px(0.0))
                     .min_h(px(dimension::MOBILE_ROW_HEIGHT))
-                    .px(px(space::SM + 2.0))
+                    .px(px(space::MOBILE_ROW_INSET_X))
                     .gap(px(space::SM + 2.0))
                     .items_center()
                     .justify_start()

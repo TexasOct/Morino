@@ -925,8 +925,8 @@ pub fn files_tree_row() -> View {
                 |s| {
                     s.h(auto())
                         .min_h(px(dimension::MOBILE_ROW_HEIGHT))
-                        .gap(px(space::SM))
-                        .px(px(space::SM))
+                        .gap(px(space::SM + 2.0))
+                        .px(px(space::SM + 2.0))
                         .modern_type(typography::MOBILE_UI)
                         .rounded(px(shape::MOBILE_ROW))
                         .border_curve(BorderCurve::Continuous)
@@ -1121,10 +1121,10 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                     .rounded_t(px(shape::MOBILE_SHEET))
                     .rounded_b(px(0.0))
                     .border_curve(mobile_border_curve())
-                    .pt(px(space::MD))
-                    .px(px(space::MD))
+                    .pt(px(space::MOBILE_SECTION_GAP))
+                    .px(px(space::MOBILE_PAGE_X))
                     .pb_safe_area_plus(px(space::LG))
-                    .gap(px(space::SM));
+                    .gap(px(space::MOBILE_LIST_GAP));
             }
             s.modern_menu_card()
                 .w(px(popup_width))

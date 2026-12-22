@@ -78,6 +78,50 @@ mod tests {
             "a report that cannot hold the card must not squeeze it: {runner:?}"
         );
     }
+
+    #[component]
+    fn LoaderNoticeFixture() -> impl IntoElement {
+        card(360.0).child(notice("loader-circle", || "Loading".into(), ColorRole::Muted))
+    }
+
+    #[test]
+    fn loader_notice_mounts_on_desktop_and_mobile() {
+        for (window, os, idiom) in [
+            (
+                Size::new(px(1200.0), px(800.0)),
+                nsh_core::platform::Os::MacOs,
+                nsh_core::platform::Idiom::Desktop,
+            ),
+            (
+                Size::new(px(402.0), px(844.0)),
+                nsh_core::platform::Os::Ios,
+                nsh_core::platform::Idiom::Phone,
+            ),
+        ] {
+            let mut core = Core::new(ApproxTextEngine, window);
+            core.set_environment(nsh_core::element::Environment {
+                window,
+                os,
+                idiom,
+                ..Default::default()
+            });
+            core.set_components(nsh_base::registry());
+            core.mount_root(&Root::new::<LoaderNoticeFixture>(|| ()));
+            let mut saw_text = false;
+            for _ in 0..8 {
+                core.run_component_tasks();
+                let Some(batch) = core.commit() else { continue };
+                for item in batch.items {
+                    if let MountItem::Text { text, .. } = item
+                        && text.text == "Loading"
+                    {
+                        saw_text = true;
+                    }
+                }
+            }
+            assert!(saw_text, "loader notice should mount on {os:?}");
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -153,16 +197,24 @@ pub fn backdrop() -> View {
 
 /// Modal card surface with consistent elevation, rounded corners, and viewport caps.
 pub fn card(width: f32) -> View {
-    let enter = motion().entering(
+    let mobile = style::is_mobile_layout();
+    let enter = motion().entering(if mobile {
+        MotionSpec::new(
+            KeyframeTiming::new(motion::DRAWER_ENTER_MS)
+                .easing(Easing::Bezier(0.22, 1.0, 0.36, 1.0)),
+        )
+        .values(MotionChannel::Opacity, [0.0, 1.0])
+        .values(MotionChannel::TranslateY, [56.0, 0.0])
+    } else {
         MotionSpec::new(
             KeyframeTiming::new(motion::DIALOG_ENTER_MS)
                 .easing(Easing::Bezier(0.22, 1.0, 0.36, 1.0)),
         )
         .values(MotionChannel::Opacity, [0.0, 1.0])
         .values(MotionChannel::TranslateY, [motion::DIALOG_ENTER_Y, 0.0])
-        .values(MotionChannel::Scale, [motion::DIALOG_ENTER_SCALE, 1.0]),
-    );
-    view()
+        .values(MotionChannel::Scale, [motion::DIALOG_ENTER_SCALE, 1.0])
+    });
+    let mut surface = view()
         .relative()
         .flex_col()
         .w(px(width))
@@ -187,7 +239,7 @@ pub fn card(width: f32) -> View {
                     if keyboard_height().0 > 0.0 {
                         px(space::MD)
                     } else {
-                        px(safe_area().bottom.0.max(space::MD))
+                        px(safe_area().bottom.0.max(space::MOBILE_PAGE_X))
                     }
                 })
         })
@@ -197,8 +249,30 @@ pub fn card(width: f32) -> View {
         )
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
-        .overflow_hidden()
-        .bind_motion(&enter)
+        .overflow_hidden();
+    if !reduce_motion() {
+        surface = surface.bind_motion(&enter);
+    }
+    if mobile {
+        surface = surface.child(
+            view()
+                .flex_none()
+                .w_full()
+                .pt(px(space::SM))
+                .pb(px(space::XXS))
+                .items_center()
+                .justify_center()
+                .child(
+                    view()
+                        .w(px(dimension::MOBILE_SHEET_HANDLE_WIDTH))
+                        .h(px(dimension::MOBILE_SHEET_HANDLE_HEIGHT))
+                        .rounded_full()
+                        .bg(style::line_border())
+                        .accessibility_elements_hidden(true),
+                ),
+        );
+    }
+    surface
 }
 
 pub fn marker(icon: &str) -> View {
@@ -207,6 +281,13 @@ pub fn marker(icon: &str) -> View {
 
 fn marker_with_tone(icon: &str, tone: Option<ColorRole>) -> View {
     let glyph = style::adaptive_icon(icon, dimension::ICON, dimension::MOBILE_ICON_MD)
+        .style_when(
+            {
+                let spinning = icon == "loader-circle";
+                move || spinning && style::animations_active()
+            },
+            |s| s.animate_spin(),
+        )
         .accessibility_elements_hidden(true);
     let glyph = match tone {
         Some(tone) => glyph.text_color(style::color(tone)),
@@ -265,6 +346,9 @@ pub fn actions() -> View {
         .justify_end()
         .flex_wrap()
         .gap(px(space::SM))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_TOOLBAR_GAP))
+        })
 }
 
 pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {

@@ -139,7 +139,7 @@ pub(super) fn search_bar(
             |s| {
                 s.min_h(|| px(style::mobile_touch_target()))
                     .px(px(space::MD))
-                    .gap(px(space::SM))
+                    .gap(px(space::SM + 2.0))
             },
         )
         .px(px(space::SM))
@@ -187,6 +187,10 @@ pub(super) fn search_results(
         .flex_1()
         .min_w(px(0.0))
         .gap(px(space::XS))
+        .style_when(
+            move || compact.get(),
+            |s| s.gap(px(space::MOBILE_SECTION_GAP)),
+        )
         .child(when(
             move || no_matches.get(),
             move || {
@@ -209,6 +213,10 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.gap(px(space::MOBILE_LIST_GAP)),
+                    )
                     .child(search_group_heading(move || {
                         tr(copy, MessageId::NavigatorSearchGroupWorkspaces)
                     }))
@@ -254,6 +262,10 @@ pub(super) fn search_results(
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(2.0))
+                    .style_when(
+                        move || compact.get(),
+                        |s| s.gap(px(space::MOBILE_LIST_GAP)),
+                    )
                     .child(search_group_heading(move || {
                         tr(copy, MessageId::NavigatorSearchGroupSessions)
                     }))
@@ -336,6 +348,9 @@ fn workspace_result_row(
             move || compact.get(),
             |s| {
                 s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .px(px(space::MOBILE_ROW_INSET_X))
+                    .py(px(space::MOBILE_ROW_INSET_Y))
+                    .gap(px(space::MOBILE_ROW_TEXT_GAP))
                     .modern_type(typography::MOBILE_UI)
             },
         )
@@ -366,6 +381,7 @@ fn workspace_result_row(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
+                .style_when(move || compact.get(), |s| s.gap(px(space::SM)))
                 .child(
                     style::adaptive_icon(
                         icon_name,
@@ -416,6 +432,9 @@ fn session_result_row(
             move || compact.get(),
             |s| {
                 s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                    .px(px(space::MOBILE_ROW_INSET_X))
+                    .py(px(space::MOBILE_ROW_INSET_Y))
+                    .gap(px(space::MOBILE_ROW_TEXT_GAP))
                     .modern_type(typography::MOBILE_UI)
             },
         )
@@ -446,6 +465,7 @@ fn session_result_row(
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(space::XS))
+                .style_when(move || compact.get(), |s| s.gap(px(space::SM)))
                 .child(when(
                     move || has_status.get(),
                     move || view().flex_none().child(style::status_light(status)),

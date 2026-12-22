@@ -33,9 +33,10 @@ pub(super) fn local_row(
     });
     let pair_state = state.clone();
     item_card()
-        .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
-        .border(px(0.0))
-        .bg(style::neutral(style::surface::BADGE))
+        .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .bg(style::surface_tint())
         .gap(px(space::SM))
         .test_id("host-manager-local")
         .child(
@@ -75,13 +76,16 @@ pub(super) fn local_row(
         )
         .child(
             dialog::actions()
-                .child(action(
-                    copy,
-                    MessageId::NavigatorHostDetails,
-                    blocked,
-                    move || manager.busy.get(),
-                    move || manager.inspect(HostTarget::Local),
-                ))
+                .child(
+                    action(
+                        copy,
+                        MessageId::NavigatorHostDetails,
+                        blocked,
+                        move || manager.busy.get(),
+                        move || manager.inspect(HostTarget::Local),
+                    )
+                    .test_id("host-local-details"),
+                )
                 .child(when(
                     move || online.get(),
                     move || {
@@ -132,9 +136,10 @@ pub(super) fn attached_row(
         move || {
             let pair_state = state.clone();
             item_card()
-                .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
-                .border(px(0.0))
-                .bg(style::neutral(style::surface::BADGE))
+                .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                .border(px(dimension::BORDER))
+                .border_color(style::surface_border())
+                .bg(style::surface_tint())
                 .child(
                     text(move || {
                         model.with(|m| {
@@ -266,9 +271,10 @@ pub(super) fn profile_list(
                             })
                         });
                         item_card()
-                            .adaptive_rounded(shape::MEDIA, shape::MOBILE_CARD)
-                            .border(px(0.0))
-                            .bg(style::neutral(style::surface::BADGE))
+                            .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+                            .border(px(dimension::BORDER))
+                            .border_color(style::surface_border())
+                            .bg(style::surface_tint())
                             .gap(px(space::SM))
                             .child(
                                 view()
@@ -455,6 +461,7 @@ pub(super) fn profile_list(
             )
             .into_element()
     })
+    .child(style::divider())
     .child(
         dialog::actions()
             .child(with_availability(

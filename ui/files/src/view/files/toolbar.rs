@@ -153,6 +153,9 @@ pub(super) fn toolbar(
                 octarium_ui_kit::row::pane_toolbar()
                     .py(px(space::SM))
                     .gap(px(space::XXS))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.py(px(space::MOBILE_SECTION_GAP)).gap(px(space::XS))
+                    })
                     .child(
                         octarium_ui_kit::occlusion::menu()
                             .placement(Placement::Bottom)
@@ -380,7 +383,21 @@ pub(super) fn toolbar(
                             .on_press(move || {
                                 dispatch.with(|dispatch| dispatch(FilesAction::Refresh))
                             })
-                            .child(small("refresh-cw")),
+                            .child(
+                                style::adaptive_icon(
+                                    "refresh-cw",
+                                    style::dimension::FILE_TREE_ICON,
+                                    style::dimension::MOBILE_ICON_MD,
+                                )
+                                .style_when(
+                                    move || {
+                                        model.with(|m| m.files().loading.is_some())
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
+                                .accessibility_elements_hidden(true),
+                            ),
                     )
             },
         ))

@@ -313,8 +313,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .flex_none()
                 .items_center()
                 .justify_between()
-                .px(px(space::SM))
-                .py(px(space::XS))
+                .px(px(space::MOBILE_PAGE_X))
+                .py(px(space::SM))
                 .child(
                     view()
                         .flex_row()
@@ -478,9 +478,9 @@ fn overview_body(
             .flex_col()
             .w_full()
             .min_w(px(0.0))
-            .px(px(space::LG))
-            .py(px(space::MD))
-            .gap(px(space::MD))
+            .px(px(space::MOBILE_PAGE_X))
+            .py(px(space::MOBILE_SECTION_GAP))
+            .gap(px(space::MOBILE_SECTION_GAP))
             .child(dynamic(move || {
                 let Some(data) = settings.get() else {
                     return view().into_element();
@@ -1304,11 +1304,15 @@ fn choice_list_body(
                 .flex_col()
                 .w_full()
                 .min_w(px(0.0))
-                .px(px(space::LG))
-                .py(px(space::SM))
-                .gap(px(space::SM));
+                .px(px(space::MOBILE_PAGE_X))
+                .py(px(space::MOBILE_SECTION_GAP))
+                .gap(px(space::MOBILE_SECTION_GAP));
             for (group_label, choices) in groups {
-                let mut section = view().flex_col().w_full().min_w(px(0.0));
+                let mut section = view()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(space::MOBILE_LIST_GAP));
                 if show_group_headers && let Some(label) = group_label {
                     section = section.child(
                         text(label)
@@ -1365,10 +1369,10 @@ fn choice_list_body(
                             .items_center()
                             .w_full()
                             .min_w(px(0.0))
-                            .min_h(px(style::mobile_touch_target()))
-                            .px(px(space::SM))
-                            .py(px(space::XS))
-                            .gap(px(space::SM))
+                            .min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                            .px(px(space::MOBILE_ROW_INSET_X))
+                            .py(px(space::MOBILE_ROW_INSET_Y))
+                            .gap(px(space::SM + 2.0))
                             .rounded(px(shape::MOBILE_ROW))
                             .border_curve(style::mobile_border_curve())
                             .bg(if selected {

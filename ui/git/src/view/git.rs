@@ -665,6 +665,12 @@ pub fn git_panel_localized(
         .px(px(dimension::FILE_TREE_INSET_X))
         .pb(px(space::SM))
         .gap(px(space::SM))
+        .style_when(style::is_mobile_layout, |s| {
+            s.px(px(space::MOBILE_PAGE_X))
+                .pt(px(space::SM))
+                .pb(move || px(safe_area().bottom.0.max(space::MOBILE_GROUP_GAP)))
+                .gap(px(space::MOBILE_SECTION_GAP))
+        })
         .child(when(
             move || {
                 // Presence without a repository needs guidance,
@@ -736,6 +742,9 @@ pub fn git_panel_localized(
                 .w_full()
                 .min_w(px(0.0))
                 .px(px(dimension::FILE_TREE_INSET_X))
+                .style_when(style::is_mobile_layout, |s| {
+                    s.px(px(space::MOBILE_PAGE_X))
+                })
                 .child(each(
                     move || bound.get().into_iter().collect::<Vec<_>>(),
                     |row| HistoryIdentity(row.0.clone(), row.2.clone()),
@@ -882,6 +891,11 @@ pub fn git_panel_localized(
                                             .min_w(px(0.0))
                                             .px(px(space::SM))
                                             .py(px(space::XS))
+                                            .style_when(style::is_touch_layout, |s| {
+                                                s.px(px(space::MD))
+                                                    .py(px(space::SM))
+                                                    .gap(px(space::XS))
+                                            })
                                             .rounded(px(style::shape::CONTROL))
                                             .bg(style::wash_surface())
                                             .border(px(dimension::BORDER))
@@ -1025,6 +1039,11 @@ pub fn git_panel_localized(
             .w_full()
             .px(px(dimension::FILE_TREE_INSET_X))
             .py(px(space::XS))
+            .style_when(style::is_mobile_layout, |s| {
+                s.px(px(space::MOBILE_PAGE_X))
+                    .pt(px(space::SM))
+                    .pb(move || px(safe_area().bottom.0.max(space::MOBILE_GROUP_GAP)))
+            })
             .style_when(move || !model.with(|m| m.log_has_older), |s| s.hidden())
             .child(
                 octarium_ui_kit::button::labeled_button(
@@ -1082,7 +1101,11 @@ pub fn git_panel_localized(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(if is_mobile { space::XS } else { space::XXS }))
+                .gap(px(if is_mobile {
+                    space::MOBILE_TOOLBAR_GAP
+                } else {
+                    space::XXS
+                }))
                 .child(when(move || displayed_repository(&model), {
                     move || {
                         view()
@@ -1190,32 +1213,72 @@ pub fn git_panel_localized(
                     }
                 }))
                 .child(
-                    tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
-                        })
-                        .disabled(move || disabled.get())
-                        .on_press(move || {
-                            if disabled.get_untracked() {
-                                return;
-                            }
-                            let view = model.with_untracked(|m| m.clone());
-                            if let Some(scope) = view.scope {
-                                // Presence and history are separate reads; a
-                                // missing repository must not submit a history
-                                // read that can only fail.
-                                let action = if matches!(view.presence, GitPresence::Repository) {
-                                    GitAction::Observe
-                                } else {
-                                    GitAction::Probe
-                                };
-                                let _ = refresh(GitIntent {
-                                    scope,
-                                    generation: view.generation,
-                                    action,
-                                });
-                            }
-                        }),
+                    style::press_feedback(
+                        nsh_base::button()
+                            .flex_none()
+                            .w(px(dimension::DENSE_CONTROL_HEIGHT))
+                            .h(px(dimension::DENSE_CONTROL_HEIGHT))
+                            .style_when(style::is_touch_layout, |s| {
+                                s.w(|| px(style::mobile_touch_target()))
+                                    .h(|| px(style::mobile_touch_target()))
+                                    .rounded(px(style::shape::MOBILE_CONTROL))
+                            })
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(style::shape::CONTROL))
+                            .text_color(style::color(ColorRole::Muted))
+                            .hover(|s| {
+                                s.bg(style::wash_surface())
+                                    .text_color(style::color(ColorRole::Text))
+                            })
+                            .active(|s| s.bg(style::raised_surface()))
+                            .focus_visible(|s| {
+                                s.outline(px(dimension::FOCUS_RING))
+                                    .outline_color(style::color(ColorRole::Focus))
+                            })
+                            .accessibility_label(move || Some(tr(copy, MessageId::GitRefresh).into()))
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+                            })
+                            .disabled(move || disabled.get())
+                            .on_press(move || {
+                                if disabled.get_untracked() {
+                                    return;
+                                }
+                                let view = model.with_untracked(|m| m.clone());
+                                if let Some(scope) = view.scope {
+                                    // Presence and history are separate reads; a
+                                    // missing repository must not submit a history
+                                    // read that can only fail.
+                                    let action = if matches!(view.presence, GitPresence::Repository) {
+                                        GitAction::Observe
+                                    } else {
+                                        GitAction::Probe
+                                    };
+                                    let _ = refresh(GitIntent {
+                                        scope,
+                                        generation: view.generation,
+                                        action,
+                                    });
+                                }
+                            })
+                            .child(
+                                style::adaptive_icon(
+                                    "refresh-cw",
+                                    dimension::GIT_TOOLBAR_ICON,
+                                    dimension::MOBILE_ICON_MD,
+                                )
+                                .style_when(
+                                    move || {
+                                        model.with(|m| m.loading || m.overview_pending)
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
+                                )
+                                .accessibility_elements_hidden(true),
+                            ),
+                        style::motion::ICON_PRESS_SCALE,
+                    ),
                 )
                 .child(when(
                     move || has_tile && displayed_repository(&model),
@@ -1261,7 +1324,10 @@ pub fn git_panel_localized(
                         .items_center()
                         .min_h(px(dimension::CONTROL_HEIGHT))
                         .style_when(style::is_mobile_layout, |s| {
-                            s.pt(px(space::SM)).gap(px(space::SM))
+                            s.px(px(space::MOBILE_PAGE_X))
+                                .pt(px(space::MOBILE_SECTION_GAP))
+                                .pb(px(space::XS))
+                                .gap(px(space::SM))
                         })
                         .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                         .gap(px(space::XS))
@@ -1306,9 +1372,11 @@ pub fn git_panel_localized(
                             .modern_secondary()
                             .style_when(style::is_mobile_layout, |s| {
                                 s.modern_type(typography::MOBILE_META)
-                                    .pl(px(dimension::INSPECTOR_HEADER_INSET_X
+                                    .px(px(space::MOBILE_PAGE_X))
+                                    .pl(px(space::MOBILE_PAGE_X
                                         + dimension::MOBILE_ICON_MD
                                         + space::SM))
+                                    .pb(px(space::SM))
                             })
                             .text_color(style::color(style::ColorRole::Quiet))
                             .truncate()
@@ -1325,8 +1393,8 @@ pub fn git_panel_localized(
                         .flex_none()
                         .w_full()
                         .min_w(px(0.0))
-                        .px(px(dimension::INSPECTOR_HEADER_INSET_X))
-                        .pb(px(space::SM))
+                        .px(px(space::MOBILE_PAGE_X))
+                        .pb(px(space::MOBILE_SECTION_GAP))
                         .child(mobile_actions(true))
                 }))
                 .child(when(move || displayed_repository(&model), {
@@ -1344,6 +1412,10 @@ pub fn git_panel_localized(
                             .gap(px(space::XS))
                             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                             .pb(px(space::SM))
+                            .style_when(style::is_mobile_layout, |s| {
+                                s.px(px(space::MOBILE_PAGE_X))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            })
                             .child(
                                 octarium_ui_kit::control::segmented_track()
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))

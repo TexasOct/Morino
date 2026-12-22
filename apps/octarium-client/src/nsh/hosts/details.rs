@@ -4,8 +4,12 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::badge::{connection_dot, count_badge};
 use octarium_ui_kit::button::with_availability;
-use octarium_ui_kit::style::{ModernStyled, typography};
+use octarium_ui_kit::style::{
+    self, ColorRole, ModernStyled, dimension, motion, shape, space, typography, weight,
+};
+use octarium_ui_kit::surface::item_card;
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_workspace::{
     hosts::{HostConnectionPhase, host_connection_phase},
@@ -124,18 +128,53 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     },
                 )
             });
-        let mut body = body
-            .child(text(name.clone()).modern_type(typography::HEADING))
-            .child(text(localize(copy, status(row))).modern_secondary());
         let connected = row.is_some_and(|r| r.connected);
         let connecting = row.is_some_and(|r| r.connecting);
         let startup = row.is_some_and(|row| row.primary);
+        let mut hero = item_card()
+            .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+            .border(px(dimension::BORDER))
+            .border_color(style::surface_border())
+            .bg(style::surface_tint())
+            .gap(px(space::SM))
+            .style_when(style::is_touch_layout, |s| {
+                s.gap(px(space::MOBILE_SECTION_GAP))
+            })
+            .child(
+                view()
+                    .flex_col()
+                    .gap(px(space::XXS))
+                    .child(
+                        text(name.clone())
+                            .modern_type(typography::HEADING)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_BAR_TITLE)
+                            })
+                            .font_weight(weight::STRONG)
+                            .text_color(style::color(ColorRole::Text))
+                            .truncate(),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(dimension::DETAIL_GAP))
+                            .child(connection_dot(move || connected))
+                            .child(
+                                text(localize(copy, status(row)))
+                                    .modern_secondary()
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.modern_type(typography::MOBILE_META)
+                                    }),
+                            ),
+                    ),
+            );
         match &target {
             HostTarget::Local | HostTarget::Attached => {
                 let retry = state.link.connection.clone();
                 let edit_target = target.clone();
                 let retry_name = name.clone();
-                body = body
+                hero = hero
                     .child(
                         text(localize(copy, MessageId::NavigatorHostPrivateConnection))
                             .modern_secondary(),
@@ -223,7 +262,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                         .and_then(|r| r.hostname.clone())
                         .unwrap_or_else(|| name.clone());
                     let can_pair = connected && row.is_some_and(|r| r.can_manage_pairing);
-                    body = body.child(
+                    hero = hero.child(
                         dialog::actions()
                             .child(action(
                                 copy,
@@ -315,6 +354,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 }
             }
         }
+        let mut body = body.child(hero);
         if matches!(target, HostTarget::Local) {
             body = body.child(
                 manager
@@ -329,28 +369,47 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             let current_device_id = row
                 .and_then(|r| r.endpoint.paired_device_id())
                 .map(str::to_owned);
-            body = body.child(manager.host_pairing.paired_devices_section(
-                state,
-                current_device_id,
-                copy,
-                blocked,
-                None,
-            ));
+            body = body.child(style::divider()).child(
+                manager.host_pairing.paired_devices_section(
+                    state,
+                    current_device_id,
+                    copy,
+                    blocked,
+                    None,
+                ),
+            );
         }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {
             body = body.child(text(error.clone()).modern_secondary());
         }
         let archived = manager.show_archived.get();
-        body = body.child(
-            text(localize(
-                copy,
-                if archived {
-                    MessageId::NavigatorHostArchivedProjects
-                } else {
-                    MessageId::NavigatorProjects
-                },
-            ))
-            .modern_type(typography::HEADING),
+        let project_count = row
+            .filter(|r| r.registry_version.is_some())
+            .map(|r| r.projects.iter().filter(|p| p.archived == archived).count());
+        body = body.child(style::divider()).child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::SM))
+                .child(
+                    text(localize(
+                        copy,
+                        if archived {
+                            MessageId::NavigatorHostArchivedProjects
+                        } else {
+                            MessageId::NavigatorProjects
+                        },
+                    ))
+                    .modern_type(typography::HEADING)
+                    .style_when(style::is_touch_layout, |s| {
+                        s.modern_type(typography::MOBILE_UI)
+                            .font_weight(weight::STRONG)
+                    }),
+                )
+                .child(when(
+                    move || project_count.is_some(),
+                    move || count_badge(move || project_count.unwrap_or(0).to_string()),
+                )),
         );
         if let Some(row) = row.filter(|r| r.registry_version.is_some()) {
             if !connected {
@@ -381,17 +440,91 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     .modern_secondary(),
                 );
             }
-            body = body.children(projects.into_iter().map(|project| {
-                let target = target.clone();
-                let id = project.id.clone();
-                with_availability(
-                    dialog::action("folder", Action::Neutral)
-                        .disabled(blocked)
-                        .on_press(move || manager.show(Page::Project(target.clone(), id.clone())))
-                        .child(text(project.title.clone()).truncate()),
-                    computed(move || manager.busy.get()),
-                )
-            }));
+            if !projects.is_empty() {
+                let mut list = view().flex_col().w_full().gap(px(space::XS));
+                for project in projects {
+                    let target = target.clone();
+                    let id = project.id.clone();
+                    let title = project.title.clone();
+                    let label_title = title.clone();
+                    let row_btn = style::press_feedback(
+                        with_availability(
+                            nsh_base::button()
+                                .flex_row()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .min_h(px(dimension::CONTROL_HEIGHT))
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
+                                        .px(px(space::MOBILE_ROW_INSET_X))
+                                })
+                                .px(px(space::MD))
+                                .py(px(space::SM))
+                                .gap(px(space::SM))
+                                .items_center()
+                                .justify_between()
+                                .bg(style::surface_tint())
+                                .border(px(dimension::BORDER))
+                                .border_color(style::surface_border())
+                                .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
+                                .hover(|s| s.bg(style::wash_surface()))
+                                .active(|s| s.bg(style::line_border()))
+                                .focus_visible(|s| {
+                                    s.outline(px(dimension::FOCUS_RING))
+                                        .outline_color(style::color(ColorRole::Focus))
+                                })
+                                .accessibility_label(move || Some(label_title.clone().into()))
+                                .disabled(blocked)
+                                .on_press(move || {
+                                    manager.show(Page::Project(target.clone(), id.clone()))
+                                })
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .items_center()
+                                        .gap(px(space::SM))
+                                        .child(
+                                            style::adaptive_icon(
+                                                "folder",
+                                                dimension::ICON,
+                                                dimension::MOBILE_ICON_MD,
+                                            )
+                                            .flex_none()
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .accessibility_elements_hidden(true),
+                                        )
+                                        .child(
+                                            text(title)
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .modern_type(typography::PROJECT)
+                                                .style_when(style::is_touch_layout, |s| {
+                                                    s.modern_type(typography::MOBILE_UI)
+                                                })
+                                                .text_color(style::color(ColorRole::Text))
+                                                .truncate(),
+                                        ),
+                                )
+                                .child(
+                                    style::adaptive_icon(
+                                        "chevron-right",
+                                        dimension::COMPACT_ICON,
+                                        dimension::MOBILE_ICON_XS,
+                                    )
+                                    .flex_none()
+                                    .text_color(style::color(ColorRole::Quiet))
+                                    .accessibility_elements_hidden(true),
+                                ),
+                            computed(move || manager.busy.get()),
+                        ),
+                        motion::ROW_PRESS_SCALE,
+                    );
+                    list = list.child(row_btn);
+                }
+                body = body.child(list);
+            }
         } else {
             body = body.child(
                 text(localize(
@@ -409,8 +542,9 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             .filter(|r| r.connected && !archived)
             .map(|r| r.key.clone());
         let add_project_trigger = use_context::<AddProjectTrigger>();
-        body.child(
+        body.child(style::divider()).child(
             dialog::actions()
+                .justify_between()
                 .child(action(
                     copy,
                     MessageId::NavigatorHostBack,
@@ -418,35 +552,45 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     move || manager.busy.get(),
                     move || manager.show(Page::List),
                 ))
-                .child(action(
-                    copy,
-                    if archived {
-                        MessageId::NavigatorProjects
-                    } else {
-                        MessageId::NavigatorHostArchivedProjects
-                    },
-                    blocked,
-                    move || manager.busy.get(),
-                    move || {
-                        manager.clear_error();
-                        manager.show_archived.set(!archived);
-                    },
-                ))
                 .child(
-                    add_project_key
-                        .zip(add_project_trigger)
-                        .map(|(host_key, trigger)| {
-                            action(
-                                copy,
-                                MessageId::NavigatorAddProjectFolder,
-                                blocked,
-                                move || manager.busy.get(),
-                                move || {
-                                    manager.close();
-                                    (trigger.0)(Some(host_key.clone()));
-                                },
-                            )
-                        }),
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .style_when(style::is_touch_layout, |s| {
+                            s.gap(px(space::MOBILE_TOOLBAR_GAP))
+                        })
+                        .child(action(
+                            copy,
+                            if archived {
+                                MessageId::NavigatorProjects
+                            } else {
+                                MessageId::NavigatorHostArchivedProjects
+                            },
+                            blocked,
+                            move || manager.busy.get(),
+                            move || {
+                                manager.clear_error();
+                                manager.show_archived.set(!archived);
+                            },
+                        ))
+                        .child(
+                            add_project_key
+                                .zip(add_project_trigger)
+                                .map(|(host_key, trigger)| {
+                                    action(
+                                        copy,
+                                        MessageId::NavigatorAddProjectFolder,
+                                        blocked,
+                                        move || manager.busy.get(),
+                                        move || {
+                                            manager.close();
+                                            (trigger.0)(Some(host_key.clone()));
+                                        },
+                                    )
+                                }),
+                        ),
                 ),
         )
     }

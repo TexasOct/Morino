@@ -498,6 +498,11 @@ impl BrowserChrome {
                         .gap(px(space::XS))
                         .px(px(space::SM))
                         .py(px(space::XS))
+                        .style_when(style::is_touch_layout, |s| {
+                            s.gap(px(space::MOBILE_TOOLBAR_GAP))
+                                .px(px(space::MD))
+                                .py(px(space::SM))
+                        })
                         .border_b(px(dimension::BORDER))
                         .border_color(style::line_border())
                         .child(

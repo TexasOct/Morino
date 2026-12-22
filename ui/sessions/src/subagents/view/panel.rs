@@ -347,6 +347,11 @@ impl Panel {
                                     .flex_col()
                                     .min_w(px(0.0))
                                     .px(px(dimension::AGENT_LIST_INSET_X))
+                                    .style_when(style::is_mobile_layout, |s| {
+                                        s.px(px(space::MOBILE_PAGE_X))
+                                            .py(px(space::MOBILE_SECTION_GAP))
+                                            .gap(px(space::MOBILE_LIST_GAP))
+                                    })
                                     .child(each(
                                         move || self.rows.get(),
                                         |row| (row.identity.clone(), row.generation),
@@ -459,6 +464,11 @@ impl Panel {
                     .px(px(dimension::AGENT_ROW_INSET_X))
                     .py(px(space::SM))
                     .gap(px(dimension::AGENT_TITLE_GAP))
+                    .style_when(style::is_mobile_layout, |s| {
+                        s.px(px(space::MOBILE_ROW_INSET_X))
+                            .py(px(space::MOBILE_ROW_INSET_Y))
+                            .gap(px(space::MOBILE_ROW_TEXT_GAP))
+                    })
                     .style_when(
                         move || selected.get(),
                         |s| {
@@ -527,6 +537,14 @@ impl Panel {
                                     state_icon.get(),
                                     dimension::AGENT_STEP_ICON,
                                     dimension::MOBILE_ICON_SM,
+                                )
+                                .style_when(
+                                    move || {
+                                        row.state == SubagentState::Running
+                                            && !row.attention
+                                            && style::animations_active()
+                                    },
+                                    |s| s.animate_spin(),
                                 )
                                 .text_color(style::color(state_tone(row.state, row.attention)))
                             }))

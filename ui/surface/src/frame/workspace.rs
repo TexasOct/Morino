@@ -800,6 +800,14 @@ impl WorkspaceFrame {
         super::tab_strip::mount_mobile_tab_controls(frame, revision)
     }
 
+    /// Mount the centered mobile empty-workspace guidance view with launch actions.
+    pub fn mount_mobile_empty_workspace(
+        frame: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+    ) -> AnyElement {
+        super::tab_strip::mount_mobile_empty_workspace(frame, revision)
+    }
+
     /// Mount the mobile full-screen right drawer at the shell root so it covers
     /// the top safe area and header bar.
     pub fn mount_mobile_drawer(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
@@ -3222,11 +3230,15 @@ impl WorkspaceFrame {
             .min_h(px(0.0))
             .items_center()
             .px(px(if is_mobile_overlay {
-                space::SM + 2.0
+                space::MOBILE_PAGE_X
             } else {
                 dimension::INSPECTOR_HEADER_INSET_X
             }))
-            .gap(px(space::XS))
+            .gap(px(if is_mobile_overlay {
+                space::MOBILE_TOOLBAR_GAP
+            } else {
+                space::XS
+            }))
             .child(tabs)
             .children(close_sheet);
         if let Some((drag_y, dragging)) = sheet_drag {

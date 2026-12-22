@@ -94,6 +94,9 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
         .w_full()
         .min_w(px(0.0))
         .gap(px(space::XXS))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_ROW_TEXT_GAP))
+        })
         .child(
             view()
                 .flex_row()
@@ -101,6 +104,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> 
                 .min_w(px(0.0))
                 .items_center()
                 .gap(px(7.0))
+                .style_when(style::is_touch_layout, |s| s.gap(px(space::SM)))
                 .child(if project {
                     style::adaptive_icon(
                         "chevron-right",
@@ -192,6 +196,9 @@ fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(space::SM))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_META_GAP))
+        })
         .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
@@ -218,6 +225,9 @@ fn metadata_fact(
         .flex_shrink(1.0)
         .items_center()
         .gap(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.gap(px(space::MOBILE_INLINE_GAP))
+        })
         .text_color(style::color(ColorRole::Muted))
         .style_when(move || value().is_none(), |s| s.hidden())
         .child(

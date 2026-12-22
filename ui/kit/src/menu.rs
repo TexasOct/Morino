@@ -24,7 +24,8 @@ fn menu_item_shell() -> MenuItemElement {
             .modern_type(typography::PICKER_OPTION)
             .style_when(touch_item, |s| {
                 s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
-                    .px(px(space::MD))
+                    .px(px(space::MOBILE_ROW_INSET_X))
+                    .py(px(space::MOBILE_ROW_INSET_Y))
                     .modern_type(typography::MOBILE_UI)
             })
             .text_color(style::color(ColorRole::Body))
@@ -63,7 +64,8 @@ fn menu_item_leading_content(leading: Option<AnyElement>, label_el: impl IntoEle
         .items_center()
         .flex_1()
         .min_w(px(0.0))
-        .gap(px(dimension::PICKER_OPTION_GAP));
+        .gap(px(dimension::PICKER_OPTION_GAP))
+        .style_when(style::is_touch_layout, |s| s.gap(px(space::SM + 2.0)));
     if let Some(leading) = leading {
         content = content.child(leading);
     }
@@ -229,9 +231,9 @@ pub fn fit_menu_popup_style(
             .rounded_t(px(shape::MOBILE_SHEET))
             .rounded_b(px(0.0))
             .border_curve(style::mobile_border_curve())
-            .pt(px(space::MD))
-            .px(px(space::SM))
-            .pb_safe_area_plus(px(space::SM));
+            .pt(px(space::MOBILE_SECTION_GAP))
+            .px(px(space::MOBILE_PAGE_X))
+            .pb_safe_area_plus(px(space::MOBILE_SECTION_GAP));
     }
     let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
     style

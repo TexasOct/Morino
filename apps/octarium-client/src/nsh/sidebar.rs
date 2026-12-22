@@ -582,11 +582,19 @@ pub(in crate::nsh) fn navigation(
                                     .gap(px(space::XS))
                                     .modern_type(typography::MOBILE_HOST)
                                     .font_weight(weight::BRAND)
-                                    .child(crate::nsh::hosts::host_menu_pill(
-                                        host_state.clone(),
-                                        host_filter,
-                                        copy,
-                                    ))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .flex_shrink(1.0)
+                                            .min_w(px(0.0))
+                                            .ml(px(-space::SM))
+                                            .child(crate::nsh::hosts::host_menu_pill(
+                                                host_state.clone(),
+                                                host_filter,
+                                                copy,
+                                            )),
+                                    )
                                     .child(view().flex_1().min_w(px(0.0)))
                                     .child(
                                         style::mobile_close_button("mobile-sidebar-close")
@@ -616,7 +624,13 @@ pub(in crate::nsh) fn navigation(
                         .pt(px(4.0))
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
-                        .style_when(move || compact.get(), |s| s.pt(px(space::XS)))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.pt(px(space::MOBILE_SECTION_GAP))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            },
+                        )
                         .child(when(
                             move || {
                                 (visible.get() || fs_mounted.get()) && active_page.get().is_none()
@@ -635,7 +649,13 @@ pub(in crate::nsh) fn navigation(
                         .px(inset)
                         .pb(px(dimension::DETAIL_GAP))
                         .style_when(move || searching.get(), |s| s.hidden())
-                        .style_when(move || compact.get(), |s| s.pb(px(space::MD)))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.gap(px(space::MOBILE_TOOLBAR_GAP))
+                                    .pb(px(space::MOBILE_SECTION_GAP))
+                            },
+                        )
                         .child(view_switcher(mode, compact, copy))
                         .child(view().flex_1().min_w(px(0.0)))
                         .child(projects::add_project_button(
@@ -729,6 +749,14 @@ pub(in crate::nsh) fn navigation(
                             view()
                                 .flex_col()
                                 .w_full()
+                                .style_when(
+                                    move || compact.get(),
+                                    |s| {
+                                        s.pt(px(space::MOBILE_LIST_GAP))
+                                            .pb(px(space::MOBILE_GROUP_GAP))
+                                            .gap(px(space::MOBILE_LIST_GAP))
+                                    },
+                                )
                                 .style_when(move || searching.get(), |s| s.hidden())
                                 .child(each(
                             move || rows.get(),
@@ -836,6 +864,22 @@ pub(in crate::nsh) fn navigation(
                                     } else {
                                         dimension::WORKSPACE_INDENT
                                     }))
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| {
+                                            s.gap(px(space::MOBILE_ROW_TEXT_GAP))
+                                                .py(px(if is_project {
+                                                    space::SM
+                                                } else {
+                                                    space::MOBILE_ROW_INSET_Y
+                                                }))
+                                                .pl(px(if is_project {
+                                                    space::SM
+                                                } else {
+                                                    space::MOBILE_ROW_INSET_X
+                                                }))
+                                        },
+                                    )
                                     .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
                                     .border(px(dimension::BORDER))
                                     .border_color(AdaptiveColor::TRANSPARENT)
@@ -1050,7 +1094,15 @@ pub(in crate::nsh) fn navigation(
                                     )
                                     .style_when(
                                         move || is_project && index.get() > 0,
-                                        |s| s.pt(px(dimension::SIDEBAR_GROUP_GAP)),
+                                        |s| {
+                                            s.pt(move || {
+                                                px(if compact.get() {
+                                                    space::MOBILE_GROUP_GAP
+                                                } else {
+                                                    dimension::SIDEBAR_GROUP_GAP
+                                                })
+                                            })
+                                        },
                                     )
                                     .accessibility_state(move || AccessibilityState {
                                         expanded: is_project.then(|| row.get().expanded),
@@ -1066,6 +1118,10 @@ pub(in crate::nsh) fn navigation(
                                             .w_full()
                                             .flex_row()
                                             .items_center()
+                                            .style_when(
+                                                move || compact.get(),
+                                                |s| s.gap(px(space::MOBILE_ACTION_GAP)),
+                                            )
                                             .child(view().relative().flex_1().min_w(px(0.0)).on_mouse_enter(
                                                 move |_: &MouseEvent| hovered.set(true),
                                             )
@@ -1081,6 +1137,10 @@ pub(in crate::nsh) fn navigation(
                                                     } else {
                                                         2.0
                                                     }))
+                                                    .style_when(
+                                                        move || compact.get() && !is_project,
+                                                        |s| s.right(px(space::XS)),
+                                                    )
                                                     .items_center()
                                                     .justify_center()
                                                     .style_when(

@@ -549,6 +549,9 @@ fn standard_message(
                     .items_center()
                     .min_w(px(0.0))
                     .gap(px(space::MD))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.gap(px(space::MOBILE_META_GAP))
+                    })
                     .child(header::header(
                         row,
                         disclosures,
@@ -923,6 +926,9 @@ fn standard_message(
                     .min_w(px(0.0))
                     .justify_start()
                     .mt(px(dimension::MESSAGE_COPY_TOP))
+                    .style_when(style::is_touch_layout, |s| {
+                        s.mt(px(space::MOBILE_SECTION_GAP))
+                    })
                     .child(reply::render_copy(reply_selection, current, copy, false))
             },
         ))
@@ -1151,7 +1157,7 @@ fn user_message(
                             .rounded_br(px(style::shape::MESSAGE_TAIL))
                             .style_when(style::is_mobile_layout, |s| {
                                 s.px(px(16.0))
-                                    .py(px(10.0))
+                                    .py(px(12.0))
                                     .modern_type(typography::MOBILE_USER_MESSAGE)
                                     .rounded_tl(px(style::shape::MOBILE_MESSAGE))
                                     .rounded_tr(px(style::shape::MOBILE_MESSAGE))

@@ -231,6 +231,9 @@ pub(super) fn status(
         .flex_none()
         .gap(px(space::XS))
         .p(px(space::XS))
+        .style_when(style::is_touch_layout, |s| {
+            s.p(px(space::MD)).gap(px(space::MOBILE_TOOLBAR_GAP))
+        })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))
         .border_color(style::line_border())

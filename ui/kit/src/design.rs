@@ -812,6 +812,20 @@ pub mod space {
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 24.0;
+    /// Unified mobile spacing & rhythm tokens (4pt/2pt base grid).
+    pub const MOBILE_PAGE_X: f32 = 16.0;
+    pub const MOBILE_COMPOSER_X: f32 = 12.0;
+    pub const MOBILE_COMPOSER_BOTTOM: f32 = 10.0;
+    pub const MOBILE_SECTION_GAP: f32 = 12.0;
+    pub const MOBILE_GROUP_GAP: f32 = 16.0;
+    pub const MOBILE_LIST_GAP: f32 = 4.0;
+    pub const MOBILE_ROW_INSET_X: f32 = 14.0;
+    pub const MOBILE_ROW_INSET_Y: f32 = 10.0;
+    pub const MOBILE_ROW_TEXT_GAP: f32 = 6.0;
+    pub const MOBILE_INLINE_GAP: f32 = 6.0;
+    pub const MOBILE_META_GAP: f32 = 12.0;
+    pub const MOBILE_TOOLBAR_GAP: f32 = 8.0;
+    pub const MOBILE_ACTION_GAP: f32 = 4.0;
 }
 
 pub mod shape {
@@ -826,6 +840,7 @@ pub mod shape {
     pub const MOBILE_INPUT: f32 = 12.0;
     pub const MOBILE_COMPOSER_CONTROL: f32 = 10.0;
     pub const MOBILE_ROW: f32 = 12.0;
+    pub const MOBILE_HEADER_BADGE: f32 = 4.0;
     pub const MOBILE_CARD: f32 = 16.0;
     pub const MOBILE_MEDIA: f32 = 12.0;
     pub const MOBILE_TOOL_GROUP: f32 = 12.0;
@@ -951,6 +966,10 @@ pub mod typography {
     pub const MOBILE_META: TypeRole = TypeRole {
         size: 12.5,
         line_height: 17.0,
+    };
+    pub const MOBILE_HEADER_BADGE: TypeRole = TypeRole {
+        size: 10.5,
+        line_height: 12.0,
     };
     pub const MOBILE_INLINE_CODE: TypeRole = TypeRole {
         size: 13.5,
@@ -1170,7 +1189,8 @@ pub mod dimension {
     pub const MOBILE_ICON_LG: f32 = 20.0;
     pub const MOBILE_BRAND_MARK: f32 = 18.0;
     pub const MOBILE_EMPTY_STATE_ICON: f32 = 32.0;
-    pub const MOBILE_HEADER_BADGE: f32 = 22.0;
+    pub const MOBILE_HEADER_BADGE: f32 = 16.0;
+    pub const MOBILE_HEADER_BADGE_BORDER: f32 = 1.5;
     pub const MOBILE_CLOSE_CIRCLE: f32 = 36.0;
     pub const MOBILE_COMPOSER_CONTEXT_METER: f32 = 20.0;
     pub const MOBILE_COMPOSER_STOP_MARK: f32 = 10.0;
@@ -2016,6 +2036,13 @@ mod tests {
         assert!(dimension::MOBILE_ICON_SM < dimension::MOBILE_ICON_MD);
         assert!(dimension::MOBILE_ICON_MD < dimension::MOBILE_ICON_LG);
         assert_eq!(dimension::MOBILE_HEADER_ICON, dimension::MOBILE_ICON_LG);
+        assert!(dimension::MOBILE_HEADER_BADGE >= 15.0);
+        assert!(dimension::MOBILE_HEADER_BADGE < dimension::MOBILE_HEADER_ICON);
+        assert!(typography::MOBILE_HEADER_BADGE.size < typography::MOBILE_META.size);
+        assert!(
+            typography::MOBILE_HEADER_BADGE.line_height
+                <= dimension::MOBILE_HEADER_BADGE - dimension::MOBILE_HEADER_BADGE_BORDER * 2.0
+        );
         assert!(dimension::MOBILE_ICON_LG < dimension::MOBILE_EMPTY_STATE_ICON);
         assert!(dimension::MOBILE_BRAND_MARK >= dimension::COMPOSER_AGENT_MARK);
         assert!(dimension::MOBILE_CLOSE_CIRCLE >= dimension::DIALOG_CLOSE);
@@ -2030,6 +2057,35 @@ mod tests {
         assert!(typography::MOBILE_CODE.size == typography::MOBILE_INLINE_CODE.size);
         assert!(typography::MOBILE_BAR_SUBTITLE.size == typography::MOBILE_META.size);
         assert!(typography::MOBILE_BAR_TITLE.size > typography::MOBILE_UI.size);
+    }
+
+    #[test]
+    fn mobile_spacing_tokens_follow_grid_and_hierarchy() {
+        for step in [
+            space::MOBILE_PAGE_X,
+            space::MOBILE_COMPOSER_X,
+            space::MOBILE_COMPOSER_BOTTOM,
+            space::MOBILE_SECTION_GAP,
+            space::MOBILE_GROUP_GAP,
+            space::MOBILE_LIST_GAP,
+            space::MOBILE_ROW_INSET_X,
+            space::MOBILE_ROW_INSET_Y,
+            space::MOBILE_ROW_TEXT_GAP,
+            space::MOBILE_INLINE_GAP,
+            space::MOBILE_META_GAP,
+            space::MOBILE_TOOLBAR_GAP,
+            space::MOBILE_ACTION_GAP,
+        ] {
+            assert_eq!(step % 2.0, 0.0, "{step} is off the two-pixel grid");
+        }
+        assert!(space::MOBILE_LIST_GAP < space::MOBILE_ROW_TEXT_GAP);
+        assert!(space::MOBILE_ROW_TEXT_GAP < space::MOBILE_TOOLBAR_GAP);
+        assert!(space::MOBILE_TOOLBAR_GAP < space::MOBILE_SECTION_GAP);
+        assert!(space::MOBILE_SECTION_GAP < space::MOBILE_GROUP_GAP);
+        assert!(space::MOBILE_INLINE_GAP < space::MOBILE_META_GAP);
+        assert!(space::MOBILE_COMPOSER_X < space::MOBILE_PAGE_X);
+        assert!(space::MOBILE_ROW_INSET_Y < space::MOBILE_ROW_INSET_X);
+        assert_eq!(space::MOBILE_ACTION_GAP, space::XS);
     }
 
     #[test]

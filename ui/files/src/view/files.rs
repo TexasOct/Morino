@@ -58,6 +58,11 @@ pub fn files_panel(
         .gap(px(space::XS))
         .px(px(style::dimension::FILE_TREE_INSET_X))
         .pb(px(space::SM))
+        .style_when(style::is_mobile_layout, |s| {
+            s.gap(px(space::SM))
+                .px(px(space::MOBILE_PAGE_X))
+                .pb(move || px(safe_area().bottom.0.max(space::MOBILE_GROUP_GAP)))
+        })
         .style_when(move || !visible.get(), |s| s.hidden())
         .child(contents(model, submit, open, create, copy))
 }

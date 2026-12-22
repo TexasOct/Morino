@@ -117,7 +117,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - 紧凑胶囊按钮（权限/扩展/队列）：`MOBILE_COMPACT_ACTION`（`34pt` 视觉高 + `5pt` 上下透明热区光晕）
   - 对话框主按钮 / 视图切换器 / 添加项目 / 排序胶囊：`MOBILE_DIALOG_ACTION`（`40pt`）
   - 分段控件：`MOBILE_SEGMENT_HEIGHT`（`38pt`）
-  - 顶栏标签计数徽章：`MOBILE_HEADER_BADGE`（`22×22pt`）
+  - 顶栏标签计数徽章：`MOBILE_HEADER_BADGE`（`16pt` 高 / 最小宽 `16pt`、`1.5pt` 描边、`4pt` 圆角、`10.5 / 12pt` 等宽数字，对齐 `20pt` Tabler 图标 `15pt` 光学关键线，外层保持 `44/48pt` 热区）
   - 附件角标移除按钮：`MOBILE_REMOVE_TARGET`（`24pt`）
 - **行高与缩进**：
   - 标准列表/文件树/Git 变更/搜索/标签/选择器选项行：`MOBILE_ROW_HEIGHT`（`48pt`）
@@ -131,7 +131,12 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - 元信息与副标题 `MOBILE_META` / `MOBILE_BAR_SUBTITLE`（`12.5 / 17` & `12.5 / 16.5`）
 - **覆盖范围（可见与不可见页面）**：
   - 可见四页：左抽屉（主机/搜索/视图切换/项目与工作区行/页脚）、主画布（单行顶栏/正文行内代码/回复复制/Composer）、右抽屉 Git（全宽分段 + 独立可横滚工具栏行 + 变更/提交树）、右抽屉 Files（排序胶囊 + 工具栏 + 文件树）
-  - 不可见页面：标签页 Sheet & 新建标签页、Agent/Model/Options Sheet、子代理列表、文件编辑器与查看器、浏览器工具栏与地址栏、设置页、对话框/确认框、弹出菜单与选择器、队列/权限/扩展卡片、空态/加载/错误提示。
+  - 不可见页面：标签页 Sheet & 新建标签页、空工作区居中引导与启动按钮（移动端 `0` 标签不显示桌面草稿 Composer）、Agent/Model/Options Sheet、子代理列表、文件编辑器与查看器、浏览器工具栏与地址栏、设置页、对话框/确认框、弹出菜单与选择器、队列/权限/扩展卡片、空态/加载/错误提示。
+- **移动端间隙与节奏规范（`space::MOBILE_*`，2pt/4pt 网格）**：
+  - 页面与浮层水平外边距：`MOBILE_PAGE_X`（`16pt`，抽屉/Sheet/对话框统一左/右基准线），浮影 Composer 外边距 `MOBILE_COMPOSER_X`（`12pt`）+ 底部呼吸 `MOBILE_COMPOSER_BOTTOM`（`10pt`）
+  - 块级与分组纵向节奏：块间 `MOBILE_SECTION_GAP`（`12pt`，分割线→搜索→工具栏→列表、Sheet 卡片间）、分组间 `MOBILE_GROUP_GAP`（`16pt`，侧栏项目组、设置分区、Git 分组）、相邻列表行间 `MOBILE_LIST_GAP`（`4pt`）
+  - 行内与卡片内边距：标准行/卡片 `MOBILE_ROW_INSET_X` × `MOBILE_ROW_INSET_Y`（`14 × 10pt`），标题与副标题/元信息行距 `MOBILE_ROW_TEXT_GAP`（`6pt`）
+  - 元信息与操作间距：图标与自身文字 `MOBILE_INLINE_GAP`（`6pt`）、不同元信息片段之间 `MOBILE_META_GAP`（`12pt`，如分支与主机名、耗时与复制）、工具栏/页脚/弹窗按钮间 `MOBILE_TOOLBAR_GAP`（`8pt`）、行卡片外缘与外部伴随操作（`+`、拖拽握柄）间 `MOBILE_ACTION_GAP`（`4pt`）。
 
 ### 图标规范
 
@@ -150,7 +155,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - `PICKER_SEARCH_ICON`（`14.25pt`）：选择器搜索框图标
   - `TOP_TAB_ICON` / `PICKER_OPTION_MARK` / `ACTIVITY_ICON`（`15pt`）：顶栏标签、选择器选项品牌标与活动状态图标
   - `ICON` / `COMPOSER_AGENT_MARK` / `COMPOSER_ACTION_ICON`（`16pt`）：通用控件图标、Composer 品牌标与主操作按钮图标
-  - `MOBILE_HEADER_ICON`（`19pt`）：移动端顶栏图标（外层可点击命中区仍须 ≥ `MOBILE_TOUCH` `44pt`）
+  - `MOBILE_HEADER_ICON`（`20pt`）：移动端顶栏图标（外层可点击命中区仍须 ≥ `MOBILE_TOUCH` `44pt`）
   - `EMPTY_STATE_ICON`（`24pt`）：空态主图标
 - **画布与视觉关键线（Optical Keyline）**：
   - 所有内置 SVG 必须采用正方形、原点 `0 0` 的 `viewBox` 并纯矢量绘制；Tabler 与归一化后的 ACP 品牌标统一为 `viewBox="0 0 24 24"`（直接引用的未改动原始品牌标保留其正方形原点 `0 0` 视图框），禁用 `<text>`、`<image>`、`<script>`、`<foreignObject>` 与 `<style>`，且须以 `<svg` 开头（不保留 XML 声明或 DOCTYPE）。

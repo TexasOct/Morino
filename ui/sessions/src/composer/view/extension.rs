@@ -394,7 +394,9 @@ fn card(
         .px(px(dimension::COMPOSER_INSET_X))
         .py(px(space::MD))
         .style_when(style::is_touch_layout, |s| {
-            s.pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+            s.p(px(space::MD))
+                .pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+                .gap(px(space::MOBILE_TOOLBAR_GAP))
         })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
         .border(px(dimension::BORDER))

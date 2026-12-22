@@ -4,7 +4,7 @@ use octarium_api::{commands::QueueItemAction, identity::QueueItemId};
 use octarium_domain::session::queue::QueuePauseReason;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
-    button::{ButtonSize, ButtonTone, button, icon_button},
+    button::{ButtonSize, ButtonTone, button},
     design::FeedbackLevel,
     input::{text_field, yield_keyboard_on_focus},
     style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
@@ -124,6 +124,7 @@ pub(super) fn status(
             })
             .unwrap_or_default()
     });
+    let single = computed(move || rows.with(Vec::len) == 1);
     let paused = computed(move || current.get().is_some_and(|row| row.queue.paused));
     let pause_reason = computed(move || current.get().and_then(|row| row.queue.pause_reason));
     let resumable = computed(move || current.get().is_some_and(|row| row.queue.resumable));
@@ -177,6 +178,11 @@ pub(super) fn status(
             .flex_none()
             .h(px(22.0))
             .min_h(px(22.0))
+            .style_when(style::is_touch_layout, |s| {
+                s.min_w(|| px(style::mobile_touch_target()))
+                    .h(|| px(style::mobile_touch_target()))
+                    .min_h(|| px(style::mobile_touch_target()))
+            })
             .px(px(space::XS))
             .gap(px(space::XXS))
             .accessibility_label(move || {
@@ -232,7 +238,7 @@ pub(super) fn status(
         .gap(px(space::XS))
         .p(px(space::XS))
         .style_when(style::is_touch_layout, |s| {
-            s.p(px(space::MD)).gap(px(space::MOBILE_TOOLBAR_GAP))
+            s.py(px(space::XXS)).gap(px(0.0))
         })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
 
@@ -242,6 +248,10 @@ pub(super) fn status(
         .child(
             view()
                 .test_id("session-queue-header")
+                .style_when(
+                    move || rows.with(|r| matches!(r.as_slice(), [only] if only.card.mutable)),
+                    |s| s.hidden(),
+                )
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -255,15 +265,6 @@ pub(super) fn status(
                         .items_center()
                         .gap(px(space::XS))
                         .min_w(px(0.0))
-                        .child(
-                            style::adaptive_icon(
-                                "list",
-                                dimension::COMPACT_ICON,
-                                dimension::MOBILE_ICON_SM,
-                            )
-                            .text_color(style::color(ColorRole::Quiet))
-                            .accessibility_elements_hidden(true),
-                        )
                         .child(
                             text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
                                 .modern_type(typography::COMPOSER_HINT)
@@ -342,11 +343,16 @@ pub(super) fn status(
                                     let resume_gate = resume_gate.clone();
                                     let resume_avail = resume_avail.clone();
                                     let resume_run = resume_run.clone();
-                                    button(ButtonTone::AccentSoft, ButtonSize::Compact)
+                                    button(ButtonTone::Ghost, ButtonSize::Compact)
                                         .test_id("session-queue-resume")
                                         .flex_none()
                                         .h(px(22.0))
                                         .min_h(px(22.0))
+                                        .style_when(style::is_touch_layout, |s| {
+                                            s.min_w(|| px(style::mobile_touch_target()))
+                                                .h(|| px(style::mobile_touch_target()))
+                                                .min_h(|| px(style::mobile_touch_target()))
+                                        })
                                         .px(px(space::SM))
                                         .gap(px(space::XXS))
                                         .accessibility_label(move || {
@@ -497,8 +503,23 @@ pub(super) fn status(
                                     .bg(AdaptiveColor::TRANSPARENT)
                                     .hover(|s| s.bg(style::color(ColorRole::Hover)))
                                     .test_id("session-queue-row")
+                                    .child(when(
+                                        move || single.get(),
+                                        move || {
+                                            view()
+                                                .flex_none()
+                                                .mr(px(space::XS))
+                                                .tooltip(octarium_ui_kit::menu::tooltip(move || {
+                                                    tr(copy, MessageId::SessionQueueTitle, &[])
+                                                }))
+                                                .child(style::adaptive_icon(
+                                                    "clock", dimension::COMPACT_ICON, dimension::MOBILE_ICON_SM,
+                                                ).text_color(style::color(ColorRole::Quiet)))
+                                        },
+                                    ))
                                     .child(
                                         text(move || capture.get().ordinal.to_string())
+                                            .style_when(move || single.get(), |s| s.hidden())
                                             .modern_type(typography::COMPOSER_HINT)
                                             .tabular_nums()
                                             .text_color(style::color(ColorRole::Quiet))
@@ -549,20 +570,37 @@ pub(super) fn status(
                                             let start_edit_capture = start_edit_capture.clone();
                                             let row_render = row_render.clone();
                                             let initial = initial.clone();
-                                            view()
+                                            let stacked = move || {
+                                                style::is_touch_layout()
+                                                    && !single.get()
+                                                    && window().width.0 <= dimension::COMPOSER_NARROW_COMPACT
+                                            };
+                                            let summary = view()
                                                 .flex_row()
                                                 .items_center()
                                                 .flex_1()
                                                 .min_w(px(0.0))
                                                 .gap(px(space::XXS))
+                                                .style_when(stacked, |s| {
+                                                    s.flex_none().w_full().min_w(percentage(1.0))
+                                                })
                                                 .child(
                                                     nsh_base::button()
+                                                        .test_id("session-queue-summary")
+                                                        .style_when(style::is_touch_layout, |s| {
+                                                            s.min_h(|| px(style::mobile_touch_target()))
+                                                        })
                                                         .flex_1()
                                                         .min_w(px(0.0))
                                                         .items_start()
                                                         .justify_center()
                                                         .accessibility_label(move || {
-                                                            Some(expand_label().into())
+                                                            Some(format!(
+                                                                "{} · {} · {}",
+                                                                tr(copy, MessageId::SessionQueueTitle, &[]),
+                                                                capture.get().card.text,
+                                                                expand_label()
+                                                            ).into())
                                                         })
                                                         .tooltip(octarium_ui_kit::menu::tooltip(
                                                             move || capture.get().card.text,
@@ -637,7 +675,16 @@ pub(super) fn status(
                                                             ))
                                                             .child(spinner(12.0))
                                                     },
-                                                ))
+                                                ));
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .gap(px(space::XXS))
+                                                .style_when(style::is_touch_layout, |s| s.gap(px(0.0)))
+                                                .style_when(stacked, |s| s.flex_wrap().justify_end())
+                                                .child(summary)
                                                 .child(
                                                     action(
                                                         row_render.clone(),
@@ -700,17 +747,7 @@ pub(super) fn status(
                                                             },
                                                         ))
                                                         .child(
-                                                            icon_button(
-                                                                ButtonTone::Ghost,
-                                                                ButtonSize::Compact,
-                                                                "pencil",
-                                                            )
-                                                            .w(px(
-                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
-                                                            ))
-                                                            .h(px(
-                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
-                                                            ))
+                                                            queue_icon("pencil", ColorRole::Muted)
                                                             .accessibility_label(move || {
                                                                 Some(
                                                                     tr(
@@ -846,9 +883,9 @@ pub(super) fn status(
                                                             .min_h(px(
                                                                 dimension::USER_MESSAGE_METADATA_HEIGHT,
                                                             ))
-                                                            .h(px(
-                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
-                                                            ))
+                                                            .style_when(style::is_touch_layout, |s| {
+                                                                s.min_h(|| px(style::mobile_touch_target()))
+                                                            })
                                                             .auto_focus(true)
                                                             .submit_behavior(SubmitBehavior::Submit)
                                                             .placeholder(move || {
@@ -909,14 +946,8 @@ pub(super) fn status(
                                                     ),
                                                 )
                                                 .child(
-                                                    icon_button(
-                                                        ButtonTone::AccentSoft,
-                                                        ButtonSize::Compact,
-                                                        "check",
-                                                    )
+                                                    queue_icon("check", ColorRole::Accent)
                                                     .test_id("session-queue-edit-save")
-                                                    .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                                                    .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
                                                     .accessibility_label(move || {
                                                         Some(
                                                             tr(
@@ -963,14 +994,8 @@ pub(super) fn status(
                                                     }),
                                                 )
                                                 .child(
-                                                    icon_button(
-                                                        ButtonTone::Ghost,
-                                                        ButtonSize::Compact,
-                                                        "close",
-                                                    )
+                                                    queue_icon("close", ColorRole::Muted)
                                                     .test_id("session-queue-edit-cancel")
-                                                    .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                                                    .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
                                                     .accessibility_label(move || {
                                                         Some(
                                                             tr(
@@ -995,6 +1020,22 @@ pub(super) fn status(
         .style_when(move || rows.with(Vec::is_empty), |s| s.hidden())
 }
 
+fn queue_icon(name: &'static str, role: ColorRole) -> nsh_base::ButtonElement {
+    button(ButtonTone::Ghost, ButtonSize::Compact)
+        .px(px(0.0))
+        .w(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .style_when(style::is_touch_layout, |s| {
+            s.w(|| px(style::mobile_touch_target()))
+                .h(|| px(style::mobile_touch_target()))
+        })
+        .child(
+            style::adaptive_icon(name, dimension::COMPACT_ICON, dimension::MOBILE_ICON_SM)
+                .text_color(style::color(role))
+                .accessibility_elements_hidden(true),
+        )
+}
+
 fn action(
     state: Composer,
     capture: Capture,
@@ -1008,10 +1049,10 @@ fn action(
     let avail_capture = capture.clone();
     let disabled_action = action.clone();
     let avail_action = action.clone();
-    let tone = match action {
-        QueueItemAction::SendNow => ButtonTone::AccentSoft,
-        QueueItemAction::Delete => ButtonTone::DangerSoft,
-        _ => ButtonTone::Ghost,
+    let role = match action {
+        QueueItemAction::SendNow => ColorRole::Accent,
+        QueueItemAction::Delete => ColorRole::Danger,
+        _ => ColorRole::Muted,
     };
     let icon_name = match action {
         QueueItemAction::Edit => "pencil",
@@ -1027,9 +1068,7 @@ fn action(
         .flex_none()
         .tooltip(octarium_ui_kit::menu::tooltip(move || tr(copy, label, &[])))
         .child(
-            icon_button(tone, ButtonSize::Compact, icon_name)
-                .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            queue_icon(icon_name, role)
                 .accessibility_label(move || Some(tr(copy, label, &[]).into()))
                 .disabled_style(move |s| {
                     s.opacity(move || {
@@ -2246,6 +2285,95 @@ mod tests {
     }
 
     #[test]
+    fn queue_preserves_summary_and_separate_touch_targets() {
+        use nsh_core::element::Environment;
+        use nsh_core::platform::{Idiom, Os};
+        for (width, os, idiom, target) in [
+            (296.0, Os::Ios, Idiom::Phone, dimension::MOBILE_TOUCH),
+            (320.0, Os::Android, Idiom::Phone, dimension::ANDROID_TOUCH),
+            (390.0, Os::Ios, Idiom::Phone, dimension::MOBILE_TOUCH),
+            (
+                820.0,
+                Os::MacOs,
+                Idiom::Desktop,
+                dimension::COMPACT_CONTROL_HEIGHT,
+            ),
+        ] {
+            for count in [1, 3] {
+                STACK_COUNT.set(Some(count));
+                let size = Size::new(Points(width), Points(600.0));
+                let mut core = Core::new(ApproxTextEngine, size);
+                core.set_components(nsh_base::registry());
+                core.set_environment(Environment {
+                    window: size,
+                    os,
+                    idiom,
+                    ..Default::default()
+                });
+                core.set_content_culling(false);
+                core.mount_root(&Root::new::<Fixture>(|| ()));
+                let mut mount = StackMount::default();
+                mount.collect(&mut core);
+                let (_, model, _) = FIXTURE.take().unwrap();
+                action(&mut core, mount.host, move || {
+                    model.update(|m| m.sessions[0].queue.steering = true)
+                });
+                mount.collect(&mut core);
+                let mut buttons: Vec<(f32, f32)> = vec![];
+                for (id, label) in &mount.labels {
+                    if ![
+                        "Edit queued message",
+                        "Delete queued message",
+                        "Steer now",
+                        "Move up",
+                        "Move down",
+                    ]
+                    .contains(&label.as_str())
+                    {
+                        continue;
+                    }
+                    let b = core.measure(*id).unwrap();
+                    if b.frame.size.width.0 == 0.0 {
+                        continue;
+                    }
+                    assert!(
+                        b.frame.size.width.0 >= target && b.frame.size.height.0 >= target,
+                        "{label} {width} {:?}",
+                        b.frame
+                    );
+                    assert!(
+                        b.page.x.0 >= 0.0 && b.page.x.0 + b.frame.size.width.0 <= width,
+                        "{label} {width} {:?}",
+                        b.page
+                    );
+                    for &(x, y) in &buttons {
+                        assert!(
+                            (b.page.x.0 - x).abs() >= target || (b.page.y.0 - y).abs() >= target
+                        );
+                    }
+                    buttons.push((b.page.x.0, b.page.y.0));
+                }
+                assert_eq!(buttons.len(), count * 3 + (count - 1) * 2);
+                for (id, name) in &mount.test_ids {
+                    let b = core.measure(*id).unwrap();
+                    match name.as_str() {
+                        "session-queue-summary" => assert!(
+                            b.frame.size.width.0 >= 90.0,
+                            "{width} {count} {:?}",
+                            b.frame
+                        ),
+                        "session-queue-header" => {
+                            assert_eq!(b.frame.size.height.0 > 0.0, count > 1)
+                        }
+                        _ => {}
+                    }
+                }
+                STACK_COUNT.set(None);
+            }
+        }
+    }
+
+    #[test]
     fn compact_queue_stack_counts_caps_and_reorders_stable_items_without_visible_action_prose() {
         for count in [0, 1, 3, 12] {
             STACK_COUNT.set(Some(count));
@@ -2367,6 +2495,9 @@ mod tests {
                     let wrapper = mount.parents[id];
                     let display = mount.parents.get(&wrapper).copied().unwrap_or(wrapper);
                     let bar = mount.parents.get(&display).copied().unwrap_or(display);
+                    if count == 1 {
+                        continue;
+                    }
                     let ordinal = (index + 1).to_string();
                     assert!(
                         mount

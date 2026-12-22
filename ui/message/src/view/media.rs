@@ -96,6 +96,8 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                 })
                 .trigger(
                     octarium_ui_kit::button::tile_button(edge)
+                        .border(px(dimension::BORDER))
+                        .border_color(style::line_border())
                         .element_ref(&trigger)
                         .accessibility_label(move || Some(count_label().into()))
                         .w_full()
@@ -376,6 +378,8 @@ fn file_tile(
                 .h(px(edge))
                 .child(
                     octarium_ui_kit::button::tile_button(edge)
+                        .border(px(dimension::BORDER))
+                        .border_color(style::line_border())
                         .element_ref(&trigger)
                         .w_full()
                         .h_full()

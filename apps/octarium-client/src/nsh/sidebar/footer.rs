@@ -192,6 +192,7 @@ pub(super) fn view_switcher(
             ui_button(ButtonTone::Ghost, ButtonSize::Default)
                 .px(px(0.0))
                 .border(px(0.0))
+                .min_h(px(0.0))
                 .w(px(dimension::DIALOG_CLOSE))
                 .h(px(
                     dimension::TITLEBAR_ACTION - 2.0 * dimension::SEGMENTED_TRACK_INSET
@@ -210,14 +211,6 @@ pub(super) fn view_switcher(
                     s.bg(style::color(ColorRole::SelectedRow))
                         .text_color(style::color(ColorRole::Text))
                 })
-                .style_when(
-                    move || mode.get() == value,
-                    |s| s.shadow(style::selected_row_shadows()),
-                )
-                .style_when(
-                    move || mode.get() == value && dark(),
-                    |s| s.shadow(style::selected_row_shadows_for(true)),
-                )
                 .accessibility_label(move || Some(tr(copy, label).into()))
                 .on_press(move || mode.set(value))
                 .child(
@@ -238,7 +231,6 @@ pub(super) fn view_switcher(
             },
         )
         .gap(px(space::XXS))
-        .p(px(dimension::SEGMENTED_TRACK_INSET))
         .child(option(
             Mode::Projects,
             "folder",

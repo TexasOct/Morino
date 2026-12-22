@@ -115,8 +115,6 @@ fn count_pill(count: usize) -> impl IntoElement {
         .py(px(1.0))
         .rounded_full()
         .bg(style::wash_surface())
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(
             text(count.to_string())
                 .modern_type(typography::TOOL_META)
@@ -202,8 +200,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .hover(|s| s.bg(style::wash_surface()))
                 .active(|s| s.bg(style::tile_surface()))
                 .focus_visible(|s| {
-                    s.outline(px(dimension::FOCUS_RING))
-                        .outline_color(style::color(ColorRole::Focus))
+                    s.bg(style::focus_surface())
+                        .text_color(style::color(ColorRole::Text))
                 })
                 .accessibility_label(Some(a11y_label.into()))
                 .on_press(move || {
@@ -292,8 +290,6 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .rounded_b(px(0.0))
                 .border_curve(style::mobile_border_curve())
                 .bg(style::surface_fill(SurfaceRole::Modal))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::surface_edge(SurfaceRole::Modal))
                 .shadow(style::popover_shadows_for(dark()))
                 .overflow_hidden()
         })
@@ -348,8 +344,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                                         })
                                         .active(|s| s.bg(style::line_border()))
                                         .focus_visible(|s| {
-                                            s.outline(px(dimension::FOCUS_RING))
-                                                .outline_color(style::color(ColorRole::Focus))
+                                            s.bg(style::focus_surface())
+                                                .text_color(style::color(ColorRole::Text))
                                         })
                                         .accessibility_label(move || {
                                             Some(tr(copy, MessageId::NavigatorHostBack, &[]).into())
@@ -458,8 +454,6 @@ fn card_shell() -> View {
         .rounded(px(shape::MOBILE_CARD))
         .border_curve(style::mobile_border_curve())
         .bg(style::surface_fill(SurfaceRole::Card))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Card))
         .overflow_hidden()
 }
 
@@ -576,13 +570,11 @@ fn agent_card(
             .rounded(px(shape::MOBILE_CARD))
             .border_curve(style::mobile_border_curve())
             .bg(style::surface_fill(SurfaceRole::Card))
-            .border(px(dimension::BORDER))
-            .border_color(style::surface_edge(SurfaceRole::Card))
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::tile_surface()))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftAgent, &[]).into()))
             .on_press(move || {
@@ -668,13 +660,11 @@ fn model_card(
             .rounded(px(shape::MOBILE_CARD))
             .border_curve(style::mobile_border_curve())
             .bg(style::surface_fill(SurfaceRole::Card))
-            .border(px(dimension::BORDER))
-            .border_color(style::surface_edge(SurfaceRole::Card))
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::tile_surface()))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftModel, &[]).into()))
             .on_press(move || {
@@ -743,8 +733,6 @@ fn thinking_card(
                         .py(px(space::XXS))
                         .rounded_full()
                         .bg(style::selection_surface())
-                        .border(px(dimension::BORDER))
-                        .border_color(style::selection_border())
                         .child(
                             text(active_value_label)
                                 .modern_type(typography::SECONDARY)
@@ -824,8 +812,6 @@ fn thinking_card(
                     .h(px(6.0))
                     .rounded_full()
                     .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
             })
             .range_style(|s| {
                 s.h_full()
@@ -844,8 +830,6 @@ fn thinking_card(
                     .h(px(24.0))
                     .rounded_full()
                     .bg(style::color(ColorRole::ControlThumb))
-                    .border(px(1.5))
-                    .border_color(style::color(ColorRole::Accent))
                     .shadow(style::popover_shadows())
                     .style_when(
                         || !reduce_motion(),
@@ -1213,16 +1197,9 @@ fn choice_list_body(
                         .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
                         .placeholder(move || tr(copy, MessageId::SessionModelSearch, &[]))
                         .bg(style::surface_fill(SurfaceRole::DialogField))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_edge(SurfaceRole::DialogField))
                         .rounded(px(shape::MOBILE_INPUT))
                         .border_curve(style::mobile_border_curve())
-                        .focus(|s| {
-                            s.border_color(style::tint(
-                                ColorRole::Focus,
-                                style::surface::FIELD_FOCUS,
-                            ))
-                        })
+                        .focus(|s| s.bg(style::focus_surface()))
                         .style_when(
                             || !reduce_motion(),
                             |s| {

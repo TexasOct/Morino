@@ -404,8 +404,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                 .gap(px(space::SM))
                                 .px(px(space::LG))
                                 .py(px(space::MD))
-                                .border_b(px(dimension::BORDER))
-                                .border_color(style::surface_border())
+
                                 .on_layout(move |bounds: &Bounds<Points>| {
                                     controls_height.set(bounds.size.height.0);
                                 })
@@ -435,9 +434,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                     .px(px(space::MD))
                                     .min_h(px(dimension::DIALOG_FIELD))
                                     .bg(style::surface_fill(style::SurfaceRole::DialogField))
-                                    .border_color(style::surface_edge(
-                                        style::SurfaceRole::DialogField,
-                                    )),
+                                    ,
                                 )
                                 .child(dynamic(move || {
                                     let fallback = tr(MessageId::CoreUnavailable);
@@ -539,8 +536,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                                     .p(px(space::MD))
                                                     .rounded(px(shape::CARD))
                                                     .bg(style::surface_tint())
-                                                    .border(px(dimension::BORDER))
-                                                    .border_color(style::surface_border())
+
                                                     .child(
                                                         view()
                                                             .flex_col()
@@ -637,7 +633,6 @@ fn archive_host_chip(
         .selected(move || active)
         .selected_style(|s| {
             s.bg(style::selection_surface())
-                .border_color(style::selection_border())
                 .text_color(style::color(ColorRole::Text))
         })
         .on_press(on_press)

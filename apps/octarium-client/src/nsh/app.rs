@@ -417,8 +417,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                             .rounded_b(px(0.0))
                                             .border_curve(BorderCurve::Continuous)
                                             .bg(style::surface_fill(SurfaceRole::Canvas))
-                                            .border_t(px(dimension::BORDER))
-                                            .border_color(style::surface_edge(SurfaceRole::Canvas))
+
                                             .overflow_hidden()
                                     },
                                 )
@@ -476,10 +475,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                                         move || !compact.get(),
                                                         |s| {
                                                             s.rounded(px(shape::PANE))
-                                                                .border(px(dimension::BORDER))
-                                                                .border_color(style::surface_edge(
-                                                                    SurfaceRole::Canvas,
-                                                                ))
+
                                                                 .shadow(style::canvas_shadows())
                                                         },
                                                     )
@@ -1205,6 +1201,25 @@ mod tests {
         TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
         TEST_META.with(|slot| *slot.borrow_mut() = Some((service, project_a, version, key)));
         Harness::new(&Root::new::<SeededShell>(|| ()), 1180., 780.)
+    }
+
+    #[test]
+    fn desktop_view_switcher_keeps_both_options_inside_the_track() {
+        let mut app = mount_seeded();
+        for mode in [T::NavigatorViewProjects, T::NavigatorViewActivity] {
+            app.press(&en(mode));
+            let track = app.ids["sidebar-view-switcher"];
+            let option = app.labels[&en(mode)];
+            let inset = dimension::SEGMENTED_TRACK_INSET;
+            let x = abs_x(&app, option) - abs_x(&app, track);
+            let y = abs_y(&app, option) - abs_y(&app, track);
+            let outer = app.frames[&track].size;
+            let inner = app.frames[&option].size;
+            assert!((y - inset).abs() < 0.5);
+            assert!((outer.height.0 - y - inner.height.0 - inset).abs() < 0.5);
+            assert!(x >= inset - 0.5);
+            assert!(x + inner.width.0 <= outer.width.0 - inset + 0.5);
+        }
     }
 
     #[test]

@@ -467,8 +467,7 @@ pub(in crate::nsh) fn navigation(
                     .z_index(6)
                     .rounded_r(px(shape::PANE))
                     .bg(style::surface_fill(SurfaceRole::Popover))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::surface_edge(SurfaceRole::Popover))
+
                     .shadow(style::popover_shadows())
             },
         )
@@ -493,11 +492,9 @@ pub(in crate::nsh) fn navigation(
                     .pb(move || px(keyboard_height().0))
                     .rounded(px(0.0))
                     .bg(style::surface_fill(SurfaceRole::Popover))
-                    .border_r(px(dimension::BORDER))
                     .border_t(px(0.0))
                     .border_l(px(0.0))
                     .border_b(px(0.0))
-                    .border_color(style::surface_edge(SurfaceRole::Popover))
                     .shadow(style::canvas_shadows())
             },
         )
@@ -881,8 +878,7 @@ pub(in crate::nsh) fn navigation(
                                         },
                                     )
                                     .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
-                                    .border(px(dimension::BORDER))
-                                    .border_color(AdaptiveColor::TRANSPARENT)
+
                                     .modern_type(if is_project {
                                         typography::PROJECT_TITLE
                                     } else {
@@ -902,7 +898,6 @@ pub(in crate::nsh) fn navigation(
                                             .text_color(style::color(ColorRole::Text))
                                             .selected(|s| {
                                                 s.bg(style::color(ColorRole::SelectedRow))
-                                                    .border_color(style::line_border())
                                                     .text_color(style::color(ColorRole::Text))
                                             })
                                     })
@@ -928,7 +923,6 @@ pub(in crate::nsh) fn navigation(
                                     .selected(move || row.get().selected)
                                     .selected_style(|s| {
                                         s.bg(style::color(ColorRole::SelectedRow))
-                                            .border_color(style::line_border())
                                             .text_color(style::color(ColorRole::Text))
                                             .font_weight(weight::SELECTED_ROW)
                                     })
@@ -1012,9 +1006,6 @@ pub(in crate::nsh) fn navigation(
                                         move || is_drag_handle.get(),
                                         |s| {
                                             s.bg(style::raised_surface())
-                                                .border_color(style::neutral(
-                                                    style::surface::ACTION_EDGE,
-                                                ))
                                                 .text_color(style::color(ColorRole::Text))
                                                 .shadow_md()
                                         },

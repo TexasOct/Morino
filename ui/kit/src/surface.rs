@@ -7,7 +7,7 @@ use crate::style::{
 };
 use nsh_core::{element::ImageSrc, prelude::*};
 
-/// Apply bordered inset code-box skin onto any `StyleRefinement`.
+/// Preserve the inset code-box border in transcript messages.
 pub fn style_code_box(
     style: nsh_core::element::StyleRefinement,
 ) -> nsh_core::element::StyleRefinement {
@@ -24,8 +24,6 @@ pub fn code_box() -> View {
         .w_full()
         .min_w(px(0.0))
         .modern_inset()
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
         .adaptive_rounded(shape::CODE, shape::MOBILE_CARD)
         .p(px(space::SM))
 }
@@ -38,8 +36,6 @@ pub fn item_card() -> View {
         .p(px(space::MD))
         .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
         .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
 }
 
 /// Centered reading-measure column shared by transcript, preview, and empty-state wrappers.
@@ -64,16 +60,12 @@ pub fn composer_column() -> View {
         .px(px(dimension::READING_INSET_X))
 }
 
-/// Composer card frame with focus-within border accent highlight.
+/// Composer card elevated above the transcript.
 pub fn composer_frame() -> View {
-    view()
-        .flex_col()
-        .w_full()
-        .composer_card_surface()
-        .focus_within(|s| s.border_color(style::tint(ColorRole::Accent, 0.54)))
+    view().flex_col().w_full().composer_card_surface()
 }
 
-/// Sidebar project group container: translucent wash and hairline when expanded.
+/// Sidebar project group container: translucent wash when expanded.
 pub fn sidebar_group_card(expanded: impl Fn() -> bool + Copy + 'static) -> View {
     view()
         .flex_col()
@@ -81,17 +73,9 @@ pub fn sidebar_group_card(expanded: impl Fn() -> bool + Copy + 'static) -> View 
         .min_w(px(0.0))
         .p(px(space::XXS))
         .adaptive_rounded(shape::DRAWER_GROUP, shape::MOBILE_CARD)
-        .border(px(dimension::BORDER))
         .bg(move || {
             if expanded() {
                 style::wash_surface()
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
-        .border_color(move || {
-            if expanded() {
-                style::line_border()
             } else {
                 AdaptiveColor::TRANSPARENT
             }
@@ -110,8 +94,6 @@ pub fn banner_strip(message: impl Fn() -> String + 'static) -> View {
         .px(px(dimension::FILE_MODE_INSET_X))
         .py(px(space::SM))
         .bg(style::wash_surface())
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(text(message).modern_secondary().flex_1().min_w(px(0.0)))
 }
 
@@ -131,8 +113,6 @@ pub fn pane_notice(tone: ColorRole, message: impl Fn() -> String + 'static) -> V
                 .py(px(space::SM))
                 .bg(style::wash_surface())
                 .adaptive_rounded(shape::DRAWER_GROUP, shape::MOBILE_CARD)
-                .border(px(dimension::BORDER))
-                .border_color(style::tint(tone, 0.28))
                 .child(
                     style::adaptive_icon(
                         "alert-circle",

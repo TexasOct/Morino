@@ -209,9 +209,8 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .search_style(|s| {
                                             s.modern_search_field()
                                                 .bg(style::color(ColorRole::Inset))
-                                                .border_color(style::line_border())
                                         })
-                                        .search_class("focus:!border-[var(--ring)]")
+                                        .search_class("border-0 focus:!bg-[var(--secondary)]")
                                         .empty(
                                             text(move || copy.text(T::SettingsSearchEmpty))
                                                 .p(px(space::SM)),
@@ -294,7 +293,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         })
                                         .w_full()
                                         .modern_value_field()
-                                        .focus(|s| s.border_color(style::color(ColorRole::Accent))),
+                                        .focus(|s| s.bg(style::focus_surface())),
                                 ),
                         )
                         .child(stepper),
@@ -435,7 +434,6 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
         .px(px(space::XS))
         .py(px(0.0))
         .bg(style::color(ColorRole::Pane))
-        .border_color(style::color(ColorRole::SoftBorder))
         .child(button(
             false,
             "minus",
@@ -470,7 +468,7 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
                 .text_size(px(style::typography::SETTINGS_ROW.size))
                 .line_height(px(style::typography::SETTINGS_ROW.line_height))
                 .text_center()
-                .focus(|s| s.border_color(style::color(ColorRole::Accent))),
+                .focus(|s| s.bg(style::focus_surface())),
         )
         .child(button(
             true,

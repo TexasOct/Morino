@@ -587,8 +587,6 @@ fn loaded_document_surface(
                 .flex_wrap()
                 .items_center()
                 .gap(px(space::SM))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .pb(px(space::SM))
                 .child(
                     view()
@@ -994,8 +992,6 @@ fn loaded_document_surface(
                 .flex_wrap()
                 .items_center()
                 .gap(px(space::SM))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .py(px(space::SM))
                 .child(
                     text(move || detected.get().unwrap_or_default())
@@ -1143,8 +1139,6 @@ fn image_document_surface(
                 .flex_wrap()
                 .items_center()
                 .gap(px(space::SM))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .pb(px(space::SM))
                 .child(
                     view()

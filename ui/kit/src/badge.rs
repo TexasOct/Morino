@@ -24,16 +24,6 @@ fn tone_bg(tone: BadgeTone) -> AdaptiveColor {
     }
 }
 
-fn tone_border(tone: BadgeTone) -> AdaptiveColor {
-    match tone {
-        BadgeTone::Neutral => style::surface_border(),
-        BadgeTone::Accent => style::selection_border().into(),
-        BadgeTone::Success => style::tint(ColorRole::Success, 0.28).into(),
-        BadgeTone::Warning => style::tint(ColorRole::Warning, 0.28).into(),
-        BadgeTone::Danger => style::tint(ColorRole::Danger, 0.25).into(),
-    }
-}
-
 pub(crate) fn tone_ink(tone: BadgeTone) -> RoleColor {
     match tone {
         BadgeTone::Neutral => style::color(ColorRole::Muted),
@@ -55,8 +45,6 @@ pub fn chip(tone: BadgeTone) -> View {
         .py(px(space::XXS))
         .rounded(px(shape::CONTROL))
         .bg(tone_bg(tone))
-        .border(px(dimension::BORDER))
-        .border_color(tone_border(tone))
         .text_color(tone_ink(tone))
 }
 
@@ -82,14 +70,6 @@ fn context_chip_with_tone(
                 style::selection_surface().into()
             } else {
                 style::wash_surface()
-            }
-        })
-        .border(px(dimension::BORDER))
-        .border_color(move || -> AdaptiveColor {
-            if accent {
-                style::selection_border().into()
-            } else {
-                style::line_border()
             }
         })
         .label(move || SharedString::from(title()))
@@ -209,7 +189,7 @@ pub fn initials_avatar(name: impl Fn() -> String + Copy + 'static, size: f32) ->
         )
 }
 
-/// A chip whose surface, border and ink carry a caller's identity colour,
+/// A chip whose surface and ink carry a caller's identity colour,
 /// such as a Git branch lane or a workspace accent. Layout matches `chip`.
 pub fn lane_chip(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
     view()
@@ -221,8 +201,6 @@ pub fn lane_chip(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
         .py(px(space::XXS))
         .rounded(px(shape::CONTROL))
         .bg(move || style::tint(role(), 0.14))
-        .border(px(dimension::BORDER))
-        .border_color(move || style::tint(role(), 0.36))
         .text_color(move || style::color(role()))
 }
 
@@ -246,8 +224,6 @@ pub fn pill(tone: BadgeTone) -> View {
         .py(px(space::XS))
         .rounded_full()
         .bg(tone_bg(tone))
-        .border(px(dimension::BORDER))
-        .border_color(tone_border(tone))
         .text_color(tone_ink(tone))
 }
 
@@ -305,7 +281,7 @@ pub fn connection_dot(online: impl Fn() -> bool + Copy + 'static) -> View {
         })
 }
 
-/// Unified host identity indicator dot (filled when active, hollow ring when inactive).
+/// Unified host identity indicator dot (dimmed when inactive).
 pub fn host_dot(
     index: impl Fn() -> usize + Copy + 'static,
     active: impl Fn() -> bool + Copy + 'static,
@@ -314,13 +290,6 @@ pub fn host_dot(
         .flex_none()
         .size(px(dimension::STATUS_DOT))
         .rounded_full()
-        .border(px(1.25))
-        .border_color(move || style::host_dot_color(index()))
-        .bg(move || {
-            if active() {
-                style::host_dot_color(index())
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
+        .bg(move || style::host_dot_color(index()))
+        .opacity(move || if active() { 1.0 } else { 0.4_f32 })
 }

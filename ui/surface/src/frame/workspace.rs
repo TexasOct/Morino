@@ -1106,12 +1106,7 @@ impl WorkspaceFrame {
                         .bg(style::surface_fill(SurfaceRole::Canvas))
                         .style_when(
                             move || !compact.get(),
-                            |s| {
-                                s.rounded(px(shape::PANE))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::surface_edge(SurfaceRole::Canvas))
-                                    .shadow(style::canvas_shadows())
-                            },
+                            |s| s.rounded(px(shape::PANE)).shadow(style::canvas_shadows()),
                         )
                         .style_when(
                             move || !compact.get() && dark(),
@@ -1187,8 +1182,6 @@ impl WorkspaceFrame {
                                 .h(move || px(rect.get()[3]))
                                 .rounded(px(shape::PANE))
                                 .bg(style::selection_surface())
-                                .border(px(dimension::FOCUS_RING))
-                                .border_color(style::color(ColorRole::Accent))
                         }
                     },
                 ))
@@ -1267,8 +1260,6 @@ impl WorkspaceFrame {
                             .rounded(px(shape::DRAG_GHOST))
                             .bg(style::surface_fill(SurfaceRole::Popover))
                             .opacity(0.96)
-                            .border(px(dimension::BORDER))
-                            .border_color(style::tint(ColorRole::Accent, 0.42))
                             .shadow(style::drag_ghost_shadows())
                             .style_when(dark, |s| s.shadow(style::drag_ghost_shadows_for(true)))
                             .overflow_hidden()
@@ -1289,8 +1280,6 @@ impl WorkspaceFrame {
                                             .gap(px(dimension::TAB_GAP))
                                             .rounded(px(shape::TAB))
                                             .bg(style::color(ColorRole::SelectedRow))
-                                            .border(px(dimension::BORDER))
-                                            .border_color(style::line_border())
                                             .child(
                                                 style::icon("grip-vertical")
                                                     .size(px(12.0))
@@ -2039,15 +2028,12 @@ impl WorkspaceFrame {
                     .min_w(px(0.0))
                     .items_center()
                     .rounded(px(shape::TAB_CLOSE))
-                    .border(px(dimension::BORDER))
-                    .border_color(AdaptiveColor::TRANSPARENT)
                     .style_when(
                         move || is_editing.get(),
                         |s| {
                             s.min_w(px(172.0))
                                 .max_w(px(dimension::TAB_MAX))
                                 .bg(style::surface_fill(SurfaceRole::InputActive))
-                                .border_color(style::color(ColorRole::Accent))
                                 .shadow(style::selected_row_shadows())
                         },
                     )
@@ -2697,12 +2683,7 @@ impl WorkspaceFrame {
             .bg(style::surface_fill(SurfaceRole::Canvas))
             .style_when(
                 move || !compact.get(),
-                |s| {
-                    s.rounded(px(shape::PANE))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_edge(SurfaceRole::Canvas))
-                        .shadow(style::canvas_shadows())
-                },
+                |s| s.rounded(px(shape::PANE)).shadow(style::canvas_shadows()),
             )
             .style_when(
                 move || !compact.get() && dark(),
@@ -2759,8 +2740,8 @@ impl WorkspaceFrame {
             .hover(|s| s.opacity(0.92))
             .active(|s| s.opacity(0.84))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(move |s| {
                 s.opacity(move || style::availability_opacity(!has_entries.get(), 1.0))
@@ -2968,9 +2949,7 @@ impl WorkspaceFrame {
                             .top(px(0.0))
                             .bottom(px(0.0))
                             .style_when(portal_full_screen, |s| s.left(px(0.0)))
-                            .style_when(!portal_full_screen, |s| {
-                                s.w(move || px(panel_width.get()))
-                            })
+                            .style_when(!portal_full_screen, |s| s.w(move || px(panel_width.get())))
                             .flex_col()
                             .translate_x(move || px(offset_x.get() + drag_x.get()))
                             .style_when(
@@ -3032,7 +3011,9 @@ impl WorkspaceFrame {
                             .flex_col()
                             .translate_y(move || px(offset_y.get() + drag_y.get()))
                             .style_when(
-                                move || !reduce_motion() && !sheet_dragging.get() && animating.get(),
+                                move || {
+                                    !reduce_motion() && !sheet_dragging.get() && animating.get()
+                                },
                                 move |s| {
                                     s.transition_transform()
                                         .duration(duration)
@@ -3104,8 +3085,6 @@ impl WorkspaceFrame {
                     .w(move || px(indicator_frame.get().map_or(0.0, |(_, width)| width)))
                     .adaptive_rounded(shape::SEGMENTED, shape::MOBILE_SEGMENTED)
                     .bg(style::color(ColorRole::SelectedRow))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .shadow(style::selected_row_shadows())
                     .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
                     .pointer_events(PointerEvents::None)
@@ -3309,10 +3288,7 @@ impl WorkspaceFrame {
                 SurfaceRole::Canvas
             }))
             .style_when(!is_overlay, |s| {
-                s.rounded(px(shape::PANE))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::surface_edge(SurfaceRole::Canvas))
-                    .shadow(style::canvas_shadows())
+                s.rounded(px(shape::PANE)).shadow(style::canvas_shadows())
             })
             .style_when(!is_overlay && dark(), |s| {
                 s.shadow(style::canvas_shadows_for(true))
@@ -3320,19 +3296,15 @@ impl WorkspaceFrame {
             .style_when(
                 is_overlay && stage.mode == DrawerLayoutMode::Overlay && !is_mobile_overlay,
                 |s| {
-                    s.border(px(dimension::BORDER))
-                        .border_color(style::surface_edge(SurfaceRole::Popover))
-                        .rounded(px(shape::PANE))
+                    s.rounded(px(shape::PANE))
                         .shadow(style::canvas_shadows())
                         .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))
                 },
             )
             .style_when(is_mobile_overlay, |s| {
                 s.border_t(px(0.0))
-                    .border_l(px(dimension::BORDER))
                     .border_r(px(0.0))
                     .border_b(px(0.0))
-                    .border_color(style::surface_edge(SurfaceRole::Popover))
                     .rounded(px(0.0))
                     .style_when(portal_full_screen, |s| {
                         s.pt(move || safe_area().top)
@@ -3362,9 +3334,7 @@ impl WorkspaceFrame {
             .style_when(
                 is_overlay && stage.mode == DrawerLayoutMode::BottomSheet,
                 |s| {
-                    s.border(px(dimension::BORDER))
-                        .border_color(style::surface_edge(SurfaceRole::Popover))
-                        .rounded(px(shape::MOBILE_SHEET))
+                    s.rounded(px(shape::MOBILE_SHEET))
                         .border_curve(BorderCurve::Continuous)
                         .shadow(style::canvas_shadows())
                         .style_when(dark, |s| s.shadow(style::canvas_shadows_for(true)))

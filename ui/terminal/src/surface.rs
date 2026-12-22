@@ -15,7 +15,7 @@ use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
     brand::agent_icon,
     design::FeedbackLevel,
-    style::{self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography},
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
 };
 use octarium_ui_surface::{
     frame::{
@@ -898,8 +898,6 @@ impl PanelInstance for TerminalInstance {
                             .gap(px(space::XXS))
                             .rounded(px(shape::TAB_CLOSE))
                             .bg(style::wash_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 style::icon("git-branch")
                                     .size(px(12.0))
@@ -927,8 +925,6 @@ impl PanelInstance for TerminalInstance {
                             .gap(px(space::XXS))
                             .rounded(px(shape::TAB_CLOSE))
                             .bg(style::wash_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 style::icon("worktree")
                                     .size(px(12.0))

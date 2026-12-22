@@ -652,8 +652,6 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 .gap(px(space::XS))
                 .px(px(space::SM))
                 .h(px(44.))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .child(when(
                     move || selected_label.get().is_some(),
                     move || changed_file_icon_for(move || selected_label.get().unwrap_or_default()),
@@ -955,8 +953,6 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 .gap(px(space::XS))
                 .px(px(space::MD))
                 .h(px(44.))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .child(
                     text(move || {
                         format!("{} {}", tr(copy, MessageId::GitChangedFiles), total.get())
@@ -1017,8 +1013,6 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                             .test_id("git-worktree-status")
                             .flex_none()
                             .h(move || px(height.get()))
-                            .border_t(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .child(
                                 view()
                                     .flex_col()

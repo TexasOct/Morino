@@ -109,8 +109,6 @@ fn git_field_frame<T: ModernStyled>(element: T) -> T {
         .text_color(style::color(ColorRole::Body))
         .bg(style::wash_surface())
         .rounded(px(style::shape::PICKER_SEARCH))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .px(px(space::SM))
 }
 
@@ -742,9 +740,7 @@ pub fn git_panel_localized(
                 .w_full()
                 .min_w(px(0.0))
                 .px(px(dimension::FILE_TREE_INSET_X))
-                .style_when(style::is_mobile_layout, |s| {
-                    s.px(px(space::MOBILE_PAGE_X))
-                })
+                .style_when(style::is_mobile_layout, |s| s.px(px(space::MOBILE_PAGE_X)))
                 .child(each(
                     move || bound.get().into_iter().collect::<Vec<_>>(),
                     |row| HistoryIdentity(row.0.clone(), row.2.clone()),
@@ -865,19 +861,11 @@ pub fn git_panel_localized(
                                                     .h(px(RAIL_DOT))
                                                     .flex_none()
                                                     .rounded(px(RAIL_DOT / 2.0))
-                                                    .border(px(1.5))
-                                                    .border_color(move || {
-                                                        style::color(if head_commit() {
-                                                            style::ColorRole::Accent
-                                                        } else {
-                                                            style::ColorRole::Quiet
-                                                        })
-                                                    })
                                                     .bg(move || {
                                                         if head_commit() {
                                                             style::color(style::ColorRole::Accent)
                                                         } else {
-                                                            style::color(style::ColorRole::Pane)
+                                                            style::color(style::ColorRole::Quiet)
                                                         }
                                                     }),
                                             ),
@@ -898,11 +886,8 @@ pub fn git_panel_localized(
                                             })
                                             .rounded(px(style::shape::CONTROL))
                                             .bg(style::wash_surface())
-                                            .border(px(dimension::BORDER))
-                                            .border_color(style::line_border())
                                             .style_when(selected, |s| {
                                                 s.bg(style::color(style::ColorRole::SelectedRow))
-                                                    .border_color(style::selection_border())
                                                     .shadow(style::selected_row_shadows())
                                                     .style_when(dark, |s| {
                                                         s.shadow(style::selected_row_shadows_for(
@@ -1212,74 +1197,72 @@ pub fn git_panel_localized(
                             ))
                     }
                 }))
-                .child(
-                    style::press_feedback(
-                        nsh_base::button()
-                            .flex_none()
-                            .w(px(dimension::DENSE_CONTROL_HEIGHT))
-                            .h(px(dimension::DENSE_CONTROL_HEIGHT))
-                            .style_when(style::is_touch_layout, |s| {
-                                s.w(|| px(style::mobile_touch_target()))
-                                    .h(|| px(style::mobile_touch_target()))
-                                    .rounded(px(style::shape::MOBILE_CONTROL))
-                            })
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(style::shape::CONTROL))
-                            .text_color(style::color(ColorRole::Muted))
-                            .hover(|s| {
-                                s.bg(style::wash_surface())
-                                    .text_color(style::color(ColorRole::Text))
-                            })
-                            .active(|s| s.bg(style::raised_surface()))
-                            .focus_visible(|s| {
-                                s.outline(px(dimension::FOCUS_RING))
-                                    .outline_color(style::color(ColorRole::Focus))
-                            })
-                            .accessibility_label(move || Some(tr(copy, MessageId::GitRefresh).into()))
-                            .disabled_style(move |s| {
-                                s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
-                            })
-                            .disabled(move || disabled.get())
-                            .on_press(move || {
-                                if disabled.get_untracked() {
-                                    return;
-                                }
-                                let view = model.with_untracked(|m| m.clone());
-                                if let Some(scope) = view.scope {
-                                    // Presence and history are separate reads; a
-                                    // missing repository must not submit a history
-                                    // read that can only fail.
-                                    let action = if matches!(view.presence, GitPresence::Repository) {
-                                        GitAction::Observe
-                                    } else {
-                                        GitAction::Probe
-                                    };
-                                    let _ = refresh(GitIntent {
-                                        scope,
-                                        generation: view.generation,
-                                        action,
-                                    });
-                                }
-                            })
-                            .child(
-                                style::adaptive_icon(
-                                    "refresh-cw",
-                                    dimension::GIT_TOOLBAR_ICON,
-                                    dimension::MOBILE_ICON_MD,
-                                )
-                                .style_when(
-                                    move || {
-                                        model.with(|m| m.loading || m.overview_pending)
-                                            && style::animations_active()
-                                    },
-                                    |s| s.animate_spin(),
-                                )
-                                .accessibility_elements_hidden(true),
-                            ),
-                        style::motion::ICON_PRESS_SCALE,
-                    ),
-                )
+                .child(style::press_feedback(
+                    nsh_base::button()
+                        .flex_none()
+                        .w(px(dimension::DENSE_CONTROL_HEIGHT))
+                        .h(px(dimension::DENSE_CONTROL_HEIGHT))
+                        .style_when(style::is_touch_layout, |s| {
+                            s.w(|| px(style::mobile_touch_target()))
+                                .h(|| px(style::mobile_touch_target()))
+                                .rounded(px(style::shape::MOBILE_CONTROL))
+                        })
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(style::shape::CONTROL))
+                        .text_color(style::color(ColorRole::Muted))
+                        .hover(|s| {
+                            s.bg(style::wash_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .active(|s| s.bg(style::raised_surface()))
+                        .focus_visible(|s| {
+                            s.bg(style::focus_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .accessibility_label(move || Some(tr(copy, MessageId::GitRefresh).into()))
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+                        })
+                        .disabled(move || disabled.get())
+                        .on_press(move || {
+                            if disabled.get_untracked() {
+                                return;
+                            }
+                            let view = model.with_untracked(|m| m.clone());
+                            if let Some(scope) = view.scope {
+                                // Presence and history are separate reads; a
+                                // missing repository must not submit a history
+                                // read that can only fail.
+                                let action = if matches!(view.presence, GitPresence::Repository) {
+                                    GitAction::Observe
+                                } else {
+                                    GitAction::Probe
+                                };
+                                let _ = refresh(GitIntent {
+                                    scope,
+                                    generation: view.generation,
+                                    action,
+                                });
+                            }
+                        })
+                        .child(
+                            style::adaptive_icon(
+                                "refresh-cw",
+                                dimension::GIT_TOOLBAR_ICON,
+                                dimension::MOBILE_ICON_MD,
+                            )
+                            .style_when(
+                                move || {
+                                    model.with(|m| m.loading || m.overview_pending)
+                                        && style::animations_active()
+                                },
+                                |s| s.animate_spin(),
+                            )
+                            .accessibility_elements_hidden(true),
+                        ),
+                    style::motion::ICON_PRESS_SCALE,
+                ))
                 .child(when(
                     move || has_tile && displayed_repository(&model),
                     move || {
@@ -1288,14 +1271,13 @@ pub fn git_panel_localized(
                             .text_color(style::color(ColorRole::Link))
                             .disabled(move || !repository(&model))
                             .on_press(move || {
-                                if !model
-                                    .with_untracked(|m| matches!(m.presence, GitPresence::Repository))
-                                {
+                                if !model.with_untracked(|m| {
+                                    matches!(m.presence, GitPresence::Repository)
+                                }) {
                                     return;
                                 }
-                                if let Some((open, scope)) = tile
-                                    .as_ref()
-                                    .zip(model.with_untracked(|m| m.scope.clone()))
+                                if let Some((open, scope)) =
+                                    tile.as_ref().zip(model.with_untracked(|m| m.scope.clone()))
                                 {
                                     (open.0)(scope, None);
                                 }
@@ -1316,8 +1298,6 @@ pub fn git_panel_localized(
         .child(
             view()
                 .flex_col()
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .child(
                     view()
                         .flex_row()
@@ -1993,7 +1973,6 @@ fn commit_detail(
         patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header, None);
     let diff = octarium_ui_kit::surface::code_box()
         .bg(style::wash_surface())
-        .border_color(style::line_border())
         .rounded(px(style::shape::DRAWER_GROUP))
         .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
     let diff = if preview {
@@ -2001,13 +1980,7 @@ fn commit_detail(
             .min_h(px(0.0))
             .rounded(px(0.0))
             .p(px(0.0))
-            .child(
-                toolbar
-                    .px(px(space::SM))
-                    .py(px(space::XS))
-                    .border_b(px(dimension::BORDER))
-                    .border_color(style::line_border()),
-            )
+            .child(toolbar.px(px(space::SM)).py(px(space::XS)))
             .child(
                 style::quiet_scroll().flex_1().min_h(px(0.0)).child(
                     patch
@@ -2030,7 +2003,7 @@ fn commit_detail(
         let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
         let filter = git_search_field(
             nsh_base::input()
-                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                .focus(|s| s.bg(style::focus_surface()))
                 .label(move || tr(copy, MessageId::GitFilterFiles))
                 .placeholder(move || tr(copy, MessageId::GitFilterFiles))
                 .value(move || file_query.get())
@@ -2085,8 +2058,6 @@ fn commit_detail(
                     .style_when(move || !preview && !show_files.get(), |s| s.hidden())
                     .bg(style::wash_surface())
                     .rounded(px(style::shape::DRAWER_GROUP))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .p(px(space::SM))
                     .style_when(move || preview, |s| s.rounded(px(0.0)))
                     .child(

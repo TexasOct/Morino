@@ -134,8 +134,6 @@ fn surface() -> View {
     view()
         .min_w(px(0.0))
         .rounded(px(style::shape::CARD))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::wash_surface())
 }
 
@@ -490,13 +488,6 @@ pub(super) fn panel(
                             style::color(ColorRole::Selection).into()
                         } else {
                             style::wash_surface()
-                        }
-                    })
-                    .border_color(move || -> AdaptiveColor {
-                        if chosen.get() {
-                            style::tint(role, 0.58).into()
-                        } else {
-                            style::line_border()
                         }
                     })
                     // A tinted edge marks the open branch without changing the
@@ -1021,8 +1012,6 @@ pub(super) fn panel(
                         .py(px(space::XS))
                         .bg(style::wash_surface())
                         .rounded(px(style::shape::CONTROL))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::line_border())
                         .child(
                             style::icon("worktree")
                                 .flex_none()
@@ -1183,8 +1172,6 @@ pub(super) fn panel(
                                 .items_center()
                                 .h(px(42.))
                                 .px(px(space::MD))
-                                .border_b(px(dimension::BORDER))
-                                .border_color(style::line_border())
                                 .child(
                                     text(branch_name(&node.branch.reference))
                                         .truncate()
@@ -1271,21 +1258,11 @@ pub(super) fn panel(
                         .top(px(0.0))
                         .style_when(
                             move || !wide.get(),
-                            |s| {
-                                s.border_r(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .bottom(px(0.))
-                                    .w(move || px(split.get().bounds[0]))
-                            },
+                            |s| s.bottom(px(0.)).w(move || px(split.get().bounds[0])),
                         )
                         .style_when(
                             move || wide.get(),
-                            |s| {
-                                s.border_b(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                                    .right(px(0.))
-                                    .h(move || px(split.get().bounds[1]))
-                            },
+                            |s| s.right(px(0.)).h(move || px(split.get().bounds[1])),
                         )
                         .overflow_hidden()
                         .flex_col()
@@ -1565,8 +1542,6 @@ fn rail_heading(
         .flex_none()
         .gap(px(space::XXS))
         .p(px(space::MD))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(
             view()
                 .flex_row()

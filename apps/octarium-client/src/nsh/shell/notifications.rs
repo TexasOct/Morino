@@ -237,7 +237,6 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                         .p(px(space::MD))
                         .flex_col()
                         .gap(px(space::SM))
-                        .border_color(move || style::color(item.get().1.level.color()))
                         .child(
                             view()
                                 .flex_row()

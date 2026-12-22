@@ -112,8 +112,6 @@ pub(super) fn banner(copy: Locale) -> impl IntoElement {
             .p(px(space::SM))
             .rounded(px(shape::CARD))
             .bg(style::wash_surface())
-            .border(px(dimension::BORDER))
-            .border_color(style::line_border())
             .min_w(px(0.0))
             .child(
                 view()

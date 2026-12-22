@@ -302,7 +302,13 @@ pub(in crate::nsh) fn titlebar(
         .flex_row()
         .flex_none()
         .items_center()
-        .h(move || px(titlebar_height(compact.get(), height.get(), keyboard_visible.get())))
+        .h(move || {
+            px(titlebar_height(
+                compact.get(),
+                height.get(),
+                keyboard_visible.get(),
+            ))
+        })
         .window_drag(move || !compact.get())
         .child(view().hidden().child(launcher))
         .child(desktop_row)
@@ -447,8 +453,8 @@ fn mobile_header_bar(
                     .text_color(style::color(ColorRole::Text))
             })
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || blocked.get())
@@ -600,8 +606,8 @@ fn mobile_header_bar(
             })
             .active(|s| s.bg(style::line_border()))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || blocked.get())
@@ -654,8 +660,8 @@ fn titlebar_add_menu(copy: Locale, state: &ShellState) -> AnyElement {
             .hover(|s| s.opacity(0.92))
             .active(|s| s.opacity(0.84))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(move |s| {
                 s.opacity(move || octarium_ui_kit::style::availability_opacity(!has_entries, 1.0))

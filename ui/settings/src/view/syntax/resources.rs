@@ -9,7 +9,7 @@ use std::{
 use nsh_core::{Color, prelude::*};
 use octarium_domain::settings::fonts::FontTarget;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 use octarium_ui_syntax::{
     highlight::Rgba,
     preview::{self, Preview, PreviewPaint},
@@ -91,8 +91,6 @@ pub(in crate::view) fn attach(
             } else {
                 style::surface_tint().light
             })
-            .border(px(dimension::BORDER))
-            .border_color(move || preview_color(ColorRole::SoftBorder, dark))
             .style_when(
                 move || names.with(|names| names[usize::from(dark)].is_none()),
                 |s| s.hidden(),
@@ -176,8 +174,6 @@ pub(in crate::view) fn attach(
             .min_w(px(0.0))
             .adaptive_rounded(style::shape::CARD, style::shape::MOBILE_ROW)
             .border_curve(style::mobile_border_curve())
-            .border(px(dimension::BORDER))
-            .border_color(move || preview_color(ColorRole::SoftBorder, dark))
             .overflow_hidden()
             .bg(move || {
                 selected.get().background.map_or_else(

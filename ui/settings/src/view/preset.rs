@@ -56,7 +56,6 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
         // A swatch is a circular choice, not a rectangular selectable card.
         .border(px(0.0))
         .bg(AdaptiveColor::TRANSPARENT)
-        .border_color(AdaptiveColor::TRANSPARENT)
         .hover(|s| s.bg(style::color(ColorRole::Hover)))
         .disabled_style(|s| s.opacity(1.0))
         .disabled(move || blocked.get())
@@ -64,7 +63,6 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
         .selected_style(|s| {
             s.bg(AdaptiveColor::TRANSPARENT)
                 .text_color(style::color(ColorRole::Text))
-                .border_color(AdaptiveColor::TRANSPARENT)
         })
         .accessibility_label(move || Some(copy.text(label).into()))
         .on_press(move || {
@@ -88,12 +86,6 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                         .style_when(super::navigation::mobile_pruned, |s| {
                             s.w(px(34.0)).h(px(34.0)).rounded_full()
                         })
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(if palette.swatch_strong_border {
-                            ColorRole::InputBorder
-                        } else {
-                            ColorRole::SoftBorder
-                        }))
                         .bg(pair(palette.swatch[0], palette.swatch[1]))
                         .child(
                             style::icon("check")

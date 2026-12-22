@@ -527,14 +527,9 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             .p(px(2.0))
                             .rounded(px(shape::WORKSPACE_ROW + 2.0))
                             .bg(style::tile_surface())
-                            .border(px(dimension::BORDER))
-                            .border_color(style::line_border())
                             .style_when(
                                 move || group_drag.is_group_target(stage_id),
-                                |s| {
-                                    s.bg(style::tint(ColorRole::Accent, 0.08))
-                                        .border_color(style::color(ColorRole::Accent))
-                                },
+                                |s| s.bg(style::tint(ColorRole::Accent, 0.08)),
                             )
                             .children(items.into_iter().map(|item| render_item(item, true)))
                             .into_element()
@@ -926,8 +921,6 @@ fn sidebar_open_row_button(
         .px(px(dimension::SIDEBAR_ROW_INSET_X))
         .py(px(space::XS))
         .rounded(px(shape::WORKSPACE_ROW))
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {
@@ -935,21 +928,19 @@ fn sidebar_open_row_button(
                 .text_color(style::color(ColorRole::Text))
                 .selected(|s| {
                     s.bg(style::color(ColorRole::SelectedRow))
-                        .border_color(style::line_border())
                         .text_color(style::color(ColorRole::Text))
                 })
         })
         .active(|s| s.bg(style::line_border()))
         .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
+            s.bg(style::focus_surface())
+                .text_color(style::color(ColorRole::Text))
         })
         .disabled_style(|s| s.opacity(1.0))
         .disabled(move || blocked.get())
         .selected(move || placement.get() == SessionPlacement::Active)
         .selected_style(|s| {
             s.bg(style::color(ColorRole::SelectedRow))
-                .border_color(style::line_border())
                 .text_color(style::color(ColorRole::Text))
                 .font_weight(weight::SELECTED_ROW)
         })
@@ -977,10 +968,7 @@ fn sidebar_open_row_button(
                 let spec = drag_spec.clone();
                 move || spec.as_ref().is_some_and(RowDragSpec::is_target)
             },
-            |s| {
-                s.bg(style::tint(ColorRole::Accent, 0.10))
-                    .border_color(style::color(ColorRole::Accent))
-            },
+            |s| s.bg(style::tint(ColorRole::Accent, 0.10)),
         )
         .accessibility_label(move || Some(a11y.get().into()))
         .on_press(move || {

@@ -70,11 +70,9 @@ fn meter_from_usage(
                         }
                     })
                     .child(
-                        style::progress_ring(
-                            ratio,
-                            dimension::COMPOSER_CONTEXT_METER,
-                            move || status_color(ratio()),
-                        )
+                        style::progress_ring(ratio, dimension::COMPOSER_CONTEXT_METER, move || {
+                            status_color(ratio())
+                        })
                         .style_when(style::is_touch_layout, |s| {
                             s.w(px(dimension::MOBILE_COMPOSER_CONTEXT_METER))
                                 .h(px(dimension::MOBILE_COMPOSER_CONTEXT_METER))
@@ -215,8 +213,6 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 .flex_col()
                 .gap(px(space::XS))
                 .pt(px(space::SM))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .child(
                     view()
                         .flex_row()

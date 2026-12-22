@@ -256,11 +256,11 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         .style_when(style::is_touch_layout, |s| {
             s.p(px(space::MD))
                 .pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
-                .gap(px(space::MOBILE_TOOLBAR_GAP - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
+                .gap(px(
+                    space::MOBILE_TOOLBAR_GAP - dimension::MOBILE_COMPACT_ACTION_HALO_Y
+                ))
         })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
@@ -402,7 +402,6 @@ fn operation(
             octarium_ui_kit::surface::code_box()
                 .flex_col()
                 .rounded(px(style::shape::CONTROL))
-                .border_color(style::line_border())
                 .child(when(move || expanded.get(), {
                     let title = title.clone();
                     move || {

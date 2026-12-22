@@ -52,8 +52,6 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 .w_full()
                 .mt(px(space::SM))
                 .pt(px(space::SM))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
                 .gap(px(space::MD))
                 .style_when(move || !enabled.get(), |s| s.hidden())
                 .opacity(move || if unavailable.get() { 0.4_f32 } else { 1.0 })
@@ -102,7 +100,6 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .px(px(6.0))
                         .justify_center()
                         .bg(style::color(ColorRole::Pane))
-                        .border_color(style::color(ColorRole::SoftBorder))
                         .child(
                             text(move || {
                                 format!(

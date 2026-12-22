@@ -655,7 +655,7 @@ fn card_recipes_resolve_material_and_appearance_in_all_four_quadrants() {
             ] {
                 let actual = &styles[&ids[name]];
                 assert_eq!(actual.border_radius.0, shape::CARD);
-                assert!(actual.borders.is_visible());
+                assert!(!actual.borders.is_visible());
                 let intensity = crate::design::material::shell_tint(Default::default());
                 let paint =
                     crate::design::surfaces::palette(mode, role, intensity).fill[usize::from(dark)];
@@ -692,8 +692,6 @@ fn surface_recipe_fixture(mode: SurfaceMode) -> View {
             view()
                 .test_id("modal-recipe")
                 .bg(surface_fill(SurfaceRole::Modal))
-                .border(px(dimension::BORDER))
-                .border_color(surface_edge(SurfaceRole::Modal))
                 .rounded(px(shape::CARD)),
         )
 }
@@ -843,7 +841,7 @@ fn DividerFixture() -> impl IntoElement {
 }
 
 #[test]
-fn region_divider_tapers_both_ends_to_transparent_and_keeps_a_solid_middle() {
+fn region_divider_reserves_space_without_painting_a_line() {
     let mut core = Core::new(
         ApproxTextEngine,
         nsh_core::Size::new(Points(300.0), Points(100.0)),
@@ -880,42 +878,9 @@ fn region_divider_tapers_both_ends_to_transparent_and_keeps_a_solid_middle() {
         }
     }
     let divider = divider.expect("divider mounts");
-    let mut children: Vec<NodeId> = parents
-        .iter()
-        .filter_map(|(&child, &parent)| (parent == divider).then_some(child))
-        .collect();
-    children.sort_by(|left, right| frames[left].origin.x.0.total_cmp(&frames[right].origin.x.0));
-    assert_eq!(children.len(), 3, "taper + solid middle + taper");
     assert_eq!(frames[&divider].size.height.0, dimension::BORDER);
-    assert_eq!(frames[&divider].size.width.0, 300.0);
-    assert!(
-        styles
-            .get(&divider)
-            .is_none_or(|style| !style.borders.is_visible())
-    );
-    let [left, middle, right] = [children[0], children[1], children[2]];
-    assert_eq!(frames[&left].size.width.0, dimension::DIVIDER_TAPER);
-    assert_eq!(
-        frames[&middle].size.width.0,
-        300.0 - 2.0 * dimension::DIVIDER_TAPER
-    );
-    assert_eq!(frames[&right].size.width.0, dimension::DIVIDER_TAPER);
-    for child in [left, middle, right] {
-        assert_eq!(frames[&child].size.height.0, dimension::BORDER);
-    }
-    for edge in [left, right] {
-        let gradients = &styles[&edge]
-            .effects
-            .as_ref()
-            .expect("gradient")
-            .background_images;
-        assert_eq!(gradients.len(), 1);
-        assert_eq!(gradients[0].stops.len(), 2);
-    }
-    let solid = styles[&middle].background_color.0 & 0xff;
-    assert!(solid > 0, "middle keeps the visible hairline");
-    assert_eq!(styles[&left].background_color.0 & 0xff, 0);
-    assert_eq!(styles[&right].background_color.0 & 0xff, 0);
+    assert!(!parents.values().any(|parent| *parent == divider));
+    assert!(styles.get(&divider).is_none_or(|style| !style.borders.is_visible() && style.background_color.0 & 0xff == 0));
 }
 
 #[test]
@@ -1545,6 +1510,20 @@ fn ios_shapes_use_larger_continuous_radii_without_changing_desktop() {
                 close_radius >= 999.0,
                 "{idiom:?} shape-dialog-close should stay circular, got {close_radius}"
             );
+        }
+    }
+}
+
+#[test]
+fn floating_surfaces_use_soft_shadows_in_both_themes() {
+    for dark in [false, true] {
+        for shadow in canvas_shadows_for(dark)
+            .into_iter()
+            .chain(popover_shadows_for(dark))
+            .chain(composer_shadows_for(dark))
+            .chain(drag_ghost_shadows_for(dark))
+        {
+            assert!(shadow.blur.0 > 0.0);
         }
     }
 }

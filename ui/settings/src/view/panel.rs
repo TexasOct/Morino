@@ -738,23 +738,18 @@ impl SettingsPanel {
         style::selectable_card()
             .min_w(px(0.0))
             .bg(style::surface_fill(style::SurfaceRole::Card))
-            .border_color(style::surface_edge(style::SurfaceRole::Card))
             .px(px(6.0))
             .py(px(6.0))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
             .border_curve(style::mobile_border_curve())
             .modern_type(style::typography::SETTINGS_ROW)
-            .hover(|s| {
-                s.bg(style::wash_surface())
-                    .border_color(style::line_border())
-            })
+            .hover(|s| s.bg(style::wash_surface()))
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || composing.get())
             .selected(move || feedback.get().preferences.appearance == value)
             .selected_style(|s| {
                 s.bg(style::selection_surface())
                     .text_color(style::color(ColorRole::Text))
-                    .border_color(style::color(ColorRole::Accent))
             })
             .accessibility_label(move || Some(copy.text(label).into()))
             .on_press(move || {
@@ -833,9 +828,7 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
                         view()
                             .flex_1()
                             .rounded(px(shape::INLINE))
-                            .bg(move || fixed(ColorRole::Chrome, dark))
-                            .border(px(dimension::BORDER))
-                            .border_color(move || fixed(ColorRole::Border, dark)),
+                            .bg(move || fixed(ColorRole::Chrome, dark)),
                     ),
             )
     };
@@ -846,8 +839,6 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
         .mb(px(space::SM))
         .rounded(px(shape::CONTROL))
         .overflow_hidden()
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
         .child(pane(value == AppearancePreference::Dark))
         .children((value == AppearancePreference::System).then(|| pane(true)))
 }
@@ -3026,7 +3017,7 @@ mod tests {
             "the popup search must read as an inset editable field, not menu chrome"
         );
         assert_eq!(field_style.border_radius, sidebar_style.border_radius);
-        assert!(field_style.borders.is_visible());
+        assert!(!field_style.borders.is_visible());
         assert!(ui.core.component_event(
             search,
             EventKind::ChangeText,

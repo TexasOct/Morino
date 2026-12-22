@@ -78,11 +78,11 @@ impl ButtonSize {
     }
 }
 
-/// Apply the standard keyboard focus-visible outline.
-pub(crate) fn focus_ring(element: ButtonElement) -> ButtonElement {
+/// Apply the standard keyboard focus fill.
+pub(crate) fn focus_fill(element: ButtonElement) -> ButtonElement {
     element.focus_visible(|s| {
-        s.outline(px(dimension::FOCUS_RING))
-            .outline_color(style::color(ColorRole::Focus))
+        s.bg(style::focus_surface())
+            .text_color(style::color(ColorRole::Text))
     })
 }
 
@@ -149,24 +149,6 @@ fn tone_bg(tone: ButtonTone, hover: bool) -> AdaptiveColor {
     }
 }
 
-fn tone_border(tone: ButtonTone, hover: bool) -> AdaptiveColor {
-    match tone {
-        ButtonTone::Secondary => style::surface_border(),
-        ButtonTone::Surface if hover => style::color(ColorRole::Muted).into(),
-        ButtonTone::Surface => style::color(ColorRole::SoftBorder).into(),
-        ButtonTone::AccentSoft if hover => style::color(ColorRole::Accent).into(),
-        ButtonTone::AccentSoft => style::selection_border().into(),
-        ButtonTone::SuccessSoft if hover => style::color(ColorRole::Success).into(),
-        ButtonTone::SuccessSoft => style::tint(ColorRole::Success, 0.4).into(),
-        ButtonTone::DangerSoft => style::tint(ColorRole::DangerWash, surface::DANGER_EDGE).into(),
-        ButtonTone::Glass => style::neutral(surface::GLASS_EDGE),
-        ButtonTone::Primary
-        | ButtonTone::Danger
-        | ButtonTone::Ghost
-        | ButtonTone::ElevatedRound => AdaptiveColor::TRANSPARENT,
-    }
-}
-
 fn tone_ink(tone: ButtonTone, hover: bool) -> style::RoleColor {
     match tone {
         ButtonTone::Primary => style::color(ColorRole::OnAccent),
@@ -183,21 +165,18 @@ fn tone_ink(tone: ButtonTone, hover: bool) -> style::RoleColor {
     }
 }
 
-/// Apply tone colors, borders, and interaction states to any `ButtonElement`.
+/// Apply tone colors and interaction states to any `ButtonElement`.
 pub(crate) fn apply_reactive_tone(
     btn: ButtonElement,
     tone: impl Fn() -> ButtonTone + Copy + 'static,
 ) -> ButtonElement {
     style::press_feedback(
-        focus_ring(btn)
-            .border(px(dimension::BORDER))
+        focus_fill(btn)
             .bg(move || tone_bg(tone(), false))
-            .border_color(move || tone_border(tone(), false))
             .text_color(move || tone_ink(tone(), false))
             .hover(move |s| {
                 let s = s
                     .bg(move || tone_bg(tone(), true))
-                    .border_color(move || tone_border(tone(), true))
                     .text_color(move || tone_ink(tone(), true));
                 match tone() {
                     ButtonTone::Danger => s.opacity(0.88),
@@ -224,7 +203,6 @@ pub(crate) fn apply_reactive_tone(
                     .text_color(style::color(ColorRole::Text)),
                 ButtonTone::AccentSoft => s
                     .bg(style::selection_surface())
-                    .border_color(style::color(ColorRole::Accent))
                     .text_color(style::color(ColorRole::Accent)),
                 _ => s
                     .bg(style::raised_surface())
@@ -233,7 +211,6 @@ pub(crate) fn apply_reactive_tone(
             .disabled_style(move |s| match tone() {
                 ButtonTone::AccentSoft => s
                     .bg(AdaptiveColor::TRANSPARENT)
-                    .border_color(style::color(ColorRole::SoftBorder))
                     .text_color(style::color(ColorRole::Quiet))
                     .opacity(state::DISABLED_OPACITY),
                 _ => s.opacity(state::DISABLED_OPACITY),
@@ -248,10 +225,8 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
 }
 
 fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32) -> ButtonElement {
-    let base = focus_ring(btn)
-        .border(px(dimension::BORDER))
+    let base = focus_fill(btn)
         .bg(tone_bg(tone, false))
-        .border_color(tone_border(tone, false))
         .text_color(tone_ink(tone, false));
 
     let base = match tone {
@@ -286,11 +261,7 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::color(ColorRole::Raised))),
         _ => base
-            .hover(move |s| {
-                s.bg(tone_bg(tone, true))
-                    .border_color(tone_border(tone, true))
-                    .text_color(tone_ink(tone, true))
-            })
+            .hover(move |s| s.bg(tone_bg(tone, true)).text_color(tone_ink(tone, true)))
             .active(|s| s.bg(style::raised_surface())),
     };
 
@@ -301,7 +272,6 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
         }),
         ButtonTone::AccentSoft => base.selected_style(|s| {
             s.bg(style::selection_surface())
-                .border_color(style::color(ColorRole::Accent))
                 .text_color(style::color(ColorRole::Accent))
         }),
         _ => base.selected_style(|s| {
@@ -313,7 +283,6 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
     let base = match tone {
         ButtonTone::AccentSoft => base.disabled_style(|s| {
             s.bg(AdaptiveColor::TRANSPARENT)
-                .border_color(style::color(ColorRole::SoftBorder))
                 .text_color(style::color(ColorRole::Quiet))
                 .opacity(state::DISABLED_OPACITY)
         }),
@@ -395,15 +364,10 @@ pub fn compact_action_button(
                 .gap(px(dimension::COMPOSER_PICKER_GAP))
         })
         .adaptive_rounded(shape::COMPOSER_CONTROL, shape::MOBILE_COMPOSER_CONTROL)
-        .border(px(dimension::BORDER))
         .bg(tone_bg(tone, false))
-        .border_color(tone_border(tone, false))
         .text_color(tone_ink(tone, false))
         .hover(move |s| {
-            let s = s
-                .bg(tone_bg(tone, true))
-                .border_color(tone_border(tone, true))
-                .text_color(tone_ink(tone, true));
+            let s = s.bg(tone_bg(tone, true)).text_color(tone_ink(tone, true));
             match tone {
                 ButtonTone::Danger => s.opacity(0.88),
                 _ => s,
@@ -429,7 +393,7 @@ pub fn compact_action_button(
         );
 
     style::press_feedback(
-        focus_ring(raw_button())
+        focus_fill(raw_button())
             .flex_row()
             .items_center()
             .justify_center()
@@ -572,8 +536,8 @@ pub fn disclosure_view(
             })
             .active(|s| s.bg(style::raised_surface()))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
             .accessibility_state(move || nsh_core::AccessibilityState {
@@ -603,7 +567,7 @@ pub fn disclosure_view(
 /// Interactive square/rectangular tile trigger for attachments and media thumbnails.
 pub fn tile_button(size: f32) -> ButtonElement {
     style::press_feedback(
-        focus_ring(raw_button())
+        focus_fill(raw_button())
             .flex_col()
             .items_center()
             .justify_center()
@@ -612,8 +576,6 @@ pub fn tile_button(size: f32) -> ButtonElement {
             .h(px(size))
             .adaptive_rounded(shape::MEDIA, shape::MOBILE_MEDIA)
             .bg(style::color(ColorRole::Inset))
-            .border(px(dimension::BORDER))
-            .border_color(style::line_border())
             .overflow_hidden()
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::color(ColorRole::Raised)))

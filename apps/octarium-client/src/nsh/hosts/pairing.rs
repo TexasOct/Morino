@@ -473,8 +473,6 @@ impl HostPairing {
                     .py(px(space::SM))
                     .adaptive_rounded(shape::CONTROL, shape::MOBILE_CARD)
                     .bg(style::surface_tint())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::surface_border())
                     .child(
                         style::adaptive_icon("server", dimension::ICON, dimension::MOBILE_ICON_MD)
                             .text_color(style::color(ColorRole::Muted))
@@ -554,8 +552,6 @@ impl HostPairing {
                         .p(px(space::LG))
                         .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
                         .bg(style::surface_tint())
-                        .border(px(dimension::BORDER))
-                        .border_color(style::surface_border())
                         .child(
                             view()
                                 .flex_row()
@@ -629,8 +625,6 @@ impl HostPairing {
                                 .py(px(space::MD))
                                 .px(px(space::LG))
                                 .modern_inset()
-                                .border(px(dimension::BORDER))
-                                .border_color(style::line_border())
                                 .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                                 .child(
                                     text(move || {
@@ -746,8 +740,6 @@ impl HostPairing {
                         card = card.bind_motion(&pending_enter);
                     }
                     card.adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
-                        .border(px(dimension::BORDER))
-                        .border_color(style::tint(ColorRole::Accent, 0.5))
                         .bg(style::tint(ColorRole::Accent, 0.08))
                         .flex_col()
                         .gap(px(space::SM))
@@ -786,8 +778,6 @@ impl HostPairing {
                                         .py(px(space::XXS))
                                         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
                                         .bg(style::neutral(style::surface::BADGE))
-                                        .border(px(dimension::BORDER))
-                                        .border_color(style::tint(ColorRole::Accent, 0.45))
                                         .child(
                                             text(move || {
                                                 self.pending.with(|p| {
@@ -979,8 +969,7 @@ impl HostPairing {
                                 item_card()
                                     .test_id("pair-device-row")
                                     .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
-                                    .border(px(dimension::BORDER))
-                                    .border_color(style::surface_border())
+
                                     .bg(style::surface_tint())
                                     .px(px(space::MD))
                                     .py(px(space::SM + 2.0))
@@ -1425,8 +1414,6 @@ impl ClientPairing {
             .child(
                 item_card()
                     .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
-                    .border(px(dimension::BORDER))
-                    .border_color(style::surface_border())
                     .bg(style::surface_tint())
                     .gap(px(space::MD))
                     .style_when(style::is_touch_layout, |s| {
@@ -1609,12 +1596,7 @@ impl ClientPairing {
                                 .values(MotionChannel::Opacity, [0.0, 1.0])
                                 .values(MotionChannel::TranslateY, [8.0, 0.0]),
                             );
-                            let mut panel = view()
-                                .flex_col()
-                                .gap(px(space::XS))
-                                .pt(px(space::SM))
-                                .border_t(px(dimension::BORDER))
-                                .border_color(style::line_border());
+                            let mut panel = view().flex_col().gap(px(space::XS)).pt(px(space::SM));
                             if !reduce_motion() {
                                 panel = panel.bind_motion(&code_enter);
                             }
@@ -1685,8 +1667,6 @@ impl ClientPairing {
             .child(
                 item_card()
                     .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
-                    .border(px(dimension::BORDER))
-                    .border_color(style::surface_border())
                     .bg(style::surface_tint())
                     .gap(px(space::SM))
                     .style_when(style::is_touch_layout, |s| {

@@ -339,7 +339,6 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
                     .w(px(1.0))
                     .h(px(15.0))
                     .mr(px(8.0))
-                    .bg(style::line_border())
                     .accessibility_elements_hidden(true)
             },
         ))
@@ -367,10 +366,7 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
         )
         .focusable(true)
         .element_ref(&nav_ref)
-        .focus_visible(|s| {
-            s.outline(px(2.0))
-                .outline_color(style::color(ColorRole::Focus))
-        })
+        .focus_visible(|s| s.bg(style::focus_surface()))
         .capture_keys(nsh_core::keyboard::KeyCapture::keys({
             [Key::Left, Key::Right, Key::Home, Key::End].map(|key| Keystroke {
                 key,

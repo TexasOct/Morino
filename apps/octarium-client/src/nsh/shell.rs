@@ -154,7 +154,12 @@ impl ShellState {
             .and_then(|store| store.load_all().ok())
             .unwrap_or_default();
         let writer = store.as_ref().map(SurfaceLayoutStore::writer);
-        let frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
+        let mut frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
+        let mobile_device = crate::ipc::surface::client_form_factor()
+            == octarium_domain::workspace::ClientFormFactor::Mobile;
+        frame
+            .state_mut()
+            .set_mobile_drawer_layout(mobile_device || compact.get_untracked());
         let guards = frame.state().guards().clone();
         let vcs = frame
             .state()
@@ -242,11 +247,16 @@ impl ShellState {
         let sync_single = shell.single_pane;
         let initialized = std::cell::Cell::new(false);
         effect(move || {
-            let _ = (sync_compact.get(), sync_single.get());
+            let compact = sync_compact.get();
+            sync_single.get();
             if !initialized.replace(true) {
                 return;
             }
-            sync_shell.mutate(|_| {});
+            sync_shell.mutate(|frame| {
+                frame
+                    .state_mut()
+                    .set_mobile_drawer_layout(mobile_device || compact)
+            });
         });
 
         let scrim_shell = shell.clone();

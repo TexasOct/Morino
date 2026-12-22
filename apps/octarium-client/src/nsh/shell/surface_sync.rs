@@ -171,7 +171,10 @@ pub(super) fn capture_form_factor_layout(
 ) -> FormFactorWorkspaceLayout {
     let drawer = DrawerLayoutSnapshot {
         active_id: doc.drawer.active_id.clone(),
-        visible: doc.drawer.visible,
+        visible: match form_factor {
+            ClientFormFactor::Desktop => doc.drawer.visible,
+            ClientFormFactor::Mobile => false,
+        },
         width: doc.drawer.width,
     };
     match form_factor {
@@ -250,7 +253,11 @@ pub(super) fn normalize_layout_for_compare(
     let mut normalized = layout.clone();
     match &mut normalized {
         FormFactorWorkspaceLayout::Desktop(desktop) => desktop.revision = 0,
-        FormFactorWorkspaceLayout::Mobile(mobile) => mobile.revision = 0,
+        FormFactorWorkspaceLayout::Mobile(mobile) => {
+            mobile.revision = 0;
+            // Ignore open flags from older clients when deciding whether to replay a layout.
+            mobile.drawer.visible = false;
+        }
     }
     normalized
 }
@@ -553,7 +560,14 @@ pub(super) fn build_frame_layout_from_sync(
                     }
                 })
                 .collect();
-            (stages, Some(0), drawer_from(&mobile.drawer))
+            (
+                stages,
+                Some(0),
+                DrawerSnapshot {
+                    visible: false,
+                    ..drawer_from(&mobile.drawer)
+                },
+            )
         }
         None => {
             let local_as_desktop =
@@ -1372,21 +1386,33 @@ mod tests {
 
         let mobile_remote = FormFactorWorkspaceLayout::Mobile(MobileLayoutSnapshot {
             tab_order: vec![closed_file, new_browser.clone(), open_git.clone()],
-            drawer: DrawerLayoutSnapshot::default(),
+            drawer: DrawerLayoutSnapshot {
+                visible: true,
+                ..Default::default()
+            },
             revision: 4,
         });
-        let mobile_doc = build_frame_layout_from_sync(
+        let FormFactorWorkspaceLayout::Mobile(normalized) =
+            normalize_layout_for_compare(&mobile_remote)
+        else {
+            panic!("expected mobile layout");
+        };
+        assert!(!normalized.drawer.visible);
+        let mut mobile_doc = build_frame_layout_from_sync(
             &ws,
             &ws_tabs,
             Some(&mobile_remote),
             &local_empty,
             Some(&new_browser),
         );
+        assert!(!mobile_doc.drawer.visible);
+        mobile_doc.drawer.visible = true;
         let captured_mobile =
             capture_form_factor_layout(&ws, &mobile_doc, ClientFormFactor::Mobile, 0);
         let FormFactorWorkspaceLayout::Mobile(m) = captured_mobile else {
             panic!("expected mobile layout");
         };
+        assert!(!m.drawer.visible);
         assert_eq!(m.tab_order, vec![new_browser, open_git]);
     }
 

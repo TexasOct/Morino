@@ -20,7 +20,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 和子代理围绕当前工作展开。
 
 - **原生桌面优先**：保留窗口操作、键盘路径、菜单、可调整面板与持久导航。
-- **安静、清晰、精确**：用排版、分组、对齐和留白建立层级；克制使用强调色、边框和阴影。
+- **安静、清晰、精确**：用排版、分组、对齐和留白建立层级；克制使用强调色和阴影。
 - **内容优先**：主工作区吃掉剩余空间；辅助信息保持可扫描，不抢占主任务。
 - **复用先于创造**：组合 NSH 标准控件与共用配方；不用可点击容器替代原生控件。
 - **语义先于取值**：同一职责用同一 token；数值相同不代表职责相同。
@@ -71,10 +71,11 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 - 视图里不出现原始 hex、`rgb`、`rgba`、`hsla`。缺一个重复使用的角色时，在主题层加语义角色。
 - 语法高亮、图片和颜色数据沿用各自的数据 owner，不强行映射为界面色。
 - 八套预设（`Teal`、`Cyan`、`Blue`、`Indigo`、`Violet`、`Rose`、`Amber`、`Green`）
-  按 Dia 模型统一染色外窗外壳/天空渐变、圆角容器层级（`Pane` / `Canvas` / `Card` / `Popover` / `Modal` / `SelectedRow` / `UserMessage`）、边框与强调色，浅深色与 Solid / Vibrancy 模式协同变化，同时保持文字对比度及语义状态/Git 色彩不变。
+  按 Dia 模型统一染色外窗外壳/天空渐变、圆角容器层级（`Pane` / `Canvas` / `Card` / `Popover` / `Modal` / `SelectedRow` / `UserMessage`）与强调色，浅深色与 Solid / Vibrancy 模式协同变化，同时保持文字对比度及语义状态/Git 色彩不变。
 - 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。强度改变外壳底色覆盖率，不改变系统模糊半径。AppKit 使用与 GPUI Fast 同为 `30 pt` 模糊半径的 `HudWindow` 原生背板，并按浅色（`0.48`）/深色（`0.40`）原生染色透明度做合成补偿 `(1 - α_sys) * (1 - α_app) = 1 - α_gpui`，使 0–100% 全程的真实透光率与 GPUI Fast 1:1 对齐；两宿主满档都为实色，中央画布的对比度单独维持。
 - Dia 表面层级：浅色以当前主题预设的微暖/通透基调穿过标题栏与侧栏，深色为对应低饱和深灰基调；`Blue` 预设对应冰蓝基调原型；面板圆角 12 带轻微边缘阴影，停靠抽屉与正文面板同高同材质；非活动分栏弱化标题但保持正文可读对比度；Composer 以亮色输入面与柔和浮影抬高输入层，聚焦时边缘清晰。
-- 区域边界分隔线（侧栏会话分区/页脚顶部、抽屉标题栏底部与默认平铺面板标题栏底部）使用 `ui/kit/src/style.rs` 的 `divider()`：中点保留 1px `--line` 发丝线，两端各在 `dimension::DIVIDER_TAPER` 内渐隐到透明；不再用通栏 `border_t` / `border_b` 画区域分隔线，卡片外框仍保留实线描边。平铺插件可通过 `PanelInstance::header_divider()`（`PaneHeaderDivider`）自定义标题栏底部分界；会话面板使用 `PaneHeaderDivider::None` 并配合 `style::reading_edge_fades()`（`dimension::READING_FADE_TOP` / `dimension::READING_FADE_BOTTOM`，画布匹配的双端非交互渐变遮罩覆盖层，保持原生滚动容器无遮罩且零滚动开销），终端面板使用 `PaneHeaderDivider::None` 并通过 `style::reading_edge_fades_with_bottom()` 预留单行底部回滚留白，使默认最末行清晰停在底边阴影上沿，向上滚动后历史行柔和滑入底部渐隐阴影。
+- 浅色和深色主题都用表面色差与留白区分层级，只有消息内容保留原有描边。菜单、弹窗、输入区和拖拽预览以柔和外阴影表现悬浮关系。普通列表、表单与分段控件使用底色区分焦点和选中状态。桌面侧栏视图切换器的选中块四周保留 3 pt 内边距。
+- 平铺插件可通过 `PanelInstance::header_divider()`（`PaneHeaderDivider`）自定义标题栏底部分界；会话面板使用 `PaneHeaderDivider::None` 并配合 `style::reading_edge_fades()`（`dimension::READING_FADE_TOP` / `dimension::READING_FADE_BOTTOM`，画布匹配的双端非交互渐变遮罩覆盖层，保持原生滚动容器无遮罩且零滚动开销），终端面板使用 `PaneHeaderDivider::None` 并通过 `style::reading_edge_fades_with_bottom()` 预留单行底部回滚留白，使默认最末行清晰停在底边阴影上沿，向上滚动后历史行柔和滑入底部渐隐阴影。
 
 ## 4. 间距、圆角、文字与尺寸
 
@@ -117,7 +118,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - 紧凑胶囊按钮（权限/扩展/队列）：`MOBILE_COMPACT_ACTION`（`34pt` 视觉高 + `5pt` 上下透明热区光晕）
   - 对话框主按钮 / 视图切换器 / 添加项目 / 排序胶囊：`MOBILE_DIALOG_ACTION`（`40pt`）
   - 分段控件：`MOBILE_SEGMENT_HEIGHT`（`38pt`）
-  - 顶栏标签计数徽章：`MOBILE_HEADER_BADGE`（`16pt` 高 / 最小宽 `16pt`、`1.5pt` 描边、`4pt` 圆角、`10.5 / 12pt` 等宽数字，对齐 `20pt` Tabler 图标 `15pt` 光学关键线，外层保持 `44/48pt` 热区）
+  - 顶栏标签计数徽章：`MOBILE_HEADER_BADGE`（`16pt` 高 / 最小宽 `16pt`、`4pt` 圆角、`10.5 / 12pt` 等宽数字，对齐 `20pt` Tabler 图标 `15pt` 光学关键线，外层保持 `44/48pt` 热区）
   - 附件角标移除按钮：`MOBILE_REMOVE_TARGET`（`24pt`）
 - **行高与缩进**：
   - 标准列表/文件树/Git 变更/搜索/标签/选择器选项行：`MOBILE_ROW_HEIGHT`（`48pt`）
@@ -228,11 +229,11 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 
 | 类别与场景 | 触发条件 | 变化属性 | NSH 实现 | 时长与缓动 Token | 中断行为 | 减少动态效果（`reduce_motion`） |
 | --- | --- | --- | --- | --- | --- | --- |
-| 悬停与按压（按钮、图标按钮、列表行、侧栏行、移动端顶栏与面板按钮） | 指针悬停、按下、抬起 | 背景色、前景色、按钮/图标/行轻微按压缩放（不改变邻近布局） | `ui/kit/src/style.rs` `press_feedback()` / `state_transition()`；`button.rs`、`menu.rs`、`titlebar.rs`、`tab_strip.rs`、`mobile_sheet.rs`、`sidebar.rs` | `FEEDBACK_MS`（130 ms）+ `ease_bezier(0.22, 1.0, 0.36, 1.0)`；`PRESS_SCALE` 0.97 / `ICON_PRESS_SCALE` 0.95 / `ROW_PRESS_SCALE` 0.985 | 移出或拖出取消时从当前值直接反向过渡；侧栏拖动中停用按压缩放 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点边框 |
-| 表单控件与选择器（开关、滑块、下拉触发器、输入框） | 切换开关、拖动/悬停滑块、展开下拉、输入框聚焦 | 开关轨道变色、圆钮位移动画与按压横向拉伸；滑块圆钮悬停/按压缩放；下拉箭头 `rotate(0°↔180°)`；输入框边框过渡 | `ui/kit/src/control.rs` `switch()` / `slider_bar()`、`ui/kit/src/input.rs` `text_field()` / `search_field_frame()` / `select_trigger()`、`ui/surface/src/frame/dialog.rs` `field()`、`mobile_sheet.rs` | `FEEDBACK_MS`（130 ms）+ `ease_out`（颜色/旋转）或 `ease_bezier(0.22, 1.0, 0.36, 1.0)`（位移动画/`SWITCH_PRESS_STRETCH`） | 连续切换或拖动直接从当前帧反向插值 | 瞬时切换颜色、位置与旋转，保留焦点与选中态 |
+| 悬停与按压（按钮、图标按钮、列表行、侧栏行、移动端顶栏与面板按钮） | 指针悬停、按下、抬起 | 背景色、前景色、按钮/图标/行轻微按压缩放（不改变邻近布局） | `ui/kit/src/style.rs` `press_feedback()` / `state_transition()`；`button.rs`、`menu.rs`、`titlebar.rs`、`tab_strip.rs`、`mobile_sheet.rs`、`sidebar.rs` | `FEEDBACK_MS`（130 ms）+ `ease_bezier(0.22, 1.0, 0.36, 1.0)`；`PRESS_SCALE` 0.97 / `ICON_PRESS_SCALE` 0.95 / `ROW_PRESS_SCALE` 0.985 | 移出或拖出取消时从当前值直接反向过渡；侧栏拖动中停用按压缩放 | 瞬时切色、取消按压缩放，保留悬停/按下/焦点底色 |
+| 表单控件与选择器（开关、滑块、下拉触发器、输入框） | 切换开关、拖动/悬停滑块、展开下拉、输入框聚焦 | 开关轨道变色、圆钮位移动画与按压横向拉伸；滑块圆钮悬停/按压缩放；下拉箭头 `rotate(0°↔180°)`；输入框底色过渡 | `ui/kit/src/control.rs` `switch()` / `slider_bar()`、`ui/kit/src/input.rs` `text_field()` / `search_field_frame()` / `select_trigger()`、`ui/surface/src/frame/dialog.rs` `field()`、`mobile_sheet.rs` | `FEEDBACK_MS`（130 ms）+ `ease_out`（颜色/旋转）或 `ease_bezier(0.22, 1.0, 0.36, 1.0)`（位移动画/`SWITCH_PRESS_STRETCH`） | 连续切换或拖动直接从当前帧反向插值 | 瞬时切换颜色、位置与旋转，保留焦点与选中态 |
 | 模态对话框进场（遮罩与卡片） | 打开配对、主机管理、添加项目、命名或确认弹窗 | 遮罩 `opacity` 0→1；卡片 `opacity` 0→1、`translate_y` 10 pt→0、`scale` 0.97→1 | `ui/kit/src/dialog.rs` `backdrop()` / `card()`（`motion().entering(...)` + `.bind_motion(...)`） | 遮罩 `POPUP_ENTER_MS`（150 ms）`Easing::EaseOut`；卡片 `DIALOG_ENTER_MS`（180 ms）`Easing::Bezier(0.22, 1.0, 0.36, 1.0)` | 关闭时直接卸载不阻塞，由 NSH 生命周期托管 | `Motion::play` 自动直达终态（无位移/缩放/淡入） |
 | 图标与状态文案切换（折叠箭头、发送↔加载、复制成功、运行态文案） | 展开/折叠、任务启动/结束、点击复制、移动端 Agent 列表展开 | 箭头 `rotate(0°↔90°)` / `0°↔180°`、双层图标 `opacity` + `scale(0.6↔1.0)` 交叉淡入淡出、状态文案切换 | `disclosure_toggle` / `collapsible_header` 的 `.rotate()` + `.transition()`；`composer_send_action`、`copy_feedback` 双层过渡；`mobile_sheet.rs` `agent_card` 调用 `animate_disclosure()` | `FEEDBACK_MS` + `ease_out`；双层图标交叉切换 `FAST_MS`（180 ms）+ `ease_out` | 连续点击立即反向插值，不重放业务提交 | 瞬时旋转与切换，保留状态图标与无障碍文案 |
-| 选中项（右抽屉分段控件、侧栏行、标签页） | 切换抽屉分段或选中条目 | 分段滑块 `left` / `width`、选中行背景与边框 | `ui/surface/src/frame/workspace.rs` `drawer-tab-indicator` 布局测量 + 过渡；行/标签选中表面过渡 | `TAB_INDICATOR_MS`（240 ms）/ `TAB_INDICATOR_DAMPING`（0.88）；行选中 `FEEDBACK_MS` + `ease_out` | 快速连续切换直接重定目标，不排队 | 瞬时切换到目标分段与选中行，保留 `selected` 与对比度 |
+| 选中项（右抽屉分段控件、侧栏行、标签页） | 切换抽屉分段或选中条目 | 分段滑块 `left` / `width`、选中行底色 | `ui/surface/src/frame/workspace.rs` `drawer-tab-indicator` 布局测量 + 过渡；行/标签选中表面过渡 | `TAB_INDICATOR_MS`（240 ms）/ `TAB_INDICATOR_DAMPING`（0.88）；行选中 `FEEDBACK_MS` + `ease_out` | 快速连续切换直接重定目标，不排队 | 瞬时切换到目标分段与选中行，保留 `selected` 与对比度 |
 | 消息与通知进出（新用户消息上浮、工具折叠组、Toast 通知） | 提交确认落地、展开/折叠工具组、通知发布/关闭 | 用户消息 `translate_y` + `opacity`；工具组裁剪高度；Toast 位移与透明度 | `ui/sessions/src/surface/conversation/flight.rs` + `ui/message/src/view.rs`；工具组 `animate_layout`；`ToastManager::new(ToastMotion::sonner())` | 消息 `MESSAGE_ENTER_MS`（320 ms）+ `ease_out`；工具组 `LayoutCurve::Spring` | 切换或滚离阅读时立即解除未落地 flight，不误动无关消息；通知可打断合并 | 立即就位无飞行与弹簧，完整保留消息正文与通知公告 |
 | 菜单与抽屉（Menu/Popover、Select、停靠抽屉、覆盖抽屉、窄屏全屏滑入卡片/BottomSheet） | 打开/关闭、点击遮罩、按 Esc、切换工具 | 菜单 `opacity` + 朝锚点 `POPUP_TRAVEL`（4 pt）位移；Select `opacity`；停靠抽屉宽布局弹性；移动端左右抽屉统一全屏卡片覆盖整个视口（含顶部安全区与 header），以 `translate_x` 滑入/滑出 + 遮罩 `opacity` 淡入淡出，配对称关闭按钮（`mobile-sidebar-close` / `drawer-sheet-close`）与边缘滑动关闭手势 | `ui/kit/src/occlusion/menu_motion.rs`；`apps/octarium-client/src/nsh/sidebar.rs`（`sidebar-fullscreen-scrim` + `workspace-navigation`）；`ui/surface/src/frame/workspace.rs`（Root portal `mount_mobile_drawer` / `drawer-right-overlay` 退出期间保留内容至动画结束后发 `FinishCloseDrawer`） | 菜单入 `POPUP_ENTER_MS`（150 ms）`ease_out` / 出 `POPUP_EXIT_MS`（100 ms）`ease_in`；停靠与移动端全屏抽屉入 `DRAWER_ENTER_MS`（220 ms）`ease_bezier(0.22, 1.0, 0.36, 1.0)` / 出 `DRAWER_EXIT_MS`（180 ms）；桌面窄屏覆盖参考 `OVERLAY_DRAWER_ENTER_MS`（165 ms） | 退出中重新打开立即取消关闭定时并反向滑入；切换工作区（`layout_generation` 变化）瞬时快照不跨区播放 | 瞬时显隐与卸载，保留遮罩阻断与焦点归还 |
 | 侧栏折叠（桌面侧栏收起/展开、窄屏目录切换） | 点击侧栏开关或快捷键 | 侧栏显隐与主画布宽度重新分配 | `ui/kit/src/style.rs` `animate_disclosure()`（`animate_layout`） | create 170 ms `EaseOut` / update 190 ms `EaseInEaseOut` / delete 130 ms `EaseOut` | 连续切换从当前帧重算布局；窗口缩放不触发此动画 | 跳过 `animate_layout` 瞬时切换，保留焦点转移 |
@@ -246,7 +247,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 设置侧栏选中滑块 | 点击左侧 6 个扁平分类或滚动同步 `active` 变化 | 浮起胶囊指示器沿 Y 轴滑动到目标行并匹配高度 | `ui/settings/src/view/navigation.rs` `settings-nav-indicator`（`on_layout` + `animate_layout`） | `LayoutCurve::FittedSpring`（`motion::TAB_INDICATOR_DAMPING`、`motion::TAB_INDICATOR_MS`） | 连续点击或快速滚动由新布局目标接管；搜索无结果时隐藏 | 瞬时切换位置与显隐，保留选中态与文字对比 |
 | 设置透明外壳展开/收起 | 切换「透明外壳」开关 | 磨砂强度行与分割线按条件展开/收起 | `ui/settings/src/view/material.rs` + `style::animate_disclosure()` | `motion::DISCLOSURE_MS` 缓动 | 再次切换反向收敛；禁用期间保持已保存强度值 | 瞬时显示/隐藏，保留开关与滑块状态 |
 | 设置字体自定义输入与行重置 | 选择自定义字体或修改/重置单行字体与字号 | 内联自定义字体输入框与行左侧 `↺` 重置按钮按需显现 | `ui/settings/src/view/fonts.rs` + `style::animate_disclosure()` | `motion::DISCLOSURE_MS` 缓动 | 取消/应用立即收起输入行；输入法组字期间锁定导航 | 瞬时显隐，保留输入草稿与右侧对齐线 |
-| 设置快捷键内联录制与冲突条 | 点击快捷键胶囊开始录制、触发冲突或取消/清除 | 胶囊切换为强调色边框与浅底录制框，呼吸圆点提示等待按键；冲突时展开内联冲突条与替换按钮 | `ui/settings/src/view/shortcuts.rs` + `style::animate_disclosure()`、`animate_pulse()`（受 `animations_active()` 门控） | `motion::FEEDBACK_MS` / `motion::DISCLOSURE_MS` | 切换录制行自动取消上一行；`Esc` 取消、`⌫` 清除 | 静态强调色边框与实心圆点，保留冲突提示与操作按钮 |
+| 设置快捷键内联录制与冲突条 | 点击快捷键胶囊开始录制、触发冲突或取消/清除 | 胶囊切换为强调色浅底录制框，呼吸圆点提示等待按键；冲突时展开内联冲突条与替换按钮 | `ui/settings/src/view/shortcuts.rs` + `style::animate_disclosure()`、`animate_pulse()`（受 `animations_active()` 门控） | `motion::FEEDBACK_MS` / `motion::DISCLOSURE_MS` | 切换录制行自动取消上一行；`Esc` 取消、`⌫` 清除 | 静态强调色边框与实心圆点，保留冲突提示与操作按钮 |
 | 设置更新卡片底边进度条与状态按钮 | 开始检查、下载更新、就绪或失败 | 卡片高度固定（0 pt 抖动），进度条距底部分割线留出 `6 pt` 间距（`3 pt` 高）；检查/连接/未知大小时播放 `36%` 宽度的不定长扫光胶囊，下载中按真实字节进度渲染渐变填充与光泽扫过，并在状态行右侧以内联等宽数值展示 `已下载 / 总大小 · 百分比`；右侧单一按钮切换文案、色调与旋转图标 | `ui/settings/src/view/updates.rs` + `ui/kit/src/surface.rs` `edge_progress_bar` / `spinner`（受 `animations_active()` 门控） | `motion::FAST_MS` 透明度过渡 + 1.25 s 不定长扫动 / 1.4 s 光泽扫过 | 完成/取消/失败后进度条立即淡出，单按钮收敛至终态 | 静止显示真实进度条（不定长居中静态胶囊）与静止图标，保留完整状态文案、字节/百分比数值与操作 |
 | 设置分段切换器（更新通道 / 高亮预览明暗） | 切换 `Stable` / `Nightly` 或预览 `浅色` / `深色` | 凹槽内白/浮起胶囊滑块水平滑动 | `ui/kit/src/control.rs` `segmented_toggle`（`on_layout` + `animate_layout`） | `LayoutCurve::FittedSpring`（`motion::TAB_INDICATOR_DAMPING`、`motion::TAB_INDICATOR_MS`） | 连续点击或窗口缩放直接重算滑块位置 | 瞬时切换选中块，保留无障碍选中状态与图标 |
 

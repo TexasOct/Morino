@@ -235,8 +235,7 @@ pub(super) fn status(
             s.p(px(space::MD)).gap(px(space::MOBILE_TOOLBAR_GAP))
         })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
+
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))

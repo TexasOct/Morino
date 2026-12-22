@@ -175,14 +175,6 @@ fn card(
                         .min_h(px(dimension::CONTROL_HEIGHT))
                         .px(px(space::SM))
                         .rounded(px(style::shape::CONTROL))
-                        .border(px(dimension::BORDER))
-                        .border_color(move || {
-                            if checked() {
-                                style::tint(ColorRole::Accent, 0.45).into()
-                            } else {
-                                style::line_border()
-                            }
-                        })
                         .bg(move || {
                             if checked() {
                                 style::tile_surface()
@@ -399,8 +391,6 @@ fn card(
                 .gap(px(space::MOBILE_TOOLBAR_GAP))
         })
         .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))

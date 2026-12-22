@@ -206,8 +206,7 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
             // The native input's mount node is inside the expanding source
             // host; the host, not its intrinsic text frame, fills the body.
             let (_, iy, _, ih) = mounted.rect(mounted.parents[&input]);
-            let header_height =
-                dimension::CONTROL_HEIGHT + 2.0 * dimension::FILE_MODE_INSET_Y + dimension::BORDER;
+            let header_height = dimension::CONTROL_HEIGHT + 2.0 * dimension::FILE_MODE_INSET_Y;
             assert!((iy - header_height).abs() < 0.1, "header height: {iy}");
             assert!((iy + ih - 700.0).abs() < 0.1, "no footer below source host");
             if path.ends_with(".md") {

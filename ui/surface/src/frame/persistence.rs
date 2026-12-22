@@ -118,6 +118,7 @@ pub struct PaneSnapshot {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DrawerSnapshot {
     pub active_id: Option<String>,
+    /// Only desktop drawers persist their open state.
     pub visible: bool,
     pub width: Option<f32>,
 }
@@ -238,7 +239,9 @@ impl FrameLayoutDocument {
                     .active
                     .or(frame.drawer().last_active)
                     .map(str::to_owned),
-                visible: frame.drawer().is_visible(),
+                visible: frame
+                    .desktop_drawer_visible
+                    .unwrap_or_else(|| frame.drawer().is_visible()),
                 width: frame.drawer().width,
             },
             maximized_leaf: frame.maximized_leaf(),
@@ -421,7 +424,13 @@ impl FrameLayoutDocument {
                 .active_id
                 .as_deref()
                 .and_then(|id| frame.registry().drawer_static_id(id));
-            match (document.drawer.visible, active) {
+            let visible = if let Some(desktop) = &mut frame.desktop_drawer_visible {
+                *desktop = document.drawer.visible && active.is_some();
+                false
+            } else {
+                document.drawer.visible
+            };
+            match (visible, active) {
                 (true, Some(id)) => crate::frame::state::DrawerState {
                     active: Some(id),
                     last_active: Some(id),

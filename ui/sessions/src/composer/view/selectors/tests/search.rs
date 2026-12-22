@@ -425,7 +425,7 @@ fn filtered_stale_target_cannot_submit_after_the_published_incarnation_changes()
 }
 
 #[test]
-fn model_search_matches_the_reference_inset_field_and_focus_border() {
+fn model_search_matches_the_reference_inset_field_and_focus_fill() {
     let (mut app, state) = mounted();
     let input = app.labels[&state.search_label];
     let field = app.parents[&input];
@@ -438,8 +438,8 @@ fn model_search_matches_the_reference_inset_field_and_focus_border() {
     let field_frame = app.core.measure(field).expect("search field layout");
     let input_frame = app.core.measure(input).expect("native search layout");
     assert!(
-        (field_frame.frame.size.height.0 - 33.5).abs() <= 1.0,
-        "reference 15pt line plus 8.25pt vertical padding and 1pt borders: {field_frame:?}"
+        (field_frame.frame.size.height.0 - 31.5).abs() <= 1.0,
+        "reference 15pt line plus 8.25pt vertical padding: {field_frame:?}"
     );
     assert_eq!(
         app.styles[&input].background_color,
@@ -454,14 +454,10 @@ fn model_search_matches_the_reference_inset_field_and_focus_border() {
         "an open Model menu focuses its search field"
     );
     input_key(&mut app, "down");
-    assert_ne!(
-        app.styles[&field].borders.uniform(),
-        rest.borders.uniform(),
-        "a field that lost the keyboard drops its input border"
-    );
-    assert_eq!(app.styles[&field].background_color, rest.background_color);
-    focus_search(&mut app, &state.search_label);
     assert_eq!(app.styles[&field].borders.uniform(), rest.borders.uniform());
+    assert_ne!(app.styles[&field].background_color, rest.background_color);
+    focus_search(&mut app, &state.search_label);
+    assert_eq!(app.styles[&field].background_color, rest.background_color);
     assert!(state.port.0.borrow().is_empty());
 }
 

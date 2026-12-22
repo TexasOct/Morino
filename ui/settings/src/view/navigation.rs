@@ -213,8 +213,6 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
             view()
                 .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
                 .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
                 .child(
                     labeled_button(ButtonTone::Ghost, ButtonSize::Medium, "chevron-left")
                         .w_full()
@@ -300,8 +298,6 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 .h(move || px(indicator.get().map_or(0.0, |(_, h)| h)))
                 .rounded(px(shape::CONTROL))
                 .bg(style::color(ColorRole::SelectedRow))
-                .border(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .shadow(style::selected_row_shadows())
                 .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
                 .style_when(move || indicator.get().is_none(), |s| s.opacity(0.0))
@@ -320,7 +316,6 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
             .selected(move || active_page.get() == item)
             .selected_style(|s| {
                 s.bg(AdaptiveColor::TRANSPARENT)
-                    .border_color(AdaptiveColor::TRANSPARENT)
                     .text_color(style::color(ColorRole::Text))
                     .font_weight(weight::EMPHASIS)
             })
@@ -463,25 +458,12 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
             s.px(px(16.0)).border_curve(style::mobile_border_curve())
         })
         .bg(style::surface_fill(style::SurfaceRole::Card))
-        .border_l(px(dimension::BORDER))
-        .border_r(px(dimension::BORDER))
-        .border_color(style::surface_edge(style::SurfaceRole::Card))
         .child(content);
     if is_first {
-        card = card
-            .rounded_t(px(radius))
-            .border_t(px(dimension::BORDER))
-            .border_t_color(style::color(ColorRole::SoftBorder));
-    } else {
-        card = card
-            .border_t(px(dimension::BORDER))
-            .border_t_color(style::color(ColorRole::SoftBorder));
+        card = card.rounded_t(px(radius));
     }
     if is_last {
-        card = card
-            .rounded_b(px(radius))
-            .border_b(px(dimension::BORDER))
-            .border_b_color(style::color(ColorRole::SoftBorder));
+        card = card.rounded_b(px(radius));
     }
     view()
         .flex_col()
@@ -606,14 +588,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     .justify_center()
                     .rounded_full()
                     .border_curve(style::mobile_border_curve())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .bg(style::wash_surface())
                     .text_color(style::color(ColorRole::Muted))
                     .selected(is_active)
                     .selected_style(|s| {
                         s.bg(style::color(ColorRole::Accent))
-                            .border_color(AdaptiveColor::TRANSPARENT)
                             .text_color(style::color(ColorRole::OnAccent))
                             .font_weight(weight::EMPHASIS)
                     })
@@ -646,8 +625,6 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .px(px(dimension::SETTINGS_INSET_COMPACT_X))
             .py(px(space::XS))
             .bg(style::surface_fill(style::SurfaceRole::Canvas))
-            .border_b(px(dimension::BORDER))
-            .border_color(style::line_border())
             .child(style::quiet_scroll_x().w_full().child(row))
     });
     let doc_scroll = octarium_ui_kit::style::quiet_scroll()

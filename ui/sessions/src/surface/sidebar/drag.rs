@@ -323,8 +323,6 @@ impl SidebarDrag {
             .px(px(dimension::SIDEBAR_ROW_INSET_X))
             .rounded(px(shape::WORKSPACE_ROW))
             .bg(style::surface_fill(SurfaceRole::Popover))
-            .border(px(dimension::BORDER))
-            .border_color(style::tint(ColorRole::Accent, 0.42))
             .shadow(style::drag_ghost_shadows())
             .style_when(
                 move || dark(),

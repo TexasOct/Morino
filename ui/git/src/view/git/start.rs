@@ -679,8 +679,6 @@ fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElem
                     .p(px(space::SM))
                     .rounded(px(style::shape::CONTROL))
                     .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .child(
                         text(move || {
                             let detail = model.with(|m| m.diagnostic.clone());

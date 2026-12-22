@@ -228,40 +228,9 @@ pub fn line_border() -> AdaptiveColor {
     translucent(surface::LINE[0], surface::LINE[1])
 }
 
-/// A region boundary that keeps the 1px `--line` hairline in the middle and
-/// dissolves into the surface over [`dimension::DIVIDER_TAPER`] at both ends.
-///
-/// A full-bleed top/bottom border ends on a pixel edge and reads as the edge of
-/// a card; tapering the ends makes the same separator dissolve into the regions
-/// it divides.
+/// Preserve the header layout without painting a separator.
 pub fn divider() -> View {
-    let solid = line_border();
-    let clear = solid.opacity(0.0);
-    let taper = px(dimension::DIVIDER_TAPER);
-    view()
-        .flex_row()
-        .w_full()
-        .flex_none()
-        .h(px(dimension::BORDER))
-        .child(
-            view()
-                .w(taper)
-                .h_full()
-                .flex_none()
-                .bg_linear_to_r()
-                .gradient_from(clear)
-                .gradient_to(solid),
-        )
-        .child(view().flex_1().min_w(px(0.0)).h_full().bg(solid))
-        .child(
-            view()
-                .w(taper)
-                .h_full()
-                .flex_none()
-                .bg_linear_to_r()
-                .gradient_from(solid)
-                .gradient_to(clear),
-        )
+    view().w_full().flex_none().h(px(dimension::BORDER))
 }
 
 fn reading_edge_fade(id: &'static str, height: f32, bottom: bool) -> View {
@@ -390,19 +359,15 @@ pub fn drawer_scrim() -> AdaptiveColor {
     )
 }
 
-/// Translucent accent-tinted selection fill (adapts to the active ThemePreset).
+/// Keyboard focus uses a stronger accent fill than selection.
+pub fn focus_surface() -> RoleColor {
+    tint(ColorRole::Accent, 0.22)
+}
+
 pub fn selection_surface() -> RoleColor {
     tint(
         ColorRole::Accent,
         crate::design::surface::SELECTION_FILL_ALPHA,
-    )
-}
-
-/// Translucent accent-tinted selection border (adapts to the active ThemePreset).
-pub fn selection_border() -> RoleColor {
-    tint(
-        ColorRole::Accent,
-        crate::design::surface::SELECTION_BORDER_ALPHA,
     )
 }
 
@@ -585,8 +550,6 @@ pub trait ModernStyled: Styled + Sized {
             .modern_type(typography::SETTINGS_SEARCH)
             .text_color(color(ColorRole::Body))
             .bg(color(ColorRole::Inset))
-            .border(px(dimension::BORDER))
-            .border_color(line_border())
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
             .style_when(is_touch_layout, |s| {
                 s.min_h(|| px(mobile_touch_target()))
@@ -605,8 +568,6 @@ pub trait ModernStyled: Styled + Sized {
             .modern_type(typography::SETTINGS_ROW)
             .text_color(color(ColorRole::Body))
             .bg(color(ColorRole::Inset))
-            .border(px(dimension::BORDER))
-            .border_color(line_border())
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
             .style_when(is_touch_layout, |s| {
                 s.min_h(|| px(mobile_touch_target()))
@@ -632,8 +593,6 @@ pub trait ModernStyled: Styled + Sized {
     fn modern_card(self) -> Self {
         self.min_w(px(0.0))
             .bg(surface_fill(SurfaceRole::Card))
-            .border(px(dimension::BORDER))
-            .border_color(surface_edge(SurfaceRole::Card))
             .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
             .overflow_hidden()
     }
@@ -643,7 +602,7 @@ pub trait ModernStyled: Styled + Sized {
         self.min_w(px(0.0)).modern_popover()
     }
 
-    /// Unified popup menu surface: overlay fill, soft border, card corner,
+    /// Unified popup menu surface: overlay fill, floating shadow, card corner,
     /// compact padding and elevation shadow.
     fn modern_menu_card(self) -> Self {
         self.min_w(px(0.0))
@@ -655,8 +614,6 @@ pub trait ModernStyled: Styled + Sized {
     fn modern_popover(self) -> Self {
         self.bg(surface_fill(SurfaceRole::Popover))
             .text_color(color(ColorRole::Text))
-            .border(px(dimension::BORDER))
-            .border_color(surface_edge(SurfaceRole::Popover))
             .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
             .shadow(popover_shadows())
             .style_when(dark, |s| s.shadow(popover_shadows_for(true)))
@@ -672,8 +629,6 @@ pub trait ModernStyled: Styled + Sized {
     fn composer_card_surface(self) -> Self {
         self.min_w(px(0.0))
             .bg(surface_fill(SurfaceRole::InputActive))
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::ComposerBorder))
             .adaptive_rounded(shape::COMPOSER, shape::MOBILE_COMPOSER)
             .shadow(composer_shadows())
             .style_when(dark, |s| s.shadow(composer_shadows_for(true)))
@@ -745,7 +700,7 @@ pub fn action() -> View {
 /// Matched light-glass titlebar and sidebar toolbar controls.
 pub fn glass_icon(name: &str) -> nsh_base::ButtonElement {
     press_feedback(
-        glass_control(neutral(surface::GLASS_FILL), neutral(surface::GLASS_EDGE))
+        glass_control(neutral(surface::GLASS_FILL))
             .size(px(dimension::TITLEBAR_ACTION))
             .child(icon(name)),
         motion::ICON_PRESS_SCALE,
@@ -759,18 +714,13 @@ pub fn sidebar_footer_button(name: &str) -> nsh_base::ButtonElement {
         quiet_button()
             .size(px(dimension::SIDEBAR_FOOTER_BUTTON))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
-            .style_when(is_touch_layout, |s| {
-                s.size(|| px(mobile_touch_target()))
-            })
+            .style_when(is_touch_layout, |s| s.size(|| px(mobile_touch_target())))
             .hover(|s| {
                 s.bg(neutral(crate::design::surface::GHOST_HOVER))
                     .text_color(color(ColorRole::Text))
             })
             .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(color(ColorRole::Focus))
-            })
+            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
             .child(adaptive_icon(
                 name,
                 dimension::ICON,
@@ -803,18 +753,13 @@ pub fn mobile_close_button(test_id: &'static str) -> nsh_base::ButtonElement {
             .bg(AdaptiveColor::TRANSPARENT)
             .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
             .active(|s| s.bg(AdaptiveColor::TRANSPARENT))
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(color(ColorRole::Focus))
-            })
+            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
             .child(
                 view()
                     .flex_none()
                     .size(px(dimension::MOBILE_CLOSE_CIRCLE))
                     .rounded_full()
                     .bg(wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(line_border())
                     .items_center()
                     .justify_center()
                     .text_color(color(ColorRole::Muted))
@@ -829,12 +774,10 @@ pub fn mobile_close_button(test_id: &'static str) -> nsh_base::ButtonElement {
     )
 }
 
-fn glass_control(fill: AdaptiveColor, edge: AdaptiveColor) -> nsh_base::ButtonElement {
+fn glass_control(fill: AdaptiveColor) -> nsh_base::ButtonElement {
     quiet_button()
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .bg(fill)
-        .border(px(dimension::BORDER))
-        .border_color(edge)
         .hover(|s| {
             s.bg(neutral(surface::ACTION_HOVER))
                 .text_color(color(ColorRole::Text))
@@ -844,10 +787,7 @@ fn glass_control(fill: AdaptiveColor, edge: AdaptiveColor) -> nsh_base::ButtonEl
             s.bg(neutral(surface::GLASS_ACTIVE))
                 .text_color(color(ColorRole::Text))
         })
-        .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(color(ColorRole::Focus))
-        })
+        .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
 }
 
 /// The standard quiet command with button semantics and visible keyboard focus.
@@ -1023,9 +963,7 @@ pub fn tree_disclosure_chevron(expanded: impl Fn() -> bool + Copy + 'static) -> 
 pub fn tree_disclosure_slot() -> View {
     view()
         .size(px(dimension::COMPACT_ICON))
-        .style_when(is_touch_layout, |s| {
-            s.size(px(dimension::MOBILE_ICON_XS))
-        })
+        .style_when(is_touch_layout, |s| s.size(px(dimension::MOBILE_ICON_XS)))
         .flex_none()
         .items_center()
         .justify_center()
@@ -1115,8 +1053,6 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                     .min_w(px(0.0))
                     .bg(surface_fill(SurfaceRole::Modal))
                     .text_color(color(ColorRole::Text))
-                    .border_t(px(dimension::BORDER))
-                    .border_color(surface_edge(SurfaceRole::Modal))
                     .shadow(popover_shadows_for(dark()))
                     .rounded_t(px(shape::MOBILE_SHEET))
                     .rounded_b(px(0.0))
@@ -1373,10 +1309,7 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::Butt
                 s.bg(AdaptiveColor::TRANSPARENT)
                     .text_color(color(ColorRole::ReplyActionHover))
             })
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(color(ColorRole::Focus))
-            })
+            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
             .style_when(is_touch_layout, |s| {
                 s.min_w(|| px(mobile_touch_target()))
                     .min_h(|| px(mobile_touch_target()))
@@ -1583,8 +1516,6 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
             .py(px(dimension::SELECTABLE_CARD_INSET_Y))
             .gap(px(space::SM))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_CARD)
-            .border(px(dimension::BORDER))
-            .border_color(color(ColorRole::Border))
             .text_color(color(ColorRole::Muted))
             .modern_type(typography::UI)
             .hover(|s| s.bg(hover_surface()))
@@ -1592,7 +1523,6 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
             .selected_style(|s| {
                 s.bg(selection_surface())
                     .text_color(color(ColorRole::Accent))
-                    .border_color(selection_border())
             })
             .disabled_style(|s| s.opacity(disabled_opacity())),
         motion::ROW_PRESS_SCALE,
@@ -1776,8 +1706,6 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         .style_when(is_touch_layout, |s| {
             s.modern_type(typography::MOBILE_SEGMENT)
         })
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .hover(|style| {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
@@ -1787,7 +1715,6 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         .selected_style(|style| {
             style
                 .bg(color(ColorRole::SelectedRow))
-                .border_color(neutral(surface::GROOVE_EDGE))
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -1934,10 +1861,7 @@ fn composer_action_target() -> nsh_base::ButtonElement {
                 s.bg(AdaptiveColor::TRANSPARENT)
                     .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
             })
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(color(ColorRole::Focus))
-            }),
+            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text))),
         motion::ICON_PRESS_SCALE,
     )
 }
@@ -1984,21 +1908,12 @@ pub fn composer_send_action(
             tint(ColorRole::Muted, emphasis())
         }
     };
-    let edge = move || {
-        if ready() {
-            AdaptiveColor::TRANSPARENT
-        } else {
-            neutral(surface::COMPOSER_ACTION_EDGE)
-        }
-    };
     composer_action_target()
         .disabled_style(|style| style.bg(AdaptiveColor::TRANSPARENT).opacity(1.0))
         .child(
             composer_action_cap()
                 .test_id("composer-send-cap")
                 .bg(background)
-                .border(px(dimension::BORDER))
-                .border_color(edge)
                 .text_color(foreground)
                 .hover(move |style| {
                     style
@@ -2077,8 +1992,6 @@ pub fn stop_action() -> nsh_base::ButtonElement {
             composer_action_cap()
                 .test_id("composer-stop-cap")
                 .bg(neutral(surface::COMPOSER_ACTION_FILL))
-                .border(px(dimension::BORDER))
-                .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
                 .text_color(color(ColorRole::StopMark))
                 .hover(|s| {
                     s.bg(neutral(surface::ACTION_HOVER))
@@ -2142,10 +2055,7 @@ pub fn ghost_icon(name: &str) -> nsh_base::ButtonElement {
                     .text_color(color(ColorRole::Text))
             })
             .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
-            .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(color(ColorRole::Focus))
-            })
+            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
             .child(icon(name)),
         motion::ICON_PRESS_SCALE,
     )
@@ -2159,8 +2069,6 @@ pub fn attachment_remove() -> nsh_base::ButtonElement {
                 s.size(px(dimension::MOBILE_REMOVE_TARGET))
             })
             .rounded_full()
-            .border(px(dimension::BORDER))
-            .border_color(neutral(surface::REMOVE_EDGE))
             .bg(color(ColorRole::AttachmentRemove))
             .text_color(color(ColorRole::AttachmentRemoveInk))
             .hover(|s| {
@@ -2187,8 +2095,6 @@ pub fn round_icon_button() -> nsh_base::ButtonElement {
             })
             .rounded_full()
             .bg(neutral(surface::COMPOSER_ACTION_FILL))
-            .border(px(dimension::BORDER))
-            .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
             .hover(|s| {
                 s.bg(neutral(surface::ACTION_HOVER))
                     .text_color(color(ColorRole::Text))
@@ -2203,8 +2109,6 @@ pub fn round_icon_button_with(content: impl IntoElement) -> nsh_base::ButtonElem
         .child(
             composer_action_cap()
                 .bg(neutral(surface::COMPOSER_ACTION_FILL))
-                .border(px(dimension::BORDER))
-                .border_color(neutral(surface::COMPOSER_ACTION_EDGE))
                 .text_color(color(ColorRole::Muted))
                 .hover(|s| {
                     s.bg(neutral(surface::ACTION_HOVER))
@@ -2274,7 +2178,6 @@ pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
         })
         .selected_style(|s| {
             s.bg(AdaptiveColor::TRANSPARENT)
-                .border_color(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -2364,9 +2267,6 @@ pub fn kbd(text: impl Into<SharedString>) -> impl IntoElement {
         .py(px(1.0))
         .rounded(px(shape::KEYCAP))
         .bg(surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(surface_border())
-        .border_b_color(focus_border())
         .child(
             self::text(text.into())
                 .modern_type(typography::KEYBOARD_HINT)

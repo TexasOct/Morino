@@ -143,8 +143,6 @@ pub fn pane_toolbar() -> View {
         .w_full()
         .items_center()
         .gap(px(space::XS))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
 }
 
 #[cfg(test)]

@@ -300,8 +300,8 @@ pub(super) fn mount_mobile_tab_controls(
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::line_border()))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || blocked.get())
@@ -328,16 +328,11 @@ pub(super) fn mount_mobile_tab_controls(
                     .px(px(space::XXS + 0.5))
                     .rounded(px(shape::MOBILE_HEADER_BADGE))
                     .border_curve(BorderCurve::Continuous)
-                    .border(px(dimension::MOBILE_HEADER_BADGE_BORDER))
-                    .border_color(move || {
-                        style::color(
-                            if sheet_open.get() && sheet_page.get() == TabsSheetPage::Tabs {
-                                ColorRole::Text
-                            } else {
-                                ColorRole::Muted
-                            },
-                        )
-                    })
+                    .bg(style::wash_surface())
+                    .style_when(
+                        move || sheet_open.get() && sheet_page.get() == TabsSheetPage::Tabs,
+                        |s| s.bg(style::selection_surface()),
+                    )
                     .items_center()
                     .justify_center()
                     .child(
@@ -382,8 +377,8 @@ pub(super) fn mount_mobile_tab_controls(
             })
             .active(|s| s.bg(style::line_border()))
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(move |s| {
                 s.opacity(move || style::availability_opacity(!has_add_entries.get(), 1.0))
@@ -451,8 +446,6 @@ pub(super) fn mount_mobile_tab_controls(
                 .rounded_b(px(0.0))
                 .border_curve(style::mobile_border_curve())
                 .bg(style::surface_fill(SurfaceRole::Modal))
-                .border_t(px(dimension::BORDER))
-                .border_color(style::surface_edge(SurfaceRole::Modal))
                 .shadow(style::popover_shadows_for(dark()))
                 .overflow_hidden()
         })
@@ -606,8 +599,8 @@ fn render_tabs_sheet_page(
                         })
                         .active(|s| s.bg(style::line_border()))
                         .focus_visible(|s| {
-                            s.outline(px(dimension::FOCUS_RING))
-                                .outline_color(style::color(ColorRole::Focus))
+                            s.bg(style::focus_surface())
+                                .text_color(style::color(ColorRole::Text))
                         })
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
@@ -787,9 +780,7 @@ fn render_tabs_sheet_page(
                         .accessibility_label(move || {
                             Some(
                                 locale
-                                    .with(|i| {
-                                        i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[])
-                                    })
+                                    .with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
                                     .into(),
                             )
                         })
@@ -869,13 +860,11 @@ fn render_tabs_sheet_page(
                 .justify_center()
                 .rounded_full()
                 .bg(style::tile_surface())
-                .border(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .hover(|s| s.bg(style::wash_surface()))
                 .active(|s| s.bg(style::line_border()))
                 .focus_visible(|s| {
-                    s.outline(px(dimension::FOCUS_RING))
-                        .outline_color(style::color(ColorRole::Focus))
+                    s.bg(style::focus_surface())
+                        .text_color(style::color(ColorRole::Text))
                 })
                 .disabled_style(move |s| {
                     s.opacity(move || style::availability_opacity(disabled, 1.0))
@@ -910,9 +899,7 @@ fn render_tabs_sheet_page(
         .w_full()
         .px(px(space::MOBILE_PAGE_X))
         .pt(px(space::MOBILE_SECTION_GAP))
-        .gap(px(space::MOBILE_SECTION_GAP))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Modal));
+        .gap(px(space::MOBILE_SECTION_GAP));
 
     let has_quick_pills = session_entry.is_some() || terminal_entry.is_some();
     if let Some((kind, id, entry_disabled)) = session_entry {
@@ -1018,79 +1005,75 @@ pub(super) fn mount_mobile_empty_workspace(
                                    primary: bool,
                                    action: EmptyAction,
                                    sink: Rc<dyn Fn(HostCommand)>|
-     -> AnyElement {
-        let (icon_el, label, entry_disabled, on_press): (
-            AnyElement,
-            String,
-            bool,
-            Rc<dyn Fn()>,
-        ) = match action {
-            EmptyAction::AddMenu {
-                kind,
-                id,
-                icon,
-                label,
-                disabled,
-            } => {
-                let icon_color = if primary {
-                    ColorRole::OnAccent
-                } else {
-                    ColorRole::Muted
-                };
-                let leading = match icon {
-                    AddMenuIcon::Named(name) => style::icon(name)
+          -> AnyElement {
+        let (icon_el, label, entry_disabled, on_press): (AnyElement, String, bool, Rc<dyn Fn()>) =
+            match action {
+                EmptyAction::AddMenu {
+                    kind,
+                    id,
+                    icon,
+                    label,
+                    disabled,
+                } => {
+                    let icon_color = if primary {
+                        ColorRole::OnAccent
+                    } else {
+                        ColorRole::Muted
+                    };
+                    let leading = match icon {
+                        AddMenuIcon::Named(name) => style::icon(name)
+                            .size(px(dimension::MOBILE_ICON_MD))
+                            .flex_none()
+                            .text_color(style::color(icon_color))
+                            .accessibility_elements_hidden(true)
+                            .into_element(),
+                        AddMenuIcon::Element(el) => *el,
+                    };
+                    let item_sink = sink;
+                    (
+                        leading,
+                        label,
+                        disabled,
+                        Rc::new(move || {
+                            item_sink(HostCommand::InvokeAddMenu {
+                                kind,
+                                id,
+                                placement: PlacementHint::NewStage,
+                            });
+                        }),
+                    )
+                }
+                EmptyAction::TilingLaunch {
+                    icon,
+                    label,
+                    resource,
+                } => {
+                    let icon_color = if primary {
+                        ColorRole::OnAccent
+                    } else {
+                        ColorRole::Muted
+                    };
+                    let leading = style::icon(icon)
                         .size(px(dimension::MOBILE_ICON_MD))
                         .flex_none()
                         .text_color(style::color(icon_color))
                         .accessibility_elements_hidden(true)
-                        .into_element(),
-                    AddMenuIcon::Element(el) => *el,
-                };
-                let item_sink = sink;
-                (
-                    leading,
-                    label,
-                    disabled,
-                    Rc::new(move || {
-                        item_sink(HostCommand::InvokeAddMenu {
-                            kind,
-                            id,
-                            placement: PlacementHint::NewStage,
-                        });
-                    }),
-                )
-            }
-            EmptyAction::TilingLaunch {
-                icon,
-                label,
-                resource,
-            } => {
-                let icon_color = if primary {
-                    ColorRole::OnAccent
-                } else {
-                    ColorRole::Muted
-                };
-                let leading = style::icon(icon)
-                    .size(px(dimension::MOBILE_ICON_MD))
-                    .flex_none()
-                    .text_color(style::color(icon_color))
-                    .accessibility_elements_hidden(true)
-                    .into_element();
-                let item_sink = sink;
-                (
-                    leading,
-                    label,
-                    false,
-                    Rc::new(move || {
-                        item_sink(HostCommand::OpenPanel {
-                            slot: SurfaceSlot::Tiling,
-                            resource: resource.clone(),
-                            placement: PlacementHint::NewStage,
-                        });
-                    }),
-                )
-            }
-        };
+                        .into_element();
+                    let item_sink = sink;
+                    (
+                        leading,
+                        label,
+                        false,
+                        Rc::new(move || {
+                            item_sink(HostCommand::OpenPanel {
+                                slot: SurfaceSlot::Tiling,
+                                resource: resource.clone(),
+                                placement: PlacementHint::NewStage,
+                            });
+                        }),
+                    )
+                }
+            };
 
         let mut btn = nsh_base::button()
             .test_id(test_id)
@@ -1103,8 +1086,8 @@ pub(super) fn mount_mobile_empty_workspace(
             .rounded(px(shape::MOBILE_DIALOG_ACTION))
             .border_curve(style::mobile_border_curve())
             .focus_visible(|s| {
-                s.outline(px(dimension::FOCUS_RING))
-                    .outline_color(style::color(ColorRole::Focus))
+                s.bg(style::focus_surface())
+                    .text_color(style::color(ColorRole::Text))
             })
             .disabled_style(move |s| {
                 s.opacity(move || style::availability_opacity(entry_disabled, 1.0))
@@ -1137,8 +1120,6 @@ pub(super) fn mount_mobile_empty_workspace(
             btn = btn
                 .px(px(space::MOBILE_ROW_INSET_X))
                 .bg(style::tile_surface())
-                .border(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .hover(|s| s.bg(style::wash_surface()))
                 .active(|s| s.bg(style::line_border()))
                 .text_color(style::color(ColorRole::Text))
@@ -1318,8 +1299,8 @@ fn render_new_tab_sheet_page(
                                 })
                                 .active(|s| s.bg(style::line_border()))
                                 .focus_visible(|s| {
-                                    s.outline(px(dimension::FOCUS_RING))
-                                        .outline_color(style::color(ColorRole::Focus))
+                                    s.bg(style::focus_surface())
+                                        .text_color(style::color(ColorRole::Text))
                                 })
                                 .accessibility_label(move || {
                                     Some(
@@ -1751,8 +1732,6 @@ fn standalone_stage(
         .h(px(dimension::TOP_TAB_HEIGHT))
         .max_w(px(dimension::TOP_TAB_MAX))
         .rounded(px(shape::TAB))
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .opacity(move || if dragging_tab() { 0.42_f32 } else { 1.0_f32 })
@@ -1783,7 +1762,6 @@ fn standalone_stage(
                         style::wash_surface()
                     }
                 })
-                .border_color(style::line_border())
             },
         )
         .style_when(
@@ -1800,10 +1778,7 @@ fn standalone_stage(
         )
         .style_when(
             move || drop_targeted.get(),
-            |s| {
-                s.bg(style::selection_surface())
-                    .border_color(style::color(ColorRole::Accent))
-            },
+            |s| s.bg(style::selection_surface()),
         )
         .style_when(
             || !reduce_motion(),
@@ -1888,8 +1863,6 @@ fn split_group_stage(
         .h(px(dimension::TOP_SPLIT_GROUP_HEIGHT))
         .gap(px(space::XXS))
         .rounded(px(shape::TAB))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .overflow_hidden()
         .bg(move || {
             if is_active_stage.get() {
@@ -2072,8 +2045,6 @@ fn split_segment(
         .max_w(px(dimension::TOP_SPLIT_SEG_MAX))
         .gap(px(space::XS))
         .rounded(px(0.0))
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .opacity(move || {
@@ -2120,10 +2091,7 @@ fn split_segment(
         )
         .style_when(
             move || drop_targeted.get(),
-            |s| {
-                s.bg(style::selection_surface())
-                    .border_color(style::color(ColorRole::Accent))
-            },
+            |s| s.bg(style::selection_surface()),
         )
         .style_when(
             || !reduce_motion(),
@@ -2463,19 +2431,16 @@ fn tucked_chip_button() -> nsh_base::ButtonElement {
         .gap(px(space::XS))
         .rounded(px(shape::TAB))
         .bg(style::wash_surface())
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .text_color(style::color(ColorRole::Text))
         .modern_type(typography::SECONDARY)
         .hover(|s| {
             s.bg(style::color(ColorRole::SelectedRow))
-                .border_color(style::line_border())
                 .shadow(style::selected_row_shadows())
         })
         .active(|s| s.bg(style::raised_surface()))
         .focus_visible(|s| {
-            s.outline(px(dimension::FOCUS_RING))
-                .outline_color(style::color(ColorRole::Focus))
+            s.bg(style::focus_surface())
+                .text_color(style::color(ColorRole::Text))
         })
         .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
         .style_when(
@@ -2601,7 +2566,6 @@ fn mobile_popover_add_rows(
                         .h(px(dimension::BORDER))
                         .my(px(space::XS))
                         .mx(px(space::XS))
-                        .bg(style::line_border())
                         .into_element(),
                 );
             }

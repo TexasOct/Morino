@@ -183,7 +183,7 @@ pub fn menu_separator() -> impl IntoElement {
         .h(px(dimension::BORDER))
         .my(px(space::XS))
         .mx(px(space::XXS))
-        .bg(style::color(ColorRole::SoftBorder))
+        .bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
 }
 
 /// Consistent secondary-typography tooltip content wrapper.
@@ -254,8 +254,6 @@ pub fn overlay_card() -> View {
     view()
         .min_w(px(0.0))
         .bg(style::color(ColorRole::Overlay))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
         .adaptive_rounded(shape::COMPLETION, shape::MOBILE_CARD)
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))

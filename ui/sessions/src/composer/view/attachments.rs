@@ -215,13 +215,10 @@ fn attachment_tile(
                 .h_full()
                 .adaptive_rounded(style::shape::SEGMENTED_TRACK, style::shape::MOBILE_MEDIA)
                 .bg(style::wash_surface())
-                .border_color(move || {
-                    if matches!(attachment().content, AttachmentContent::Failed(_)) {
-                        style::tint(style::ColorRole::Danger, 0.45).into()
-                    } else {
-                        style::line_border()
-                    }
-                })
+                .style_when(
+                    move || matches!(attachment().content, AttachmentContent::Failed(_)),
+                    |s| s.bg(style::color(style::ColorRole::DangerWash)),
+                )
                 .accessibility_label(move || Some(metadata.get().into()))
                 .on_press(move || open.set(true))
                 .child(dynamic(move || {

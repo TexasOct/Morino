@@ -61,10 +61,8 @@ pub fn field() -> nsh_core::element::Input {
         .px(px(space::MD))
         .placeholder_color(placeholder_quiet)
         .bg(style::surface_fill(SurfaceRole::DialogField))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::DialogField))
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
-        .focus(|s| s.border_color(style::tint(ColorRole::Focus, style::surface::FIELD_FOCUS)))
+        .focus(|s| s.bg(style::focus_surface()))
         .style_when(
             || !reduce_motion(),
             |s| {

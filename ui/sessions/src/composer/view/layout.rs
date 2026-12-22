@@ -1,6 +1,6 @@
 //! Shared composer layout, independent of draft or session state.
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, dimension, space};
+use octarium_ui_kit::style::{self, dimension, space};
 
 use crate::composer::protocol::EditorMeasure;
 
@@ -87,11 +87,9 @@ pub fn composer_column() -> View {
 pub fn composer_surface() -> View {
     let base = octarium_ui_kit::surface::composer_frame()
         .flex_none()
-        .border_color(style::tint(ColorRole::Accent, 0.36))
         .style_when(style::is_mobile_layout, |s| {
             s.rounded(px(style::shape::MOBILE_COMPOSER))
                 .border_curve(BorderCurve::Continuous)
-                .border_color(style::surface_edge(style::SurfaceRole::Card))
         })
         .style_when(
             || style::is_mobile_layout() && style::is_android(),

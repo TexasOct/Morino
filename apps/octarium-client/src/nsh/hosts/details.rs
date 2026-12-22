@@ -133,8 +133,6 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
         let startup = row.is_some_and(|row| row.primary);
         let mut hero = item_card()
             .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
-            .border(px(dimension::BORDER))
-            .border_color(style::surface_border())
             .bg(style::surface_tint())
             .gap(px(space::SM))
             .style_when(style::is_touch_layout, |s| {
@@ -464,14 +462,12 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                 .items_center()
                                 .justify_between()
                                 .bg(style::surface_tint())
-                                .border(px(dimension::BORDER))
-                                .border_color(style::surface_border())
                                 .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
                                 .hover(|s| s.bg(style::wash_surface()))
                                 .active(|s| s.bg(style::line_border()))
                                 .focus_visible(|s| {
-                                    s.outline(px(dimension::FOCUS_RING))
-                                        .outline_color(style::color(ColorRole::Focus))
+                                    s.bg(style::focus_surface())
+                                        .text_color(style::color(ColorRole::Text))
                                 })
                                 .accessibility_label(move || Some(label_title.clone().into()))
                                 .disabled(blocked)

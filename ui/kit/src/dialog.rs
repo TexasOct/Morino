@@ -223,8 +223,6 @@ pub fn card(width: f32) -> View {
         .min_w(px(0.0))
         .min_h(px(0.0))
         .bg(style::surface_fill(SurfaceRole::Modal))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Modal))
         .adaptive_rounded(shape::DIALOG, shape::MOBILE_DIALOG)
         .style_when(style::is_mobile_layout, |s| {
             s.w_full()
@@ -399,8 +397,6 @@ fn notice_surface() -> View {
     view()
         .p(px(space::MD))
         .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_border())
         .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
 }
 

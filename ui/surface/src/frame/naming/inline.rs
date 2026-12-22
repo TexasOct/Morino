@@ -100,15 +100,13 @@ pub fn inline_naming(
                         .px(px(dimension::FILE_TREE_ROW_INSET_X))
                         .gap(px(space::XS))
                         .rounded(px(dimension::FILE_TREE_ROW_RADIUS))
-                        .bg(style::surface_fill(style::SurfaceRole::DialogField))
-                        .border(px(dimension::BORDER))
-                        .border_color(move || -> AdaptiveColor {
+                        .bg(move || -> AdaptiveColor {
                             if has_danger() {
-                                style::color(ColorRole::Danger).into()
+                                style::color(ColorRole::DangerWash).into()
                             } else if focused.get() {
-                                style::color(ColorRole::Accent).into()
+                                style::focus_surface().into()
                             } else {
-                                style::surface_edge(style::SurfaceRole::DialogField)()
+                                style::surface_fill(style::SurfaceRole::DialogField)()
                             }
                         })
                         .child(

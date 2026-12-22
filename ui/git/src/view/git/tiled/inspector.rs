@@ -374,8 +374,6 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         .h(px(44.0))
         .px(px(space::SM))
         .gap(px(space::XS))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(when(move || narrow.get(), {
             let back = back.clone();
             move || {
@@ -445,7 +443,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                     .child(
                         git_search_field(
                             nsh_base::input()
-                                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                                .focus(|s| s.bg(style::focus_surface()))
                                 .label(move || tr(copy, MessageId::GitFilterFiles))
                                 .placeholder(move || tr(copy, MessageId::GitFilterFiles))
                                 .value(move || file_query.get())
@@ -733,8 +731,6 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
         .overflow_hidden()
         .style_when(move || !narrow.get(), |s| s.h(move || px(height.get())))
         .style_when(move || !has_changes.get(), |s| s.hidden())
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(commit_header)
         .child(
             style::quiet_scroll()

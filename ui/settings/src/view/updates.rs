@@ -268,10 +268,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             })
             .rounded(px(shape::CONTROL))
             .bg(style::color(ColorRole::Raised))
-            .border(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
-            .hover(|s| s.border_color(style::line_border()))
-            .focus_visible(|s| s.border_color(style::color(ColorRole::Focus)))
+            .hover(|s| s.bg(style::wash_surface()))
+            .focus_visible(|s| s.bg(style::focus_surface()))
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || blocked.get())
             .accessibility_label(move || {
@@ -596,9 +594,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                     || model.primary.is_some()
             })
     };
-    let show_action_slot = move || {
-        !pruned || updates.with(|model| model.primary.is_some() || model.check.is_some())
-    };
+    let show_action_slot =
+        move || !pruned || updates.with(|model| model.primary.is_some() || model.check.is_some());
     let hero = view()
         .relative()
         .overflow_hidden()
@@ -673,8 +670,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             };
             view()
                 .test_id("settings-update-channel-row")
-                .border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
                 .child(setting_row(
                     move || copy.text(T::SettingsUpdatesChannel),
                     None::<fn() -> String>,
@@ -710,8 +705,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     );
 
     let automatic_row = view()
-        .border_t(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
         .pt(px(dimension::SETTINGS_ROW_INSET_Y))
         .pb(px(dimension::SETTINGS_ROW_INSET_Y + 4.0))
         .child(

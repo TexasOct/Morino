@@ -29,10 +29,8 @@ pub fn text_field() -> Input {
         .text_color(style::color(ColorRole::Text))
         .placeholder_color(placeholder_quiet)
         .bg(style::color(ColorRole::Inset))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::InputBorder))
-        .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-        .focus(|s| s.border_color(style::color(ColorRole::Accent)))
+        .hover(|s| s.bg(style::wash_surface()))
+        .focus(|s| s.bg(style::focus_surface()))
         .style_when(
             || !reduce_motion(),
             |s| {
@@ -92,8 +90,7 @@ pub fn search_field_frame(focused: Option<impl Fn() -> bool + 'static>, child: I
         .gap(px(space::SM))
         .modern_search_field()
         .bg(style::wash_surface())
-        .border_color(style::line_border())
-        .focus_within(|s| s.border_color(style::color(ColorRole::Focus)))
+        .focus_within(|s| s.bg(style::focus_surface()))
         .style_when(
             || !reduce_motion(),
             |s| {
@@ -103,7 +100,7 @@ pub fn search_field_frame(focused: Option<impl Fn() -> bool + 'static>, child: I
             },
         );
     let frame = if let Some(focused) = focused {
-        frame.style_when(focused, |s| s.border_color(style::color(ColorRole::Focus)))
+        frame.style_when(focused, |s| s.bg(style::focus_surface()))
     } else {
         frame
     };
@@ -130,13 +127,9 @@ pub fn select_trigger(
             .w_full()
             .modern_value_field()
             .bg(style::wash_surface())
-            .border_color(style::line_border())
             .hover(|s| s.bg(style::tile_surface()))
             .active(|s| s.bg(style::color(ColorRole::Inset)))
-            .style_when(expanded, |s| {
-                s.bg(style::selection_surface())
-                    .border_color(style::selection_border())
-            })
+            .style_when(expanded, |s| s.bg(style::selection_surface()))
             .child(
                 style::adaptive_icon(icon_name, dimension::ICON, dimension::MOBILE_ICON_MD)
                     .text_color(style::color(ColorRole::Quiet))

@@ -145,12 +145,7 @@ pub(super) fn search_bar(
         .px(px(space::SM))
         .adaptive_rounded(shape::PICKER_SEARCH, shape::MOBILE_INPUT)
         .bg(style::surface_tint())
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .style_when(
-            move || focused.get(),
-            |s| s.border_color(style::selection_border()),
-        )
+        .style_when(move || focused.get(), |s| s.bg(style::focus_surface()))
         .child(
             style::adaptive_icon("search", dimension::COMPACT_ICON, dimension::MOBILE_ICON_MD)
                 .flex_none()
@@ -360,8 +355,6 @@ fn workspace_result_row(
         .px(px(dimension::SIDEBAR_ROW_INSET_X))
         .py(px(space::XS))
         .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {
@@ -444,8 +437,6 @@ fn session_result_row(
         .px(px(dimension::SIDEBAR_ROW_INSET_X))
         .py(px(space::XS))
         .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {

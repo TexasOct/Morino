@@ -247,8 +247,6 @@ pub struct PresetPalette {
     pub swatch: [&'static str; 2],
     /// Swatch check icon ink `[light, dark]`.
     pub swatch_ink: [&'static str; 2],
-    /// Whether the swatch circle needs `ColorRole::InputBorder` to stand out on light surfaces.
-    pub swatch_strong_border: bool,
 }
 
 pub const PRESET_PALETTES: [PresetPalette; 7] = [
@@ -261,7 +259,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#FFFFFF", "#FFFFFF"],
         swatch_ink: ["#1C1C1E", "#141416"],
-        swatch_strong_border: true,
     },
     PresetPalette {
         label: "Blue",
@@ -272,7 +269,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#405F91", "#AAC7FF"],
         swatch_ink: ["#FFFFFF", "#0A305F"],
-        swatch_strong_border: false,
     },
     PresetPalette {
         label: "Indigo",
@@ -283,7 +279,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#505F79", "#B9C7E4"],
         swatch_ink: ["#FFFFFF", "#223147"],
-        swatch_strong_border: false,
     },
     PresetPalette {
         label: "Violet",
@@ -294,7 +289,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#6750A4", "#CFBCFF"],
         swatch_ink: ["#FFFFFF", "#381E72"],
-        swatch_strong_border: false,
     },
     PresetPalette {
         label: "Rose",
@@ -305,7 +299,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#8C4A60", "#FFB0CB"],
         swatch_ink: ["#FFFFFF", "#541D32"],
-        swatch_strong_border: false,
     },
     PresetPalette {
         label: "Amber",
@@ -316,7 +309,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#8B5000", "#FFB86E"],
         swatch_ink: ["#FFFFFF", "#4A2800"],
-        swatch_strong_border: false,
     },
     PresetPalette {
         label: "Green",
@@ -327,7 +319,6 @@ pub const PRESET_PALETTES: [PresetPalette; 7] = [
         ],
         swatch: ["#386A20", "#9CD67D"],
         swatch_ink: ["#FFFFFF", "#143800"],
-        swatch_strong_border: false,
     },
 ];
 
@@ -771,13 +762,10 @@ pub mod surface {
     pub const DIFF_HEADER_FILL_ALPHA: f32 = 0.12;
     pub const DIFF_INLINE_HIGHLIGHT_ALPHA: f32 = 0.24;
     pub const SELECTION_FILL_ALPHA: f32 = 0.14;
-    pub const SELECTION_BORDER_ALPHA: f32 = 0.36;
     pub const DRAG_SHADOW_LIGHT: u32 = 0x06101a;
     pub const DRAG_SHADOW_DARK: u32 = 0x02060c;
     pub const DRAG_SHADOW_LIGHT_ALPHA: f32 = 0.34;
     pub const DRAG_SHADOW_DARK_ALPHA: f32 = 0.62;
-    pub const DRAG_INNER_HIGHLIGHT_LIGHT_ALPHA: f32 = 0.36;
-    pub const DRAG_INNER_HIGHLIGHT_DARK_ALPHA: f32 = 0.16;
     pub const DRAG_SHEEN_LIGHT_ALPHA: f32 = 0.16;
     pub const DRAG_SHEEN_DARK_ALPHA: f32 = 0.14;
 
@@ -1165,10 +1153,6 @@ pub mod dimension {
     /// The native window buttons' visible diameter. Every titlebar element
     /// centres on the axis their inset defines.
     pub const WINDOW_CONTROL: f32 = 14.0;
-    /// How far a region divider tapers out at either end. A border that stops
-    /// on a pixel edge reads as the edge of a card; the taper lets the same
-    /// hairline dissolve into the region it separates.
-    pub const DIVIDER_TAPER: f32 = 18.0;
     /// Top scrolling fade distance for borderless reading streams under a pane header.
     pub const READING_FADE_TOP: f32 = 12.0;
     /// Bottom scrolling fade distance for reading streams above a floating composer.

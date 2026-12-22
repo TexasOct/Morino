@@ -26,8 +26,7 @@ pub fn switch(
             s.min_h(|| px(style::mobile_touch_target()))
         })
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
-        .border(px(dimension::BORDER))
-        .border_color(AdaptiveColor::TRANSPARENT)
+
         .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
         .track_class("w-9 h-5 rounded-full p-0.5")
         .track_style(move |s| {
@@ -53,7 +52,7 @@ pub fn switch(
             }))
         })
         .thumb_style(|s| {
-            s.bg(style::color(ColorRole::Pane)).style_when(
+            s.bg(style::color(ColorRole::ControlThumb)).shadow(style::selected_row_shadows()).style_when(
                 || !reduce_motion(),
                 |s| {
                     s.transition_transform()
@@ -78,14 +77,14 @@ pub fn slider_bar() -> SliderElement {
         .range_style(|s| s.bg(style::color(ColorRole::Accent)))
         .thumb_class(move || {
             Some(SharedString::from(if reduce_motion() {
-                "size-4 rounded-full border focus-visible:border-2"
+                "size-4 rounded-full"
             } else {
-                "size-4 rounded-full border focus-visible:border-2 hover:scale-110 active:scale-115 data-dragging:scale-115"
+                "size-4 rounded-full hover:scale-110 active:scale-115 data-dragging:scale-115"
             }))
         })
         .thumb_style(|s| {
-            s.bg(style::color(ColorRole::Pane))
-                .border_color(style::color(ColorRole::Accent))
+            s.bg(style::color(ColorRole::ControlThumb))
+                .shadow(style::selected_row_shadows())
                 .style_when(
                     || !reduce_motion(),
                     |s| {
@@ -151,8 +150,6 @@ pub fn segmented_toggle(
                 .w(move || px(indicator_frame.get().map_or(0.0, |(_, width)| width)))
                 .adaptive_rounded(shape::SEGMENTED, shape::MOBILE_SEGMENTED)
                 .bg(style::color(ColorRole::SelectedRow))
-                .border(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .shadow(style::selected_row_shadows())
                 .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
                 .style_when(move || indicator_frame.get().is_none(), |s| s.opacity(0.0))

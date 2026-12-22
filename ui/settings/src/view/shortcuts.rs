@@ -12,7 +12,7 @@ use octarium_domain::settings::shortcuts::{
 use octarium_i18n::message::MessageId as T;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
-    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
+    style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
 };
 
 use super::{copy::Copy as CopyHandle, panel::SettingsPanel};
@@ -42,16 +42,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         Shortcut::EDITABLE
             .iter()
             .enumerate()
-            .map(|(index, &action)| {
-                row(
-                    panel.clone(),
-                    action,
-                    index,
-                    index != 0,
-                    active_recording,
-                    conflict,
-                )
-            }),
+            .map(|(index, &action)| row(panel.clone(), action, index, active_recording, conflict)),
     )
 }
 
@@ -59,7 +50,6 @@ fn row(
     panel: SettingsPanel,
     action: Shortcut,
     index: usize,
-    divided: bool,
     active_recording: Signal<Option<Shortcut>>,
     conflict: Signal<Option<ConflictState>>,
 ) -> impl IntoElement {
@@ -103,8 +93,6 @@ fn row(
         .px(px(space::XS))
         .mx(px(-space::XS))
         .rounded(px(shape::CONTROL))
-        .style_when(move || divided, |s| s.border_t(px(dimension::BORDER)))
-        .border_color(style::color(ColorRole::SoftBorder))
         .style_when(
             move || is_conflict_target.get(),
             |s| s.bg(style::color(ColorRole::DangerWash)),
@@ -193,15 +181,8 @@ fn row(
                                     .min_h(px(28.0))
                                     .px(px(space::XS))
                                     .rounded(px(shape::CONTROL))
-                                    .border(px(dimension::BORDER))
-                                    .border_color(AdaptiveColor::TRANSPARENT)
-                                    .hover(|s| {
-                                        s.bg(style::wash_surface())
-                                            .border_color(style::color(ColorRole::Accent))
-                                    })
-                                    .focus_visible(|s| {
-                                        s.border_color(style::color(ColorRole::Focus))
-                                    })
+                                    .hover(|s| s.bg(style::wash_surface()))
+                                    .focus_visible(|s| s.bg(style::focus_surface()))
                                     .disabled_style(|s| s.opacity(1.0))
                                     .disabled(move || blocked.get())
                                     .accessibility_label(move || {
@@ -246,16 +227,8 @@ fn row(
                                     .min_h(px(30.0))
                                     .px(px(space::SM))
                                     .rounded(px(shape::CONTROL))
-                                    .border(px(1.5))
-                                    .border_color(move || {
-                                        if row_conflict.get().is_some() || error.get().is_some() {
-                                            style::color(ColorRole::Danger)
-                                        } else {
-                                            style::color(ColorRole::Accent)
-                                        }
-                                    })
                                     .bg(move || {
-                                        if row_conflict.get().is_some() {
+                                        if row_conflict.get().is_some() || error.get().is_some() {
                                             style::color(ColorRole::DangerWash)
                                         } else {
                                             style::selection_surface()
@@ -430,8 +403,6 @@ fn row(
                     .py(px(space::XS))
                     .rounded(px(shape::CONTROL))
                     .bg(style::color(ColorRole::DangerWash))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::color(ColorRole::Danger))
                     .test_id("settings-shortcut-conflict-banner")
                     .child(
                         view()
@@ -544,8 +515,6 @@ fn key_hint(copy: CopyHandle, binding: Option<String>) -> AnyElement {
             .px(px(space::SM))
             .py(px(3.0))
             .rounded(px(shape::CONTROL))
-            .border(px(dimension::BORDER))
-            .border_color(style::line_border())
             .child(
                 style::icon("plus")
                     .w(px(11.0))

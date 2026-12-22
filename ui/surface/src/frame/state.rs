@@ -913,6 +913,8 @@ pub struct FrameState {
     instances: BTreeMap<InstanceKey, Instance>,
     main_page: Option<InstanceKey>,
     drawer: DrawerState,
+    /// While mobile, retain only the desktop preference for the current workspace.
+    pub(crate) desktop_drawer_visible: Option<bool>,
     layout_generation: u64,
     close_queue: CloseQueue,
     close_errors: Vec<(InstanceKey, String)>,
@@ -951,6 +953,7 @@ impl FrameState {
             instances: BTreeMap::new(),
             main_page: None,
             drawer: DrawerState::default(),
+            desktop_drawer_visible: None,
             layout_generation: 0,
             close_queue: CloseQueue::new(),
             close_errors: Vec::new(),
@@ -1110,6 +1113,25 @@ impl FrameState {
 
     pub fn layout_generation(&self) -> u64 {
         self.layout_generation
+    }
+
+    /// Mobile drawers are transient. Returning to desktop restores its saved visibility.
+    pub fn set_mobile_drawer_layout(&mut self, mobile: bool) {
+        if self.desktop_drawer_visible.is_some() == mobile {
+            return;
+        }
+        let reopen = if mobile {
+            self.desktop_drawer_visible = Some(self.drawer.is_visible());
+            false
+        } else {
+            self.desktop_drawer_visible.take().unwrap_or(false)
+        };
+        if self.drawer.is_visible() || self.drawer.closing {
+            self.close_drawer();
+        }
+        if reopen && let Some(id) = self.drawer.last_active {
+            let _ = self.show_drawer(id);
+        }
     }
 
     pub fn drawer(&self) -> &DrawerState {

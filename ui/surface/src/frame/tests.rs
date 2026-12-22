@@ -650,6 +650,43 @@ fn escape_priority_puts_dialogs_before_guards_and_overlays() {
 }
 
 #[test]
+fn mobile_drawer_is_transient_across_workspace_restores_and_layout_changes() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot_with_compact(computed(|| false)),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        frame.show_drawer("mock.drawer.a").unwrap();
+        let desktop = FrameLayoutDocument::capture(&frame);
+        frame.set_mobile_drawer_layout(true);
+        assert!(!frame.drawer_stage().visible);
+        FrameLayoutDocument::restore(&mut frame, &desktop).unwrap();
+        assert!(!frame.drawer_stage().visible);
+        frame.show_drawer("mock.drawer.b").unwrap();
+        frame.set_mobile_drawer_layout(false);
+        assert!(frame.drawer_stage().visible);
+        frame.close_drawer();
+        let saved = FrameLayoutDocument::capture(&frame);
+        assert!(!saved.drawer.visible);
+        frame.set_mobile_drawer_layout(true);
+        assert!(!frame.drawer_stage().visible);
+        frame.show_drawer("mock.drawer.b").unwrap();
+        assert!(frame.drawer_stage().visible);
+        let saved = FrameLayoutDocument::capture(&frame);
+        assert!(!saved.drawer.visible);
+        let loaded = FrameLayoutDocument::from_json(&saved.to_json()).unwrap();
+        FrameLayoutDocument::restore(&mut frame, &loaded).unwrap();
+        assert!(!frame.drawer_stage().visible);
+        frame.set_mobile_drawer_layout(false);
+        assert!(!frame.drawer_stage().visible);
+    });
+}
+
+#[test]
 fn drawer_segments_width_policy_and_compact_presentation() {
     in_owner(|| {
         let compact = signal(false);
@@ -1297,7 +1334,24 @@ fn ime_composition_disables_tabs_without_dimming_or_hiding_drawer_indicator() {
             ));
             core.run_component_tasks();
         }
-        for item in core.commit().unwrap().items {
+        // Segment on_layout records the indicator bounds after the first layout.
+        let mut items = core.commit().unwrap().items;
+        if !transition {
+            for item in &items {
+                if let MountItem::Frame { id, frame } = item {
+                    core.component_event(
+                        *id,
+                        nsh_core::EventKind::Layout,
+                        &nsh_core::EventPayload::Layout(*frame),
+                    );
+                }
+            }
+            core.run_component_tasks();
+            if let Some(update) = core.commit() {
+                items.extend(update.items);
+            }
+        }
+        for item in items {
             match item {
                 MountItem::ViewProps { id, props } => {
                     if props.accessibility.label.as_deref() == Some("Toggle IME") {
@@ -1333,7 +1387,7 @@ fn ime_composition_disables_tabs_without_dimming_or_hiding_drawer_indicator() {
         let indicator = indicator_id.expect("drawer-tab-indicator mounted");
         let indicator_frame = frames_by_id[&indicator];
         assert!(
-            indicator_frame.size.width.0 > 0.0 && indicator_frame.size.height.0 > 0.0,
+            indicator_frame.size.width.0 > 2.0 && indicator_frame.size.height.0 > 0.0,
             "drawer-tab-indicator must stay visible during IME composition"
         );
         assert_eq!(opacity_by_id[&indicator], 1.0);

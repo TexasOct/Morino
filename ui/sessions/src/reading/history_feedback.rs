@@ -48,7 +48,6 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                             .justify_center()
                             .pointer_events(PointerEvents::None)
                             .bg(style::color(ColorRole::Overlay))
-                            .border_color(style::color(ColorRole::SoftBorder))
                             .shadow_sm()
                             .accessible(true)
                             .role(AccessibilityRole::Progressbar)
@@ -88,14 +87,10 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                 .px(px(space::MD))
                 .gap(px(space::XS + 2.0))
                 .bg(style::color(ColorRole::Overlay))
-                .border_color(style::tint(ColorRole::Warning, 0.28))
                 .shadow_sm()
                 .text_color(style::color(ColorRole::Body))
                 .modern_type(typography::TOOL_META)
-                .hover(|s| {
-                    s.bg(style::color(ColorRole::Raised))
-                        .border_color(style::tint(ColorRole::Warning, 0.45))
-                })
+                .hover(|s| s.bg(style::color(ColorRole::Raised)))
                 .active(|s| s.bg(style::color(ColorRole::Hover)))
                 .on_press(move || {
                     if owner.is_live() {

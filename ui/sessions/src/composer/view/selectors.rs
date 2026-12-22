@@ -446,8 +446,6 @@ fn connection_rows(state: Composer, copy: Translations) -> impl IntoElement {
                     .px(px(space::MD))
                     .rounded(px(style::shape::SHELF_CARD))
                     .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .disabled_style(move |s| {
                         s.opacity(move || {
                             style::availability_opacity(
@@ -851,8 +849,6 @@ fn picker_with_options(
         trigger
             .px(px(dimension::COMPOSER_PICKER_INSET_X + 2.0))
             .adaptive_rounded_full()
-            .border(px(dimension::BORDER))
-            .border_color(style::line_border())
             .bg(move || {
                 if open.get() {
                     style::tile_surface()
@@ -1107,8 +1103,6 @@ fn picker_with_options(
                                                 view()
                                                     .p(px(space::SM))
                                                     .rounded(px(style::shape::CONTROL))
-                                                    .border(px(dimension::BORDER))
-                                                    .border_color(style::color(ColorRole::Border))
                                                     .bg(style::color(ColorRole::Raised))
                                                     .child(
                                                         text(SharedString::from(tooltip))
@@ -1198,29 +1192,23 @@ fn picker_with_options(
                             search.register(choices.len(), item, move || enabled());
                         }
                         list.child(
-                            view()
-                                .border_t(px(dimension::BORDER))
-                                .border_color(style::surface_border())
-                                .pt(px(space::XXS))
-                                .child(
-                                    picker_row_ref(false, item)
-                                        .accessibility_label(Some(
-                                            tr(copy, action.label, &[]).into(),
-                                        ))
-                                        .disabled(move || !enabled())
-                                        .on_select(move || (action.select)())
-                                        .child(
-                                            text(move || tr(copy, action.label, &[]))
-                                                .flex_1()
-                                                .modern_type(typography::PICKER_OPTION)
-                                                .text_color(style::color(ColorRole::Text)),
-                                        )
-                                        .child(
-                                            style::icon(action.icon)
-                                                .size(px(dimension::MENU_ICON))
-                                                .text_color(style::color(ColorRole::Muted)),
-                                        ),
-                                ),
+                            view().pt(px(space::XXS)).child(
+                                picker_row_ref(false, item)
+                                    .accessibility_label(Some(tr(copy, action.label, &[]).into()))
+                                    .disabled(move || !enabled())
+                                    .on_select(move || (action.select)())
+                                    .child(
+                                        text(move || tr(copy, action.label, &[]))
+                                            .flex_1()
+                                            .modern_type(typography::PICKER_OPTION)
+                                            .text_color(style::color(ColorRole::Text)),
+                                    )
+                                    .child(
+                                        style::icon(action.icon)
+                                            .size(px(dimension::MENU_ICON))
+                                            .text_color(style::color(ColorRole::Muted)),
+                                    ),
+                            ),
                         )
                     } else {
                         list

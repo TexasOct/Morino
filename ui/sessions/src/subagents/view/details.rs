@@ -257,8 +257,6 @@ impl Details {
             .mt(px(dimension::AGENT_DETAIL_GAP))
             .px(px(dimension::AGENT_DETAIL_INSET_X))
             .py(px(dimension::AGENT_DETAIL_INSET_Y))
-            .border_t(px(dimension::BORDER))
-            .border_color(style::line_border())
             .modern_type(typography::AGENT_DETAIL)
             .style_when(move || self.current.get().is_none(), |style| style.hidden())
             .child(
@@ -288,8 +286,6 @@ impl Details {
                     .px(px(style::space::MD))
                     .py(px(style::space::XS))
                     .bg(style::wash_surface())
-                    .border(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .rounded(px(style::shape::DRAWER_GROUP))
                     .child(self.fact(copy, MessageId::SubagentsDetailRole))
                     .child(self.fact(copy, MessageId::SubagentsDetailSource))

@@ -148,12 +148,7 @@ impl ModelSearch {
             .py(px(dimension::PICKER_SEARCH_INSET_Y))
             .rounded(px(style::shape::PICKER_SEARCH))
             .bg(style::wash_surface())
-            .border(px(dimension::BORDER))
-            .border_color(AdaptiveColor::TRANSPARENT)
-            .style_when(
-                move || focused.get(),
-                |style| style.border_color(style::color(ColorRole::InputBorder)),
-            )
+            .style_when(move || focused.get(), |s| s.bg(style::focus_surface()))
             .child(
                 style::icon("search")
                     .w(px(dimension::PICKER_SEARCH_ICON))
@@ -194,7 +189,5 @@ impl ModelSearch {
             .px(px(dimension::PICKER_HINT_INSET_X))
             .pt(px(dimension::PICKER_HINT_INSET_TOP))
             .pb(px(dimension::PICKER_HINT_INSET_BOTTOM))
-            .border_t(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::SoftBorder))
     }
 }

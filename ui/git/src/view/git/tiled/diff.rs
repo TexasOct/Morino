@@ -7,10 +7,7 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 use octarium_api::git::GitCommitFile;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::{
-    design::dimension,
-    style::{self, ModernStyled, space},
-};
+use octarium_ui_kit::style::{self, ModernStyled, space};
 
 use super::super::{
     head,
@@ -303,8 +300,6 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         .gap(px(space::XS))
         .px(px(space::SM))
         .py(px(space::XS))
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(
             text(move || {
                 selected
@@ -441,8 +436,6 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::wash_surface())
         .style_when(move || !open.get(), |s| s.hidden())
         .style_when(move || narrow.get() || maximized.get(), |s| s.flex_1())
@@ -454,8 +447,6 @@ pub(super) fn preview(ctx: TileContext, narrow: Memo<bool>, height: Memo<f32>) -
             toolbar
                 .px(px(space::SM))
                 .py(px(space::XS))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::line_border())
                 .style_when(move || !ready.get(), |s| s.hidden()),
         )
         .child(patch_body)

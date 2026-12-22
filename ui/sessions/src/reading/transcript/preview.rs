@@ -92,10 +92,6 @@ pub fn captured_reading(
                                                         .px(px(dimension::USER_MESSAGE_INSET_X))
                                                         .py(px(dimension::USER_MESSAGE_INSET_Y))
                                                         .bg(style::color(ColorRole::UserMessage))
-                                                        .border(px(dimension::BORDER))
-                                                        .border_color(style::color(
-                                                            ColorRole::UserMessageBorder,
-                                                        ))
                                                         .rounded(px(style::shape::MESSAGE))
                                                 },
                                             )

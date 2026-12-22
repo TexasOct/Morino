@@ -215,8 +215,6 @@ impl nsh_core::element::IntoTooltip for TooltipWithDelay {
     fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
         let styled = view()
             .bg(crate::style::color(crate::design::ColorRole::Overlay))
-            .border(px(crate::design::dimension::BORDER))
-            .border_color(crate::style::color(crate::design::ColorRole::Border))
             .rounded(px(crate::design::shape::CONTROL))
             .px(px(crate::design::space::SM))
             .py(px(crate::design::space::XS))

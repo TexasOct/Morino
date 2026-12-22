@@ -203,8 +203,6 @@ fn keycap(child: impl IntoElement) -> View {
         .px(px(space::XS))
         .rounded(px(shape::TAB))
         .bg(style::neutral(style::surface::BADGE))
-        .border(px(dimension::BORDER))
-        .border_color(style::surface_edge(SurfaceRole::Card))
         .child(child)
 }
 
@@ -1482,8 +1480,6 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                             .w_full()
                             .rounded(px(shape::CARD))
                             .bg(style::surface_fill(SurfaceRole::Card))
-                            .border(px(dimension::BORDER))
-                            .border_color(style::surface_edge(SurfaceRole::Card))
                             .overflow_hidden()
                             .child(
                                 style::quiet_scroll()

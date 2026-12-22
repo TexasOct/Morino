@@ -266,12 +266,7 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
         .bg(style::wash_surface())
         .style_when(
             move || wide.get(),
-            |s| {
-                s.flex_none()
-                    .w(move || px(left_width.get()))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::line_border())
-            },
+            |s| s.flex_none().w(move || px(left_width.get())),
         )
         .style_when(
             move || !wide.get(),
@@ -283,8 +278,6 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
                     .w(px(RAIL_WIDTH))
                     .z_index(8)
                     .bg(style::surface_fill(style::SurfaceRole::Popover))
-                    .border_r(px(dimension::BORDER))
-                    .border_color(style::line_border())
                     .shadow(style::popover_shadows())
                     .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
             },
@@ -335,21 +328,13 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
         })
         .px(px(space::SM))
         .gap(px(space::SM))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::line_border())
         .bg(style::wash_surface())
         .child(
             text(move || model.with(|m| head_branch_of(m).unwrap_or_default()))
                 .modern_secondary()
                 .truncate(),
         )
-        .child(
-            view()
-                .flex_none()
-                .w(px(dimension::BORDER))
-                .h(px(12.))
-                .bg(style::line_border()),
-        )
+        .child(view().flex_none().w(px(dimension::BORDER)).h(px(12.)))
         .child(
             text(move || {
                 model.with(|m| {
@@ -445,12 +430,7 @@ pub(super) fn workspace(ctx: TileContext, narrow: Memo<bool>, wide: Memo<bool>) 
                         .style_when(move || narrow.get(), |s| s.flex_1())
                         .style_when(
                             move || !narrow.get(),
-                            |s| {
-                                s.flex_none()
-                                    .w(move || px(right_width.get()))
-                                    .border_l(px(dimension::BORDER))
-                                    .border_color(style::line_border())
-                            },
+                            |s| s.flex_none().w(move || px(right_width.get())),
                         )
                         .child(
                             stage()
@@ -1219,9 +1199,7 @@ fn single_row_toolbar(
         .gap(px(space::XS))
         .bg(style::color(ColorRole::Inset))
         .rounded(px(shape::CONTROL))
-        .border(px(dimension::BORDER))
-        .border_color(style::line_border())
-        .focus_within(|s| s.border_color(style::color(ColorRole::Focus)))
+        .focus_within(|s| s.bg(style::focus_surface()))
         .child(
             style::icon("search")
                 .size(px(14.0))
@@ -1678,7 +1656,6 @@ fn single_row_toolbar(
                         .w(px(1.0))
                         .h(px(16.0))
                         .mx(px(space::XXS))
-                        .bg(style::line_border())
                         .accessibility_elements_hidden(true),
                 )
                 .child(linear_toggle)
@@ -1778,8 +1755,6 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> im
         .px(px(space::XS))
         .gap(px(space::SM))
         .bg(style::wash_surface())
-        .border_b(px(dimension::BORDER))
-        .border_color(style::line_border())
         .child(graph_cell(label(MessageId::GitGraphLanes), move || {
             columns.get().rail
         }))

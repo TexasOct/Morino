@@ -192,14 +192,6 @@ pub fn panel<R: IntoElement>(
             move || !focused.get(),
             |s| s.bg(style::surface_fill(style::SurfaceRole::InputInactive)),
         )
-        .border_color(move || {
-            if focused.get() {
-                style::tint(ColorRole::Accent, 0.36).into()
-            } else {
-                style::line_border()
-            }
-        })
-        .focus_within(|s| s.border_color(style::tint(ColorRole::Accent, 0.54)))
         .element_ref(&card_ref)
         .child(
             view()

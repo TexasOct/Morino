@@ -1238,7 +1238,7 @@ pub mod dimension {
     pub const PANE_HEADER: f32 = 42.0;
     pub const COMPACT_SHEET_HEIGHT: f32 = 0.86;
     pub const CARD_GAP: f32 = 6.0;
-    pub const CANVAS_INSET: f32 = 5.0;
+    pub const CANVAS_INSET: f32 = 10.0;
     pub const READING: f32 = 620.0;
     /// Outer composer column limit (`632.0` inner width + `2 * READING_INSET_X`),
     /// sharing the same reading center axis.
@@ -1864,7 +1864,7 @@ mod tests {
     #[test]
     fn visual_geometry_and_motion_tokens_are_explicit() {
         assert_eq!(dimension::WINDOW_HEADER, 50.0);
-        assert_eq!(dimension::CANVAS_INSET, 5.0);
+        assert_eq!(dimension::CANVAS_INSET, 10.0);
         assert_eq!(dimension::WINDOW_HEADER_COMPACT, 50.0);
         assert_eq!(
             dimension::WINDOW_HEADER,

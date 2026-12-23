@@ -3,6 +3,45 @@ use super::*;
 fn record() -> Value {
     json!({"turnId":"saved","item":{"id":"patch","type":"fileChange","status":"completed","changes":[{"path":"fixture","diff":"+terminal"}]},"completedAtMs":1})
 }
+
+#[test]
+fn observed_history_evicts_oldest_entries_to_admit_new_completions() {
+    let mut p = projection();
+    let text = "x".repeat(MAX_HISTORY / 3);
+    let mut ids = Vec::new();
+    for index in 0..4 {
+        let id = format!("message-{index}");
+        let item = json!({
+            "id": id,
+            "type": "userMessage",
+            "content": [{"type": "text", "text": text}],
+        });
+        let completion = json!({"threadId":"thread","turnId":"turn","item":item});
+        p.notification("item/completed", &completion).unwrap();
+        ids.push(id);
+    }
+    assert!(p.history_bytes <= MAX_HISTORY);
+    assert!(p.history.len() < 4, "oldest entries must be evicted");
+    assert_eq!(p.records.len(), p.history_groups.len());
+    assert_eq!(
+        p.history.len(),
+        p.history_groups.iter().map(|(n, _)| n).sum::<usize>()
+    );
+    let oldest = json!(["thread", "turn", ids[0], 0]).to_string();
+    assert_eq!(
+        p.history(Some(&oldest)).unwrap_err(),
+        "Codex history cursor is no longer retained"
+    );
+    let newest = p.history(None).unwrap();
+    assert!(newest.leaf_id.is_some());
+    assert!(
+        p.history(Some(newest.leaf_id.as_deref().unwrap()))
+            .unwrap()
+            .entries
+            .is_empty(),
+        "latest retained leaf must still support incremental reads"
+    );
+}
 fn output(p: &Projection) -> Vec<ContentBlock> {
     let history = p.history(None).unwrap();
     let SessionEntryKind::Message(message) = &history.entries[1].kind else {

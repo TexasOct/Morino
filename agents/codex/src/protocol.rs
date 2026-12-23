@@ -80,6 +80,8 @@ pub(crate) struct Projection {
     usage_sequence: u64,
     streaming: Option<(String, String)>,
     history: Vec<SessionEntry>,
+    /// Committed records in history order: `(entry_count, serialized_bytes)`.
+    history_groups: VecDeque<(usize, usize)>,
     records: Vec<Value>,
     committed: HashSet<(String, String)>,
     history_bytes: usize,
@@ -157,6 +159,7 @@ impl Projection {
             usage_sequence: 0,
             streaming: None,
             history: vec![],
+            history_groups: VecDeque::new(),
             records: vec![],
             committed: HashSet::new(),
             history_bytes: 0,
@@ -234,12 +237,41 @@ impl Projection {
                 }
             }
         }
-        // Byte budget bounds source evidence; normalized projections expand a
-        // tool into two entries, whose entry capacity is checked atomically.
-        if self.history_bytes.saturating_add(bytes) > MAX_HISTORY
-            || self.history.len().saturating_add(messages.len()) > 4096
-        {
+        // The runtime history is a bounded suffix cache; native Codex pages
+        // remain the full history authority. A single record must fit by
+        // itself, then oldest committed groups are evicted to admit it instead
+        // of failing the live protocol and disconnecting the session.
+        if bytes > MAX_HISTORY || messages.len() > 4096 {
             return Err("Codex observed history capacity exceeded".into());
+        }
+        let mut evicted_entries = 0usize;
+        let mut evicted_bytes = 0usize;
+        let mut evicted_records = 0usize;
+        while self
+            .history_bytes
+            .saturating_sub(evicted_bytes)
+            .saturating_add(bytes)
+            > MAX_HISTORY
+            || self
+                .history
+                .len()
+                .saturating_sub(evicted_entries)
+                .saturating_add(messages.len())
+                > 4096
+        {
+            let Some((entries, group_bytes)) = self.history_groups.pop_front() else {
+                return Err("Codex observed history capacity exceeded".into());
+            };
+            evicted_entries += entries;
+            evicted_bytes += group_bytes;
+            evicted_records += 1;
+        }
+        if evicted_records > 0 {
+            let drain_entries = evicted_entries.min(self.history.len());
+            self.history.drain(..drain_entries);
+            let drain_records = evicted_records.min(self.records.len());
+            self.records.drain(..drain_records);
+            self.history_bytes = self.history_bytes.saturating_sub(evicted_bytes);
         }
         let mut entries = vec![];
         for (index, mut message) in messages.into_iter().enumerate() {
@@ -263,6 +295,7 @@ impl Projection {
             entries.push(entry);
         }
         self.history_bytes += bytes;
+        self.history_groups.push_back((entries.len(), bytes));
         self.records.push(record.clone());
         self.committed.insert(key);
         Ok(entries)

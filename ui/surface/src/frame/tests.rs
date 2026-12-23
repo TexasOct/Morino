@@ -6995,6 +6995,7 @@ fn mobile_tab_items_left_align_content_inside_sheet_rows() {
     core.mount_root(&Root::new::<MobileLeftAlignTabsFixture>(|| ()));
     let mut switcher_id = None;
     let mut tab_id = None;
+    let mut close_id = None;
     let mut text_id = None;
     for _ in 0..8 {
         core.run_component_tasks();
@@ -7039,6 +7040,11 @@ fn mobile_tab_items_left_align_content_inside_sheet_rows() {
                 {
                     tab_id = Some(id);
                 }
+                MountItem::ViewProps { id, props }
+                    if props.test_id.as_deref() == Some("mobile-tab-close") =>
+                {
+                    close_id = Some(id);
+                }
                 MountItem::Text { id, text, .. } if text.text.contains("Pending") => {
                     text_id = Some(id);
                 }
@@ -7047,11 +7053,19 @@ fn mobile_tab_items_left_align_content_inside_sheet_rows() {
         }
     }
     let tab = core.measure(tab_id.expect("mobile-tab-item")).unwrap();
+    let close = core.measure(close_id.expect("mobile-tab-close")).unwrap();
     let label = core.measure(text_id.expect("tab label")).unwrap();
     let leading_offset = label.page.x.0 - tab.page.x.0;
     assert!(
         leading_offset < tab.frame.size.width.0 / 4.0,
         "mobile tab sheet row content should be left-aligned: tab={tab:?}, label={label:?}, leading_offset={leading_offset}"
+    );
+    assert!(
+        close.page.x.0 >= tab.page.x.0
+            && close.page.x.0 + close.frame.size.width.0 <= tab.page.x.0 + tab.frame.size.width.0
+            && close.page.y.0 >= tab.page.y.0
+            && close.page.y.0 + close.frame.size.height.0 <= tab.page.y.0 + tab.frame.size.height.0,
+        "mobile-tab-close {close:?} must sit inside mobile-tab-item {tab:?}"
     );
 }
 

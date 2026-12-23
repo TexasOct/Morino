@@ -831,9 +831,21 @@ pub(in crate::nsh) fn navigation(
                                         && !is_dragged.get()
                                         && (compact.get() || hovered.get() || action_open.get())
                                 });
+                                let reorder_state = each_state.clone();
+                                let can_reorder = computed(move || {
+                                    compact.get()
+                                        && mode.get() == NavigatorMode::Projects
+                                        && reorder::can_reorder(
+                                            &reorder_state,
+                                            &row.get(),
+                                            mode.get(),
+                                            &rows.get(),
+                                        )
+                                });
 
                                 let row_button = button()
                                     .element_ref(&trigger)
+                                    .flex_1()
                                     .w_full()
                                     .min_w(px(0.0))
                                     .min_h(px(if is_project {
@@ -857,13 +869,51 @@ pub(in crate::nsh) fn navigation(
                                     .gap(px(3.0))
                                     .py(px(dimension::SIDEBAR_ROW_INSET_Y))
                                     .pr(move || {
+                                        let right_inset = if compact.get() {
+                                            space::XS
+                                        } else if is_project {
+                                            dimension::SIDEBAR_ROW_INSET_X
+                                        } else {
+                                            2.0
+                                        };
                                         let action_w = if compact.get() {
                                             style::mobile_touch_target()
                                         } else {
-                                            dimension::SIDEBAR_ROW_ACTION + 4.0
+                                            dimension::SIDEBAR_ROW_ACTION
                                         };
-                                        px(dimension::SIDEBAR_ROW_INSET_X
-                                            + if show_options.get() { action_w } else { 0.0 })
+                                        let add_w = if compact.get() {
+                                            style::mobile_touch_target()
+                                        } else {
+                                            dimension::SIDEBAR_ROW_ACTION
+                                        };
+                                        let handle_w = 36.0;
+                                        let gap = space::XXS;
+                                        let mut widths = [0.0_f32; 3];
+                                        let mut count = 0usize;
+                                        if show_options.get() {
+                                            widths[count] = action_w;
+                                            count += 1;
+                                        }
+                                        if is_project && show_add_ws.get() {
+                                            widths[count] = add_w;
+                                            count += 1;
+                                        }
+                                        if can_reorder.get() {
+                                            widths[count] = handle_w;
+                                            count += 1;
+                                        }
+                                        if count == 0 {
+                                            px(if compact.get() {
+                                                space::MOBILE_ROW_INSET_X
+                                            } else {
+                                                dimension::SIDEBAR_ROW_INSET_X
+                                            })
+                                        } else {
+                                            let trailing_w: f32 =
+                                                widths[..count].iter().sum::<f32>()
+                                                    + gap * (count - 1) as f32;
+                                            px(right_inset + trailing_w + space::XS)
+                                        }
                                     })
                                     .pl(px(if is_project {
                                         dimension::SIDEBAR_ROW_INSET_X
@@ -884,6 +934,13 @@ pub(in crate::nsh) fn navigation(
                                                 } else {
                                                     space::MOBILE_ROW_INSET_X
                                                 }))
+                                        },
+                                    )
+                                    .style_when(
+                                        move || !row.get().selected && hovered.get(),
+                                        |s| {
+                                            s.bg(style::wash_surface())
+                                                .text_color(style::color(ColorRole::Text))
                                         },
                                     )
                                     .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
@@ -1031,17 +1088,6 @@ pub(in crate::nsh) fn navigation(
                                 };
                                 let handle_cx = trigger_cx.clone();
                                 let handle_targets = targets.clone();
-                                let reorder_state = each_state.clone();
-                                let can_reorder = computed(move || {
-                                    compact.get()
-                                        && mode.get() == NavigatorMode::Projects
-                                        && reorder::can_reorder(
-                                            &reorder_state,
-                                            &row.get(),
-                                            mode.get(),
-                                            &rows.get(),
-                                        )
-                                });
                                 let row_button = targets.trigger(trigger_cx, row_button);
                                 let row_button = row_menu(
                                     each_state.clone(),
@@ -1120,122 +1166,139 @@ pub(in crate::nsh) fn navigation(
                                             .items_center()
                                             .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                                             .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
-                                            .style_when(
-                                                move || compact.get(),
-                                                |s| s.gap(px(space::MOBILE_ACTION_GAP)),
-                                            )
-                                            .child(view().relative().flex_1().min_w(px(0.0))
                                             .child(row_button)
                                             .child(
                                                 view()
                                                     .absolute()
                                                     .top(px(0.0))
                                                     .bottom(px(0.0))
-                                                    .right(px(if is_project {
-                                                        dimension::SIDEBAR_ROW_INSET_X
-                                                    } else {
-                                                        2.0
-                                                    }))
-                                                    .style_when(
-                                                        move || compact.get() && !is_project,
-                                                        |s| s.right(px(space::XS)),
-                                                    )
+                                                    .right(move || {
+                                                        px(if compact.get() {
+                                                            space::XS
+                                                        } else if is_project {
+                                                            dimension::SIDEBAR_ROW_INSET_X
+                                                        } else {
+                                                            2.0
+                                                        })
+                                                    })
+                                                    .flex_row()
                                                     .items_center()
-                                                    .justify_center()
-                                                    .style_when(
-                                                        move || !has_options.get() || is_dragged.get(),
-                                                        |s| s.hidden(),
-                                                    )
-                                                    .style_when(
-                                                        move || !show_options.get(),
-                                                        |s| {
-                                                            s.opacity(0.0)
-                                                                .pointer_events(PointerEvents::None)
-                                                        },
-                                                    )
-                                                    .focus_within(|s| s.opacity(1.0))
-                                                    .child(action_menu),
-                                            ))
-                                            .children(add_ws.map(|btn| {
-                                                view()
-                                                    .flex_none()
+                                                    .gap(px(space::XXS))
                                                     .style_when(
                                                         move || {
-                                                            !reduce_motion() && !is_dragged.get()
+                                                            !show_options.get()
+                                                                && !show_add_ws.get()
+                                                                && !can_reorder.get()
                                                         },
-                                                        |s| {
-                                                            s.transition()
-                                                                .duration(motion::FEEDBACK_MS)
-                                                                .ease_out()
-                                                        },
+                                                        |s| s.pointer_events(PointerEvents::None),
                                                     )
-                                                    .style_when(
-                                                        move || !show_add_ws.get(),
-                                                        |s| {
-                                                            s.opacity(0.0)
-                                                                .pointer_events(PointerEvents::None)
-                                                        },
+                                                    .child(
+                                                        view()
+                                                            .flex_none()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .style_when(
+                                                                move || {
+                                                                    !has_options.get()
+                                                                        || is_dragged.get()
+                                                                },
+                                                                |s| s.hidden(),
+                                                            )
+                                                            .style_when(
+                                                                move || !show_options.get(),
+                                                                |s| {
+                                                                    s.opacity(0.0).pointer_events(
+                                                                        PointerEvents::None,
+                                                                    )
+                                                                },
+                                                            )
+                                                            .focus_within(|s| s.opacity(1.0))
+                                                            .child(action_menu),
                                                     )
-                                                    .focus_within(|s| s.opacity(1.0))
-                                                    .child(btn)
-                                            }))
-                                            .child(when(
-                                                move || can_reorder.get(),
-                                                {
-                                                    let handle_targets = handle_targets.clone();
-                                                    let handle_cx = handle_cx.clone();
-                                                    move || {
-                                                        handle_targets.handle(
-                                                            handle_cx.clone(),
-                                                            view()
-                                                                .test_id("sidebar-drag-handle")
-                                                                .flex_none()
-                                                                .w(px(36.0))
-                                                                .h(px(style::mobile_touch_target()))
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
-                                                                .hit_slop(nsh_core::EdgeInsets {
-                                                                    top: px(0.0),
-                                                                    right: px(4.0),
-                                                                    bottom: px(0.0),
-                                                                    left: px(4.0),
-                                                                })
-                                                                .optional_label(move || {
-                                                                    Some(
-                                                                        tr(
-                                                                            copy,
-                                                                            if is_project {
-                                                                                MessageId::NavigatorReorderProject
-                                                                            } else {
-                                                                                MessageId::NavigatorReorderWorkspace
+                                                    .children(add_ws.map(|btn| {
+                                                        view()
+                                                            .flex_none()
+                                                            .style_when(
+                                                                move || {
+                                                                    !reduce_motion()
+                                                                        && !is_dragged.get()
+                                                                },
+                                                                |s| {
+                                                                    s.transition()
+                                                                        .duration(motion::FEEDBACK_MS)
+                                                                        .ease_out()
+                                                                },
+                                                            )
+                                                            .style_when(
+                                                                move || !show_add_ws.get(),
+                                                                |s| {
+                                                                    s.opacity(0.0).pointer_events(
+                                                                        PointerEvents::None,
+                                                                    )
+                                                                },
+                                                            )
+                                                            .focus_within(|s| s.opacity(1.0))
+                                                            .child(btn)
+                                                    }))
+                                                    .child(when(
+                                                        move || can_reorder.get(),
+                                                        {
+                                                            let handle_targets =
+                                                                handle_targets.clone();
+                                                            let handle_cx = handle_cx.clone();
+                                                            move || {
+                                                                handle_targets.handle(
+                                                                    handle_cx.clone(),
+                                                                    view()
+                                                                        .test_id("sidebar-drag-handle")
+                                                                        .flex_none()
+                                                                        .w(px(36.0))
+                                                                        .h(px(style::mobile_touch_target()))
+                                                                        .items_center()
+                                                                        .justify_center()
+                                                                        .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
+                                                                        .hit_slop(nsh_core::EdgeInsets {
+                                                                            top: px(0.0),
+                                                                            right: px(4.0),
+                                                                            bottom: px(0.0),
+                                                                            left: px(4.0),
+                                                                        })
+                                                                        .optional_label(move || {
+                                                                            Some(
+                                                                                tr(
+                                                                                    copy,
+                                                                                    if is_project {
+                                                                                        MessageId::NavigatorReorderProject
+                                                                                    } else {
+                                                                                        MessageId::NavigatorReorderWorkspace
+                                                                                    },
+                                                                                )
+                                                                                .into(),
+                                                                            )
+                                                                        })
+                                                                        .text_color(style::color(
+                                                                            ColorRole::Muted,
+                                                                        ))
+                                                                        .style_when(
+                                                                            move || is_drag_handle.get(),
+                                                                            |s| {
+                                                                                s.text_color(style::color(
+                                                                                    ColorRole::Text,
+                                                                                ))
                                                                             },
                                                                         )
-                                                                        .into(),
-                                                                    )
-                                                                })
-                                                                .text_color(style::color(
-                                                                    ColorRole::Muted,
-                                                                ))
-                                                                .style_when(
-                                                                    move || is_drag_handle.get(),
-                                                                    |s| {
-                                                                        s.text_color(style::color(
-                                                                            ColorRole::Text,
-                                                                        ))
-                                                                    },
-                                                                )
-                                                                .child(
-                                                                    style::icon("grip-vertical")
-                                                                        .size(px(dimension::MOBILE_ICON_SM))
-                                                                        .accessibility_elements_hidden(
-                                                                            true,
+                                                                        .child(
+                                                                            style::icon("grip-vertical")
+                                                                                .size(px(dimension::MOBILE_ICON_SM))
+                                                                                .accessibility_elements_hidden(
+                                                                                    true,
+                                                                                ),
                                                                         ),
-                                                                ),
-                                                        )
-                                                    }
-                                                },
-                                            )),
+                                                                )
+                                                            }
+                                                        },
+                                                    )),
+                                            ),
                                     )
                                 }
                             },

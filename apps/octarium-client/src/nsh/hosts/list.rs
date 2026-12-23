@@ -108,13 +108,16 @@ fn remote_row_menu(
         .align(Align::End)
         .offset(Points(space::XS))
         .popup_style(move |s| fit_menu_popup_style(s, menu_height, 156.0, 220.0))
-        .trigger(host_style::overflow_menu_trigger(
-            trigger_size,
-            ButtonTone::Ghost,
-            move || host_label.clone(),
-            blocked,
-            busy,
-        ))
+        .trigger(
+            host_style::overflow_menu_trigger(
+                trigger_size,
+                ButtonTone::Ghost,
+                move || host_label.clone(),
+                blocked,
+                busy,
+            )
+            .test_id("host-profile-menu"),
+        )
         .child(
             fit_menu_body(menu_height)
                 .child(when(
@@ -399,14 +402,25 @@ pub(super) fn rail(
                 let selected_memo = computed(move || manager.selected.get() == sel_target);
                 let selected = move || selected_memo.get();
                 let busy = computed(move || manager.busy.get());
+                let hovered = signal(false);
                 let row = view()
+                    .relative()
                     .flex_row()
                     .items_center()
                     .w_full()
-                    .gap(px(space::XXS))
+                    .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                    .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                     .child(with_availability(
                         rail_row_button(selected)
                             .test_id("host-profile-details")
+                            .pr(px(space::XS
+                                + 2.0
+                                + host_style::RAIL_MENU_TRIGGER_SIZE
+                                + space::XS))
+                            .style_when(
+                                move || !selected() && hovered.get(),
+                                |s| s.bg(style::wash_surface()),
+                            )
                             .accessibility_label(move || Some(aria_label.clone().into()))
                             .disabled(blocked)
                             .on_press(move || manager.inspect(press_target.clone()))
@@ -472,19 +486,28 @@ pub(super) fn rail(
                             ),
                         busy,
                     ))
-                    .child(remote_row_menu(
-                        state,
-                        manager,
-                        copy,
-                        RowMenuItem {
-                            record: record.clone(),
-                            target,
-                            online,
-                            can_pair,
-                        },
-                        blocked,
-                        host_style::RAIL_MENU_TRIGGER_SIZE,
-                    ));
+                    .child(
+                        view()
+                            .absolute()
+                            .top(px(0.0))
+                            .bottom(px(0.0))
+                            .right(px(space::XS + 2.0))
+                            .items_center()
+                            .justify_center()
+                            .child(remote_row_menu(
+                                state,
+                                manager,
+                                copy,
+                                RowMenuItem {
+                                    record: record.clone(),
+                                    target,
+                                    online,
+                                    can_pair,
+                                },
+                                blocked,
+                                host_style::RAIL_MENU_TRIGGER_SIZE,
+                            )),
+                    );
                 remote_section = remote_section.child(row);
             }
         }
@@ -658,23 +681,33 @@ pub(super) fn mobile_list(
                     })
                 });
                 let busy = computed(move || manager.busy.get());
+                let hovered = signal(false);
                 list = list.child(
                     view()
+                        .relative()
                         .flex_row()
                         .items_center()
                         .w_full()
+                        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                         .child(with_availability(
                             nsh_base::button()
                                 .test_id("host-profile-details")
                                 .flex_row()
                                 .flex_1()
+                                .w_full()
                                 .min_w(px(0.0))
                                 .items_center()
                                 .min_h(px(dimension::MOBILE_ROW_TALL_HEIGHT))
-                                .px(px(space::MOBILE_ROW_INSET_X))
+                                .pl(px(space::MOBILE_ROW_INSET_X))
+                                .pr(px(space::XS + host_style::MOBILE_ACTION_HEIGHT + space::SM))
                                 .py(px(space::MOBILE_ROW_INSET_Y))
                                 .gap(px(space::SM))
                                 .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
+                                .style_when(
+                                    move || hovered.get(),
+                                    |s| s.bg(style::wash_surface()),
+                                )
                                 .hover(|s| s.bg(style::wash_surface()))
                                 .active(|s| s.bg(style::line_border()))
                                 .accessibility_label(move || Some(aria_label.clone().into()))
@@ -753,19 +786,28 @@ pub(super) fn mobile_list(
                                 ),
                             busy,
                         ))
-                        .child(remote_row_menu(
-                            state,
-                            manager,
-                            copy,
-                            RowMenuItem {
-                                record: record.clone(),
-                                target,
-                                online,
-                                can_pair,
-                            },
-                            blocked,
-                            style::mobile_touch_target(),
-                        )),
+                        .child(
+                            view()
+                                .absolute()
+                                .top(px(0.0))
+                                .bottom(px(0.0))
+                                .right(px(space::XS))
+                                .items_center()
+                                .justify_center()
+                                .child(remote_row_menu(
+                                    state,
+                                    manager,
+                                    copy,
+                                    RowMenuItem {
+                                        record: record.clone(),
+                                        target,
+                                        online,
+                                        can_pair,
+                                    },
+                                    blocked,
+                                    style::mobile_touch_target(),
+                                )),
+                        ),
                 );
             }
             section = section.child(list);

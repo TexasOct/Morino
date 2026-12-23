@@ -172,6 +172,34 @@ fn host_manager_crud_preserves_local_and_persists_profiles() {
     app.settle();
     wait_for(&clock, &mut app, |app| app.labels.contains_key("Edit host"));
 
+    let abs_bounds = |id: nsh_core::NodeId| {
+        let frame = app.frames[&id];
+        let mut x = frame.origin.x.0;
+        let mut y = frame.origin.y.0;
+        let mut cur = id;
+        while let Some(&parent) = app.parents.get(&cur) {
+            if let Some(pf) = app.frames.get(&parent) {
+                x += pf.origin.x.0;
+                y += pf.origin.y.0;
+            }
+            cur = parent;
+        }
+        (x, y, x + frame.size.width.0, y + frame.size.height.0)
+    };
+    let row_rect = abs_bounds(app.ids["host-profile-details"]);
+    let menu_rect = abs_bounds(app.ids["host-profile-menu"]);
+    assert!(
+        menu_rect.2 > menu_rect.0 && menu_rect.3 > menu_rect.1,
+        "host-profile-menu must have positive bounds: {menu_rect:?}"
+    );
+    assert!(
+        menu_rect.0 >= row_rect.0
+            && menu_rect.2 <= row_rect.2
+            && menu_rect.1 >= row_rect.1
+            && menu_rect.3 <= row_rect.3,
+        "host-profile-menu {menu_rect:?} must sit inside selected row {row_rect:?}"
+    );
+
     app.press("Edit host");
     app.change_text("Display name", "Renamed node");
     app.press("Save");
@@ -264,6 +292,34 @@ fn pinned_profile_locks_address_and_allows_label_edit() {
     ));
     app.settle();
     wait_for(&clock, &mut app, |app| app.labels.contains_key("Edit host"));
+
+    let abs_bounds = |id: nsh_core::NodeId| {
+        let frame = app.frames[&id];
+        let mut x = frame.origin.x.0;
+        let mut y = frame.origin.y.0;
+        let mut cur = id;
+        while let Some(&parent) = app.parents.get(&cur) {
+            if let Some(pf) = app.frames.get(&parent) {
+                x += pf.origin.x.0;
+                y += pf.origin.y.0;
+            }
+            cur = parent;
+        }
+        (x, y, x + frame.size.width.0, y + frame.size.height.0)
+    };
+    let row_rect = abs_bounds(app.ids["host-profile-details"]);
+    let menu_rect = abs_bounds(app.ids["host-profile-menu"]);
+    assert!(
+        menu_rect.2 > menu_rect.0 && menu_rect.3 > menu_rect.1,
+        "host-profile-menu must have positive bounds: {menu_rect:?}"
+    );
+    assert!(
+        menu_rect.0 >= row_rect.0
+            && menu_rect.2 <= row_rect.2
+            && menu_rect.1 >= row_rect.1
+            && menu_rect.3 <= row_rect.3,
+        "host-profile-menu {menu_rect:?} must sit inside selected row {row_rect:?}"
+    );
     app.press("Edit host");
     assert!(app.disabled[&app.labels["Address"]]);
     assert!(
@@ -817,6 +873,87 @@ fn all_hosts_view_always_shows_local_and_remote_projects_even_when_remote_is_sel
     assert_eq!(
         app.disabled.get(&app.ids["sidebar-add-project"]).copied(),
         Some(false)
+    );
+
+    connection.stop();
+}
+
+#[test]
+fn mobile_host_list_keeps_overflow_menu_inside_row_container() {
+    let dir = tempfile::Builder::new()
+        .prefix("hosts-mobile-ui-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let storage = dir.path().join("client");
+    let store = ProfileStore::new(storage.clone()).unwrap();
+    store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: ProfileId::parse("mobile-node").unwrap(),
+                configuration: ProfileDraft::from_url("Mobile node", "tcp://127.0.0.1:32123")
+                    .unwrap(),
+            },
+        )
+        .unwrap();
+    let connection = Rc::new(
+        Connection::start_isolated(dir.path().join("offline.sock"), storage).unwrap(),
+    );
+    TEST_CONNECTION.with(|slot| slot.replace(Some(connection.clone())));
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _guard = clock.enter();
+    let insets = nsh_core::EdgeInsets {
+        top: Points(59.0),
+        right: Points(0.0),
+        bottom: Points(34.0),
+        left: Points(0.0),
+    };
+    let mut app = Harness::phone(
+        &Root::new::<ConnectedHostShell>(|| ()),
+        402.0,
+        874.0,
+        insets,
+        0.0,
+    );
+    let trigger = app.ids["mobile-workspace-trigger"];
+    assert!(app.core.component_event(
+        trigger,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    app.press("Show hosts");
+    app.press("Manage hosts");
+    wait_for(&clock, &mut app, |app| {
+        app.has_test_id("host-profile-details") && app.has_test_id("host-profile-menu")
+    });
+
+    let abs_bounds = |id: nsh_core::NodeId| {
+        let frame = app.frames[&id];
+        let mut x = frame.origin.x.0;
+        let mut y = frame.origin.y.0;
+        let mut cur = id;
+        while let Some(&parent) = app.parents.get(&cur) {
+            if let Some(pf) = app.frames.get(&parent) {
+                x += pf.origin.x.0;
+                y += pf.origin.y.0;
+            }
+            cur = parent;
+        }
+        (x, y, x + frame.size.width.0, y + frame.size.height.0)
+    };
+    let row_rect = abs_bounds(app.ids["host-profile-details"]);
+    let menu_rect = abs_bounds(app.ids["host-profile-menu"]);
+    assert!(
+        menu_rect.2 > menu_rect.0 && menu_rect.3 > menu_rect.1,
+        "mobile host-profile-menu must have positive bounds: {menu_rect:?}"
+    );
+    assert!(
+        menu_rect.0 >= row_rect.0
+            && menu_rect.2 <= row_rect.2
+            && menu_rect.1 >= row_rect.1
+            && menu_rect.3 <= row_rect.3,
+        "mobile host-profile-menu {menu_rect:?} must sit inside row {row_rect:?}"
     );
 
     connection.stop();

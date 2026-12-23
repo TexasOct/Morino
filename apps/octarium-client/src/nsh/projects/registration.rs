@@ -40,7 +40,7 @@ pub(in crate::nsh) fn create(
     view()
         .tooltip(tooltip(move || tr(copy, MessageId::NavigatorNewWorkspace)))
         .child(with_availability(
-            toolbar_icon_button("plus", dimension::TITLEBAR_ACTION)
+            toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
                 .accessibility_label(move || {
                     Some(tr(copy, MessageId::NavigatorNewWorkspace).into())
                 })

@@ -667,27 +667,35 @@ fn render_tabs_sheet_page(
             let fallback_title = leaf.title.clone();
             let select_sink = sink.clone();
             let close_sink = sink.clone();
+            let hovered = signal(false);
             let row_el = view()
+                .relative()
                 .flex_row()
                 .items_center()
                 .w_full()
                 .min_w(px(0.0))
-                .rounded(px(shape::MOBILE_ROW))
-                .border_curve(style::mobile_border_curve())
-                .style_when(move || is_active.get(), |s| s.bg(style::wash_surface()))
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                 .child(style::press_feedback(
                     nsh_base::button()
                         .test_id("mobile-tab-item")
                         .flex_row()
                         .flex_1()
+                        .w_full()
                         .min_w(px(0.0))
                         .min_h(px(dimension::MOBILE_ROW_HEIGHT))
-                        .px(px(space::MOBILE_ROW_INSET_X))
+                        .pl(px(space::MOBILE_ROW_INSET_X))
+                        .pr(px(4.0 + dimension::MOBILE_CLOSE_CIRCLE + space::SM))
                         .gap(px(space::SM + 2.0))
                         .items_center()
                         .justify_start()
                         .rounded(px(shape::MOBILE_ROW))
                         .border_curve(style::mobile_border_curve())
+                        .style_when(move || is_active.get(), |s| s.bg(style::wash_surface()))
+                        .style_when(
+                            move || !is_active.get() && hovered.get(),
+                            |s| s.bg(style::wash_surface()),
+                        )
                         .hover(|s| s.bg(style::wash_surface()))
                         .active(|s| s.bg(style::tile_surface()))
                         .selected(move || is_active.get())
@@ -752,46 +760,56 @@ fn render_tabs_sheet_page(
                     motion::ROW_PRESS_SCALE,
                 ))
                 .child(
-                    nsh_base::button()
-                        .test_id("mobile-tab-close")
-                        .flex_none()
-                        .w(px(dimension::MOBILE_CLOSE_CIRCLE))
-                        .h(px(dimension::MOBILE_CLOSE_CIRCLE))
-                        .mr(px(4.0))
-                        .hit_slop(nsh_core::EdgeInsets {
-                            top: px(4.0),
-                            right: px(4.0),
-                            bottom: px(4.0),
-                            left: px(4.0),
-                        })
+                    view()
+                        .absolute()
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .right(px(4.0))
                         .items_center()
                         .justify_center()
-                        .rounded_full()
-                        .text_color(style::color(ColorRole::Muted))
-                        .hover(|s| {
-                            s.bg(style::tile_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .active(|s| s.bg(style::line_border()))
-                        .disabled_style(|s| s.opacity(1.0))
-                        .disabled(move || blocked.get())
-                        .accessibility_label(move || {
-                            Some(
-                                locale
-                                    .with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
-                                    .into(),
-                            )
-                        })
-                        .on_press(move || {
-                            if total_open.get_untracked() <= 1 {
-                                sheet_open.set(false);
-                            }
-                            close_sink(HostCommand::CloseLeaf(leaf_id));
-                        })
                         .child(
-                            style::icon("close")
-                                .size(px(dimension::MOBILE_ICON_SM))
-                                .accessibility_elements_hidden(true),
+                            nsh_base::button()
+                                .test_id("mobile-tab-close")
+                                .flex_none()
+                                .w(px(dimension::MOBILE_CLOSE_CIRCLE))
+                                .h(px(dimension::MOBILE_CLOSE_CIRCLE))
+                                .hit_slop(nsh_core::EdgeInsets {
+                                    top: px(4.0),
+                                    right: px(4.0),
+                                    bottom: px(4.0),
+                                    left: px(4.0),
+                                })
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .text_color(style::color(ColorRole::Muted))
+                                .hover(|s| {
+                                    s.bg(style::tile_surface())
+                                        .text_color(style::color(ColorRole::Text))
+                                })
+                                .active(|s| s.bg(style::line_border()))
+                                .disabled_style(|s| s.opacity(1.0))
+                                .disabled(move || blocked.get())
+                                .accessibility_label(move || {
+                                    Some(
+                                        locale
+                                            .with(|i| {
+                                                i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[])
+                                            })
+                                            .into(),
+                                    )
+                                })
+                                .on_press(move || {
+                                    if total_open.get_untracked() <= 1 {
+                                        sheet_open.set(false);
+                                    }
+                                    close_sink(HostCommand::CloseLeaf(leaf_id));
+                                })
+                                .child(
+                                    style::icon("close")
+                                        .size(px(dimension::MOBILE_ICON_SM))
+                                        .accessibility_elements_hidden(true),
+                                ),
                         ),
                 );
             rows = rows.child(row_el);

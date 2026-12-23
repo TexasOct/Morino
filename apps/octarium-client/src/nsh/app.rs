@@ -2661,14 +2661,20 @@ mod tests {
         };
 
         // 1. Reorder projects via mobile drag handle.
-        let beta_row_y = app
-            .core
-            .measure(app.labels["Project Beta"])
-            .unwrap()
-            .page
-            .y
-            .0;
+        let beta_btn = app.labels["Project Beta"];
+        let beta_row = app.core.measure(beta_btn).unwrap();
+        let beta_row_y = beta_row.page.y.0;
         let (handle_node, pan_owner) = find_handle(&app, beta_row_y);
+        let handle_box = app.core.measure(handle_node).unwrap();
+        assert!(
+            handle_box.page.x.0 >= beta_row.page.x.0
+                && handle_box.page.x.0 + handle_box.frame.size.width.0
+                    <= beta_row.page.x.0 + beta_row.frame.size.width.0
+                && handle_box.page.y.0 >= beta_row.page.y.0
+                && handle_box.page.y.0 + handle_box.frame.size.height.0
+                    <= beta_row.page.y.0 + beta_row.frame.size.height.0,
+            "project drag handle {handle_box:?} must sit inside row {beta_row:?}"
+        );
         touch_drag_node(&mut app, handle_node, alpha_y + 2.0, Some(pan_owner));
         assert_eq!(
             store.read(&Selector::global_project_order()).value.projects,
@@ -2693,8 +2699,19 @@ mod tests {
         let a1_btn = label_starting_with(&app, "WS A1 ·");
         let a2_btn = label_starting_with(&app, "WS A2 ·");
         let a1_y = app.core.measure(a1_btn).unwrap().page.y.0;
-        let a2_y = app.core.measure(a2_btn).unwrap().page.y.0;
+        let a2_row = app.core.measure(a2_btn).unwrap();
+        let a2_y = a2_row.page.y.0;
         let (ws_handle, ws_pan_owner) = find_handle(&app, a2_y);
+        let ws_handle_box = app.core.measure(ws_handle).unwrap();
+        assert!(
+            ws_handle_box.page.x.0 >= a2_row.page.x.0
+                && ws_handle_box.page.x.0 + ws_handle_box.frame.size.width.0
+                    <= a2_row.page.x.0 + a2_row.frame.size.width.0
+                && ws_handle_box.page.y.0 >= a2_row.page.y.0
+                && ws_handle_box.page.y.0 + ws_handle_box.frame.size.height.0
+                    <= a2_row.page.y.0 + a2_row.frame.size.height.0,
+            "workspace drag handle {ws_handle_box:?} must sit inside row {a2_row:?}"
+        );
         touch_drag_node(&mut app, ws_handle, a1_y + 2.0, Some(ws_pan_owner));
         assert_eq!(
             store

@@ -801,3 +801,73 @@ fn original_preparation_completion_eviction_preserves_other_subsystem_ids_and_ob
         )))
     ));
 }
+
+#[test]
+fn close_admission_retries_transient_registry_contention_instead_of_refusing_busy() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "registry-contention");
+    let request = h
+        .backend
+        .command(bounded(
+            &h,
+            &key,
+            false,
+            Instant::now() + PREPARATION_ADMISSION_BUDGET,
+        ))
+        .unwrap();
+
+    // Contend the workspace registry mutex across initial admission.
+    let registry = h.worker.state.services.registry.clone();
+    let guard = registry.test_lock_registry();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Pending),
+        "transient registry contention must park and retry instead of refusing Busy"
+    );
+
+    // Release and confirm the close preparation succeeds on the next probe.
+    drop(guard);
+    std::thread::sleep(Duration::from_millis(6));
+    h.worker.inner.run_once();
+    assert!(
+        matches!(
+            request.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { session, .. }))
+                if session == key
+        ),
+        "close preparation must succeed once registry contention clears"
+    );
+
+    // Also verify re-probing contention after initial capture does not refuse Busy.
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "registry-contention-reprobe");
+    let registry = h.worker.state.services.registry.clone();
+    let held = hold_poll(&mut h);
+    let second = h
+        .backend
+        .command(bounded(
+            &h,
+            &key,
+            false,
+            Instant::now() + PREPARATION_ADMISSION_BUDGET,
+        ))
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(second.try_poll().unwrap(), RequestPoll::Pending));
+    let guard = registry.test_lock_registry();
+    drop(held);
+    std::thread::sleep(Duration::from_millis(6));
+    h.worker.inner.run_once();
+    assert!(
+        matches!(second.try_poll().unwrap(), RequestPoll::Pending),
+        "registry contention during re-probe must keep retrying instead of refusing Busy"
+    );
+    drop(guard);
+    std::thread::sleep(Duration::from_millis(6));
+    h.worker.inner.run_once();
+    assert!(matches!(
+        second.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { session, .. }))
+            if session == key
+    ));
+}

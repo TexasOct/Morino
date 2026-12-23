@@ -352,6 +352,13 @@ impl WorkspaceRegistryAdapter {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_lock_registry(&self) -> impl Drop + '_ {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     /// Resolve the root for a history read without taking the writer lock.
     pub fn committed_workspace_root(
         &self,

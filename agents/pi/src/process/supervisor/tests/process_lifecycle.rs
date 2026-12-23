@@ -466,3 +466,84 @@ fn with_runtime_drives_stdio_and_process_tasks_on_injected_tokio_runtime() {
         RuntimeStopOutcome::Stopped { code: Some(0), .. }
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn stop_within_kills_stubborn_process_well_inside_total_budget() {
+    let directory = tempfile::tempdir().unwrap();
+    let script = fake_process::stubborn_script(directory.path());
+    let mut supervisor = RuntimeSupervisor::new(script.as_path());
+    let session = SessionId::new("stop-within-budget");
+    fake_process::start(&mut supervisor, directory.path(), &session);
+
+    let started = Instant::now();
+    match supervisor.stop_within(&session, Duration::from_secs(10)) {
+        RuntimeStopOutcome::Forced { code, .. } => {
+            assert!(code.is_none(), "a killed process reports no exit code");
+        }
+        other => panic!("expected a forced stop, got {other:?}"),
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < super::super::GRACEFUL_STOP_TIMEOUT + 3 * FORCED_STOP_TIMEOUT,
+        "stop_within must cap the graceful window well inside the 10s total budget: {elapsed:?}"
+    );
+    assert!(!supervisor.is_running(&session));
+    assert!(!fake_process::marker_path(directory.path()).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_within_delivers_exit_after_timeout_so_session_does_not_strand() {
+    let directory = tempfile::tempdir().unwrap();
+    let script = fake_process::stubborn_script(directory.path());
+    let mut supervisor = RuntimeSupervisor::new(script.as_path());
+    let session = SessionId::new("stop-within-timeout");
+    let generation = fake_process::start(&mut supervisor, directory.path(), &session);
+
+    // Park `done_rx` so `stop_within` deterministically times out before observing reap.
+    let worker = &mut supervisor.runtimes.get_mut(&session).unwrap().worker;
+    let (_done_tx, done_rx) = mpsc::channel();
+    let original_done_rx = std::mem::replace(&mut worker.done_rx, done_rx);
+
+    assert_eq!(
+        supervisor.stop_within(&session, Duration::from_millis(20)),
+        RuntimeStopOutcome::TimedOut {
+            session_id: session.clone(),
+            generation,
+        }
+    );
+    assert!(supervisor.stopping[&session].deliver_exit);
+
+    // Restore the real acknowledgement so `reap_stopping` emits `Exited` on poll.
+    supervisor
+        .stopping
+        .get_mut(&session)
+        .unwrap()
+        .worker
+        .done_rx = original_done_rx;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_exit = false;
+    while !saw_exit {
+        for event in supervisor.poll() {
+            if event.session_id == session
+                && event.generation == generation
+                && matches!(event.kind, RuntimeEventKind::Exited { .. })
+            {
+                saw_exit = true;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed-out stop_within must still deliver Exited on poll"
+        );
+        if !saw_exit {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(
+        supervisor.status(&session),
+        super::super::RuntimeStatus::NotRunning
+    );
+}

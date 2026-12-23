@@ -126,6 +126,36 @@ session_id: session_id.clone(),
     /// stop can wait for and escalate its shutdown.
     pub fn stop(&mut self, session_id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
         let timeout = timeout.min(MAX_KILL_AFTER);
+        self.stop_with_windows(session_id, timeout, None)
+    }
+
+    /// Stop one session runtime within a caller's **total** wall-clock budget.
+    ///
+    /// Unlike [`Self::stop`], which treats `timeout` as the graceful wait before
+    /// escalating to `SIGKILL`, this reserves kill/reap headroom inside
+    /// `total_budget` and caps the graceful phase at [`GRACEFUL_STOP_TIMEOUT`].
+    /// If the stop still misses `total_budget` (or cannot confirm exit in time),
+    /// the background worker delivers `Exited` on the next [`Self::poll`] so
+    /// upstream session ownership cannot remain stranded in `Draining`.
+    pub(crate) fn stop_within(
+        &mut self,
+        session_id: &SessionId,
+        total_budget: Duration,
+    ) -> RuntimeStopOutcome {
+        let total_budget = total_budget.min(MAX_KILL_AFTER);
+        let kill_reserve = FORCED_STOP_TIMEOUT.min(total_budget / 2);
+        let graceful = total_budget
+            .saturating_sub(kill_reserve)
+            .min(GRACEFUL_STOP_TIMEOUT);
+        self.stop_with_windows(session_id, graceful, Some(Instant::now() + total_budget))
+    }
+
+    fn stop_with_windows(
+        &mut self,
+        session_id: &SessionId,
+        graceful: Duration,
+        deadline: Option<Instant>,
+    ) -> RuntimeStopOutcome {
         if let Some(handle) = self.stopping.get_mut(session_id) {
             handle.deliver_exit = false;
         }
@@ -139,14 +169,14 @@ session_id: session_id.clone(),
                         .context(logger, &session_id.0, handle.generation),
                     |f| {
                         f.label("origin", "explicit_stop");
-                        f.unsigned("grace_ms", timeout.as_millis() as u64);
+                        f.unsigned("grace_ms", graceful.as_millis() as u64);
                     },
                 );
             }
             // Dropping the sender does not synchronously close stdin: buffered
             // commands can keep the writer (and stdin) alive or block in write.
             let _ = handle.control_tx.send(ProcessControl::Stop {
-                kill_after: timeout,
+                kill_after: graceful,
             });
             self.stopping.insert(session_id.clone(), handle.into());
         } else if !self.stopping.contains_key(session_id) {
@@ -156,24 +186,70 @@ session_id: session_id.clone(),
         }
         self.pending.retain(|(id, _), _| id != session_id);
 
-        let handle = self.stopping.get_mut(session_id).expect("reserved above");
-        let generation = handle.generation;
-        let mut report = handle
+        let generation = self.stopping[session_id].generation;
+        let first_wait = graceful.saturating_add(FORCED_STOP_TIMEOUT);
+        let first_wait = match deadline {
+            Some(deadline) => first_wait.min(deadline.saturating_duration_since(Instant::now())),
+            None => first_wait,
+        };
+        let mut report = self
+            .stopping
+            .get_mut(session_id)
+            .expect("reserved above")
             .worker
-            .wait(timeout.saturating_add(FORCED_STOP_TIMEOUT));
+            .wait(first_wait);
         if report.is_none() {
+            let kill_wait = match deadline {
+                Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+                None => FORCED_STOP_TIMEOUT,
+            };
+            let handle = self.stopping.get_mut(session_id).expect("reserved above");
             let _ = handle.control_tx.send(ProcessControl::Kill);
-            report = handle.worker.wait(FORCED_STOP_TIMEOUT);
+            report = handle.worker.wait(kill_wait);
         }
         if let Some(report) = report {
             // The child is reaped; I/O may still be delivering to a full queue.
-            let drain_deadline = Instant::now() + FORCED_STOP_TIMEOUT;
+            let drain_deadline = match deadline {
+                Some(deadline) => deadline.min(Instant::now() + FORCED_STOP_TIMEOUT),
+                None => Instant::now() + FORCED_STOP_TIMEOUT,
+            };
             self.stopping[session_id]
                 .worker
                 .wait_io_finished(drain_deadline);
+            let missed_deadline = deadline.is_some_and(|d| Instant::now() >= d);
             if self.stopping[session_id].worker.io_finished() {
                 let mut handle = self.stopping.remove(session_id).expect("reserved above");
                 handle.worker.join();
+                if missed_deadline {
+                    let event = RuntimeEvent {
+                        observation: handle
+                            .events
+                            .producer
+                            .observe(ObservationOrigin::Supervisor),
+                        session_id: session_id.clone(),
+                        generation: handle.generation,
+                        kind: RuntimeEventKind::Exited {
+                            code: report.code(),
+                        },
+                    };
+                    event.observation.trace(
+                        self.event_tx.logger.as_ref(),
+                        &event.session_id.0,
+                        event.generation,
+                        "created",
+                        "received",
+                        ("unknown", "unknown"),
+                    );
+                    self.completions
+                        .entry(session_id.clone())
+                        .or_default()
+                        .push(event);
+                }
+            } else if missed_deadline {
+                self.stopping
+                    .get_mut(session_id)
+                    .expect("reserved above")
+                    .deliver_exit = true;
             }
             match report {
                 ExitReport::Exited { code } => RuntimeStopOutcome::Stopped {
@@ -188,8 +264,13 @@ session_id: session_id.clone(),
                 },
             }
         } else {
-            // The background owner continues kill/reap attempts; start is
-            // rejected until it confirms exit.
+            // The background owner continues kill/reap attempts; keep
+            // `deliver_exit = true` so the eventual reap unblocks upstream
+            // `Draining` ownership once the child exits.
+            self.stopping
+                .get_mut(session_id)
+                .expect("reserved above")
+                .deliver_exit = true;
             RuntimeStopOutcome::TimedOut {
                 session_id: session_id.clone(),
                 generation,

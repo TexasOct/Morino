@@ -490,7 +490,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         })
     }
     fn stop(&mut self, id: &SessionId, timeout: Duration) -> AgentStopOutcome {
-        RuntimeSupervisor::stop(self, id, timeout).into()
+        RuntimeSupervisor::stop_within(self, id, timeout).into()
     }
     fn take_history_response(
         &mut self,

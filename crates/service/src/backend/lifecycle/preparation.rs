@@ -17,6 +17,7 @@ use octarium_domain::{
     workspace::{ProjectMetadata, WorkspaceDefinition},
 };
 use octarium_sessions::service::CaptureAttemptError;
+use octarium_store::workspaces::RegistryAccess;
 
 use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
 use crate::{
@@ -46,12 +47,18 @@ impl PreparationAdmission {
     }
 }
 
+enum RegistrySnapshot {
+    NotNeeded,
+    Pending,
+    Captured((WorkspaceDefinition, ProjectMetadata)),
+}
+
 struct Pending {
     command: Command,
     completion: CommandCompletion,
     witness: Vec<SessionWitness>,
     draining: HashMap<SessionId, u64>,
-    registry: Option<(WorkspaceDefinition, ProjectMetadata)>,
+    registry: RegistrySnapshot,
     authority: RegistryWitness,
     deadline: Instant,
     next_probe: Instant,
@@ -170,22 +177,29 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn preparation_registry(
+    fn preparation_registry_access(
         &self,
         command: &Command,
-    ) -> Result<(WorkspaceDefinition, ProjectMetadata), BackendError> {
+    ) -> Result<(WorkspaceDefinition, ProjectMetadata), CaptureAttemptError> {
         let workspace = self.preparation_workspace(command);
-        let (mut definition, project) = self
+        let registered = match self
             .state
             .services
             .registry
-            .try_registered(&workspace.workspace)?
-            .ok_or_else(|| {
-                BackendError::new(
+            .try_registered_access(&workspace.workspace)
+            .map_err(CaptureAttemptError::Refused)?
+        {
+            RegistryAccess::Ready(Some(registered)) => registered,
+            RegistryAccess::Ready(None) => {
+                return Err(BackendError::new(
                     ErrorCode::NotFound,
                     "preparation workspace is not registered",
                 )
-            })?;
+                .into());
+            }
+            RegistryAccess::WouldBlock => return Err(CaptureAttemptError::MutexWouldBlock),
+        };
+        let (mut definition, project) = registered;
         if let Command::PrepareSessionClose { session }
         | Command::PrepareSessionCloseAt { session, .. }
         | Command::PrepareSessionCloseAtBy { session, .. } = command
@@ -221,14 +235,21 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 .registry
                 .with_release_authority(authority, || Ok(()))?;
         }
-        if let Some(registry) = &entry.registry
-            && &self.preparation_registry(&entry.command)? != registry
-        {
-            return Err(BackendError::new(
-                ErrorCode::StaleRevision,
-                "preparation registry identity changed",
-            )
-            .into());
+        match &entry.registry {
+            RegistrySnapshot::NotNeeded => {}
+            RegistrySnapshot::Pending => {
+                let snapshot = self.preparation_registry_access(&entry.command)?;
+                entry.registry = RegistrySnapshot::Captured(snapshot);
+            }
+            RegistrySnapshot::Captured(expected) => {
+                if &self.preparation_registry_access(&entry.command)? != expected {
+                    return Err(BackendError::new(
+                        ErrorCode::StaleRevision,
+                        "preparation registry identity changed",
+                    )
+                    .into());
+                }
+            }
         }
         let current = self.logical_preparation_with_drain(&entry.command, &entry.draining)?;
         let witness_matches = current.len() == entry.witness.len()
@@ -374,9 +395,14 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             }
             let witness = self.logical_preparation(command)?;
             let registry = if commit {
-                None
+                RegistrySnapshot::NotNeeded
             } else {
-                Some(self.preparation_registry(command)?)
+                match self.preparation_registry_access(command) {
+                    Ok(snapshot) => RegistrySnapshot::Captured(snapshot),
+                    Err(CaptureAttemptError::MutexWouldBlock) => RegistrySnapshot::Pending,
+                    Err(CaptureAttemptError::Draining { .. }) => unreachable!(),
+                    Err(CaptureAttemptError::Refused(error)) => return Err(error),
+                }
             };
             let authority = match command {
                 Command::PrepareWorkspaceRelease { .. }

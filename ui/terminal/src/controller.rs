@@ -17,6 +17,8 @@ use std::{
 use octarium_api::{BackendError, WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
 use octarium_domain::workspace::WorkspaceTerminalId;
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use crate::termini::Stream;
 use crate::{
     frame::TerminalFrame,
     images::Store,
@@ -24,7 +26,6 @@ use crate::{
     pty::{ProgramStatus, PtyOpener},
     runtime::{TerminalRuntime, TerminalSize},
     settlement::StartSettlement,
-    termini::Stream,
 };
 
 mod control;

@@ -15,3 +15,4 @@ pub const LOADED: &str = "loaded";
 pub const ADDRESS: &str = "address";
 pub const TITLE: &str = "title";
 pub const POPUP: &str = "popup";
+pub const CLOSE: &str = "close";

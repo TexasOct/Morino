@@ -91,21 +91,20 @@ fn initialize(executable: &Path, client_dir: &Path) -> Result<(), &'static str> 
         return Err("CEF framework failed to load or has an incompatible API");
     }
     let profile = profile_directory(client_dir)?;
-    let cache = profile.join("default");
+    let mut app = client::PrivateApp::new();
     let args = cef::args::Args::new();
     let settings = cef::Settings {
         command_line_args_disabled: 1,
         external_message_pump: 1,
         remote_debugging_port: 0,
         root_cache_path: cef::CefString::from(profile.to_string_lossy().as_ref()),
-        cache_path: cef::CefString::from(cache.to_string_lossy().as_ref()),
-        persist_session_cookies: 1,
+        // Empty cache_path selects an off-the-record global profile.
         ..Default::default()
     };
     if cef::initialize(
         Some(args.as_main_args()),
         Some(&settings),
-        None::<&mut cef::App>,
+        Some(&mut app),
         std::ptr::null_mut(),
     ) != 1
     {
@@ -136,6 +135,7 @@ fn tick() {
         return;
     }
     cef::do_message_loop_work();
+    client::detach_closed_views();
     if available() {
         let mounts = MOUNTS.with_borrow_mut(|mounts| {
             mounts.retain(|mount| mount.strong_count() > 0);

@@ -8,9 +8,7 @@ use octarium_domain::workspace::{
     ClientFormFactor, SyncedTabKey, SyncedTabPayload, SyncedTabRecord, WorkspaceFileId,
     WorkspaceTabsState, WorkspaceTerminalId,
 };
-use octarium_ui_browser::{
-    BROWSER_KIND, resource as browser_resource, sync as browser_sync, tab_id as browser_tab_id,
-};
+use octarium_ui_browser::{BROWSER_KIND, resource as browser_resource, tab_id as browser_tab_id};
 use octarium_ui_files::{plugin::identity::tab_key, surface::FILE_KIND};
 use octarium_ui_git::surface::GIT_KIND;
 use octarium_ui_sessions::{
@@ -114,13 +112,18 @@ pub(crate) fn synced_tab_key_for_resource(
 pub(crate) fn persisted_label(
     workspace: &WorkspaceKey,
     record: &SyncedTabRecord,
+    existing: Option<&String>,
 ) -> Option<String> {
+    // A legacy browser label may contain a private URL.
+    if matches!(record.key, SyncedTabKey::Browser { .. }) {
+        return None;
+    }
+    if let Some(label) = existing {
+        return Some(label.clone());
+    }
     match (&record.key, &record.payload) {
         (SyncedTabKey::Terminal { terminal }, SyncedTabPayload::Terminal { agent_kind, .. }) => {
             encode_saved_terminal_label(workspace, terminal, *agent_kind)
-        }
-        (SyncedTabKey::Browser { .. }, SyncedTabPayload::Browser { url, .. }) => {
-            browser_sync::persisted_label(url)
         }
         _ => None,
     }
@@ -129,7 +132,6 @@ pub(crate) fn persisted_label(
 pub(crate) fn open_tab_mutation(
     workspace: &WorkspaceKey,
     key: &SyncedTabKey,
-    services: &ServiceContainer,
     focus: bool,
     form_factor: ClientFormFactor,
 ) -> Option<WireSurfaceMutation> {
@@ -163,17 +165,18 @@ pub(crate) fn open_tab_mutation(
             focus,
             form_factor: Some(form_factor),
         }),
-        SyncedTabKey::Browser { browser } => {
-            let (title, payload) = browser_sync::open_metadata(services, workspace, browser);
-            Some(WireSurfaceMutation::OpenTab {
-                workspace: wire_ws,
-                key: key.clone(),
-                title,
-                payload,
-                focus,
-                form_factor: Some(form_factor),
-            })
-        }
+        // Synchronize the layout slot only. Private browsing data stays local.
+        SyncedTabKey::Browser { .. } => Some(WireSurfaceMutation::OpenTab {
+            workspace: wire_ws,
+            key: key.clone(),
+            title: "Browser".into(),
+            payload: SyncedTabPayload::Browser {
+                url: String::new(),
+                page_title: None,
+            },
+            focus,
+            form_factor: Some(form_factor),
+        }),
         // Sessions and terminals are exclusively opened by daemon authority hooks.
         SyncedTabKey::Session { .. } | SyncedTabKey::Terminal { .. } => None,
     }
@@ -209,15 +212,6 @@ pub(crate) fn apply_workspace_tab_metadata(
         }
         meta.set_workspace_entries(workspace, entries);
     }
-    browser_sync::apply_metadata(services, workspace, ws_tabs);
-}
-
-pub(crate) fn install_tab_sync(
-    services: &ServiceContainer,
-    can_send: impl Fn(&WorkspaceKey) -> bool + 'static,
-    send: impl Fn(&WorkspaceKey, WireSurfaceMutation) + 'static,
-) {
-    browser_sync::install(services, can_send, send);
 }
 
 pub(crate) fn close_tab_mutation(

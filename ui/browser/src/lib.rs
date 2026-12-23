@@ -3,7 +3,6 @@
 mod component;
 pub mod ipc;
 mod surface;
-pub mod sync;
 mod tab;
 mod view;
 mod window;

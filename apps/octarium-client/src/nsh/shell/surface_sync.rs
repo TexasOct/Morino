@@ -27,8 +27,8 @@ use octarium_wire::{ids::WireWorkspaceKey, surface::WireSurfaceMutation};
 use super::ShellState;
 use crate::{
     composition::surface_sync::{
-        apply_workspace_tab_metadata, close_tab_mutation, install_tab_sync, open_tab_mutation,
-        persisted_label, resource_key_for_synced_tab, static_kind_for, synced_tab_key_for_resource,
+        apply_workspace_tab_metadata, close_tab_mutation, open_tab_mutation, persisted_label,
+        resource_key_for_synced_tab, static_kind_for, synced_tab_key_for_resource,
     },
     ipc::surface::client_form_factor,
 };
@@ -275,10 +275,7 @@ fn persisted_label_for_record(
     existing_labels: &HashMap<ResourceKey, String>,
 ) -> Option<String> {
     let resource = resource_key_for_synced_tab(workspace, &record.key);
-    if let Some(existing) = existing_labels.get(&resource) {
-        return Some(existing.clone());
-    }
-    persisted_label(workspace, record)
+    persisted_label(workspace, record, existing_labels.get(&resource))
 }
 
 fn persisted_resource_for_record(
@@ -664,27 +661,11 @@ pub(super) fn install_surface_sync(
         }
     });
 
-    let sync_state = state.clone();
-    let model = shell.link.model;
-    let sender = connection.clone();
-    install_tab_sync(
-        &services,
-        move |ws| {
-            let guard = sync_state.borrow();
-            guard.workspace_synced
-                && guard.active_workspace.as_ref() == Some(ws)
-                && model.with_untracked(|m| m.surface_sync_backends.contains(&ws.backend))
-        },
-        move |ws, mutation| {
-            let _ = sender.send_surface_mutation(&ws.backend, mutation);
-        },
-    );
-
     // Inbound effect: apply tab metadata and reconcile the frame.
     // Sidebar project and workspace order is strictly local-only.
     let inbound_shell = shell.clone();
     let inbound_state = state.clone();
-    let inbound_services = services.clone();
+    let inbound_services = services;
     effect(move || {
         let _ = restored_revision.get();
         let model = inbound_shell.link.model.get();
@@ -905,7 +886,6 @@ pub(super) fn install_surface_sync(
     let outbound_shell = shell.clone();
     let outbound_state = state;
     let outbound_conn = connection;
-    let outbound_services = services;
     effect(move || {
         let rev = outbound_shell.revision.get();
         let ws_opt = scope
@@ -942,9 +922,7 @@ pub(super) fn install_surface_sync(
         let curr_focus = current_synced_focus(&ws, &outbound_shell);
         for added in curr_tabs.difference(&prev_tabs) {
             let focus = curr_focus.as_ref() == Some(added);
-            if let Some(mutation) =
-                open_tab_mutation(&ws, added, &outbound_services, focus, client_form_factor())
-            {
+            if let Some(mutation) = open_tab_mutation(&ws, added, focus, client_form_factor()) {
                 let _ = outbound_conn.send_surface_mutation(&ws.backend, mutation);
             }
         }
@@ -1040,6 +1018,33 @@ mod tests {
             opened_seq,
             last_active_seq,
         }
+    }
+
+    #[test]
+    fn private_browser_sync_keeps_layout_without_legacy_urls_or_page_titles() {
+        let ws = test_ws("private");
+        let key = SyncedTabKey::Browser {
+            browser: BrowserTabId::new(),
+        };
+        let labels = HashMap::from([(
+            resource_key_for_synced_tab(&ws, &key),
+            "https://example.com".to_owned(),
+        )]);
+        assert_eq!(
+            persisted_label_for_record(&ws, &record(key.clone(), 1, 1), &labels),
+            None
+        );
+        let Some(WireSurfaceMutation::OpenTab {
+            title,
+            payload: SyncedTabPayload::Browser { url, page_title },
+            ..
+        }) = open_tab_mutation(&ws, &key, true, client_form_factor())
+        else {
+            panic!("missing browser layout slot")
+        };
+        assert_eq!(title, "Browser");
+        assert!(url.is_empty());
+        assert!(page_title.is_none());
     }
 
     #[test]

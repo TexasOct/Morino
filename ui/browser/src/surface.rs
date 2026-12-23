@@ -1,4 +1,4 @@
-//! Browser as a surface plugin: one inline tiling panel and window links modal.
+//! Browser as a surface plugin: one retained tiling panel and window links modal.
 //!
 //! The view keeps its own URL table and rendering; this module owns the
 //! contract around it. Backend calls go through the generic
@@ -12,7 +12,7 @@ use std::{
 
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context, use_context};
 use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_core::ipc::request::WorkspaceRequestLane;
 use octarium_ui_kit::design::FeedbackLevel;
@@ -126,6 +126,7 @@ fn browser_api(state: BrowserWindowState, host: &HostBridge) -> BrowserApi {
     let ws_scope = host.clone();
     let ws_valid = host.clone();
     let ws_open = host.clone();
+    let close_host = host.clone();
     let leaf = host.snapshot.leaf_id.get_untracked().unwrap_or(0);
     let visible = host.snapshot.visible;
     let open_host = host.clone();
@@ -155,7 +156,9 @@ fn browser_api(state: BrowserWindowState, host: &HostBridge) -> BrowserApi {
         }),
         leaf_id: leaf,
         is_browser_selected: Rc::new(move || visible.get()),
-        should_save_url: Rc::new(|_id| true),
+        close_tab: Rc::new(move |id| {
+            close_host.dispatch(HostCommand::ClosePanel(tab::resource(id)))
+        }),
         open_browser_at: Rc::new(move |_leaf, url| {
             let id = BrowserTabId::new();
             if let (Some(url), Some(workspace)) = (url, live_workspace(&ws_open)) {
@@ -215,7 +218,7 @@ struct BrowserProvider {
 
 impl PanelProvider for BrowserProvider {
     fn descriptor(&self) -> PanelDescriptor {
-        PanelDescriptor::new(BROWSER_KIND, SurfaceSlot::Tiling, MountMode::Inline)
+        PanelDescriptor::new(BROWSER_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
             .persisted(true)
             .listed_in_sidebar(true)
     }
@@ -250,13 +253,6 @@ impl PanelProvider for BrowserProvider {
         let id = tab::tab_id(&resource).unwrap_or_default();
         let state = shared_state(&self.state);
         let workspace = live_workspace(&host);
-        if let Some(workspace) = &workspace
-            && state.url(workspace, &id).is_none()
-            && let Some(saved) = host.saved_label()
-            && let Some(url) = BrowserUrl::parse(saved)
-        {
-            state.set_url(workspace.clone(), id.clone(), url);
-        }
         let feedback_host = host.clone();
         let feedback: Rc<dyn Fn(UiText, FeedbackLevel)> = Rc::new(move |message, level| {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
@@ -327,13 +323,6 @@ impl PanelInstance for BrowserInstance {
 
     fn close_kind(&self) -> CloseKind {
         CloseKind::Direct
-    }
-
-    fn persisted_label(&self) -> Option<String> {
-        let workspace = self.workspace.as_ref()?;
-        self.state
-            .url(workspace, &self.id)
-            .map(|url| url.as_str().to_owned())
     }
 
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
@@ -412,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn the_browser_plugin_registers_one_inline_panel() {
+    fn the_browser_plugin_registers_one_retained_panel() {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
 
@@ -420,7 +409,7 @@ mod tests {
         registry.install(&BrowserPlugin::new()).unwrap();
         let descriptor = registry.descriptor(BROWSER_KIND).unwrap();
         assert_eq!(descriptor.slot, SurfaceSlot::Tiling);
-        assert_eq!(descriptor.mount_mode, MountMode::Inline);
+        assert_eq!(descriptor.mount_mode, MountMode::RetainedLayer);
         assert!(descriptor.persisted);
         assert_eq!(registry.drawers().len(), 0);
 
@@ -439,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_remote_state_updates_browser_tab_title_and_falls_back_when_cleared() {
+    fn private_navigation_updates_local_title_and_clears_on_close() {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
 
@@ -461,19 +450,21 @@ mod tests {
         let default_title = presentation.title.get();
 
         let state = super::shared_state(&plugin.state);
-        state.apply_remote_state(
+        state.set_url(
             ws.clone(),
             id.clone(),
-            octarium_domain::workspace::BrowserUrl::parse("https://example.com"),
-            Some("Example Docs".to_owned()),
+            octarium_domain::workspace::BrowserUrl::parse("https://example.com").unwrap(),
         );
+        state.set_title(ws.clone(), id.clone(), "Example Docs".to_owned());
+        assert_eq!(instance.persisted_label(), None);
         assert_eq!(presentation.title.get(), "Example Docs");
         assert_eq!(
             state.url(&ws, &id),
             octarium_domain::workspace::BrowserUrl::parse("https://example.com")
         );
 
-        state.apply_remote_state(ws, id, None, None);
+        instance.begin_close().unwrap();
+        assert_eq!(state.url(&ws, &id), None);
         assert_eq!(presentation.title.get(), default_title);
     }
 
@@ -499,14 +490,25 @@ mod tests {
 
     #[component]
     fn ChromiumBrowserHarness() -> impl IntoElement {
-        nsh_core::prelude::provide_context(crate::view::TestChromiumAvailable);
+        use nsh_core::prelude::*;
+        provide_context(crate::view::TestChromiumAvailable);
+        let visible = signal(false);
+        let mut host = workspace_host();
+        host.snapshot.visible = computed(move || visible.get());
         let mut registry = PluginRegistry::new();
         registry.install(&BrowserPlugin::new()).unwrap();
         let provider = registry.provider(BROWSER_KIND).unwrap();
-        let id = BrowserTabId::new();
-        provider
-            .instantiate(tab::resource(&id), workspace_host())
-            .mount()
+        view()
+            .child(
+                view()
+                    .test_id("toggle-visible")
+                    .on_press(move || visible.update(|v| *v = !*v)),
+            )
+            .child(
+                provider
+                    .instantiate(tab::resource(&BrowserTabId::new()), host)
+                    .mount(),
+            )
     }
 
     #[component]
@@ -553,16 +555,54 @@ mod tests {
     }
 
     #[test]
-    fn browser_mounts_the_chromium_component_without_a_web_view() {
-        let kinds = mounted_view_kinds::<ChromiumBrowserHarness>();
-        assert!(
-            kinds.contains(&nsh_core::ViewKind::Native),
-            "kinds: {kinds:?}"
+    fn chromium_mounts_once_on_first_display_and_survives_tab_switches() {
+        use nsh_core::{MountItem, ViewKind};
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.0), Points(700.0)),
         );
-        assert!(
-            !kinds.contains(&nsh_core::ViewKind::WebView),
-            "kinds: {kinds:?}"
-        );
+        core.set_components(nsh_base::registry());
+        let mut toggle = None;
+        core.mount_root(&Root::new::<ChromiumBrowserHarness>(|| ()));
+        let mut native = None;
+        for selected in [false, true, false, true] {
+            if let Some(id) = toggle {
+                assert!(core.component_event(
+                    id,
+                    nsh_core::EventKind::Press,
+                    &nsh_core::EventPayload::None
+                ));
+                core.run_component_tasks();
+            }
+            while let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::Create {
+                            kind: ViewKind::Native,
+                            id,
+                            ..
+                        } => {
+                            assert!(selected);
+                            assert!(native.replace(id).is_none(), "page was recreated");
+                        }
+                        MountItem::Create {
+                            kind: ViewKind::WebView,
+                            ..
+                        } => panic!("unexpected WebView"),
+                        MountItem::ViewProps { id, props }
+                            if props.test_id.as_deref() == Some("toggle-visible") =>
+                        {
+                            toggle = Some(id)
+                        }
+                        MountItem::Delete { id } => assert_ne!(native, Some(id)),
+                        _ => {}
+                    }
+                }
+            }
+            if selected {
+                assert!(native.is_some());
+            }
+        }
     }
 
     #[test]
@@ -715,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn browser_persisted_label_round_trips_through_saved_label() {
+    fn private_browser_ignores_legacy_saved_url() {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
 
@@ -731,10 +771,15 @@ mod tests {
             .with_saved_label(Some(saved_url.to_owned()));
 
         let mut registry = PluginRegistry::new();
-        registry.install(&BrowserPlugin::new()).unwrap();
+        let plugin = BrowserPlugin::new();
+        registry.install(&plugin).unwrap();
         let provider = registry.provider(BROWSER_KIND).unwrap();
         let id = BrowserTabId::new();
         let instance = provider.instantiate(tab::resource(&id), host);
-        assert_eq!(instance.persisted_label().as_deref(), Some(saved_url));
+        assert_eq!(instance.persisted_label(), None);
+        assert_eq!(
+            super::shared_state(&plugin.state).url(&workspace, &id),
+            None
+        );
     }
 }

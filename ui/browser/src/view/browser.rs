@@ -1,9 +1,6 @@
-//! A client-owned browser tab. Only its logical ID and last loaded address are saved.
+//! A client-owned browser tab. Only its logical ID is saved.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_base::ButtonElement;
 use nsh_core::{
@@ -72,7 +69,6 @@ pub(crate) struct BrowserChrome {
     pane_width: Signal<f32>,
     has_dev_tools: Signal<bool>,
     surface: Rc<RefCell<Option<Surface>>>,
-    initial_source: Rc<String>,
 }
 
 impl BrowserChrome {
@@ -94,11 +90,6 @@ impl BrowserChrome {
                 })
             })
             .unwrap_or_default();
-        let initial_source = if initial.is_empty() {
-            "about:blank".into()
-        } else {
-            initial.clone()
-        };
         Self {
             host,
             id,
@@ -114,7 +105,6 @@ impl BrowserChrome {
             pane_width: signal(0.0),
             has_dev_tools: signal(false),
             surface: Rc::default(),
-            initial_source: Rc::new(initial_source),
         }
     }
 
@@ -431,43 +421,15 @@ impl BrowserChrome {
         };
         let links = use_context::<links::Links>();
         let key = (workspace, self.id.clone());
-        let urls = self.host.browser_window().urls;
-        let titles = self.host.browser_window().titles;
-        let remote_loads = self.host.browser_window().remote_loads;
         let web = Surface::new();
         *self.surface.borrow_mut() = Some(web);
         self.has_dev_tools.set(web.has_dev_tools());
         let available = self.available;
         available.set(Some(web.available()));
-        let suppress_echo_url: Rc<RefCell<Option<BrowserUrl>>> = Rc::new(RefCell::new(None));
-        {
-            let remote_key = key.clone();
-            let last_remote_seq = Cell::new(
-                remote_loads
-                    .with_untracked(|loads| loads.get(&remote_key).map_or(0, |(seq, _)| *seq)),
-            );
-            let remote_address = self.address;
-            let remote_edited = self.edited;
-            let remote_suppress = suppress_echo_url.clone();
-            effect(move || {
-                let Some((seq, url)) = remote_loads.with(|loads| loads.get(&remote_key).cloned())
-                else {
-                    return;
-                };
-                if seq <= last_remote_seq.get() {
-                    return;
-                }
-                last_remote_seq.set(seq);
-                if !remote_edited.get_untracked() {
-                    remote_address.set(url.as_str().to_owned());
-                }
-                *remote_suppress.borrow_mut() = Some(url.clone());
-                web.load(&url);
-            });
-        }
         let occlusion = use_context::<Occlusion>();
-        let interactive = self.interactive;
-        let covered = move || !interactive.get() || occlusion.is_some_and(Occlusion::modal);
+        let host = self.host.clone();
+        let visible = computed(move || host.is_browser_selected());
+        let covered = move || !visible.get() || occlusion.is_some_and(Occlusion::modal);
         let feedback = stored(use_context::<BrowserFeedback>());
         let fallback_feedback = self.feedback.clone();
         let notify = move |id| {
@@ -483,11 +445,7 @@ impl BrowserChrome {
                 fallback_feedback(UiText::message(id), FeedbackLevel::Error);
             }
         };
-        let host_current = self.host.clone();
-        let current = move || host_current.is_browser_selected();
-        let current_for_event = current.clone();
-        let current_for_error = current.clone();
-        let current_for_unavailable = current.clone();
+        let current_for_error = move || visible.get_untracked();
         let host_save = self.host.clone();
         let toolbar_width = self.pane_width;
         let has_dev_tools = self.has_dev_tools;
@@ -508,7 +466,15 @@ impl BrowserChrome {
         let stopped = self.stopped;
         let address = self.address;
         let edited = self.edited;
-        let source = (*self.initial_source).clone();
+        // Restoring a workspace must not start a renderer for every saved tab.
+        // Once visited, keep the native view through tab switches and resizes.
+        let visited = signal(false);
+        let selection = self.host.clone();
+        effect(move || {
+            if !visited.get() && selection.is_browser_selected() {
+                visited.set(true);
+            }
+        });
         let popup_host = self.host.clone();
         let popup_leaf = self.host.leaf_id();
         view()
@@ -570,22 +536,24 @@ impl BrowserChrome {
                 },
             ))
             .child(when(
-                move || available.get() == Some(true),
+                move || visited.get() && available.get() == Some(true),
                 move || {
-                    let current_for_unavailable = current_for_unavailable.clone();
                     let current_for_error = current_for_error.clone();
-                    let current_for_event = current_for_event.clone();
                     let host_save = host_save.clone();
                     let key = key.clone();
                     let notify = notify.clone();
                     let popup_host = popup_host.clone();
+                    let close_tab = host_save.close_tab.clone();
+                    let tab_id = key.1.clone();
+                    let source = host_save
+                        .browser_window()
+                        .url(&key.0, &key.1)
+                        .map_or_else(|| "about:blank".to_owned(), |url| url.as_str().to_owned());
                     web.render(
-                        source.clone(),
+                        source,
                         covered,
                         move |_: &str| {
-                            if current_for_unavailable() {
-                                available.set(Some(false));
-                            }
+                            available.set(Some(false));
                         },
                         move |_: &str| {
                             if current_for_error() {
@@ -597,63 +565,27 @@ impl BrowserChrome {
                                 }
                             }
                         },
-                        {
-                            let current = current_for_event.clone();
-                            move |n: &WebNavigation| {
-                                if current() {
-                                    if n.loading {
-                                        stopped.set(false);
-                                    }
-                                    nav.set(n.clone());
+                        move |n: &WebNavigation| {
+                            if n.loading {
+                                stopped.set(false);
+                            }
+                            nav.set(n.clone());
+                        },
+                        move |n: &WebNavigation| {
+                            let state = host_save.browser_window();
+                            if let Some(url) = BrowserUrl::parse(&n.url) {
+                                if !edited.get_untracked() {
+                                    address.set(url.as_str().to_owned());
+                                }
+                                if state.url(&key.0, &key.1).as_ref() != Some(&url) {
+                                    state.set_url(key.0.clone(), key.1.clone(), url);
                                 }
                             }
-                        },
-                        {
-                            let load_suppress = suppress_echo_url.clone();
-                            move |n: &WebNavigation| {
-                                if !current_for_event() {
-                                    return;
-                                }
-                                let parsed_url = BrowserUrl::parse(&n.url);
-                                let page_title =
-                                    (!n.title.trim().is_empty()).then(|| n.title.trim().to_owned());
-                                let mut url_changed = false;
-                                let mut title_changed = false;
-                                if let Some(url) = &parsed_url {
-                                    if !edited.get_untracked() {
-                                        address.set(url.as_str().to_owned());
-                                    }
-                                    if host_save.should_save_url(&key.1)
-                                        && urls.with_untracked(|urls| urls.get(&key) != Some(url))
-                                    {
-                                        urls.update(|urls| {
-                                            urls.insert(key.clone(), url.clone());
-                                        });
-                                        url_changed = true;
-                                    }
-                                }
-                                if let Some(title) = &page_title
-                                    && titles.with_untracked(|map| map.get(&key) != Some(title))
-                                {
-                                    titles.update(|map| {
-                                        map.insert(key.clone(), title.clone());
-                                    });
-                                    title_changed = true;
-                                }
-                                let suppressed = parsed_url
-                                    .as_ref()
-                                    .zip(load_suppress.borrow().as_ref())
-                                    .is_some_and(|(actual, expected)| actual == expected);
-                                if suppressed {
-                                    *load_suppress.borrow_mut() = None;
-                                }
-                                if (url_changed || title_changed) && !suppressed {
-                                    host_save
-                                        .browser_window()
-                                        .notify_local_nav(key.0.clone(), key.1.clone());
-                                }
+                            if !n.title.trim().is_empty() {
+                                state.set_title(key.0.clone(), key.1.clone(), n.title.clone());
                             }
                         },
+                        move || close_tab(&tab_id),
                         move |target| {
                             if popup_host.is_browser_selected() {
                                 popup_host.open_browser_at(popup_leaf, target);

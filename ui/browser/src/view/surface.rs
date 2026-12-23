@@ -71,6 +71,7 @@ impl Surface {
         error: impl Fn(&str) + 'static,
         navigation: impl Fn(&WebNavigation) + 'static,
         page_changed: impl Fn(&WebNavigation) + 'static,
+        close: impl Fn() + 'static,
         popup: impl Fn(Option<BrowserUrl>) + 'static,
     ) -> AnyElement {
         let native = native(component::CHROMIUM_COMPONENT)
@@ -106,6 +107,7 @@ impl Surface {
                             });
                         }
                     }
+                    component::CLOSE => close(),
                     component::POPUP => dispatch_popup(&event.data, &popup),
                     _ => {}
                 }

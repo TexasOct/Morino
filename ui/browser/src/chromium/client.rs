@@ -13,6 +13,20 @@ use serde_json::{Value, json};
 
 use crate::component;
 
+wrap_app! {
+    pub(super) struct PrivateApp {}
+    impl App {
+        fn on_before_command_line_processing(
+            &self, _process_type: Option<&CefString>, command: Option<&mut CommandLine>,
+        ) {
+            // Keep Chromium Safe Storage away from the macOS login keychain.
+            if let Some(command) = command {
+                command.append_switch(Some(&CefString::from("use-mock-keychain")));
+            }
+        }
+    }
+}
+
 type Events = Arc<Mutex<Vec<(&'static str, Value)>>>;
 type Emit = Box<dyn Fn(&str, Value)>;
 
@@ -89,7 +103,7 @@ impl Component {
             component::STOP => browser.stop_load(),
             component::DEV_TOOLS => {
                 if let Some(host) = browser.host() {
-                    let mut tools = ChromiumClient::new(Events::default());
+                    let mut tools = ChromiumClient::new(Events::default(), false);
                     host.show_dev_tools(None, Some(&mut tools), None, None);
                 }
             }
@@ -152,15 +166,23 @@ impl Mount {
             runtime_style: RuntimeStyle::ALLOY,
             ..Default::default()
         };
-        let mut client = ChromiumClient::new(self.events.clone());
+        let mut client = ChromiumClient::new(self.events.clone(), true);
         let url = CefString::from(url);
+        // Never fall back to the shared context. Each tab owns a fresh
+        // off-the-record storage partition, including cookies and origin data.
+        let Some(mut context) =
+            request_context_create_context(Some(&RequestContextSettings::default()), None)
+        else {
+            (self.emit)(component::UNAVAILABLE, Value::Null);
+            return;
+        };
         let browser = browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
             Some(&url),
             Some(&BrowserSettings::default()),
             None,
-            None,
+            Some(&mut context),
         );
         let Some(browser) = browser else {
             (self.emit)(component::UNAVAILABLE, Value::Null);
@@ -182,10 +204,10 @@ impl Mount {
 }
 
 wrap_client! {
-    struct ChromiumClient { events: Events }
+    struct ChromiumClient { events: Events, embedded: bool }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(Lifespan::new(self.events.clone()))
+            Some(Lifespan::new(self.events.clone(), self.embedded))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(Navigation::new(self.events.clone()))
@@ -196,13 +218,39 @@ wrap_client! {
     }
 }
 
+thread_local! {
+    static CLOSING: RefCell<Vec<Retained<NSView>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn detach_closed_views() {
+    for view in CLOSING.take() {
+        view.removeFromSuperview();
+    }
+}
+
 wrap_life_span_handler! {
-    struct Lifespan { events: Events }
+    struct Lifespan { events: Events, embedded: bool }
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {
                 super::created(browser);
             }
+        }
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            if !self.embedded {
+                return 0;
+            }
+            // The default Alloy close sends performClose: to the enclosing
+            // NSWindow. Only tear down this browser's child after CEF returns.
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                let view = host.window_handle().cast::<NSView>();
+                // SAFETY: DoClose runs on the UI thread with a live child view.
+                if let Some(view) = unsafe { Retained::retain(view) } {
+                    CLOSING.with_borrow_mut(|views| views.push(view));
+                }
+            }
+            self.events.lock().expect("CEF mount events").push((component::CLOSE, Value::Null));
+            1
         }
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {

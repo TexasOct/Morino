@@ -59,6 +59,7 @@ pub(super) struct SessionBinding {
     pub window: SessionsWindowState,
     pub handle: Option<SessionsHandle>,
     pub scope: Signal<ScopeStamp>,
+    latest_scope: RefCell<ScopeStamp>,
     pub agents: Signal<Option<(WorkspaceKey, Vec<&'static AgentMark>)>>,
     pub awaiting_create: Signal<Option<u64>>,
     pub awaiting_placement: Signal<Option<PlacementHint>>,
@@ -82,6 +83,7 @@ impl SessionBinding {
             window,
             handle,
             scope: signal(ScopeStamp::default()),
+            latest_scope: RefCell::new(ScopeStamp::default()),
             agents: signal(None),
             awaiting_create: signal(None),
             awaiting_placement: signal(None),
@@ -107,6 +109,7 @@ impl SessionBinding {
 
     fn sync_activity(&self) {
         let scope = self.scope.get();
+        *self.latest_scope.borrow_mut() = scope.clone();
         let Some(activity_sig) = self.activity.try_with(|sig| *sig) else {
             return;
         };
@@ -162,8 +165,8 @@ impl SessionBinding {
     }
 
     fn sync_reading_to_worker(&self) {
+        let scope = self.latest_scope.borrow().clone();
         if let Some(handle) = &self.handle {
-            let scope = self.scope.get_untracked();
             handle.set_reading_sessions(
                 scope.request,
                 scope.service,
@@ -459,6 +462,7 @@ impl SessionBinding {
                 {
                     self.creating_initial.set(None);
                 }
+                *self.latest_scope.borrow_mut() = scope.clone();
                 self.scope.set(scope.clone());
                 self.window.store.set(Default::default());
                 self.sync_reading_to_worker();
@@ -613,6 +617,84 @@ mod tests {
 
     use super::*;
     use crate::reading::row::{RowRecord, SessionRow};
+
+    #[test]
+    fn clearing_reading_after_reactive_runtime_exit_does_not_touch_the_graph() {
+        use std::{
+            path::PathBuf,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, AtomicU64},
+            },
+        };
+
+        use octarium_api::{BackendHandle, BackendId, WorkspaceKey};
+        use octarium_domain::SessionId;
+        use tokio::{runtime::Builder, sync::Notify};
+
+        use crate::{
+            controller::{details::DetailWorkspace, workspace::client::tests::CommandBackend},
+            runtime::SessionsWorkspaceOwner,
+        };
+
+        struct Owner {
+            key: WorkspaceKey,
+        }
+
+        impl SessionsWorkspaceOwner for Owner {
+            fn key(&self) -> &WorkspaceKey {
+                &self.key
+            }
+
+            fn backend(&self) -> BackendHandle {
+                unreachable!()
+            }
+
+            fn detail_workspace(&self) -> DetailWorkspace<'_> {
+                unreachable!()
+            }
+
+            fn is_invalidated(&self) -> bool {
+                false
+            }
+        }
+
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let entered = runtime.enter();
+        let rt = Builder::new_current_thread().enable_time().build().unwrap();
+        let _rt_guard = rt.enter();
+        let temp = tempfile::tempdir().unwrap();
+        let backend = CommandBackend::new(8);
+        let key = backend.workspace.clone();
+        let env = RuntimeEnv {
+            request: Arc::new(AtomicU64::new(1)),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker_notify: Arc::new(Notify::new()),
+            ui_wake: Arc::new(Notify::new()),
+            client_directory: PathBuf::from(temp.path()),
+        };
+        let (handle, _feature) = crate::plugin::build::<Owner>(&env, rt.handle().clone(), None);
+        let binding = SessionBinding::new(Some(handle));
+        let scope = ScopeStamp {
+            request: 1,
+            service: Some(ServiceId {
+                backend: BackendId::parse("sessions").unwrap(),
+                epoch: 1,
+            }),
+            workspace: Some(key.clone()),
+        };
+        binding.poll(&scope);
+        let session = octarium_api::SessionKey {
+            workspace: key,
+            session: SessionId::new("drop-test"),
+        };
+        binding.set_reading(&session, true);
+
+        drop(entered);
+        binding.set_reading(&session, false);
+
+        let _entered = runtime.enter();
+    }
 
     #[test]
     fn reading_and_inspection_only_reach_the_attached_workspace() {

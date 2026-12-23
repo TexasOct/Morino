@@ -2,10 +2,11 @@
 use std::rc::Rc;
 
 use nsh_core::{overlay::Align, prelude::*};
+use octarium_api::SessionKey;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::menu::{fit_menu_body, fit_menu_popup_style, reactive_menu_item_with_leading};
 use octarium_ui_kit::{
     design::FeedbackLevel,
+    menu::{fit_menu_body, fit_menu_popup_style, reactive_menu_item_with_leading},
     style::{self, StatusLight, dimension, space},
 };
 use octarium_ui_surface::{
@@ -14,6 +15,7 @@ use octarium_ui_surface::{
 };
 
 use super::{SessionBinding, SessionTab, identity};
+use crate::style::dimension::SESSION_CHOOSER_POPUP;
 
 pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
     let scope = state.scope;
@@ -40,7 +42,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
     });
     let dispatch = host.clone();
     let open = Rc::new(
-        move |key: &octarium_api::SessionKey, target_placement: Option<PlacementHint>| {
+        move |key: &SessionKey, target_placement: Option<PlacementHint>| {
             if blocked.get_untracked()
                 || scope.get_untracked().workspace.as_ref() != Some(&key.workspace)
                 || !store.with_untracked(|s| s.row(key).is_some())
@@ -110,7 +112,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                         s,
                         menu_height,
                         dimension::MENU_MIN_WIDTH,
-                        dimension::SESSION_CHOOSER_POPUP,
+                        SESSION_CHOOSER_POPUP,
                     )
                 })
                 .trigger(

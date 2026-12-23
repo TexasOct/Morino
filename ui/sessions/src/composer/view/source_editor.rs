@@ -6,12 +6,17 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{ColorRole, dimension};
+use octarium_ui_kit::style::ColorRole;
 
-use super::ComposerOptions;
-use crate::composer::{
-    binding::Proposal,
-    protocol::{AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure},
+use super::{ComposerOptions, Translations};
+use crate::{
+    composer::{
+        binding::Proposal,
+        protocol::{
+            AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure,
+        },
+    },
+    style::dimension::{COMPOSER_LINE_MIN, COMPOSER_NATIVE_TOP},
 };
 
 /// Observations only, never permission to save, submit or acquire a session.
@@ -78,8 +83,7 @@ fn source_editor_inner(
         ui_font_family,
         focus,
     } = options;
-    let composer_type =
-        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
+    let composer_type = octarium_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
     let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = handle.unwrap_or_else(element_ref);
@@ -111,7 +115,7 @@ fn source_editor_inner(
         .flex_none()
         .w_full()
         .h(move || px(height.get()))
-        .pt(px(dimension::COMPOSER_NATIVE_TOP))
+        .pt(px(COMPOSER_NATIVE_TOP))
         .child(octarium_ui_kit::native::present(
             native(crate::composer::NATIVE_COMPONENT)
                 .prop("occluded", move || {
@@ -212,10 +216,8 @@ fn source_editor_inner(
         ui_font_family,
     } = options;
     let _ = height;
-    let desktop_type =
-        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
-    let mobile_type =
-        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::MOBILE_COMPOSER);
+    let desktop_type = octarium_ui_kit::style::ui_type(crate::style::typography::COMPOSER);
+    let mobile_type = octarium_ui_kit::style::ui_type(crate::style::typography::MOBILE_COMPOSER);
     let composer_type = move || {
         if octarium_ui_kit::style::is_mobile_layout() {
             mobile_type()
@@ -225,9 +227,9 @@ fn source_editor_inner(
     };
     let ios_max_height = move || {
         if keyboard_height().0 > octarium_ui_kit::design::breakpoint::MOBILE_TYPING_KEYBOARD {
-            dimension::MOBILE_COMPOSER_TYPING_MAX
+            crate::style::dimension::MOBILE_COMPOSER_TYPING_MAX
         } else {
-            dimension::MOBILE_COMPOSER_MAX_HEIGHT
+            crate::style::dimension::MOBILE_COMPOSER_MAX_HEIGHT
         }
     };
     let SourceEditor {
@@ -321,10 +323,10 @@ fn source_editor_inner(
         .flex_col()
         .flex_none()
         .w_full()
-        .px(px(dimension::COMPOSER_INSET_X))
-        .pt(px(dimension::COMPOSER_INSET_TOP))
-        .pb(px(dimension::COMPOSER_INSET_BOTTOM))
-        .min_h(px(dimension::COMPOSER_LINE_MIN))
+        .px(px(crate::style::dimension::COMPOSER_INSET_X))
+        .pt(px(crate::style::dimension::COMPOSER_INSET_TOP))
+        .pb(px(crate::style::dimension::COMPOSER_INSET_BOTTOM))
+        .min_h(px(COMPOSER_LINE_MIN))
         .max_h(move || px(ios_max_height()))
         .child(
             nsh_core::element::input()
@@ -357,8 +359,8 @@ fn source_editor_inner(
                 .min_h(move || px(composer_type().line_height))
                 .max_h(move || {
                     px((ios_max_height()
-                        - dimension::COMPOSER_INSET_TOP
-                        - dimension::COMPOSER_INSET_BOTTOM)
+                        - crate::style::dimension::COMPOSER_INSET_TOP
+                        - crate::style::dimension::COMPOSER_INSET_BOTTOM)
                         .max(composer_type().line_height))
                 })
                 .on_composition_change(move |ev: &nsh_core::element::Composition| {
@@ -418,7 +420,7 @@ fn native_color(role: ColorRole) -> serde_json::Value {
 
 /// Decorative copy only; the native editor owns visibility and layout.
 pub(super) fn editor_placeholder(
-    copy: super::Translations,
+    copy: Translations,
     queue: impl Fn() -> bool + 'static,
 ) -> impl Fn() -> String {
     use octarium_i18n::message::MessageId;
@@ -459,9 +461,9 @@ fn decode_event(name: &str, data: &serde_json::Value) -> Option<SourceEditorEven
 
 pub(super) fn native_textarea_height(total: f32) -> f32 {
     if !total.is_finite() {
-        return dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP;
+        return COMPOSER_LINE_MIN - COMPOSER_NATIVE_TOP;
     }
-    (total - dimension::COMPOSER_NATIVE_TOP).max(0.0)
+    (total - COMPOSER_NATIVE_TOP).max(0.0)
 }
 
 #[cfg(test)]

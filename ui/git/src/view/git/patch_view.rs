@@ -1,10 +1,15 @@
 //! Virtualized unified diff. The opt-in belongs to an immutable file comparison.
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     design::dimension,
-    style::{self, ColorRole, ModernStyled, space, typography},
+    style::{
+        self, ColorRole, ModernStyled, space,
+        typography::{self, CODE},
+    },
 };
 
 use super::{
@@ -12,7 +17,14 @@ use super::{
 };
 use crate::{
     patch::{self, Kind, Patch, Row},
-    reader::{GitAction, GitIntent, GitView},
+    reader::{GitAction, GitIntent, GitScope, GitView},
+    style::{
+        dimension::{
+            DIFF_INSPECTOR_HEIGHT, DIFF_LINE_NUMBER_WIDTH, DIFF_PREVIEW_HEIGHT, DIFF_ROW_HEIGHT,
+            GIT_PATCH_IDENTITY_MIN, GIT_TOOLBAR_ICON,
+        },
+        surface::{DIFF_ADD_FILL_ALPHA, DIFF_HEADER_FILL_ALPHA, DIFF_INLINE_HIGHLIGHT_ALPHA},
+    },
 };
 
 pub(super) struct PatchHeader {
@@ -20,7 +32,7 @@ pub(super) struct PatchHeader {
     pub actions: AnyElement,
     /// Secondary identity line shown after the path (for example the comparison
     /// base and target). The patch content decides nothing from it.
-    pub detail: Option<std::rc::Rc<dyn Fn() -> String>>,
+    pub detail: Option<Rc<dyn Fn() -> String>>,
 }
 
 /// Diff display preferences owned by the caller (and persisted with pane state).
@@ -61,14 +73,7 @@ pub(super) fn patch_parts(
     );
     let ignore = computed(move || ignore_signal.get());
     let _ = &model;
-    let allowed = signal(
-        None::<(
-            crate::reader::GitScope,
-            GitCommitTarget,
-            GitCommitFile,
-            bool,
-        )>,
-    );
+    let allowed = signal(None::<(GitScope, GitCommitTarget, GitCommitFile, bool)>);
     let input = computed(move || {
         model.with(|m| {
             let git = m;
@@ -123,7 +128,7 @@ pub(super) fn patch_parts(
     let fills = computed(move || !preview && maximized.is_some() && show_native.get());
     let has_patch = computed(move || input.with(Option::is_some));
     let toolbar_width = signal(0.0_f32);
-    let required_width = dimension::GIT_PATCH_IDENTITY_MIN
+    let required_width = GIT_PATCH_IDENTITY_MIN
         + (dimension::COMPACT_CONTROL_HEIGHT + space::XS)
             * if preview {
                 7.0
@@ -205,7 +210,7 @@ pub(super) fn patch_parts(
                 .gap(px(space::XS))
                 .style_when(move || preview && !has_patch.get(), |s| s.hidden())
                 .child(style::toolbar_copy_action(
-                    dimension::GIT_TOOLBAR_ICON,
+                    GIT_TOOLBAR_ICON,
                     move || tr(copy, MessageId::GitDiffCopyPath),
                     move || {
                         if let Some(diff) = input.get_untracked() {
@@ -320,9 +325,9 @@ pub(super) fn patch_parts(
                         move || !fills.get(),
                         |s| {
                             s.h(px(if preview {
-                                dimension::DIFF_PREVIEW_HEIGHT
+                                DIFF_PREVIEW_HEIGHT
                             } else {
-                                dimension::DIFF_INSPECTOR_HEIGHT
+                                DIFF_INSPECTOR_HEIGHT
                             }))
                         },
                     )
@@ -385,7 +390,7 @@ pub(super) fn patch_parts(
                 },
             )
             .viewport(ListViewport::Parent)
-            .estimated_item_size(px(dimension::DIFF_ROW_HEIGHT))
+            .estimated_item_size(px(DIFF_ROW_HEIGHT))
             .w_full(),
         );
     (toolbar, body, has_patch)
@@ -399,17 +404,17 @@ pub(super) fn patch_row(row: &Row) -> impl IntoElement + use<> {
         Kind::Context | Kind::Note => ColorRole::Text,
     };
     let background = match row.kind {
-        Kind::Add | Kind::Delete => style::tint(ink, style::surface::DIFF_ADD_FILL_ALPHA),
-        Kind::Header => style::tint(ink, style::surface::DIFF_HEADER_FILL_ALPHA),
+        Kind::Add | Kind::Delete => style::tint(ink, DIFF_ADD_FILL_ALPHA),
+        Kind::Header => style::tint(ink, DIFF_HEADER_FILL_ALPHA),
         _ => style::tint(ink, 0.0),
     };
     let label = |line: Option<u64>| {
         text(line.map(|line| line.to_string()).unwrap_or_default())
-            .modern_type(style::typography::CODE)
+            .modern_type(CODE)
             .font_family("monospace")
             .tabular_nums()
             .text_color(style::color(ColorRole::Quiet))
-            .w(px(dimension::DIFF_LINE_NUMBER_WIDTH))
+            .w(px(DIFF_LINE_NUMBER_WIDTH))
             .flex_none()
     };
     let mut pieces = Vec::new();
@@ -423,10 +428,7 @@ pub(super) fn patch_row(row: &Row) -> impl IntoElement + use<> {
     // retains its advance, rather than becoming trailing space of a flex child.
     let piece = |value: &str, changed: bool| {
         text(value.replace('\t', "    ")).when(changed, |s| {
-            s.bg(style::tint(
-                ink,
-                style::surface::DIFF_INLINE_HIGHLIGHT_ALPHA,
-            ))
+            s.bg(style::tint(ink, DIFF_INLINE_HIGHLIGHT_ALPHA))
         })
     };
     if !prefix.is_empty() {
@@ -445,7 +447,7 @@ pub(super) fn patch_row(row: &Row) -> impl IntoElement + use<> {
     }
     let contents = view().flex_1().min_w(px(0.0)).overflow_hidden().child(
         text("")
-            .modern_type(style::typography::CODE)
+            .modern_type(CODE)
             .font_family("monospace")
             .text_color(style::color(ink))
             .whitespace_nowrap()
@@ -456,7 +458,7 @@ pub(super) fn patch_row(row: &Row) -> impl IntoElement + use<> {
         .items_center()
         .overflow_hidden()
         .w_full()
-        .h(px(dimension::DIFF_ROW_HEIGHT))
+        .h(px(DIFF_ROW_HEIGHT))
         .bg(background)
         .child(label(row.old))
         .child(label(row.new))

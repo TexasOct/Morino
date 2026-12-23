@@ -5,27 +5,38 @@ use std::rc::Rc;
 use nsh_core::{platform::Appearance, prelude::*};
 use octarium_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
-    fonts::FontTarget,
+    fonts::{FontPreferences, FontTarget, TerminalLineHeight},
     locale::LocalePreference,
     material::{MaterialIntensity, MaterialPreferences},
+    shortcuts::{Shortcut, ShortcutPatch, ShortcutPreferences},
     syntax::SyntaxThemePreferences,
 };
-use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, shape, space};
+use octarium_i18n::message::MessageId;
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone},
+    design::typography::CODE,
+    style::{self, ColorRole, ModernStyled, shape, space},
+};
+use octarium_ui_surface::plugin::ClientPreferencesService;
 use octarium_ui_syntax::service::SyntaxService;
 
 use super::{
     copy::{Copy, SettingsCopy},
-    navigation::Page,
+    navigation::{Page, document::Document},
     syntax::{
         SyntaxActions, SyntaxCatalogView, SyntaxOperation, SyntaxOperationKind, SyntaxPreview,
         SyntaxRequest, SyntaxResourcePicker, SyntaxResourceState, resources,
     },
+    updates::UpdateView,
 };
 use crate::{
     SettingsPreferences,
     preferences::{Category, Preferences, Update},
     selection::{CategoryFeedback, Selection},
+    style::{
+        dimension::{SETTINGS_CHOICES, SETTINGS_MODE_PREVIEW, SETTINGS_STACK_WINDOW},
+        typography::SETTINGS_ROW,
+    },
 };
 
 #[derive(Clone, PartialEq)]
@@ -86,7 +97,7 @@ impl Feedback {
 pub struct SettingsPanel {
     open: Signal<bool>,
     pub(super) page: Signal<Page>,
-    pub(super) document: super::navigation::document::Document,
+    pub(super) document: Document,
     pub(super) detail: Signal<bool>,
     pub(super) composing: Signal<bool>,
     pub(super) search: Signal<String>,
@@ -108,7 +119,7 @@ pub struct SettingsPanel {
     /// Fixed-size resource-operation state: this view's own admission and last
     /// terminal result, plus the owner's current foreign operation.
     pub(super) syntax: Signal<SyntaxResourceState>,
-    pub(super) updates: Signal<super::updates::UpdateView>,
+    pub(super) updates: Signal<UpdateView>,
     pub(super) app_version: Option<&'static str>,
     worker: Option<Rc<Preferences>>,
 }
@@ -137,7 +148,7 @@ impl SettingsPanel {
             syntax_picker_open: signal(false),
             syntax_preview: signal_with(None, SignalEquals::Never),
             page: signal(Page::Appearance),
-            document: super::navigation::document::Document::new(),
+            document: Document::new(),
             detail: signal(false),
             composing: signal(false),
             copy: Copy::new(),
@@ -174,19 +185,19 @@ impl SettingsPanel {
             );
             let mut messages = all.surface.clone().into_iter().collect::<Vec<_>>();
             for (category, title) in [
-                (&all.appearance, T::SettingsAppearance),
-                (&all.preset, T::SettingsThemeColors),
-                (&all.fonts, T::SettingsFonts),
-                (&all.shortcuts, T::SettingsShortcuts),
-                (&all.materials, T::SettingsMaterial),
-                (&all.locale, T::LocaleAccessibility),
-                (&all.syntax_light, T::SyntaxLightTheme),
-                (&all.syntax_dark, T::SyntaxDarkTheme),
+                (&all.appearance, MessageId::SettingsAppearance),
+                (&all.preset, MessageId::SettingsThemeColors),
+                (&all.fonts, MessageId::SettingsFonts),
+                (&all.shortcuts, MessageId::SettingsShortcuts),
+                (&all.materials, MessageId::SettingsMaterial),
+                (&all.locale, MessageId::LocaleAccessibility),
+                (&all.syntax_light, MessageId::SyntaxLightTheme),
+                (&all.syntax_dark, MessageId::SyntaxDarkTheme),
             ] {
                 if let Some(reason) = &category.error {
                     messages.push(untracked(|| {
                         copy.format(
-                            T::SettingsPreferencesFailed,
+                            MessageId::SettingsPreferencesFailed,
                             &[("title", copy.text(title)), ("reason", reason.clone())],
                         )
                     }));
@@ -230,10 +241,14 @@ impl SettingsPanel {
             let value = fonts.get();
             let messages = match value.clone() {
                 Err(error) if !error.is_empty() => {
-                    vec![untracked(|| copy.text(T::SettingsFontCatalogUnavailable))]
+                    vec![untracked(|| {
+                        copy.text(MessageId::SettingsFontCatalogUnavailable)
+                    })]
                 }
                 Ok(names) if names.is_empty() => {
-                    vec![untracked(|| copy.text(T::SettingsFontCatalogUnavailable))]
+                    vec![untracked(|| {
+                        copy.text(MessageId::SettingsFontCatalogUnavailable)
+                    })]
                 }
                 _ => Vec::new(),
             };
@@ -364,7 +379,7 @@ impl SettingsPanel {
     }
     /// Live accent preset for the shell style owner. Reading this memo subscribes
     /// the caller to the persisted choice.
-    pub fn shortcuts(&self) -> Memo<octarium_domain::settings::shortcuts::ShortcutPreferences> {
+    pub fn shortcuts(&self) -> Memo<ShortcutPreferences> {
         let feedback = self.feedback;
         computed(move || feedback.get().preferences.shortcuts.clone())
     }
@@ -463,14 +478,12 @@ impl SettingsPanel {
         })
     }
     /// Live terminal typography in points and relative line-height ticks.
-    pub fn terminal_typography(
-        &self,
-    ) -> Memo<(u8, octarium_domain::settings::fonts::TerminalLineHeight)> {
+    pub fn terminal_typography(&self) -> Memo<(u8, TerminalLineHeight)> {
         let feedback = self.feedback;
         computed(move || {
             let fonts = feedback.get().preferences.fonts;
             (
-                fonts.terminal_size(octarium_ui_kit::design::typography::CODE.size as u8),
+                fonts.terminal_size(CODE.size as u8),
                 fonts.terminal_line_height_scale,
             )
         })
@@ -502,10 +515,10 @@ impl SettingsPanel {
     }
 
     /// Build the neutral client-preferences projection exposed across `FrameServices`.
-    pub fn client_preferences(&self) -> octarium_ui_surface::plugin::ClientPreferencesService {
+    pub fn client_preferences(&self) -> ClientPreferencesService {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
-            octarium_ui_surface::plugin::ClientPreferencesService {
+            ClientPreferencesService {
                 ui_font_family: self.font_family(FontTarget::Ui),
                 resolved_ui_font_family: self.resolved_ui_font_family(),
                 editor_font_family: self.font_family(FontTarget::File),
@@ -516,7 +529,7 @@ impl SettingsPanel {
         }
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
-            octarium_ui_surface::plugin::ClientPreferencesService {
+            ClientPreferencesService {
                 ui_font_family: computed(|| "system-ui".to_owned()),
                 resolved_ui_font_family: computed(|| None),
                 editor_font_family: computed(|| {
@@ -525,22 +538,12 @@ impl SettingsPanel {
                 mono_font_family: computed(|| {
                     octarium_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()
                 }),
-                mono_typography: computed(|| {
-                    (
-                        13,
-                        octarium_domain::settings::fonts::TerminalLineHeight::default(),
-                    )
-                }),
-                shortcuts: computed(
-                    octarium_domain::settings::shortcuts::ShortcutPreferences::default,
-                ),
+                mono_typography: computed(|| (13, TerminalLineHeight::default())),
+                shortcuts: computed(ShortcutPreferences::default),
             }
         }
     }
-    pub(super) fn choose_shortcuts(
-        &self,
-        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
-    ) {
+    pub(super) fn choose_shortcuts(&self, patch: ShortcutPatch) {
         self.selection
             .with(|selection| selection.select_shortcuts(patch, self.worker.as_deref()));
         self.publish();
@@ -588,22 +591,22 @@ impl SettingsPanel {
         let interaction_blocked = self.interaction_blocked();
         let copy = self.copy;
         octarium_ui_kit::button::labeled_button(
-            octarium_ui_kit::button::ButtonTone::Secondary,
-            octarium_ui_kit::button::ButtonSize::Default,
+            ButtonTone::Secondary,
+            ButtonSize::Default,
             "settings",
         )
         .disabled_style(move |s| {
             s.opacity(move || style::availability_opacity(unavailable_style(), 1.0))
         })
         .disabled(move || unavailable() || interaction_blocked.get())
-        .accessibility_label(move || Some(copy.text(T::SettingsTitle).into()))
+        .accessibility_label(move || Some(copy.text(MessageId::SettingsTitle).into()))
         .selected(move || open.get())
         .on_press(move || {
             if !blocked() && !interaction_blocked.get() {
                 open.update(|open| *open = !*open);
             }
         })
-        .child(text(move || copy.text(T::SettingsTitle)))
+        .child(text(move || copy.text(MessageId::SettingsTitle)))
     }
     /// Retained Settings navigation; mount once beside `page`.
     pub fn sidebar(&self) -> impl IntoElement + use<> {
@@ -620,7 +623,7 @@ impl SettingsPanel {
         computed(move || requests.get())
     }
     /// Typed category title; the shell renders it through its current locale.
-    pub fn title(&self) -> Memo<octarium_i18n::message::MessageId> {
+    pub fn title(&self) -> Memo<MessageId> {
         let page = self.page;
         computed(move || page.get().caption())
     }
@@ -658,20 +661,11 @@ impl SettingsPanel {
                 Page::Appearance => {
                     prefs.appearance != AppearancePreference::default()
                         || prefs.theme_preset != ThemePreset::default()
-                        || prefs.materials
-                            != octarium_domain::settings::material::MaterialPreferences::default()
+                        || prefs.materials != MaterialPreferences::default()
                 }
-                Page::Fonts => {
-                    prefs.fonts != octarium_domain::settings::fonts::FontPreferences::default()
-                }
-                Page::Syntax => {
-                    prefs.syntax
-                        != octarium_domain::settings::syntax::SyntaxThemePreferences::default()
-                }
-                Page::Shortcuts => {
-                    prefs.shortcuts
-                        != octarium_domain::settings::shortcuts::ShortcutPreferences::default()
-                }
+                Page::Fonts => prefs.fonts != FontPreferences::default(),
+                Page::Syntax => prefs.syntax != SyntaxThemePreferences::default(),
+                Page::Shortcuts => prefs.shortcuts != ShortcutPreferences::default(),
                 Page::Language => prefs.locale_override.is_some(),
                 Page::About => false,
             }
@@ -694,7 +688,7 @@ impl SettingsPanel {
             Page::About => (),
             Page::Language => self.choose_locale(LocalePreference::System),
             Page::Shortcuts => self.choose_shortcuts(
-                octarium_domain::settings::shortcuts::Shortcut::EDITABLE
+                Shortcut::EDITABLE
                     .iter()
                     .map(|&action| (action, None))
                     .collect(),
@@ -711,26 +705,23 @@ impl SettingsPanel {
     }
     pub(super) fn theme(&self) -> impl IntoElement {
         let copy = self.copy;
-        view().flex_col().child(octarium_ui_kit::row::setting_row(
-            move || copy.text(T::SettingsTheme),
+        view().flex_col().child(crate::style::setting_row(
+            move || copy.text(MessageId::SettingsTheme),
             None::<fn() -> String>,
             view()
                 .flex_row()
                 .flex_wrap()
-                .w(px(dimension::SETTINGS_CHOICES))
+                .w(px(SETTINGS_CHOICES))
                 .max_w(percentage(1.0))
                 .gap(px(10.0))
-                .style_when(
-                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                    |s| s.w_full(),
-                )
+                .style_when(|| window().width.0 <= SETTINGS_STACK_WINDOW, |s| s.w_full())
                 .style_when(style::is_mobile_layout, |s| s.gap(px(8.0)))
-                .child(self.option(AppearancePreference::Light, T::AppearanceLight))
-                .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
-                .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
+                .child(self.option(AppearancePreference::Light, MessageId::AppearanceLight))
+                .child(self.option(AppearancePreference::Dark, MessageId::AppearanceDark))
+                .child(self.option(AppearancePreference::System, MessageId::AppearanceSystem)),
         ))
     }
-    fn option(&self, value: AppearancePreference, label: T) -> impl IntoElement {
+    fn option(&self, value: AppearancePreference, label: MessageId) -> impl IntoElement {
         let feedback = self.feedback;
         let copy = self.copy;
         let choose = self.clone();
@@ -742,7 +733,7 @@ impl SettingsPanel {
             .py(px(6.0))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_ROW)
             .border_curve(style::mobile_border_curve())
-            .modern_type(style::typography::SETTINGS_ROW)
+            .modern_type(SETTINGS_ROW)
             .hover(|s| s.bg(style::wash_surface()))
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || composing.get())
@@ -835,7 +826,7 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
     view()
         .flex_row()
         .w_full()
-        .h(px(dimension::SETTINGS_MODE_PREVIEW))
+        .h(px(SETTINGS_MODE_PREVIEW))
         .mb(px(space::SM))
         .rounded(px(shape::CONTROL))
         .overflow_hidden()
@@ -848,6 +839,7 @@ mod tests {
     use std::{
         cell::RefCell,
         collections::HashMap,
+        path::Path,
         sync::mpsc,
         time::{Duration, Instant},
     };
@@ -860,11 +852,18 @@ mod tests {
     use octarium_client_store::{ClientPreferenceStore, ClientPreferences};
     use octarium_domain::settings::appearance::ThemePreset;
 
-    use super::*;
+    use super::{
+        super::{SettingsFeedback, syntax::SyntaxRequest},
+        *,
+    };
+    use crate::style::dimension::SETTINGS_SEARCH_INSET;
 
     mod continuous {
         use super::*;
-        use crate::view::navigation::document::Section;
+        use crate::view::{
+            navigation::document::Section,
+            updates::{ReleasePhase, UpdateStatus, UpdateView},
+        };
 
         #[derive(Clone, PartialEq, Props)]
         struct DocumentProps {
@@ -1095,10 +1094,10 @@ mod tests {
             let dot = ui.marker("settings-nav-update-dot");
             assert_eq!(ui.ui.core.measure(dot).unwrap().frame.size.width.0, 0.0);
             ui.ui.engine(|panel| {
-                panel.set_updates(crate::view::updates::UpdateView {
-                    status: crate::view::updates::UpdateStatus::Release {
+                panel.set_updates(UpdateView {
+                    status: UpdateStatus::Release {
                         version: "2.0.0".into(),
-                        phase: crate::view::updates::ReleasePhase::Available,
+                        phase: ReleasePhase::Available,
                     },
                     ..Default::default()
                 });
@@ -1442,10 +1441,13 @@ mod tests {
     mod geometry {
         //! Style-only containment checks for Settings rows at real window breakpoints.
         use octarium_domain::settings::locale::SupportedLocale;
-        use octarium_i18n::I18n;
+        use octarium_i18n::{I18n, message::UiValue};
 
         use super::*;
-        use crate::view::updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView};
+        use crate::{
+            style::dimension::SETTINGS_SWATCH,
+            view::updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView},
+        };
 
         thread_local! {
             static CATEGORY: RefCell<Page> = const { RefCell::new(Page::Appearance) };
@@ -1461,9 +1463,7 @@ mod tests {
             panel.set_copy(Rc::new(move |id, args| {
                 let args = args
                     .iter()
-                    .map(|(key, value)| {
-                        (*key, octarium_i18n::message::UiValue::Text(value.clone()))
-                    })
+                    .map(|(key, value)| (*key, UiValue::Text(value.clone())))
                     .collect::<Vec<_>>();
                 copy.borrow_mut().tr(id, &args)
             }));
@@ -1525,7 +1525,8 @@ mod tests {
                     );
                     let bounds = core.measure(card).unwrap();
                     assert!(
-                        bounds.frame.size.width.0 >= dimension::SETTINGS_SWATCH_OPTION - 0.1,
+                        bounds.frame.size.width.0
+                            >= crate::style::dimension::SETTINGS_SWATCH_OPTION - 0.1,
                         "accent card collapsed at {width}: {bounds:?}"
                     );
                     assert!(
@@ -1539,13 +1540,9 @@ mod tests {
                             while let Some(parent) = parents.get(&ancestor) {
                                 if *parent == card {
                                     let node = core.measure(*id)?;
-                                    return ((node.frame.size.width.0
-                                        - dimension::SETTINGS_SWATCH)
-                                        .abs()
+                                    return ((node.frame.size.width.0 - SETTINGS_SWATCH).abs()
                                         < 0.1
-                                        && (node.frame.size.height.0
-                                            - dimension::SETTINGS_SWATCH)
-                                            .abs()
+                                        && (node.frame.size.height.0 - SETTINGS_SWATCH).abs()
                                             < 0.1)
                                         .then_some(node);
                                 }
@@ -1565,8 +1562,9 @@ mod tests {
 
         #[test]
         fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
-            use super::super::super::updates::UpdateProgress;
             use octarium_i18n::message::MessageId;
+
+            use super::super::super::updates::UpdateProgress;
 
             CATEGORY.with(|slot| *slot.borrow_mut() = Page::About);
             let mut hero_height: Option<f32> = None;
@@ -1890,8 +1888,8 @@ mod tests {
                                     let field = core.measure(picker).unwrap();
                                     assert!(
                                         field.frame.size.height.0
-                                            >= style::typography::SETTINGS_ROW.line_height
-                                                + dimension::SETTINGS_FONT_SELECT_INSET_Y * 2.0,
+                                            >= crate::style::typography::SETTINGS_ROW.line_height
+                                                + crate::style::dimension::SETTINGS_FONT_SELECT_INSET_Y * 2.0,
                                         "{locale:?} window={window_width} scale={font_scale}: picker {field:?}"
                                     );
                                 }
@@ -1953,7 +1951,7 @@ mod tests {
         let panel = SettingsPanel::new(Err("test".into()));
         view()
             .w(px(CARD_WIDTH.with(|w| *w.borrow())))
-            .child(panel.option(AppearancePreference::Light, T::AppearanceLight))
+            .child(panel.option(AppearancePreference::Light, MessageId::AppearanceLight))
             .child(super::super::preset::category(panel))
     }
 
@@ -2022,11 +2020,9 @@ mod tests {
             computed(octarium_domain::settings::material::MaterialIntensity::default),
         );
         TOASTS.with(|slot| slot.borrow_mut().clear());
-        provide_context(super::super::SettingsFeedback(std::rc::Rc::new(
-            |message, _level| {
-                TOASTS.with(|slot| slot.borrow_mut().push(message));
-            },
-        )));
+        provide_context(SettingsFeedback(std::rc::Rc::new(|message, _level| {
+            TOASTS.with(|slot| slot.borrow_mut().push(message));
+        })));
         let panel = SettingsPanel::new(WORKER.with(|slot| slot.borrow_mut().take().unwrap()));
         PANEL.with(|slot| *slot.borrow_mut() = Some(panel.clone()));
         let destination = if SPLIT.with(|split| *split.borrow()) {
@@ -2320,7 +2316,7 @@ mod tests {
             self.texts.values().any(|text| text.contains(copy))
         }
     }
-    fn store(path: &std::path::Path) -> ClientPreferenceStore {
+    fn store(path: &Path) -> ClientPreferenceStore {
         ClientPreferenceStore::remote(
             path,
             BackendId::parse("mounted-appearance").unwrap(),
@@ -2936,7 +2932,10 @@ mod tests {
             ui.commit();
             let trigger = ui.core.measure(selector).unwrap();
             let step = ui.core.measure(stepper).unwrap();
-            assert_eq!(step.frame.size.width.0, dimension::SETTINGS_FONT_STEPPER);
+            assert_eq!(
+                step.frame.size.width.0,
+                crate::style::dimension::SETTINGS_FONT_STEPPER
+            );
             let context =
                 format!("viewport {viewport_width}, runner {runner:?}: {trigger:?} / {step:?}");
             if side_by_side {
@@ -2947,7 +2946,7 @@ mod tests {
                 );
                 assert_eq!(
                     trigger.frame.size.width.0,
-                    dimension::SETTINGS_FONT_SELECT,
+                    crate::style::dimension::SETTINGS_FONT_SELECT,
                     "{context}"
                 );
             } else {
@@ -3000,10 +2999,10 @@ mod tests {
         let search = ui.target("Search installed fonts");
         let field = ui.core.measure(search).unwrap();
         let popup = ui.core.measure(ui.parents[&search]).unwrap();
-        let inset = dimension::SETTINGS_SEARCH_INSET;
+        let inset = SETTINGS_SEARCH_INSET;
         assert!(
             field.frame.size.height.0
-                >= style::typography::SETTINGS_SEARCH.line_height + inset * 2.0,
+                >= crate::style::typography::SETTINGS_SEARCH.line_height + inset * 2.0,
             "search field {field:?}, popup {popup:?}"
         );
         assert!(field.frame.origin.x.0 >= space::SM);
@@ -3169,12 +3168,15 @@ mod tests {
         }
         // The query filters localized category captions only. It never changes the
         // current page or submits a preference, even if that page is not a match.
-        assert_eq!(ui.engine(|panel| panel.title().get()), T::SettingsFonts);
+        assert_eq!(
+            ui.engine(|panel| panel.title().get()),
+            MessageId::SettingsFonts
+        );
         assert!(!ui.engine(|panel| panel.feedback.get().fonts.unsaved));
         ui.press("Code highlighting");
         assert_eq!(
             ui.engine(|panel| panel.title().get()),
-            T::SettingsCodeHighlighting
+            MessageId::SettingsCodeHighlighting
         );
         ui.core
             .set_viewport(nsh_core::Size::new(Points(500.0), Points(700.0)));
@@ -3227,7 +3229,7 @@ mod tests {
         ui.commit();
         assert_eq!(
             ui.engine(|panel| panel.title().get()),
-            T::SettingsAppearance
+            MessageId::SettingsAppearance
         );
         assert!(ui.core.component_event(
             search,
@@ -3242,7 +3244,7 @@ mod tests {
         ui.commit();
         assert_eq!(
             ui.engine(|panel| panel.title().get()),
-            T::SettingsCodeHighlighting
+            MessageId::SettingsCodeHighlighting
         );
     }
 
@@ -3426,7 +3428,7 @@ mod tests {
         ui.engine(|panel| panel.toggle_dark());
         assert_eq!(
             ui.engine(|panel| panel.title().get()),
-            T::SettingsAppearance
+            MessageId::SettingsAppearance
         );
         assert!(ui.engine(|panel| panel.open.get()));
         assert!(!ui.engine(|panel| panel.feedback.get().appearance.unsaved));
@@ -3511,7 +3513,7 @@ mod tests {
                                     import: None,
                                 },
                             );
-                            Ok(Some(super::super::syntax::SyntaxRequest(1)))
+                            Ok(Some(SyntaxRequest(1)))
                         })
                     })),
                 },

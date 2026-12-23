@@ -3,7 +3,10 @@
 use nsh_core::{element::AdaptiveColor, prelude::*};
 use octarium_domain::settings::material::MaterialIntensity;
 
-use crate::design::surfaces::{Paint, SurfaceMode, SurfaceRole, palette, palette_for};
+use crate::design::{
+    surface::{FLOAT_SHADOW, POPOVER_SHADOW, SCRIM_DARK, SHADE_SHADOW},
+    surfaces::{Paint, SurfaceMode, SurfaceRole, palette, palette_for},
+};
 
 pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
     palette(mode, SurfaceRole::Canvas, 0.0).fill[usize::from(dark)].alpha
@@ -20,7 +23,7 @@ pub fn canvas_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
             offset_y: px(2.0),
             blur: px(6.0),
             color: hsla(Paint {
-                rgb: crate::design::surface::SCRIM_DARK,
+                rgb: SCRIM_DARK,
                 alpha: 0.56,
             })
             .into(),
@@ -31,7 +34,7 @@ pub fn canvas_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
             offset_y: px(1.0),
             blur: px(5.0),
             color: hsla(Paint {
-                rgb: crate::design::surface::SHADE_SHADOW,
+                rgb: SHADE_SHADOW,
                 alpha: 0.18,
             })
             .into(),
@@ -46,15 +49,9 @@ pub fn popover_shadows() -> [nsh_core::element::BoxShadow; 2] {
 
 pub fn popover_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
     let (rgb, stops) = if dark {
-        (
-            crate::design::surface::SCRIM_DARK,
-            [(14.0, 40.0, 0.56), (2.0, 6.0, 0.32)],
-        )
+        (SCRIM_DARK, [(14.0, 40.0, 0.56), (2.0, 6.0, 0.32)])
     } else {
-        (
-            crate::design::surface::POPOVER_SHADOW,
-            [(9.0, 32.0, 0.20), (1.0, 4.0, 0.11)],
-        )
+        (POPOVER_SHADOW, [(9.0, 32.0, 0.20), (1.0, 4.0, 0.11)])
     };
     stops.map(|(y, blur, alpha)| nsh_core::element::BoxShadow {
         offset_y: px(y),
@@ -77,7 +74,7 @@ pub fn composer_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
                 blur: px(32.0),
                 spread: px(-6.0),
                 color: hsla(Paint {
-                    rgb: crate::design::surface::SCRIM_DARK,
+                    rgb: SCRIM_DARK,
                     alpha: 0.55,
                 })
                 .into(),
@@ -87,7 +84,7 @@ pub fn composer_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
                 offset_y: px(1.0),
                 blur: px(4.0),
                 color: hsla(Paint {
-                    rgb: crate::design::surface::SCRIM_DARK,
+                    rgb: SCRIM_DARK,
                     alpha: 0.36,
                 })
                 .into(),
@@ -101,7 +98,7 @@ pub fn composer_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
                 blur: px(28.0),
                 spread: px(-6.0),
                 color: hsla(Paint {
-                    rgb: crate::design::surface::FLOAT_SHADOW,
+                    rgb: FLOAT_SHADOW,
                     alpha: 0.17,
                 })
                 .into(),
@@ -111,7 +108,7 @@ pub fn composer_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
                 offset_y: px(1.0),
                 blur: px(4.0),
                 color: hsla(Paint {
-                    rgb: crate::design::surface::SHADE_SHADOW,
+                    rgb: SHADE_SHADOW,
                     alpha: 0.08,
                 })
                 .into(),
@@ -127,9 +124,9 @@ pub fn selected_row_shadows() -> [nsh_core::element::BoxShadow; 1] {
 
 pub fn selected_row_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
     let (rgb, alpha) = if dark {
-        (crate::design::surface::SCRIM_DARK, 0.38)
+        (SCRIM_DARK, 0.38)
     } else {
-        (crate::design::surface::SHADE_SHADOW, 0.14)
+        (SHADE_SHADOW, 0.14)
     };
     [nsh_core::element::BoxShadow {
         offset_y: px(1.0),
@@ -144,10 +141,11 @@ pub fn drag_ghost_shadows() -> [nsh_core::element::BoxShadow; 1] {
 }
 
 pub fn drag_ghost_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
+    use nsh_core::element::BoxShadow;
+
     use crate::design::surface::{
         DRAG_SHADOW_DARK, DRAG_SHADOW_DARK_ALPHA, DRAG_SHADOW_LIGHT, DRAG_SHADOW_LIGHT_ALPHA,
     };
-    use nsh_core::element::BoxShadow;
     let (rgb, alpha, blur, y) = if dark {
         (DRAG_SHADOW_DARK, DRAG_SHADOW_DARK_ALPHA, 68.0, 24.0)
     } else {
@@ -280,26 +278,4 @@ pub fn vibrancy_active() -> impl Fn() -> bool + Clone + 'static {
             .as_ref()
             .is_some_and(|m| m.mode.get() == SurfaceMode::Vibrancy)
     }
-}
-
-fn canvas_fade_color(alpha: f32) -> impl Fn() -> AdaptiveColor + 'static {
-    let material = use_context::<ShellMaterial>();
-    move || {
-        let mode = material
-            .as_ref()
-            .map_or(SurfaceMode::Solid, |m| m.mode.get());
-        let [mut light, mut dark] =
-            crate::design::surfaces::canvas_fade_fill(super::preset::current_preset(), mode);
-        light.alpha *= alpha;
-        dark.alpha *= alpha;
-        AdaptiveColor::new(hsla(light), hsla(dark))
-    }
-}
-
-pub(crate) fn canvas_fade_from() -> impl Fn() -> AdaptiveColor + 'static {
-    canvas_fade_color(1.0)
-}
-
-pub(crate) fn canvas_fade_to() -> impl Fn() -> AdaptiveColor + 'static {
-    canvas_fade_color(0.0)
 }

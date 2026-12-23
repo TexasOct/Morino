@@ -1,12 +1,29 @@
 //! PaneHeader-free file content; retained native input custody stays in `editor`.
-use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
-
-use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, motion, space, typography,
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
 };
+
+use nsh_base::{ButtonElement, editor::EditorApi};
+use nsh_core::prelude::*;
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText},
+};
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone},
+    style::{self, ColorRole, ModernStyled, dimension, motion, space, typography},
+};
+use octarium_ui_surface::frame::PanelFocus;
 use octarium_ui_syntax::service::SyntaxService;
+
+use crate::{
+    browser::FilesScope,
+    style::dimension::{FILE_MODE_GAP, FILE_MODE_INSET_X, FILE_MODE_INSET_Y},
+};
 
 const FILE_HEADER_METADATA_BREAKPOINT: f32 = 540.0;
 const FILE_HEADER_METADATA_MAX_WIDTH: f32 = 240.0;
@@ -26,16 +43,13 @@ pub struct FileHeaderState {
     pub preview_available: Signal<bool>,
     pub showing_preview: Signal<bool>,
     pub composing: Signal<bool>,
-    pub copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    pub copy: ReadSignal<Rc<RefCell<I18n>>>,
     pub on_action: Rc<RefCell<Option<Rc<dyn Fn(EditorAction)>>>>,
     pub on_toggle_preview: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl FileHeaderState {
-    pub fn new(
-        composing: Signal<bool>,
-        copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-    ) -> Self {
+    pub fn new(composing: Signal<bool>, copy: ReadSignal<Rc<RefCell<I18n>>>) -> Self {
         Self {
             width: signal(0.0),
             metadata: signal(String::new()),
@@ -107,15 +121,11 @@ impl FileHeaderState {
         let copy = self.copy;
         let composing = self.composing;
         let header_icon = move |icon: &'static str, label: MessageId| {
-            octarium_ui_kit::button::icon_button(
-                octarium_ui_kit::button::ButtonTone::Ghost,
-                octarium_ui_kit::button::ButtonSize::Compact,
-                icon,
-            )
-            .h(px(dimension::GIT_FIELD_HEIGHT))
-            .accessibility_label(move || {
-                Some(copy.with(|i18n| i18n.borrow_mut().tr(label, &[])).into())
-            })
+            octarium_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
+                .h(px(dimension::DENSE_CONTROL_HEIGHT))
+                .accessibility_label(move || {
+                    Some(copy.with(|i18n| i18n.borrow_mut().tr(label, &[])).into())
+                })
         };
         when(
             move || state.has_document.get(),
@@ -155,130 +165,120 @@ impl FileHeaderState {
                                 .truncate()
                         },
                     ))
-                    .child(when(
-                        move || !is_image.get(),
-                        {
-                            let save_state = save_state.clone();
-                            let save_press = save_press.clone();
-                            move || {
-                                let disabled_check = save_state.clone();
-                                let style_check = save_state.clone();
-                                let effect_state = save_state.clone();
-                                let press = save_press.clone();
-                                let saved_flash = signal(false);
-                                let last_saved = Cell::new(
-                                    save_state.save_completions.get_untracked(),
-                                );
-                                let reset_task: Rc<
-                                    RefCell<Option<nsh_core::element::Spawned<()>>>,
-                                > = Rc::new(RefCell::new(None));
-                                let cleanup_task = Rc::clone(&reset_task);
-                                cleanup(move || {
-                                    if let Some(handle) = cleanup_task.borrow_mut().take() {
-                                        handle.cancel();
-                                    }
-                                });
-                                let effect_task = Rc::clone(&reset_task);
-                                effect(move || {
-                                    let completions = effect_state.save_completions.get();
-                                    let dirty = effect_state.dirty.get();
-                                    if completions != last_saved.get() {
-                                        last_saved.set(completions);
-                                        if completions > 0 {
-                                            saved_flash.set(true);
-                                            if let Some(handle) = effect_task.borrow_mut().take() {
-                                                handle.cancel();
-                                            }
-                                            *effect_task.borrow_mut() = Some(spawn(async move {
-                                                nsh_core::element::timer(
-                                                    Duration::from_millis(1400),
-                                                )
-                                                .await;
-                                                let _ = saved_flash.try_set(false);
-                                            }));
-                                        }
-                                    } else if dirty && saved_flash.get_untracked() {
+                    .child(when(move || !is_image.get(), {
+                        let save_state = save_state.clone();
+                        let save_press = save_press.clone();
+                        move || {
+                            let disabled_check = save_state.clone();
+                            let style_check = save_state.clone();
+                            let effect_state = save_state.clone();
+                            let press = save_press.clone();
+                            let saved_flash = signal(false);
+                            let last_saved = Cell::new(save_state.save_completions.get_untracked());
+                            let reset_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+                                Rc::new(RefCell::new(None));
+                            let cleanup_task = Rc::clone(&reset_task);
+                            cleanup(move || {
+                                if let Some(handle) = cleanup_task.borrow_mut().take() {
+                                    handle.cancel();
+                                }
+                            });
+                            let effect_task = Rc::clone(&reset_task);
+                            effect(move || {
+                                let completions = effect_state.save_completions.get();
+                                let dirty = effect_state.dirty.get();
+                                if completions != last_saved.get() {
+                                    last_saved.set(completions);
+                                    if completions > 0 {
+                                        saved_flash.set(true);
                                         if let Some(handle) = effect_task.borrow_mut().take() {
                                             handle.cancel();
                                         }
-                                        saved_flash.set(false);
+                                        *effect_task.borrow_mut() = Some(spawn(async move {
+                                            nsh_core::element::timer(Duration::from_millis(1400))
+                                                .await;
+                                            let _ = saved_flash.try_set(false);
+                                        }));
                                     }
-                                });
-                                let icon_size = dimension::COMPACT_ICON;
-                                let mobile_icon_size = dimension::MOBILE_ICON_MD;
-                                let glyphs = view()
-                                    .relative()
-                                    .w(px(icon_size))
-                                    .h(px(icon_size))
-                                    .style_when(style::is_touch_layout, move |s| {
-                                        s.w(px(mobile_icon_size)).h(px(mobile_icon_size))
-                                    })
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        style::adaptive_icon("save", icon_size, mobile_icon_size)
-                                            .opacity(move || {
+                                } else if dirty && saved_flash.get_untracked() {
+                                    if let Some(handle) = effect_task.borrow_mut().take() {
+                                        handle.cancel();
+                                    }
+                                    saved_flash.set(false);
+                                }
+                            });
+                            let icon_size = dimension::COMPACT_ICON;
+                            let mobile_icon_size = dimension::MOBILE_ICON_MD;
+                            let glyphs = view()
+                                .relative()
+                                .w(px(icon_size))
+                                .h(px(icon_size))
+                                .style_when(style::is_touch_layout, move |s| {
+                                    s.w(px(mobile_icon_size)).h(px(mobile_icon_size))
+                                })
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    style::adaptive_icon("save", icon_size, mobile_icon_size)
+                                        .opacity(
+                                            move || {
                                                 if saved_flash.get() { 0.0_f32 } else { 1.0_f32 }
-                                            })
-                                            .scale(move || {
+                                            },
+                                        )
+                                        .scale(
+                                            move || {
                                                 if saved_flash.get() { 0.6_f32 } else { 1.0_f32 }
-                                            })
-                                            .style_when(
-                                                || !reduce_motion(),
-                                                |s| {
-                                                    s.transition()
-                                                        .duration(motion::FAST_MS)
-                                                        .ease_out()
-                                                },
-                                            ),
-                                    )
-                                    .child(
-                                        style::adaptive_icon("check", icon_size, mobile_icon_size)
-                                            .absolute()
-                                            .inset(px(0.0))
-                                            .text_color(style::color(ColorRole::Success))
-                                            .opacity(move || {
-                                                if saved_flash.get() { 1.0_f32 } else { 0.0_f32 }
-                                            })
-                                            .scale(move || {
-                                                if saved_flash.get() { 1.0_f32 } else { 0.6_f32 }
-                                            })
-                                            .style_when(
-                                                || !reduce_motion(),
-                                                |s| {
-                                                    s.transition()
-                                                        .duration(motion::FAST_MS)
-                                                        .ease_out()
-                                                },
-                                            ),
-                                    );
-                                let hint_content = view()
-                                    .w_full()
-                                    .h_full()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_center()
-                                    .tooltip(octarium_ui_kit::menu::tooltip(move || {
-                                        copy.with(|i18n| {
-                                            i18n.borrow_mut().tr(
-                                                if saved_flash.get() {
-                                                    MessageId::FileStatusSaved
-                                                } else {
-                                                    MessageId::FileSave
-                                                },
-                                                &[],
-                                            )
-                                        })
-                                    }))
-                                    .child(glyphs);
-                                octarium_ui_kit::button::button(
-                                    octarium_ui_kit::button::ButtonTone::Ghost,
-                                    octarium_ui_kit::button::ButtonSize::Compact,
+                                            },
+                                        )
+                                        .style_when(
+                                            || !reduce_motion(),
+                                            |s| s.transition().duration(motion::FAST_MS).ease_out(),
+                                        ),
                                 )
+                                .child(
+                                    style::adaptive_icon("check", icon_size, mobile_icon_size)
+                                        .absolute()
+                                        .inset(px(0.0))
+                                        .text_color(style::color(ColorRole::Success))
+                                        .opacity(
+                                            move || {
+                                                if saved_flash.get() { 1.0_f32 } else { 0.0_f32 }
+                                            },
+                                        )
+                                        .scale(
+                                            move || {
+                                                if saved_flash.get() { 1.0_f32 } else { 0.6_f32 }
+                                            },
+                                        )
+                                        .style_when(
+                                            || !reduce_motion(),
+                                            |s| s.transition().duration(motion::FAST_MS).ease_out(),
+                                        ),
+                                );
+                            let hint_content = view()
+                                .w_full()
+                                .h_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(octarium_ui_kit::menu::tooltip(move || {
+                                    copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(
+                                            if saved_flash.get() {
+                                                MessageId::FileStatusSaved
+                                            } else {
+                                                MessageId::FileSave
+                                            },
+                                            &[],
+                                        )
+                                    })
+                                }))
+                                .child(glyphs);
+                            octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
                                 .test_id("file-save-button")
                                 .px(px(0.0))
-                                .w(px(dimension::GIT_FIELD_HEIGHT))
-                                .h(px(dimension::GIT_FIELD_HEIGHT))
+                                .w(px(dimension::DENSE_CONTROL_HEIGHT))
+                                .h(px(dimension::DENSE_CONTROL_HEIGHT))
                                 .style_when(style::is_touch_layout, |s| {
                                     s.w(|| px(style::mobile_touch_target()))
                                         .h(|| px(style::mobile_touch_target()))
@@ -320,9 +320,8 @@ impl FileHeaderState {
                                 })
                                 .on_press(move || press.dispatch(EditorAction::Save))
                                 .child(hint_content)
-                            }
-                        },
-                    ))
+                        }
+                    }))
                     .child({
                         let disabled_check = check_state.clone();
                         let style_check = check_state;
@@ -342,95 +341,88 @@ impl FileHeaderState {
                             })
                             .on_press(move || check_press.dispatch(EditorAction::CheckDisk))
                     })
-                    .child(when(
-                        move || !editable.get(),
-                        {
-                            let retry_state = retry_state.clone();
-                            let retry_press = retry_press.clone();
-                            move || {
-                                let disabled_check = retry_state.clone();
-                                let style_check = retry_state.clone();
-                                let press = retry_press.clone();
-                                header_icon("refresh-cw", MessageId::FileRetryOpen)
-                                    .disabled_style(move |s| {
-                                        s.opacity(move || {
-                                            style::availability_opacity(
-                                                style_check.saving.get()
-                                                    || !style_check.current.get(),
-                                                1.0,
-                                            )
-                                        })
+                    .child(when(move || !editable.get(), {
+                        let retry_state = retry_state.clone();
+                        let retry_press = retry_press.clone();
+                        move || {
+                            let disabled_check = retry_state.clone();
+                            let style_check = retry_state.clone();
+                            let press = retry_press.clone();
+                            header_icon("refresh-cw", MessageId::FileRetryOpen)
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            style_check.saving.get() || !style_check.current.get(),
+                                            1.0,
+                                        )
                                     })
-                                    .disabled(move || {
-                                        composing.get()
-                                            || disabled_check.saving.get()
-                                            || !disabled_check.current.get()
-                                    })
-                                    .on_press(move || press.dispatch(EditorAction::RetryLoad))
-                            }
-                        },
-                    ))
-                    .child(when(
-                        move || preview_available.get(),
-                        {
-                            let toggle_source = toggle_source.clone();
-                            let toggle_preview = toggle_preview.clone();
-                            move || {
-                                let source_press = toggle_source.clone();
-                                let source_disabled = toggle_source.clone();
-                                let source_style = toggle_source.clone();
-                                let preview_press = toggle_preview.clone();
-                                let preview_disabled = toggle_preview.clone();
-                                let preview_style = toggle_preview.clone();
-                                view()
-                                    .flex_row()
-                                    .flex_none()
-                                    .items_center()
-                                    .child(when(
-                                        move || showing_preview.get(),
-                                        move || {
-                                            let press = source_press.clone();
-                                            let disabled_check = source_disabled.clone();
-                                            let style_check = source_style.clone();
-                                            header_icon("code", MessageId::FileShowSource)
-                                                .disabled_style(move |st| {
-                                                    st.opacity(move || {
-                                                        style::availability_opacity(
-                                                            !style_check.current.get(),
-                                                            1.0,
-                                                        )
-                                                    })
+                                })
+                                .disabled(move || {
+                                    composing.get()
+                                        || disabled_check.saving.get()
+                                        || !disabled_check.current.get()
+                                })
+                                .on_press(move || press.dispatch(EditorAction::RetryLoad))
+                        }
+                    }))
+                    .child(when(move || preview_available.get(), {
+                        let toggle_source = toggle_source.clone();
+                        let toggle_preview = toggle_preview.clone();
+                        move || {
+                            let source_press = toggle_source.clone();
+                            let source_disabled = toggle_source.clone();
+                            let source_style = toggle_source.clone();
+                            let preview_press = toggle_preview.clone();
+                            let preview_disabled = toggle_preview.clone();
+                            let preview_style = toggle_preview.clone();
+                            view()
+                                .flex_row()
+                                .flex_none()
+                                .items_center()
+                                .child(when(
+                                    move || showing_preview.get(),
+                                    move || {
+                                        let press = source_press.clone();
+                                        let disabled_check = source_disabled.clone();
+                                        let style_check = source_style.clone();
+                                        header_icon("code", MessageId::FileShowSource)
+                                            .disabled_style(move |st| {
+                                                st.opacity(move || {
+                                                    style::availability_opacity(
+                                                        !style_check.current.get(),
+                                                        1.0,
+                                                    )
                                                 })
-                                                .disabled(move || {
-                                                    composing.get() || !disabled_check.current.get()
+                                            })
+                                            .disabled(move || {
+                                                composing.get() || !disabled_check.current.get()
+                                            })
+                                            .on_press(move || press.toggle_preview())
+                                    },
+                                ))
+                                .child(when(
+                                    move || !showing_preview.get(),
+                                    move || {
+                                        let press = preview_press.clone();
+                                        let disabled_check = preview_disabled.clone();
+                                        let style_check = preview_style.clone();
+                                        header_icon("eye", MessageId::FileShowPreview)
+                                            .disabled_style(move |st| {
+                                                st.opacity(move || {
+                                                    style::availability_opacity(
+                                                        !style_check.current.get(),
+                                                        1.0,
+                                                    )
                                                 })
-                                                .on_press(move || press.toggle_preview())
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || !showing_preview.get(),
-                                        move || {
-                                            let press = preview_press.clone();
-                                            let disabled_check = preview_disabled.clone();
-                                            let style_check = preview_style.clone();
-                                            header_icon("eye", MessageId::FileShowPreview)
-                                                .disabled_style(move |st| {
-                                                    st.opacity(move || {
-                                                        style::availability_opacity(
-                                                            !style_check.current.get(),
-                                                            1.0,
-                                                        )
-                                                    })
-                                                })
-                                                .disabled(move || {
-                                                    composing.get() || !disabled_check.current.get()
-                                                })
-                                                .on_press(move || press.toggle_preview())
-                                        },
-                                    ))
-                            }
-                        },
-                    ))
+                                            })
+                                            .disabled(move || {
+                                                composing.get() || !disabled_check.current.get()
+                                            })
+                                            .on_press(move || press.toggle_preview())
+                                    },
+                                ))
+                        }
+                    }))
             },
         )
         .into_element()
@@ -455,7 +447,7 @@ pub struct FileTabLabel {
 /// `current` is sampled untracked once per frame.
 pub fn editor_tab_label(current: Current) -> Memo<Option<FileTabLabel>> {
     let label = signal(None);
-    let last = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<(Editor, u64)>>));
+    let last = Rc::new(RefCell::new(None::<Option<(Editor, u64)>>));
     let refresh = move || {
         let editor = current();
         let key = editor.as_ref().map(|e| (e.clone(), e.view_version()));
@@ -501,13 +493,13 @@ pub fn editor_body(
     syntax: Option<SyntaxService>,
     visible: Memo<bool>,
     composing: Signal<bool>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> impl IntoElement {
     let catalog = follow_syntax(syntax);
     let custody = CompositionPin::new(composing);
     let snapshot = signal(EditorView::default());
     let owner = signal(None::<Editor>);
-    let last = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<(Editor, u64)>>));
+    let last = Rc::new(RefCell::new(None::<Option<(Editor, u64)>>));
     let refresh = move || {
         let editor = current();
         let key = editor.as_ref().map(|e| (e.clone(), e.view_version()));
@@ -568,17 +560,14 @@ pub fn editor_body(
 /// One retained file tab body mounted inside a Surface tiling container.
 #[allow(clippy::too_many_arguments)]
 pub fn single_file_body(
-    target: (
-        Option<octarium_api::WorkspaceKey>,
-        Option<octarium_domain::workspace::WorkspaceFileId>,
-    ),
+    target: (Option<WorkspaceKey>, Option<WorkspaceFileId>),
     current: Current,
     syntax: Option<SyntaxService>,
     visible: Memo<bool>,
     focused: Memo<bool>,
     composing: Signal<bool>,
     line_jump: Signal<Option<DocumentLineJump>>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     header: Option<FileHeaderState>,
 ) -> impl IntoElement {
     let (target_workspace, target_file) = target;
@@ -588,9 +577,8 @@ pub fn single_file_body(
     let owner = signal(None::<Editor>);
     let editor_ref = component_ref::<nsh_base::editor::Editor>();
     let editor_focused = signal(false);
-    let last = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<(Editor, u64)>>));
-    let opened_scope =
-        std::rc::Rc::new(std::cell::RefCell::new(None::<crate::browser::FilesScope>));
+    let last = Rc::new(RefCell::new(None::<Option<(Editor, u64)>>));
+    let opened_scope = Rc::new(RefCell::new(None::<FilesScope>));
     let refresh_file = target_file.clone();
     let refresh_workspace = target_workspace.clone();
     let refresh = move || {
@@ -706,11 +694,11 @@ pub fn single_file_body(
                 )
             },
             move |row, _| {
-                if let Some(target) = octarium_ui_surface::frame::PanelFocus::current() {
+                if let Some(target) = PanelFocus::current() {
                     target.register(
                         || true,
                         move || {
-                            let Some(api) = editor_ref.api::<nsh_base::editor::EditorApi>() else {
+                            let Some(api) = editor_ref.api::<EditorApi>() else {
                                 return false;
                             };
                             api.focus();
@@ -745,24 +733,20 @@ pub(super) struct Mode {
     pub preview_open: Signal<bool>,
     pub preview_kind: Signal<PreviewKind>,
     pub detected: Memo<Option<String>>,
-    pub copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    pub copy: ReadSignal<Rc<RefCell<I18n>>>,
 }
 
 pub(super) fn format_mode_metadata(
     document: &DocumentView,
     detected: Option<&str>,
     showing_preview: bool,
-    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> String {
     copy.with(|i18n| {
         let mut i18n = i18n.borrow_mut();
         if document.image.is_some() {
             let kind = image_mime_for_path(document.file.as_path());
-            return format!(
-                "{} · {}",
-                kind,
-                i18n.tr(MessageId::FileSourceReadOnly, &[])
-            );
+            return format!("{} · {}", kind, i18n.tr(MessageId::FileSourceReadOnly, &[]));
         }
         let language = detected
             .map(str::to_owned)
@@ -787,7 +771,7 @@ pub(super) fn format_mode_metadata(
 pub(super) fn mode_bar(
     mode: Mode,
     current: impl Fn() -> bool + Copy + 'static,
-    button: impl Fn(UiText, EditorAction) -> nsh_base::ButtonElement + Copy + 'static,
+    button: impl Fn(UiText, EditorAction) -> ButtonElement + Copy + 'static,
 ) -> impl IntoElement {
     let Mode {
         row,
@@ -802,9 +786,9 @@ pub(super) fn mode_bar(
     view()
         .flex_row()
         .items_center()
-        .gap(px(dimension::FILE_MODE_GAP))
-        .px(px(dimension::FILE_MODE_INSET_X))
-        .py(px(dimension::FILE_MODE_INSET_Y))
+        .gap(px(FILE_MODE_GAP))
+        .px(px(FILE_MODE_INSET_X))
+        .py(px(FILE_MODE_INSET_Y))
         // Metadata yields width before the actions do, keeping one compact
         // header even in a narrow pane. The tab still owns file identity.
         .child(
@@ -867,8 +851,8 @@ pub(super) fn mode_bar(
             move || {
                 let toggle = move |icon: &'static str, target: MessageId| {
                     octarium_ui_kit::button::icon_button(
-                        octarium_ui_kit::button::ButtonTone::Ghost,
-                        octarium_ui_kit::button::ButtonSize::Default,
+                        ButtonTone::Ghost,
+                        ButtonSize::Default,
                         icon,
                     )
                     .accessibility_label(move || {
@@ -897,7 +881,7 @@ pub(super) fn mode_bar(
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(dimension::FILE_MODE_GAP))
+                    .gap(px(FILE_MODE_GAP))
                     .child(when(
                         move || showing_preview.get(),
                         move || toggle("code", MessageId::FileShowSource),

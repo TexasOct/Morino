@@ -2,20 +2,27 @@
 use std::{rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button},
     control::{SegmentedOption, segmented_toggle, switch},
-    row::setting_row,
-    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
+    style::{
+        self, ColorRole, ModernStyled, shape, space,
+        typography::{self, KEYBOARD_FAMILY},
+        weight,
+    },
     surface::{EdgeProgress, brand_app_icon, edge_progress_bar, spinner},
 };
 
 use super::panel::SettingsPanel;
+use crate::style::{
+    dimension::{SETTINGS_ROW_INSET_Y, SETTINGS_STACK_WINDOW},
+    typography::SETTINGS_ROW,
+};
 
 #[derive(Clone)]
 pub struct UpdateAction {
-    pub label: T,
+    pub label: MessageId,
     pub run: Rc<dyn Fn()>,
 }
 
@@ -150,20 +157,20 @@ impl UpdateStatus {
         }
     }
 
-    fn note(&self) -> T {
+    fn note(&self) -> MessageId {
         match self {
-            Self::Disabled => T::SettingsUpdatesDisabled,
-            Self::Idle => T::SettingsUpdatesIdle,
-            Self::Checking => T::SettingsUpdatesChecking,
-            Self::Current => T::SettingsUpdatesCurrent,
-            Self::Offline => T::SettingsUpdatesOffline,
-            Self::Failed => T::SettingsUpdatesFailed,
+            Self::Disabled => MessageId::SettingsUpdatesDisabled,
+            Self::Idle => MessageId::SettingsUpdatesIdle,
+            Self::Checking => MessageId::SettingsUpdatesChecking,
+            Self::Current => MessageId::SettingsUpdatesCurrent,
+            Self::Offline => MessageId::SettingsUpdatesOffline,
+            Self::Failed => MessageId::SettingsUpdatesFailed,
             Self::Release { phase, .. } => match phase {
-                ReleasePhase::Available => T::SettingsUpdatesAvailable,
-                ReleasePhase::Downloading => T::SettingsUpdatesDownloadingVersion,
-                ReleasePhase::Ready => T::SettingsUpdatesDmgReady,
-                ReleasePhase::Opening => T::SettingsUpdatesOpeningDmg,
-                ReleasePhase::DownloadFailed => T::SettingsUpdatesDmgFailed,
+                ReleasePhase::Available => MessageId::SettingsUpdatesAvailable,
+                ReleasePhase::Downloading => MessageId::SettingsUpdatesDownloadingVersion,
+                ReleasePhase::Ready => MessageId::SettingsUpdatesDmgReady,
+                ReleasePhase::Opening => MessageId::SettingsUpdatesOpeningDmg,
+                ReleasePhase::DownloadFailed => MessageId::SettingsUpdatesDmgFailed,
             },
         }
     }
@@ -274,8 +281,11 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             .disabled(move || blocked.get())
             .accessibility_label(move || {
                 Some(
-                    copy.format(T::SettingsVersionCopy, &[("version", version.into())])
-                        .into(),
+                    copy.format(
+                        MessageId::SettingsVersionCopy,
+                        &[("version", version.into())],
+                    )
+                    .into(),
                 )
             })
             .on_press(move || {
@@ -296,13 +306,13 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             .child(
                 text(move || {
                     if copied.get() {
-                        copy.text(T::SettingsVersionCopied)
+                        copy.text(MessageId::SettingsVersionCopied)
                     } else {
                         version.to_owned()
                     }
                 })
                 .modern_type(typography::SETTINGS_NOTE)
-                .font_family(style::typography::KEYBOARD_FAMILY)
+                .font_family(KEYBOARD_FAMILY)
                 .tabular_nums()
                 .flex_shrink(1.0)
                 .min_w(px(0.0))
@@ -378,15 +388,19 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             text(move || {
                 updates.with(|model| match &model.status {
                     UpdateStatus::Release { version, phase } => match phase {
-                        ReleasePhase::Available => copy
-                            .format(T::SettingsUpdatesAvailable, &[("version", version.clone())]),
-                        ReleasePhase::Downloading => copy.format(
-                            T::SettingsUpdatesDownloadingVersion,
+                        ReleasePhase::Available => copy.format(
+                            MessageId::SettingsUpdatesAvailable,
                             &[("version", version.clone())],
                         ),
-                        ReleasePhase::Ready => copy.text(T::SettingsUpdatesDmgReady),
-                        ReleasePhase::Opening => copy.text(T::SettingsUpdatesOpeningDmg),
-                        ReleasePhase::DownloadFailed => copy.text(T::SettingsUpdatesDmgFailed),
+                        ReleasePhase::Downloading => copy.format(
+                            MessageId::SettingsUpdatesDownloadingVersion,
+                            &[("version", version.clone())],
+                        ),
+                        ReleasePhase::Ready => copy.text(MessageId::SettingsUpdatesDmgReady),
+                        ReleasePhase::Opening => copy.text(MessageId::SettingsUpdatesOpeningDmg),
+                        ReleasePhase::DownloadFailed => {
+                            copy.text(MessageId::SettingsUpdatesDmgFailed)
+                        }
                     },
                     status => copy.text(status.note()),
                 })
@@ -424,7 +438,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .child(
                     text(size_text)
                         .modern_type(typography::SETTINGS_NOTE)
-                        .font_family(style::typography::KEYBOARD_FAMILY)
+                        .font_family(KEYBOARD_FAMILY)
                         .tabular_nums()
                         .text_color(style::color(ColorRole::Quiet)),
                 );
@@ -438,7 +452,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                     .child(
                         text(pct)
                             .modern_type(typography::SETTINGS_NOTE)
-                            .font_family(style::typography::KEYBOARD_FAMILY)
+                            .font_family(KEYBOARD_FAMILY)
                             .tabular_nums()
                             .font_weight(weight::MEDIUM)
                             .text_color(style::color(ColorRole::Text)),
@@ -551,9 +565,9 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             let checking = matches!(model.status, UpdateStatus::Checking);
             let unavailable = model.check.is_none() || checking;
             let label_id = match model.status {
-                UpdateStatus::Checking => T::SettingsUpdatesChecking,
-                UpdateStatus::Offline | UpdateStatus::Failed => T::SettingsUpdatesRetry,
-                _ => T::SettingsUpdatesCheck,
+                UpdateStatus::Checking => MessageId::SettingsUpdatesChecking,
+                UpdateStatus::Offline | UpdateStatus::Failed => MessageId::SettingsUpdatesRetry,
+                _ => MessageId::SettingsUpdatesCheck,
             };
             let label = move || copy.text(label_id);
             button(ButtonTone::Secondary, ButtonSize::Default)
@@ -603,10 +617,10 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(space::MD))
-        .pt(px(dimension::SETTINGS_ROW_INSET_Y))
-        .pb(px(dimension::SETTINGS_ROW_INSET_Y + 4.0))
+        .pt(px(SETTINGS_ROW_INSET_Y))
+        .pb(px(SETTINGS_ROW_INSET_Y + 4.0))
         .style_when(
-            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+            || window().width.0 <= SETTINGS_STACK_WINDOW,
             |s| s.flex_col().items_stretch().gap(px(space::SM)),
         )
         .child(
@@ -639,10 +653,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                 )
                                 .child(version_pill),
                         )
-                        .child(status_line.style_when(
-                            move || !show_status_line(),
-                            |s| s.hidden(),
-                        )),
+                        .child(status_line.style_when(move || !show_status_line(), |s| s.hidden())),
                 ),
         )
         .child(
@@ -670,19 +681,21 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             };
             view()
                 .test_id("settings-update-channel-row")
-                .child(setting_row(
-                    move || copy.text(T::SettingsUpdatesChannel),
+                .child(crate::style::setting_row(
+                    move || copy.text(MessageId::SettingsUpdatesChannel),
                     None::<fn() -> String>,
                     segmented_toggle(
                         vec![
                             SegmentedOption {
                                 icon: "circle-check",
-                                label: Rc::new(move || copy.text(T::SettingsUpdatesStable)),
+                                label: Rc::new(move || copy.text(MessageId::SettingsUpdatesStable)),
                                 test_id: "settings-update-channel-stable",
                             },
                             SegmentedOption {
                                 icon: "moon",
-                                label: Rc::new(move || copy.text(T::SettingsUpdatesNightly)),
+                                label: Rc::new(move || {
+                                    copy.text(MessageId::SettingsUpdatesNightly)
+                                }),
                                 test_id: "settings-update-channel-nightly",
                             },
                         ],
@@ -705,13 +718,13 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     );
 
     let automatic_row = view()
-        .pt(px(dimension::SETTINGS_ROW_INSET_Y))
-        .pb(px(dimension::SETTINGS_ROW_INSET_Y + 4.0))
+        .pt(px(SETTINGS_ROW_INSET_Y))
+        .pb(px(SETTINGS_ROW_INSET_Y + 4.0))
         .child(
             switch(
                 move || updates.with(|model| model.automatic),
                 move || blocked.get() || updates.with(|model| model.set_automatic.is_none()),
-                move || copy.text(T::SettingsUpdatesAutomatic),
+                move || copy.text(MessageId::SettingsUpdatesAutomatic),
                 move |enabled| {
                     if let Some(set) = updates.with_untracked(|model| model.set_automatic.clone()) {
                         set(enabled);
@@ -727,8 +740,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 })
             })
             .child(
-                text(move || copy.text(T::SettingsUpdatesAutomatic))
-                    .modern_type(typography::SETTINGS_ROW)
+                text(move || copy.text(MessageId::SettingsUpdatesAutomatic))
+                    .modern_type(SETTINGS_ROW)
                     .text_color(style::color(ColorRole::Text)),
             ),
         );

@@ -4,22 +4,55 @@
 //! come from Presentation/ActivityGroups, never UI matching. The view owns
 //! disclosure, focus and native geometry only.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use nsh_core::{
     element::{LayoutTransition, Spring},
     prelude::*,
 };
-use octarium_i18n::{I18n, message::MessageId};
+use octarium_i18n::{
+    I18n,
+    format::SystemTimeZone,
+    message::{MessageId, UiValue},
+};
 use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone},
     design::FeedbackLevel,
     file_links::{FileOpenHost, file_token},
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+    style::{self, ColorRole, ModernStyled, dimension, shape::CODE, space, typography},
 };
 use octarium_ui_text::{
     TextDocument, image,
+    image::ImageRequest,
     markdown::ImageSourceHost,
     native::{self, ReadingKind},
+};
+
+use crate::{
+    rows::{
+        ActivityVisual, RowId, RowPresentation, Section, SectionKey, SectionPresentation,
+        TranscriptRow, find_section,
+    },
+    style::{
+        dimension::{
+            MESSAGE_BUBBLE_X, MESSAGE_BUBBLE_Y, MESSAGE_COPY_TOP, MOBILE_REPLY_GAP,
+            MOBILE_TOOL_GROUP_CHILD_INSET_END, MOBILE_TOOL_GROUP_CHILD_INSET_START,
+            MOBILE_TURN_GAP, MOBILE_USER_MESSAGE_FRACTION, MOBILE_USER_MESSAGE_INSET_X,
+            MOBILE_USER_MESSAGE_INSET_Y, REPLY_GAP, TOOL_GROUP_CHILD_INSET_END,
+            TOOL_GROUP_CHILD_INSET_START, TOOL_GROUP_MAX, TURN_GAP, USER_MESSAGE_FRACTION,
+            USER_MESSAGE_METADATA_GAP, USER_MESSAGE_METADATA_HEIGHT,
+        },
+        motion::{DISCLOSURE_COLLAPSE_MS, MESSAGE_EMERGE_MS, MESSAGE_ENTER_MS},
+        shape::{MESSAGE, MESSAGE_TAIL, MOBILE_MESSAGE, MOBILE_TOOL_GROUP, TOOL_GROUP},
+        surface::TOOL_HOVER_EDGE,
+        typography::{MOBILE_USER_MESSAGE, TOOL_COMMAND},
+    },
 };
 
 mod header;
@@ -29,16 +62,11 @@ mod reply;
 mod stream_fade;
 mod user_preview;
 
-use crate::rows::{
-    ActivityVisual, RowId, RowPresentation, Section, SectionPresentation, TranscriptRow,
-    find_section,
-};
-
 /// State belongs to source RowIds, not mounted branches or mutable summaries.
 pub type Disclosures = Signal<HashMap<RowId, bool>>;
 
 /// Reactive application locale, shared with the client rather than a second catalog.
-pub type ViewCopy = ReadSignal<std::rc::Rc<std::cell::RefCell<I18n>>>;
+pub type ViewCopy = ReadSignal<Rc<RefCell<I18n>>>;
 
 /// Where a row is read. Both use the same tree, keys and revalidation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +123,7 @@ pub struct Reading {
     current: Memo<Arc<Vec<TranscriptRow>>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
-    turn_breaks: Memo<std::collections::HashSet<RowId>>,
+    turn_breaks: Memo<HashSet<RowId>>,
 }
 
 struct TailTracker {
@@ -169,7 +197,11 @@ impl Reading {
             .min_w(px(0.0))
             .pb(move || {
                 px(if breaks.with(|breaks| breaks.contains(&id)) {
-                    dimension::TURN_GAP - dimension::REPLY_GAP
+                    if style::is_mobile_layout() {
+                        MOBILE_TURN_GAP - MOBILE_REPLY_GAP
+                    } else {
+                        TURN_GAP - REPLY_GAP
+                    }
                 } else {
                     0.0
                 })
@@ -190,7 +222,7 @@ impl Reading {
 
 // Charge a turn break to the preceding row. Prepending history must never
 // change the leading inset of an already visible row or shift its anchor.
-fn turn_breaks(rows: &[TranscriptRow]) -> std::collections::HashSet<RowId> {
+fn turn_breaks(rows: &[TranscriptRow]) -> HashSet<RowId> {
     let user = |row: &TranscriptRow| row.presentation == RowPresentation::User;
     rows.windows(2)
         .filter(|pair| user(&pair[0]) != user(&pair[1]))
@@ -290,7 +322,7 @@ fn standard_message(
     // Collapsed disclosable rows must not eagerly build TextDocument/TextView
     // and CoreText buffers until expanded; once visited, keep them mounted so
     // collapse/reopen preserves text selection and formatting toggles.
-    let sections_visited = std::cell::Cell::new(false);
+    let sections_visited = Cell::new(false);
     let mount_sections = computed(move || {
         if !disclosable.get() || open.get() {
             sections_visited.set(true);
@@ -300,7 +332,7 @@ fn standard_message(
     // A cold, collapsed group must not construct every descendant just to hide
     // it. Once visited, keep those owners across collapse (selection, local
     // scroll and independent child disclosure are not reconstructible here).
-    let visited = std::cell::Cell::new(false);
+    let visited = Cell::new(false);
     let is_group = row.with(|row| row.group);
     let children_rows = computed(move || row.with(|row| row.children.clone()));
     let mount_children = computed(move || {
@@ -325,9 +357,9 @@ fn standard_message(
     let reply_selection = reply::selection(row, replies, style_kind == RowStyle::Session);
     let reveal_region = element_ref();
     let header_region = element_ref();
-    let upward_open = Rc::new(std::cell::Cell::new(false));
-    let last_reveal_height = Rc::new(std::cell::Cell::new(0.0_f32));
-    let shown = std::cell::Cell::new(open.get_untracked());
+    let upward_open = Rc::new(Cell::new(false));
+    let last_reveal_height = Rc::new(Cell::new(0.0_f32));
+    let shown = Cell::new(open.get_untracked());
     let animating = signal(false);
     let open_height = signal(0.0_f32);
     let top_down_height: Signal<Option<f32>> = signal(None);
@@ -411,7 +443,7 @@ fn standard_message(
                     // so no frame can render the body fully open first.
                     region.animate_layout(motion);
                     held_height.set(None);
-                    nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                    nsh_core::element::timer(Duration::from_millis(duration_ms)).await;
                     upward.set(false);
                     animating_state.set(false);
                 }));
@@ -420,7 +452,7 @@ fn standard_message(
                 animating.set(true);
                 let task_slot = Rc::clone(&reveal_task);
                 *task_slot.borrow_mut() = Some(spawn(async move {
-                    nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                    nsh_core::element::timer(Duration::from_millis(duration_ms)).await;
                     animating.set(false);
                 }));
             }
@@ -442,12 +474,12 @@ fn standard_message(
             let scroll_to_end = effect_anchor
                 .as_ref()
                 .map(|anchor| Rc::clone(&anchor.scroll_to_end));
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             *task_slot.borrow_mut() = Some(spawn(async move {
                 loop {
-                    nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+                    nsh_core::element::timer(Duration::from_millis(16)).await;
                     let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
-                    let t = (elapsed_ms / style::motion::DISCLOSURE_COLLAPSE_MS).clamp(0.0, 1.0);
+                    let t = (elapsed_ms / DISCLOSURE_COLLAPSE_MS).clamp(0.0, 1.0);
                     let eased = 1.0 - (1.0 - t).powi(3);
                     let height = (h0 * (1.0 - eased)).max(0.0);
                     if t >= 1.0 {
@@ -476,7 +508,7 @@ fn standard_message(
             let duration_ms = (motion.run_ms() as u64).max(1);
             let task_slot = Rc::clone(&reveal_task);
             *task_slot.borrow_mut() = Some(spawn(async move {
-                nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                nsh_core::element::timer(Duration::from_millis(duration_ms)).await;
                 animating.set(false);
             }));
         }
@@ -499,7 +531,7 @@ fn standard_message(
             |s| {
                 s.border(px(dimension::BORDER))
                     .border_color(AdaptiveColor::TRANSPARENT)
-                    .adaptive_rounded(style::shape::TOOL_GROUP, style::shape::MOBILE_TOOL_GROUP)
+                    .adaptive_rounded(TOOL_GROUP, MOBILE_TOOL_GROUP)
             },
         )
         .style_when(
@@ -512,7 +544,7 @@ fn standard_message(
         .hover(|s| {
             s.style_when(
                 move || is_group && !grouped.get() && open.get(),
-                |s| s.border_color(style::neutral(style::surface::TOOL_HOVER_EDGE)),
+                |s| s.border_color(style::neutral(TOOL_HOVER_EDGE)),
             )
         })
         // No clipping here: the disclosure button owns its focus ring.
@@ -520,7 +552,7 @@ fn standard_message(
             move || {
                 compact.get() && !row.with(|r| r.status_only) && (!disclosable.get() || open.get())
             },
-            octarium_ui_kit::surface::style_code_box,
+            crate::style::style_code_box,
         )
         // A folded failure or warning keeps a quiet tone wash instead of an
         // outlined pill. The header icon carries the same tone, so severity
@@ -529,7 +561,7 @@ fn standard_message(
         .style_when(
             move || !grouped.get() && alert.get().is_some(),
             |s| {
-                s.adaptive_rounded(style::shape::TOOL_GROUP, style::shape::MOBILE_TOOL_GROUP)
+                s.adaptive_rounded(TOOL_GROUP, MOBILE_TOOL_GROUP)
                     .border(px(0.0))
                     .bg(move || match alert.get() {
                         Some(FeedbackLevel::Error) => {
@@ -581,11 +613,11 @@ fn standard_message(
                 .gap(px(space::XS))
                 .style_when(
                     move || has_header.get() && !is_group && (!disclosable.get() || open.get()),
-                    |s| s.mt(px(dimension::REPLY_GAP)),
+                    |s| s.mt(px(REPLY_GAP)),
                 )
                 .style_when(
                     move || compact.get(),
-                    |s| s.modern_type(typography::TOOL_COMMAND).gap(px(0.0)),
+                    |s| s.modern_type(TOOL_COMMAND).gap(px(0.0)),
                 )
                 .child(when(
                     move || show_summary.get(),
@@ -596,7 +628,7 @@ fn standard_message(
                             .style_when(
                                 move || compact.get(),
                                 |s| {
-                                    s.modern_type(typography::TOOL_COMMAND)
+                                    s.modern_type(TOOL_COMMAND)
                                         .px(px(space::SM))
                                         .py(px(space::XS))
                                 },
@@ -670,7 +702,7 @@ fn standard_message(
                                     .style_when(
                                         move || compact.get() && !payload.get(),
                                         |s| {
-                                            s.rounded(px(style::shape::CODE))
+                                            s.rounded(px(CODE))
                                                 .style_when(style::is_touch_layout, |s| {
                                                     s.border_curve(BorderCurve::Continuous)
                                                 })
@@ -729,7 +761,6 @@ fn standard_message(
                 .child(
                     view()
                         .flex_col()
-                        .relative()
                         .min_w(px(0.0))
                         .w_full()
                         .gap(px(space::XS))
@@ -740,26 +771,16 @@ fn standard_message(
                         .style_when(
                             move || row.with(|row| row.group),
                             |s| {
-                                s.pl(px(dimension::ACTIVITY_ICON + dimension::TOOL_ROW_GAP))
-                                    .pr(px(space::SM))
+                                s.pl(px(TOOL_GROUP_CHILD_INSET_START))
+                                    .pr(px(TOOL_GROUP_CHILD_INSET_END))
                                     .gap(px(1.0))
                                     .pb(px(space::XS))
+                                    .style_when(style::is_mobile_layout, |s| {
+                                        s.pl(px(MOBILE_TOOL_GROUP_CHILD_INSET_START))
+                                            .pr(px(MOBILE_TOOL_GROUP_CHILD_INSET_END))
+                                    })
                             },
                         )
-                        .child(when(
-                            move || is_group,
-                            move || {
-                                view()
-                                    .pointer_events(PointerEvents::None)
-                                    .absolute()
-                                    .left(px(dimension::TOOL_ROW_INSET_X
-                                        + dimension::ACTIVITY_ICON * 0.5))
-                                    .top(px(2.0))
-                                    .bottom(px(space::XS + 2.0))
-                                    .w(px(dimension::BORDER))
-                                    .bg(style::color(ColorRole::SoftBorder))
-                            },
-                        ))
                         .child(when(
                             move || mount_children.get(),
                             move || {
@@ -839,12 +860,12 @@ fn standard_message(
                     .flex_none()
                     .w_full()
                     .min_w(px(0.0))
-                    .max_h(px(dimension::TOOL_GROUP_MAX))
+                    .max_h(px(TOOL_GROUP_MAX))
                     .style_when(
                         move || compact.get(),
                         |s| {
                             s.bg(style::color(ColorRole::Pane))
-                                .rounded_b(px(style::shape::CODE))
+                                .rounded_b(px(CODE))
                                 .style_when(style::is_touch_layout, |s| {
                                     s.border_curve(BorderCurve::Continuous)
                                 })
@@ -860,7 +881,7 @@ fn standard_message(
                         move || compact.get(),
                         |s| {
                             s.bg(style::color(ColorRole::Pane))
-                                .rounded_b(px(style::shape::CODE))
+                                .rounded_b(px(CODE))
                                 .style_when(style::is_touch_layout, |s| {
                                     s.border_curve(BorderCurve::Continuous)
                                 })
@@ -927,10 +948,8 @@ fn standard_message(
                     .w_full()
                     .min_w(px(0.0))
                     .justify_start()
-                    .mt(px(dimension::MESSAGE_COPY_TOP))
-                    .style_when(style::is_touch_layout, |s| {
-                        s.mt(px(space::MOBILE_SECTION_GAP))
-                    })
+                    .mt(px(MESSAGE_COPY_TOP))
+                    .style_when(style::is_touch_layout, |s| s.mt(px(space::XS)))
                     .child(reply::render_copy(reply_selection, current, copy, false))
             },
         ))
@@ -1035,7 +1054,7 @@ fn user_message(
     let emerged = signal(!animate);
     if animate {
         spawn(async move {
-            nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+            nsh_core::element::timer(Duration::from_millis(16)).await;
             emerged.set(true);
         });
     }
@@ -1072,8 +1091,8 @@ fn user_message(
                     false
                 }
             })
-            .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            .w(px(USER_MESSAGE_METADATA_HEIGHT))
+            .h(px(USER_MESSAGE_METADATA_HEIGHT))
             .opacity(0.0)
             .style_when(style::is_touch_layout, |s| {
                 s.w(px(dimension::MOBILE_TOUCH))
@@ -1095,7 +1114,8 @@ fn user_message(
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(dimension::USER_MESSAGE_METADATA_GAP))
+        .gap(px(USER_MESSAGE_METADATA_GAP))
+        .style_when(style::is_touch_layout, |s| s.gap(px(space::XXS)))
         .modern_type(typography::BODY)
         .style_when(
             move || flying,
@@ -1110,11 +1130,7 @@ fn user_message(
                 .opacity(move || if settled.get() { 1.0_f32 } else { 0.0_f32 })
                 .style_when(
                     move || settled.get(),
-                    |s| {
-                        s.transition()
-                            .duration(style::motion::MESSAGE_ENTER_MS)
-                            .ease_out()
-                    },
+                    |s| s.transition().duration(MESSAGE_ENTER_MS).ease_out(),
                 )
             },
         )
@@ -1125,7 +1141,7 @@ fn user_message(
                     .scale(move || if emerged.get() { 1.0_f32 } else { 0.94_f32 })
                     .opacity(move || if emerged.get() { 1.0_f32 } else { 0.0_f32 })
                     .transition()
-                    .duration(style::motion::MESSAGE_EMERGE_MS)
+                    .duration(MESSAGE_EMERGE_MS)
                     .ease_out()
             },
         )
@@ -1146,25 +1162,25 @@ fn user_message(
                             .flex_col()
                             .min_w(px(0.0))
                             .w_full()
-                            .px(px(dimension::MESSAGE_BUBBLE_X))
-                            .py(px(dimension::MESSAGE_BUBBLE_Y))
+                            .px(px(MESSAGE_BUBBLE_X))
+                            .py(px(MESSAGE_BUBBLE_Y))
                             .bg(style::color(ColorRole::UserMessage))
                             .border(px(dimension::BORDER))
                             .border_color(style::color(ColorRole::UserMessageBorder))
-                            .modern_type(typography::USER_MESSAGE)
-                            .font_weight(style::weight::USER_MESSAGE)
-                            .rounded_tl(px(style::shape::MESSAGE))
-                            .rounded_tr(px(style::shape::MESSAGE))
-                            .rounded_bl(px(style::shape::MESSAGE))
-                            .rounded_br(px(style::shape::MESSAGE_TAIL))
+                            .modern_type(crate::style::typography::USER_MESSAGE)
+                            .font_weight(crate::style::weight::USER_MESSAGE)
+                            .rounded_tl(px(MESSAGE))
+                            .rounded_tr(px(MESSAGE))
+                            .rounded_bl(px(MESSAGE))
+                            .rounded_br(px(MESSAGE_TAIL))
                             .style_when(style::is_mobile_layout, |s| {
-                                s.px(px(16.0))
-                                    .py(px(12.0))
-                                    .modern_type(typography::MOBILE_USER_MESSAGE)
-                                    .rounded_tl(px(style::shape::MOBILE_MESSAGE))
-                                    .rounded_tr(px(style::shape::MOBILE_MESSAGE))
-                                    .rounded_bl(px(style::shape::MOBILE_MESSAGE))
-                                    .rounded_br(px(style::shape::MESSAGE_TAIL))
+                                s.px(px(MOBILE_USER_MESSAGE_INSET_X))
+                                    .py(px(MOBILE_USER_MESSAGE_INSET_Y))
+                                    .modern_type(MOBILE_USER_MESSAGE)
+                                    .rounded_tl(px(MOBILE_MESSAGE))
+                                    .rounded_tr(px(MOBILE_MESSAGE))
+                                    .rounded_bl(px(MOBILE_MESSAGE))
+                                    .rounded_br(px(MESSAGE_TAIL))
                                     .border_curve(BorderCurve::Continuous)
                             })
                             .style_when(
@@ -1176,12 +1192,10 @@ fn user_message(
                                 move || style_kind == RowStyle::Session,
                                 |s| {
                                     s.w(auto())
-                                        .max_w(nsh_core::geometry::relative(
-                                            dimension::USER_MESSAGE_FRACTION,
-                                        ))
+                                        .max_w(nsh_core::geometry::relative(USER_MESSAGE_FRACTION))
                                         .style_when(style::is_mobile_layout, |s| {
                                             s.max_w(nsh_core::geometry::relative(
-                                                dimension::MOBILE_USER_MESSAGE_FRACTION,
+                                                MOBILE_USER_MESSAGE_FRACTION,
                                             ))
                                         })
                                         .ml(auto())
@@ -1228,7 +1242,7 @@ fn user_message(
                 .items_center()
                 .justify_end()
                 .w_full()
-                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                .h(px(USER_MESSAGE_METADATA_HEIGHT))
                 .style_when(style::is_touch_layout, |s| s.h(px(dimension::MOBILE_TOUCH)))
                 .flex_shrink(0.0)
                 .gap(px(space::XS))
@@ -1239,9 +1253,7 @@ fn user_message(
                     text(move || {
                         row.with(|row| {
                             row.sent_at
-                                .and_then(|sent_at| {
-                                    sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone)
-                                })
+                                .and_then(|sent_at| sent_at.local_hhmm(&SystemTimeZone))
                                 .unwrap_or_default()
                         })
                     })
@@ -1255,7 +1267,7 @@ fn user_message(
 
 // Copy the message text and image source labels, not the separate file snapshots.
 // A file can be selected and copied in its own preview.
-fn user_copy_sources(row: &TranscriptRow) -> Vec<(crate::rows::SectionKey, std::sync::Arc<str>)> {
+fn user_copy_sources(row: &TranscriptRow) -> Vec<(SectionKey, Arc<str>)> {
     row.sections
         .iter()
         .filter(|section| section.file.is_none())
@@ -1349,7 +1361,7 @@ fn section_body(
         .relative()
         .style_when(
             move || compact.get(),
-            |s| s.modern_type(typography::TOOL_COMMAND).gap(px(space::XXS)),
+            |s| s.modern_type(TOOL_COMMAND).gap(px(space::XXS)),
         )
         // A technical payload is a single surface: only its outside edges
         // are rounded. The toolbar/body join has neither a gap nor a radius.
@@ -1365,7 +1377,7 @@ fn section_body(
                         )
                     })
             },
-            |s| octarium_ui_kit::surface::style_code_box(s).p(px(space::LG)),
+            |s| crate::style::style_code_box(s).p(px(space::LG)),
         )
         .style_when(
             move || {
@@ -1387,7 +1399,7 @@ fn section_body(
                     .style_when(
                         move || !compact.get(),
                         |s| {
-                            s.rounded_t(px(style::shape::CODE))
+                            s.rounded_t(px(CODE))
                                 .style_when(style::is_touch_layout, |s| {
                                     s.border_curve(BorderCurve::Continuous)
                                 })
@@ -1465,7 +1477,7 @@ fn section_body(
                 .style_when(
                     move || payload.get() && (!compact.get() || last.get()),
                     |s| {
-                        s.rounded_b(px(style::shape::CODE))
+                        s.rounded_b(px(CODE))
                             .style_when(style::is_touch_layout, |s| {
                                 s.border_curve(BorderCurve::Continuous)
                             })
@@ -1499,15 +1511,11 @@ fn payload_toggle(
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
-    octarium_ui_kit::button::labeled_button(
-        octarium_ui_kit::button::ButtonTone::Ghost,
-        octarium_ui_kit::button::ButtonSize::Compact,
-        icon,
-    )
-    .accessibility_label(move || Some(label().into()))
-    .selected(move || value.get())
-    .on_press(move || value.update(|on| *on = !*on))
-    .child(text(label))
+    octarium_ui_kit::button::labeled_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
+        .accessibility_label(move || Some(label().into()))
+        .selected(move || value.get())
+        .on_press(move || value.update(|on| *on = !*on))
+        .child(text(label))
 }
 
 fn section_copy(
@@ -1566,12 +1574,7 @@ fn section_copy(
                         if notice {
                             i18n.borrow_mut().tr(
                                 MessageId::SessionSupervisorCopySection,
-                                &[(
-                                    "section",
-                                    octarium_i18n::message::UiValue::Text(
-                                        section.with(|s| s.label.clone()),
-                                    ),
-                                )],
+                                &[("section", UiValue::Text(section.with(|s| s.label.clone())))],
                             )
                         } else {
                             i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[])
@@ -1624,7 +1627,7 @@ fn section_document_with_formatted(
                 .map(|source| TextDocument::new(context_key.clone(), source.clone().into()))
         })
     });
-    let retained = std::cell::RefCell::new(None::<TextDocument>);
+    let retained = RefCell::new(None::<TextDocument>);
     computed(move || {
         let source = source.get().into();
         let streaming = is_streaming.get();
@@ -1655,7 +1658,7 @@ fn has_section_content(section: &Section) -> bool {
     !section.text.is_empty() || section.image.is_some()
 }
 
-fn copy_source_is_current(rows: &[TranscriptRow], key: crate::rows::SectionKey, raw: &str) -> bool {
+fn copy_source_is_current(rows: &[TranscriptRow], key: SectionKey, raw: &str) -> bool {
     find_section(rows, key).is_some_and(|live| live.text.as_ref() == raw)
 }
 
@@ -1731,13 +1734,12 @@ fn reading_with_code_actions(
     })
     .otherwise(move || {
         use nsh_base::text_view::{
-            Block, CodeBlock, Document, Image as DocumentImage, TextViewCodeAction,
-            TextViewImageContext,
+            Block, CodeBlock, Document, Image, TextViewCodeAction, TextViewImageContext,
         };
         use nsh_core::element::InContext;
 
         #[derive(Clone)]
-        struct ActiveImage(u64, octarium_ui_text::image::ImageRequest);
+        struct ActiveImage(u64, ImageRequest);
         impl PartialEq for ActiveImage {
             fn eq(&self, other: &Self) -> bool {
                 self.0 == other.0
@@ -1750,10 +1752,10 @@ fn reading_with_code_actions(
         let render_key = rich_key.clone();
         let viewer_key = rich_key.clone();
         let active_image = signal_with(None::<ActiveImage>, SignalEquals::Never);
-        let next_image_seq = std::cell::Cell::new(0_u64);
+        let next_image_seq = Cell::new(0_u64);
         let fade_owner = Owner::current();
         let stream_fade = stream_fade.map(|(streaming, allow_initial)| {
-            let cell = Rc::new(std::cell::OnceCell::new());
+            let cell = Rc::new(OnceCell::new());
             if allow_initial || streaming.get_untracked() {
                 let _ = cell.set(stream_fade::StreamFade::new());
             }
@@ -1815,7 +1817,7 @@ fn reading_with_code_actions(
                 vec![TextViewCodeAction::new("copy").with_label(label)]
             })
             .render_image(
-                move |InContext(image_node, _): &InContext<DocumentImage, TextViewImageContext>| {
+                move |InContext(image_node, _): &InContext<Image, TextViewImageContext>| {
                     image::mount_document_image(
                         format!("{render_key}-doc-img-{}", image_node.src),
                         image_node,
@@ -1824,7 +1826,7 @@ fn reading_with_code_actions(
                     )
                 },
             )
-            .on_image_press(move |pressed: &DocumentImage| {
+            .on_image_press(move |pressed: &Image| {
                 let request = press_image_host
                     .as_ref()
                     .and_then(|host| host.cached_request(&pressed.src, &pressed.alt))

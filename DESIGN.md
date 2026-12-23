@@ -4,7 +4,7 @@
 [Dia 桌面交互稿](docs/previews/dia-style-redesign-prototype.html)为准（对照 `?theme=light&drawer=off`、`?theme=light&drawer=on`、`?theme=dark&drawer=on`；窄屏对照见[移动端对照稿](docs/previews/mobile-workspace-prototype.html)，本地服务 `python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews`），改造顺序见[Dia 改造计划](docs/dia-redesign-plan.md)。预览只作视觉参考，不是行为契约；状态、身份、权限、持久化与生命周期一律以
 [docs/](docs/README.md) 与源码为准。
 
-取值只由 `ui/kit` 提供，页面不复制数字或颜色。
+取值只由 `ui/kit` 提供，页面不复制数字或颜色；插件专有的布局尺寸、排版角色与组合配方闭环在各自插件的 `style.rs`（`ui/settings`、`ui/git`、`ui/files`、`ui/message`、`ui/sessions`）。
 
 ### 当前落地与待迁移范围
 
@@ -75,7 +75,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 - 外观偏好是 `System` / `Light` / `Dark`；材质偏好是开关 + 强度（0–100），不是三档预设。强度改变外壳底色覆盖率，不改变系统模糊半径。AppKit 使用与 GPUI Fast 同为 `30 pt` 模糊半径的 `HudWindow` 原生背板，并按浅色（`0.48`）/深色（`0.40`）原生染色透明度做合成补偿 `(1 - α_sys) * (1 - α_app) = 1 - α_gpui`，使 0–100% 全程的真实透光率与 GPUI Fast 1:1 对齐；两宿主满档都为实色，中央画布的对比度单独维持。
 - Dia 表面层级：浅色以当前主题预设的微暖/通透基调穿过标题栏与侧栏，深色为对应低饱和深灰基调；`Blue` 预设对应冰蓝基调原型；面板圆角 12 带轻微边缘阴影，停靠抽屉与正文面板同高同材质；非活动分栏弱化标题但保持正文可读对比度；Composer 以亮色输入面与柔和浮影抬高输入层，聚焦时边缘清晰。
 - 浅色和深色主题都用表面色差与留白区分层级，只有消息内容保留原有描边。菜单、弹窗、输入区和拖拽预览以柔和外阴影表现悬浮关系。普通列表、表单与分段控件使用底色区分焦点和选中状态。桌面侧栏视图切换器的选中块四周保留 3 pt 内边距。
-- 平铺插件可通过 `PanelInstance::header_divider()`（`PaneHeaderDivider`）自定义标题栏底部分界；会话面板使用 `PaneHeaderDivider::None` 并配合 `style::reading_edge_fades()`（`dimension::READING_FADE_TOP` / `dimension::READING_FADE_BOTTOM`，画布匹配的双端非交互渐变遮罩覆盖层，保持原生滚动容器无遮罩且零滚动开销），终端面板使用 `PaneHeaderDivider::None` 并通过 `style::reading_edge_fades_with_bottom()` 预留单行底部回滚留白，使默认最末行清晰停在底边阴影上沿，向上滚动后历史行柔和滑入底部渐隐阴影。
+- 平铺插件可通过 `PanelInstance::header_divider()`（`PaneHeaderDivider`）自定义标题栏底部分界；会话面板使用 `PaneHeaderDivider::None` 并配合 NSH 原生 `.fading_edge_length(style::reading_fading_edge)`（`dimension::READING_FADE_TOP` / `dimension::READING_FADE_BOTTOM`），直接对滚动内容做真实 alpha 渐隐遮罩，在 Solid 与 Vibrancy 模式下均无不透明遮罩色差与边界，同时保留消息流的上下边缘过渡。终端面板使用 `PaneHeaderDivider::None` 并保持四边统一的网格内边距。
 
 ## 4. 间距、圆角、文字与尺寸
 
@@ -134,10 +134,10 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - 可见四页：左抽屉（主机/搜索/视图切换/项目与工作区行/页脚）、主画布（单行顶栏/正文行内代码/回复复制/Composer）、右抽屉 Git（全宽分段 + 独立可横滚工具栏行 + 变更/提交树）、右抽屉 Files（排序胶囊 + 工具栏 + 文件树）
   - 不可见页面：标签页 Sheet & 新建标签页、空工作区居中引导与启动按钮（移动端 `0` 标签不显示桌面草稿 Composer）、Agent/Model/Options Sheet、子代理列表、文件编辑器与查看器、浏览器工具栏与地址栏、设置页、对话框/确认框、弹出菜单与选择器、队列/权限/扩展卡片、空态/加载/错误提示。
 - **移动端间隙与节奏规范（`space::MOBILE_*`，2pt/4pt 网格）**：
-  - 页面与浮层水平外边距：`MOBILE_PAGE_X`（`16pt`，抽屉/Sheet/对话框统一左/右基准线），浮影 Composer 外边距 `MOBILE_COMPOSER_X`（`12pt`）+ 底部呼吸 `MOBILE_COMPOSER_BOTTOM`（`10pt`）
-  - 块级与分组纵向节奏：块间 `MOBILE_SECTION_GAP`（`12pt`，分割线→搜索→工具栏→列表、Sheet 卡片间）、分组间 `MOBILE_GROUP_GAP`（`16pt`，侧栏项目组、设置分区、Git 分组）、相邻列表行间 `MOBILE_LIST_GAP`（`4pt`）
-  - 行内与卡片内边距：标准行/卡片 `MOBILE_ROW_INSET_X` × `MOBILE_ROW_INSET_Y`（`14 × 10pt`），标题与副标题/元信息行距 `MOBILE_ROW_TEXT_GAP`（`6pt`）
-  - 元信息与操作间距：图标与自身文字 `MOBILE_INLINE_GAP`（`6pt`）、不同元信息片段之间 `MOBILE_META_GAP`（`12pt`，如分支与主机名、耗时与复制）、工具栏/页脚/弹窗按钮间 `MOBILE_TOOLBAR_GAP`（`8pt`）、行卡片外缘与外部伴随操作（`+`、拖拽握柄）间 `MOBILE_ACTION_GAP`（`4pt`）。
+  - 页面与浮层水平外边距：`MOBILE_PAGE_X`（`14pt`，抽屉/Sheet/对话框统一左/右基准线），浮影 Composer 外边距 `MOBILE_COMPOSER_X`（`10pt`）+ 底部呼吸 `MOBILE_COMPOSER_BOTTOM`（`8pt`）
+  - 块级与分组纵向节奏：块间 `MOBILE_SECTION_GAP`（`10pt`，分割线→搜索→工具栏→列表、Sheet 卡片间）、分组间 `MOBILE_GROUP_GAP`（`12pt`，侧栏项目组、设置分区、Git 分组）、相邻列表行间 `MOBILE_LIST_GAP`（`2pt`）
+  - 行内与卡片内边距：标准行/卡片 `MOBILE_ROW_INSET_X` × `MOBILE_ROW_INSET_Y`（`12 × 8pt`），标题与副标题/元信息行距 `MOBILE_ROW_TEXT_GAP`（`4pt`）
+  - 元信息与操作间距：图标与自身文字 `MOBILE_INLINE_GAP`（`4pt`）、不同元信息片段之间 `MOBILE_META_GAP`（`8pt`，如分支与主机名、耗时与复制）、工具栏/页脚/弹窗按钮间 `MOBILE_TOOLBAR_GAP`（`6pt`）、行卡片外缘与外部伴随操作（`+`、拖拽握柄）间 `MOBILE_ACTION_GAP`（`4pt`）。
 
 ### 图标规范
 

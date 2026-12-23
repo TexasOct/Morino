@@ -1,5 +1,7 @@
 //! Searchable platform catalog plus explicit custom-family fallback.
-use nsh_base::{SelectItem, SelectValue};
+use std::sync::Arc;
+
+use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::{
     element::{Composition, SubmitBehavior, input},
     prelude::*,
@@ -7,13 +9,21 @@ use nsh_core::{
 use octarium_domain::settings::fonts::{
     FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
 };
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
-    style::{self, ColorRole, ModernStyled, dimension, space, weight},
+    style::{
+        self, ColorRole, ModernStyled, space,
+        typography::{CODE, SETTINGS_TITLE, UI},
+        weight,
+    },
 };
 
 use super::panel::SettingsPanel;
+use crate::style::{
+    dimension::{SETTINGS_FONT_SELECT, SETTINGS_FONT_STEPPER, SETTINGS_LABEL_MIN},
+    typography::SETTINGS_ROW,
+};
 
 #[cfg(test)]
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
@@ -44,8 +54,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
     let apply = panel.clone();
     let title = title(target);
     let stepper = font_size_stepper(panel.clone(), target);
-    let controls_width =
-        dimension::SETTINGS_FONT_SELECT + dimension::SETTINGS_FONT_STEPPER + space::SM;
+    let controls_width = SETTINGS_FONT_SELECT + SETTINGS_FONT_STEPPER + space::SM;
     let reset = panel.clone();
     let is_modified = computed(move || {
         feedback.with(|f| {
@@ -54,13 +63,13 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
         })
     });
     let inherit = if target == FontTarget::Unified {
-        T::SettingsFontSystem
+        MessageId::SettingsFontSystem
     } else {
-        T::SettingsFontInherit
+        MessageId::SettingsFontInherit
     };
     view()
         .flex_col()
-        .modern_type(style::typography::SETTINGS_ROW)
+        .modern_type(SETTINGS_ROW)
         .py(px(space::MD))
         // Wrap against the space the form gives this row, not window(): GPUI
         // Fast can report the hidden runner instead of the visible window.
@@ -75,13 +84,13 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .w(px(dimension::SETTINGS_LABEL_MIN))
+                        .w(px(SETTINGS_LABEL_MIN))
                         .flex_grow(1.0)
                         .min_w(px(0.0))
                         .max_w(percentage(1.0))
                         .child(
                             text(move || copy.text(title))
-                                .modern_type(style::typography::SETTINGS_TITLE)
+                                .modern_type(SETTINGS_TITLE)
                                 .font_weight(weight::EMPHASIS)
                                 .truncate(),
                         )
@@ -105,7 +114,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                 format!(
                                     "{} — {}",
                                     copy.text(title),
-                                    copy.text(T::SettingsFontSizeReset)
+                                    copy.text(MessageId::SettingsFontSizeReset)
                                 )
                                 .into(),
                             )
@@ -132,20 +141,20 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         .child(
                             view()
                                 .flex_col()
-                                .w(px(dimension::SETTINGS_FONT_SELECT))
+                                .w(px(SETTINGS_FONT_SELECT))
                                 .flex_grow(1.0)
                                 .max_w(percentage(1.0))
                                 .min_w(px(0.0))
                                 .gap(px(space::SM))
                                 .child(
-                                    style::settings_select()
+                                    crate::style::settings_select()
                                         .w_full()
                                         .items(move || {
                                             let mut items = vec![
                                                 SelectItem::new("inherit", copy.text(inherit)),
                                                 SelectItem::new(
                                                     "custom",
-                                                    copy.text(T::SettingsFontEntry),
+                                                    copy.text(MessageId::SettingsFontEntry),
                                                 ),
                                             ];
                                             inventory.with(|inventory| {
@@ -153,11 +162,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                     |name| {
                                                         SelectItem::new(
                                                             format!("family:{name}"),
-                                                            SharedString::from(
-                                                                std::sync::Arc::<str>::from(
-                                                                    name.as_str(),
-                                                                ),
-                                                            ),
+                                                            SharedString::from(Arc::<str>::from(
+                                                                name.as_str(),
+                                                            )),
                                                         )
                                                     },
                                                 ));
@@ -180,19 +187,19 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                             )
                                         })
                                         .searchable(true)
-                                        .on_open_change(move |event: &nsh_base::SelectEvent| {
-                                            if let nsh_base::SelectEvent::OpenChange(open, _) =
-                                                event
-                                            {
+                                        .on_open_change(move |event: &SelectEvent| {
+                                            if let SelectEvent::OpenChange(open, _) = event {
                                                 expanded.set(*open);
                                                 picker_open.set(*open);
                                             }
                                         })
                                         .search_placeholder(move || {
-                                            SharedString::from(copy.text(T::SettingsFontSearch))
+                                            SharedString::from(
+                                                copy.text(MessageId::SettingsFontSearch),
+                                            )
                                         })
                                         .search_accessibility_label(move || {
-                                            Some(copy.text(T::SettingsFontSearch).into())
+                                            Some(copy.text(MessageId::SettingsFontSearch).into())
                                         })
                                         .search_test_id(format!("font-search-{target:?}"))
                                         .accessibility_label(move || {
@@ -200,7 +207,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                 format!(
                                                     "{}: {}",
                                                     copy.text(title),
-                                                    copy.text(T::SettingsFontSearch)
+                                                    copy.text(MessageId::SettingsFontSearch)
                                                 )
                                                 .into(),
                                             )
@@ -212,7 +219,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         })
                                         .search_class("border-0 focus:!bg-[var(--secondary)]")
                                         .empty(
-                                            text(move || copy.text(T::SettingsSearchEmpty))
+                                            text(move || copy.text(MessageId::SettingsSearchEmpty))
                                                 .p(px(space::SM)),
                                         )
                                         .on_change(move |value: &Option<SharedString>| {
@@ -272,7 +279,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                     input()
                                         .style_when(move || !custom.get(), |s| s.hidden())
                                         .label(move || copy.text(title))
-                                        .placeholder(move || copy.text(T::SettingsFontEntry))
+                                        .placeholder(move || {
+                                            copy.text(MessageId::SettingsFontEntry)
+                                        })
                                         .value(move || draft.get())
                                         .disabled_style(|s| s.opacity(1.0))
                                         .disabled(move || {
@@ -310,7 +319,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .child(
                     labeled_button(ButtonTone::Secondary, ButtonSize::Default, "check")
                         .accessibility_label(move || {
-                            Some(copy.text(T::SessionSettingsApply).into())
+                            Some(copy.text(MessageId::SessionSettingsApply).into())
                         })
                         .disabled_style(move |s| {
                             s.opacity(move || {
@@ -327,11 +336,13 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                 custom.set(false);
                             }
                         })
-                        .child(text(move || copy.text(T::SessionSettingsApply))),
+                        .child(text(move || copy.text(MessageId::SessionSettingsApply))),
                 )
                 .child(
                     labeled_button(ButtonTone::Secondary, ButtonSize::Default, "close")
-                        .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
+                        .accessibility_label(move || {
+                            Some(copy.text(MessageId::SessionCancel).into())
+                        })
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || interaction_blocked.get())
                         .on_press(move || {
@@ -340,7 +351,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                 custom.set(false);
                             }
                         })
-                        .child(text(move || copy.text(T::SessionCancel))),
+                        .child(text(move || copy.text(MessageId::SessionCancel))),
                 ),
         )
 }
@@ -356,8 +367,8 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
     let copy = panel.copy;
     let resolved = panel.resolved_font_size(target);
     let default = match target {
-        FontTarget::Unified | FontTarget::Ui => style::typography::UI.size,
-        FontTarget::File | FontTarget::Terminal => style::typography::CODE.size,
+        FontTarget::Unified | FontTarget::Ui => UI.size,
+        FontTarget::File | FontTarget::Terminal => CODE.size,
     } as u8;
     let size = move || resolved.get().unwrap_or(default);
     let prefix = match target {
@@ -406,27 +417,23 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             MIN_TERMINAL_FONT_SIZE
         };
         let update = update.clone();
-        octarium_ui_kit::button::icon_button(
-            octarium_ui_kit::button::ButtonTone::Ghost,
-            octarium_ui_kit::button::ButtonSize::Default,
-            icon,
-        )
-        .test_id(&format!("{prefix}-font-size-{suffix}"))
-        .accessibility_label(move || Some(label(generic, terminal).into()))
-        .disabled_style(move |s| {
-            s.opacity(move || style::availability_opacity(size() == limit, 1.0))
-        })
-        .disabled(move || blocked.get() || composing.get() || size() == limit)
-        .on_press(move || {
-            let size = size();
-            if !composing.get() && size != limit {
-                update(if increase { size + 1 } else { size - 1 });
-            }
-        })
+        octarium_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon)
+            .test_id(&format!("{prefix}-font-size-{suffix}"))
+            .accessibility_label(move || Some(label(generic, terminal).into()))
+            .disabled_style(move |s| {
+                s.opacity(move || style::availability_opacity(size() == limit, 1.0))
+            })
+            .disabled(move || blocked.get() || composing.get() || size() == limit)
+            .on_press(move || {
+                let size = size();
+                if !composing.get() && size != limit {
+                    update(if increase { size + 1 } else { size - 1 });
+                }
+            })
     };
     view()
         .test_id(&format!("{prefix}-font-size-stepper"))
-        .w(px(dimension::SETTINGS_FONT_STEPPER))
+        .w(px(SETTINGS_FONT_STEPPER))
         .flex_shrink_0()
         .flex_row()
         .items_center()
@@ -438,13 +445,18 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             false,
             "minus",
             "minus",
-            T::SettingsFontSizeDecrease,
-            T::SettingsTerminalFontSizeDecrease,
+            MessageId::SettingsFontSizeDecrease,
+            MessageId::SettingsTerminalFontSizeDecrease,
         ))
         .child(
             input()
                 .test_id(&format!("{prefix}-font-size-input"))
-                .label(move || label(T::SettingsFontSize, T::SettingsTerminalFontSize))
+                .label(move || {
+                    label(
+                        MessageId::SettingsFontSize,
+                        MessageId::SettingsTerminalFontSize,
+                    )
+                })
                 .value(move || draft.get().unwrap_or_else(|| size().to_string()))
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
@@ -465,8 +477,8 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
                 })
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(style::typography::SETTINGS_ROW.size))
-                .line_height(px(style::typography::SETTINGS_ROW.line_height))
+                .text_size(px(SETTINGS_ROW.size))
+                .line_height(px(SETTINGS_ROW.line_height))
                 .text_center()
                 .focus(|s| s.bg(style::focus_surface())),
         )
@@ -474,16 +486,16 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             true,
             "plus",
             "plus",
-            T::SettingsFontSizeIncrease,
-            T::SettingsTerminalFontSizeIncrease,
+            MessageId::SettingsFontSizeIncrease,
+            MessageId::SettingsTerminalFontSizeIncrease,
         ))
 }
 
-fn title(target: FontTarget) -> T {
+fn title(target: FontTarget) -> MessageId {
     match target {
-        FontTarget::Unified => T::SettingsFontUnified,
-        FontTarget::Ui => T::SettingsFontUi,
-        FontTarget::Terminal => T::SettingsFontTerminal,
-        FontTarget::File => T::SettingsFontFile,
+        FontTarget::Unified => MessageId::SettingsFontUnified,
+        FontTarget::Ui => MessageId::SettingsFontUi,
+        FontTarget::Terminal => MessageId::SettingsFontTerminal,
+        FontTarget::File => MessageId::SettingsFontFile,
     }
 }

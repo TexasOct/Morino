@@ -3,7 +3,8 @@
 //! updates the inspector; double click, Enter or clicking a file opens diff.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    f32::consts::TAU,
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -22,15 +23,19 @@ use octarium_ui_kit::{
     badge,
     button::{ButtonSize, ButtonTone, button},
     design::dimension,
+    occlusion::KeyboardYield,
     style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
 };
 
-use super::super::{git_search_field, head, labels, tr};
-use super::{TileContext, graph_query, icon_action};
+use super::{
+    super::{GitCopy, git_search_field, head, labels, tr},
+    TileContext, graph_query, icon_action,
+};
 use crate::{
     graph::{LaneRow, compute_graph_layout},
-    pane::GitPaneView,
+    pane::{GitPaneBinding, GitPaneView},
     reader::GitView,
+    style::dimension::GIT_GRAPH_FILTER_POPUP,
 };
 
 const ROW: f32 = 34.0;
@@ -489,7 +494,7 @@ fn log_column(
             let visible = commits
                 .iter()
                 .map(|commit| commit.oid.as_str())
-                .collect::<std::collections::HashSet<_>>();
+                .collect::<HashSet<_>>();
             for commit in &mut layout_input {
                 if accepted.first_parent {
                     commit.parents.truncate(1);
@@ -508,7 +513,7 @@ fn log_column(
     });
 
     let branch_tips = computed(move || {
-        let mut tips = std::collections::HashMap::<String, Vec<RefTip>>::new();
+        let mut tips = HashMap::<String, Vec<RefTip>>::new();
         let snapshot = model.with(|m| m.clone());
         let head_facts = head::head_of(&snapshot);
         let head_branch = head_facts.and_then(|head| head.branch.clone());
@@ -652,7 +657,7 @@ fn log_column(
             }
         })
     };
-    let yield_keyboard = use_context::<octarium_ui_kit::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<KeyboardYield>();
 
     let loading = computed(move || model.with(|m| m.loading));
     let loading_empty = computed(move || rows.with(Vec::is_empty) && loading.get());
@@ -1103,9 +1108,9 @@ fn log_column(
 
 #[allow(clippy::too_many_arguments)]
 fn single_row_toolbar(
-    pane: crate::pane::GitPaneBinding,
+    pane: GitPaneBinding,
     model: Prop<GitView>,
-    copy: super::super::GitCopy,
+    copy: GitCopy,
     filter: Memo<GitGraphFilter>,
     rail_shown: Memo<bool>,
     wide: Memo<bool>,
@@ -1115,7 +1120,7 @@ fn single_row_toolbar(
     has_selection: Memo<bool>,
     blocked: Memo<bool>,
     reload: Signal<u64>,
-    yield_keyboard: Option<octarium_ui_kit::occlusion::KeyboardYield>,
+    yield_keyboard: Option<KeyboardYield>,
 ) -> AnyElement {
     let initial = pane.state().graph_filter;
     let path_text = signal(
@@ -1275,7 +1280,7 @@ fn single_row_toolbar(
             .map(|author| author.name)
             .unwrap_or_else(|| tr(copy, MessageId::GitFilterAuthor))
     });
-    let author_select = style::menu_select(dimension::GIT_GRAPH_FILTER_POPUP)
+    let author_select = style::menu_select(GIT_GRAPH_FILTER_POPUP)
         .align(Align::Start)
         .items(move || {
             let mut items = vec![SelectItem::new("", tr(copy, MessageId::GitFilterAnyAuthor))];
@@ -1551,7 +1556,7 @@ fn single_row_toolbar(
         move || {
             let pane = pane.clone();
             button(ButtonTone::Ghost, ButtonSize::Compact)
-                .h(px(dimension::GIT_FIELD_HEIGHT))
+                .h(px(dimension::DENSE_CONTROL_HEIGHT))
                 .px(px(space::XS))
                 .accessibility_label(move || Some(tr(copy, MessageId::GitFilterClear).into()))
                 .on_press(move || {
@@ -1745,7 +1750,7 @@ fn graph_cell(label: impl Fn() -> String + 'static, width: impl Fn() -> f32 + 's
         .tabular_nums()
 }
 
-fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> impl IntoElement {
+fn graph_columns(columns: Memo<GraphColumns>, copy: GitCopy) -> impl IntoElement {
     let label = move |id| move || tr(copy, id);
     view()
         .h(px(30.0))
@@ -1781,7 +1786,7 @@ fn graph_columns(columns: Memo<GraphColumns>, copy: super::super::GitCopy) -> im
 
 fn graph_subject(
     entry: ReadSignal<LogRow>,
-    tips: Memo<std::collections::HashMap<String, Vec<RefTip>>>,
+    tips: Memo<HashMap<String, Vec<RefTip>>>,
 ) -> impl IntoElement {
     let refs = computed(move || {
         let oid = entry.get().target.commit.oid;
@@ -1856,10 +1861,7 @@ fn paint(row: &LaneRow, merge: bool, head: bool, selected: bool, step: f32) -> P
         }
         .stroke();
     }
-    let node = |p: Painter, radius| {
-        p.begin_path()
-            .arc(origin, center, radius, 0., std::f32::consts::TAU)
-    };
+    let node = |p: Painter, radius| p.begin_path().arc(origin, center, radius, 0., TAU);
     let background: AdaptiveColor = style::color(ColorRole::Pane).into();
     let fill = if merge {
         if dark() {

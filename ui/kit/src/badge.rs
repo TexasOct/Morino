@@ -1,9 +1,10 @@
 //! Unified badges, pills, chips, status dots, and host identity dots.
 
+use nsh_core::prelude::*;
+
 use crate::style::{
     self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, typography, weight,
 };
-use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BadgeTone {
@@ -110,38 +111,6 @@ pub fn context_chip_accent(
     context_chip_with_tone(icon_name, test_id, label, title, ColorRole::Link, true)
 }
 
-/// Borderless tinted reference badge with leading semantic icon (`git-branch`, `cloud`, `tag`).
-pub fn ref_pill(
-    icon_name: &'static str,
-    label: impl Fn() -> String + 'static,
-    role: impl Fn() -> ColorRole + Copy + 'static,
-) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .h(px(20.0))
-        .px(px(6.0))
-        .gap(px(4.0))
-        .rounded(px(shape::CODE))
-        .bg(move || style::tint(role(), 0.16))
-        .text_color(move || style::color(role()))
-        .child(
-            style::icon(icon_name)
-                .size(px(12.0))
-                .flex_none()
-                .text_color(move || style::color(role()))
-                .accessibility_elements_hidden(true),
-        )
-        .child(
-            text(label)
-                .modern_type(typography::SECONDARY)
-                .font_weight(weight::STRONG)
-                .tabular_nums()
-                .truncate(),
-        )
-}
-
 fn author_initials(name: &str) -> String {
     let mut out = String::new();
     for word in name.split_whitespace().take(2) {
@@ -187,21 +156,6 @@ pub fn initials_avatar(name: impl Fn() -> String + Copy + 'static, size: f32) ->
                 .text_color(move || style::color(role()))
                 .accessibility_elements_hidden(true),
         )
-}
-
-/// A chip whose surface and ink carry a caller's identity colour,
-/// such as a Git branch lane or a workspace accent. Layout matches `chip`.
-pub fn lane_chip(role: impl Fn() -> ColorRole + Copy + 'static) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .gap(px(space::XXS))
-        .px(px(space::XS))
-        .py(px(space::XXS))
-        .rounded(px(shape::CONTROL))
-        .bg(move || style::tint(role(), 0.14))
-        .text_color(move || style::color(role()))
 }
 
 /// Small colour dot that marks an identity inside a chip or list row.

@@ -2,14 +2,22 @@
 use nsh_base::SliderValue;
 use nsh_core::prelude::*;
 use octarium_domain::settings::material::MaterialIntensity;
-use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     badge::{BadgeTone, chip},
     control::{slider_bar, switch},
+    style::{
+        self, ColorRole, ModernStyled, space,
+        typography::{KEYBOARD_FAMILY, SETTINGS_NOTE, SETTINGS_TITLE},
+        weight::EMPHASIS,
+    },
 };
 
 use super::panel::SettingsPanel;
+use crate::style::{
+    dimension::{SETTINGS_CHOICES, SETTINGS_ROW_INSET_Y},
+    typography::SETTINGS_ROW,
+};
 
 pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
@@ -23,13 +31,13 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     let change_intensity = panel.clone();
     view()
         .flex_col()
-        .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .modern_type(style::typography::SETTINGS_ROW)
+        .py(px(SETTINGS_ROW_INSET_Y))
+        .modern_type(SETTINGS_ROW)
         .child(
             switch(
                 move || enabled.get(),
                 move || blocked.get(),
-                move || copy.text(T::SettingsMaterial),
+                move || copy.text(MessageId::SettingsMaterial),
                 move |next| {
                     if !blocked.get() {
                         style::animate_disclosure();
@@ -39,9 +47,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
             )
             .disabled_style(|s| s.opacity(1.0))
             .child(
-                text(move || copy.text(T::SettingsMaterial))
-                    .modern_type(style::typography::SETTINGS_TITLE)
-                    .font_weight(style::weight::EMPHASIS),
+                text(move || copy.text(MessageId::SettingsMaterial))
+                    .modern_type(SETTINGS_TITLE)
+                    .font_weight(EMPHASIS),
             ),
         )
         .child(
@@ -56,8 +64,8 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 .style_when(move || !enabled.get(), |s| s.hidden())
                 .opacity(move || if unavailable.get() { 0.4_f32 } else { 1.0 })
                 .child(
-                    text(move || copy.text(T::SettingsMaterialIntensity))
-                        .modern_type(style::typography::SETTINGS_ROW)
+                    text(move || copy.text(MessageId::SettingsMaterialIntensity))
+                        .modern_type(SETTINGS_ROW)
                         .max_w(percentage(0.35)),
                 )
                 .child(
@@ -73,9 +81,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get() || unavailable.get())
                         .accessibility_label(move || {
-                            Some(copy.text(T::SettingsMaterialIntensity).into())
+                            Some(copy.text(MessageId::SettingsMaterialIntensity).into())
                         })
-                        .max_w(px(dimension::SETTINGS_CHOICES))
+                        .max_w(px(SETTINGS_CHOICES))
                         .ml(auto())
                         // Change fires for every drag update, not just pointer release.
                         // Publishing is synchronous; the shared writer coalesces disk I/O.
@@ -107,9 +115,9 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                                     feedback.get().preferences.materials.intensity.percent()
                                 )
                             })
-                            .modern_type(style::typography::SETTINGS_NOTE)
+                            .modern_type(SETTINGS_NOTE)
                             .tabular_nums()
-                            .font_family(style::typography::KEYBOARD_FAMILY)
+                            .font_family(KEYBOARD_FAMILY)
                             .text_color(style::color(ColorRole::Body)),
                         ),
                 ),

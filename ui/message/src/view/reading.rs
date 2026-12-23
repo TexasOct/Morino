@@ -1,8 +1,10 @@
 //! Per-message overrides for technical payloads and local file links.
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography, weight};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 use octarium_ui_text::markdown::reading_styles;
+
+use crate::style::typography::{MOBILE_USER_MESSAGE, TOOL, TOOL_COMMAND};
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
     Some(nsh_core::element::Style::from(style).into())
@@ -18,11 +20,11 @@ pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewSty
             base()
                 .w_full()
                 .min_w(px(0.0))
-                .modern_type(typography::TOOL_COMMAND)
+                .modern_type(TOOL_COMMAND)
                 .text_color(style::color(ColorRole::Body))
                 .gap(px(space::XS)),
         );
-        let heading = || part(base().modern_type(typography::TOOL).m(px(0.0)));
+        let heading = || part(base().modern_type(TOOL).m(px(0.0)));
         styles.heading1 = heading();
         styles.heading2 = heading();
         styles.heading3 = heading();
@@ -38,7 +40,7 @@ pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewSty
         // override wins too (a static transparent part would not clear it).
         styles.code = part(
             base()
-                .modern_type(typography::TOOL_COMMAND)
+                .modern_type(TOOL_COMMAND)
                 .bg(|| AdaptiveColor::TRANSPARENT),
         );
         styles.code_block = part(
@@ -52,13 +54,13 @@ pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewSty
         // Leave code_block_scroll untouched: long code still scrolls locally.
         styles.code_block_code = part(
             base()
-                .modern_type(typography::TOOL_COMMAND)
+                .modern_type(TOOL_COMMAND)
                 .text_color(style::color(ColorRole::Body))
                 .p(px(0.0)),
         );
     } else if user_bubble {
-        let desktop = style::ui_type(typography::USER_MESSAGE);
-        let mobile = style::ui_type(typography::MOBILE_USER_MESSAGE);
+        let desktop = style::ui_type(crate::style::typography::USER_MESSAGE);
+        let mobile = style::ui_type(MOBILE_USER_MESSAGE);
         styles.root = part(
             StyleRefinement::default()
                 .w_full()
@@ -77,7 +79,7 @@ pub(super) fn styles_in_context(compact: bool, user_bubble: bool) -> TextViewSty
                         desktop().line_height
                     })
                 })
-                .font_weight(weight::USER_MESSAGE)
+                .font_weight(crate::style::weight::USER_MESSAGE)
                 .text_color(style::color(ColorRole::Text))
                 .gap(px(0.0)),
         );

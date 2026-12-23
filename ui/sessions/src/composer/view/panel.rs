@@ -1,16 +1,28 @@
 //! One retained session editor; bounded content and always-visible actions.
+use std::{cell::RefCell, rc::Rc};
+
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiValue},
+};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension};
 
 #[cfg(test)]
 use super::source_editor::native_textarea_height;
 use super::{
-    SourceEditor, SourceEditorEvent, composer_column, composer_surface,
-    composer_textarea_height as textarea_height, composer_toolbar,
-    source_editor::source_editor_with_ref,
+    ComposerCardRef, ComposerFeedback, ComposerOptions, ComposerPaneActive, ComposerShortcuts,
+    SourceEditor, SourceEditorEvent, composer_column, composer_surface, composer_textarea_height,
+    composer_toolbar, layout::ComposerDensityHost, source_editor::source_editor_with_ref,
 };
-use crate::composer::state::Composer;
+use crate::{
+    composer::state::Composer,
+    style::{
+        dimension::{COMPOSER_HINT_INSET_X, COMPOSER_WRAP_INSET_TOP},
+        shape::{COMPOSER, MOBILE_COMPOSER},
+        typography::COMPOSER_HINT,
+    },
+};
 
 /// The composer: its floating reading controls, bounded shelf, slash menu and
 /// the retained native editor with Stop/Send and the stream’s jump-to-latest action.
@@ -19,10 +31,10 @@ pub fn panel<R: IntoElement>(
     reading_action: R,
     available_height: Signal<f32>,
     short: Memo<bool>,
-    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
-    options: super::ComposerOptions,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
+    options: ComposerOptions,
 ) -> impl IntoElement {
-    let density_host = super::layout::ComposerDensityHost::new();
+    let density_host = ComposerDensityHost::new();
     provide_context(density_host);
     let controls = super::controls::controls(state.clone(), available_height, copy);
     let settings = super::selectors::toolbar(state.clone(), copy);
@@ -31,9 +43,9 @@ pub fn panel<R: IntoElement>(
     let reading_controls = floating_anchor()
         .left(px(dimension::READING_INSET_X))
         .max_w(percentage(0.42))
-        .style_when(style::is_mobile_composer, |s| s.hidden())
+        .style_when(crate::style::is_mobile_composer, |s| s.hidden())
         .child(super::selectors::agent_selector(state.clone(), copy));
-    let pane_active = use_context::<super::ComposerPaneActive>();
+    let pane_active = use_context::<ComposerPaneActive>();
     let pane_focused = move || pane_active.is_none_or(|active| active.0.get());
     let focused = computed(pane_focused);
     let mobile_meter_current = state.current();
@@ -84,7 +96,7 @@ pub fn panel<R: IntoElement>(
             MessageId::SessionSendAccessibility
         }
     });
-    let paste_notify = use_context::<super::ComposerFeedback>();
+    let paste_notify = use_context::<ComposerFeedback>();
     let delivery_hint = state.clone();
     let deferred_hint = state.clone();
     let stop_gate = state.clone();
@@ -98,14 +110,14 @@ pub fn panel<R: IntoElement>(
             .with(|current| current.as_ref().is_some_and(|row| row.stop.visible))
     });
     let show_stop = computed(move || {
-        if style::is_mobile_composer() {
+        if crate::style::is_mobile_composer() {
             stop_visible.get() && send_disabled.get() && !sending.get()
         } else {
             stop_visible.get()
         }
     });
     let show_send = computed(move || {
-        if style::is_mobile_composer() {
+        if crate::style::is_mobile_composer() {
             !show_stop.get()
         } else {
             true
@@ -128,8 +140,8 @@ pub fn panel<R: IntoElement>(
     });
     let queue = state.clone();
     let stop = state;
-    if let Some(notify) = use_context::<super::ComposerFeedback>() {
-        let previous = std::cell::RefCell::new(None);
+    if let Some(notify) = use_context::<ComposerFeedback>() {
+        let previous = RefCell::new(None);
         effect(move || {
             let next = status.current().get().and_then(|row| {
                 // Suppress transient disconnect/settings notices while automatic recovery
@@ -171,7 +183,7 @@ pub fn panel<R: IntoElement>(
     // Size only this retained host; never remount it for a compact/short layout.
     // The advertised tray keeps its own viewport and the actions never shrink.
     let textarea = computed(move || {
-        textarea_height(
+        composer_textarea_height(
             measurement.native_measure(),
             // This composer measures the room its own host gives it, never the
             // window report.
@@ -183,7 +195,7 @@ pub fn panel<R: IntoElement>(
                 + toolbar_extra.get(),
         )
     });
-    let card_ref = use_context::<super::ComposerCardRef>()
+    let card_ref = use_context::<ComposerCardRef>()
         .map(|card| card.0)
         .unwrap_or_else(element_ref);
     let editor_ref = element_ref();
@@ -205,9 +217,9 @@ pub fn panel<R: IntoElement>(
             card_ref,
             || {
                 if style::is_mobile_layout() {
-                    style::shape::MOBILE_COMPOSER
+                    MOBILE_COMPOSER
                 } else {
-                    style::shape::COMPOSER
+                    COMPOSER
                 }
             },
             move || {
@@ -217,9 +229,9 @@ pub fn panel<R: IntoElement>(
                 let paste_notify = paste_notify.clone();
                 source_editor_with_ref(
                     SourceEditor {
-                        proposal: std::rc::Rc::new(move || proposal.editor_proposal()),
-                        completion: std::rc::Rc::new(move || completion_policy.completion_policy()),
-                        event: std::rc::Rc::new(move |event| match event {
+                        proposal: Rc::new(move || proposal.editor_proposal()),
+                        completion: Rc::new(move || completion_policy.completion_policy()),
+                        event: Rc::new(move |event| match event {
                             SourceEditorEvent::AttachmentPaste(paste) => {
                                 super::attachments::pasted(
                                     &events,
@@ -252,7 +264,7 @@ pub fn panel<R: IntoElement>(
                 .child(settings)
                 .child(when(
                     move || {
-                        !style::is_mobile_composer()
+                        !crate::style::is_mobile_composer()
                             || mobile_meter_current.with(|row| {
                                 row.as_ref()
                                     .and_then(|row| row.composer.context_usage)
@@ -281,7 +293,7 @@ pub fn panel<R: IntoElement>(
                             .hint(hint_label)
                             .tooltip(octarium_ui_kit::menu::tooltip(hint_label))
                             .child(
-                                style::stop_action()
+                                crate::style::stop_action()
                                     .accessibility_label(move || {
                                         Some(
                                             super::tr(
@@ -303,7 +315,7 @@ pub fn panel<R: IntoElement>(
                     },
                 ))
                 .child(
-                    style::composer_send_action(send_disabled, sending, focused)
+                    crate::style::composer_send_action(send_disabled, sending, focused)
                         .style_when(move || !show_send.get(), |s| s.hidden())
                         .accessibility_label(move || {
                             Some(super::tr(copy, send_label.get(), &[]).into())
@@ -319,7 +331,7 @@ pub fn panel<R: IntoElement>(
                         }),
                 ),
         );
-    let shortcuts = use_context::<super::ComposerShortcuts>();
+    let shortcuts = use_context::<ComposerShortcuts>();
     composer_column()
         .child(reading_controls)
         .child(reading_action)
@@ -352,7 +364,7 @@ pub fn panel<R: IntoElement>(
                         if deferred_hint.deferred_after_turn_pending() {
                             return super::tr(copy, MessageId::SessionDeferredSendHint, &[]);
                         }
-                        let shortcut = shortcuts.and_then(super::ComposerShortcuts::hint);
+                        let shortcut = shortcuts.and_then(ComposerShortcuts::hint);
                         let row = delivery_hint.current().get();
                         let mode = row.as_ref().and_then(|row| row.composer.mode);
                         let defer = row
@@ -366,7 +378,7 @@ pub fn panel<R: IntoElement>(
                                 Some(hint) => super::tr(
                                     copy,
                                     MessageId::SessionShortcutQueueHint,
-                                    &[("shortcut", octarium_i18n::message::UiValue::Text(hint))],
+                                    &[("shortcut", UiValue::Text(hint))],
                                 ),
                                 None => super::tr(copy, MessageId::SessionQueueSubmitHint, &[]),
                             },
@@ -374,7 +386,7 @@ pub fn panel<R: IntoElement>(
                                 Some(hint) => super::tr(
                                     copy,
                                     MessageId::SessionShortcutSendHint,
-                                    &[("shortcut", octarium_i18n::message::UiValue::Text(hint))],
+                                    &[("shortcut", UiValue::Text(hint))],
                                 ),
                                 None => super::tr(copy, MessageId::SessionExplicitSendHint, &[]),
                             },
@@ -385,19 +397,19 @@ pub fn panel<R: IntoElement>(
                                 Some(hint) => super::tr(
                                     copy,
                                     MessageId::SessionShortcutSendHint,
-                                    &[("shortcut", octarium_i18n::message::UiValue::Text(hint))],
+                                    &[("shortcut", UiValue::Text(hint))],
                                 ),
                                 None => super::tr(copy, MessageId::SessionExplicitSendHint, &[]),
                             },
                             None => super::tr(copy, MessageId::SessionWaitForTurnHint, &[]),
                         }
                     })
-                    .modern_type(typography::COMPOSER_HINT)
+                    .modern_type(COMPOSER_HINT)
                     .truncate()
                     .opacity(move || if pane_focused() { 1.0_f32 } else { 0.0 })
                     .accessibility_elements_hidden(move || !pane_focused())
                     .text_color(style::color(ColorRole::Quiet))
-                    .mx(px(dimension::COMPOSER_HINT_INSET_X)),
+                    .mx(px(COMPOSER_HINT_INSET_X)),
                 ),
         )
 }
@@ -413,7 +425,7 @@ fn centered_anchor() -> nsh_core::element::View {
             } else {
                 dimension::COMPOSER_ACTION
             };
-            px(-(action + dimension::COMPOSER_WRAP_INSET_TOP))
+            px(-(action + COMPOSER_WRAP_INSET_TOP))
         })
         .items_center()
         .justify_center()
@@ -431,7 +443,7 @@ fn floating_anchor() -> nsh_core::element::View {
             } else {
                 dimension::COMPOSER_ACTION
             };
-            px(-(action + dimension::COMPOSER_WRAP_INSET_TOP))
+            px(-(action + COMPOSER_WRAP_INSET_TOP))
         })
         .z_index(1)
 }
@@ -446,9 +458,10 @@ fn record_height(target: Signal<f32>, bounds: &Bounds<Points>) {
 #[cfg(test)]
 mod tests {
     //! Presentation budgets must not collapse the retained native editor.
-    use octarium_ui_kit::style::dimension;
 
-    use super::{native_textarea_height, textarea_height};
+    use octarium_ui_kit::design::breakpoint::SHORT_HEIGHT;
+
+    use super::{composer_textarea_height, native_textarea_height};
     use crate::composer::protocol::EditorMeasure;
 
     fn measured(height: f32) -> Option<EditorMeasure> {
@@ -461,20 +474,22 @@ mod tests {
 
     mod agent {
         //! Mount the real Agent selector inside its floating reading chip.
-        use std::{cell::RefCell, collections::HashMap, rc::Rc};
+        use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
         use nsh_core::{
             ApproxTextEngine, Core, MountItem, NodeId, Points, Size, element::Root, prelude::*,
         };
         use octarium_api::{
             BackendId, ServiceId, SessionKey, WorkspaceKey,
-            commands::SettingsIntent,
+            commands::{ModelChoice, SettingsIntent, ThinkingChoice},
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };
         use octarium_domain::{
             RuntimeState, SessionId,
             workspace::{ProjectId, WorkspaceId},
         };
+        use octarium_i18n::I18n;
+        use octarium_ui_kit::style::MobileSurface;
 
         use super::super::floating_anchor;
         use crate::{
@@ -524,7 +539,7 @@ mod tests {
                 permission_timeout: None,
                 history_error: None,
             });
-            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            let settings = Arc::make_mut(&mut row.session_settings);
             settings.target = Some(AgentTarget {
                 service: service.clone(),
                 session: key.clone(),
@@ -532,10 +547,7 @@ mod tests {
                 generation: None,
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new(&format!(
-                    "/{backend}"
-                )))
-                .unwrap(),
+                project: ProjectId::from_persisted_path(Path::new(&format!("/{backend}"))).unwrap(),
             });
             settings.agent = Some(SettingControl::new("Pi", true, choices));
             settings.enabled = true;
@@ -554,7 +566,7 @@ mod tests {
                 Rc::new(|| {}),
             );
             let copy = signal_with(
-                Rc::new(RefCell::new(octarium_i18n::I18n::new(Default::default()))),
+                Rc::new(RefCell::new(I18n::new(Default::default()))),
                 SignalEquals::Never,
             )
             .read_only();
@@ -608,7 +620,7 @@ mod tests {
                 permission_timeout: None,
                 history_error: None,
             });
-            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            let settings = Arc::make_mut(&mut row.session_settings);
             settings.target = Some(AgentTarget {
                 service: service.clone(),
                 session: key.clone(),
@@ -616,7 +628,7 @@ mod tests {
                 generation: None,
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new("/toolbar")).unwrap(),
+                project: ProjectId::from_persisted_path(Path::new("/toolbar")).unwrap(),
             });
             settings.enabled = true;
             settings.model = Some(model_control("Model B", "model-b"));
@@ -633,7 +645,7 @@ mod tests {
             TOOLBAR_MODEL.with(|slot| *slot.borrow_mut() = Some(model));
             let composer = Composer::new(model, signal(Some(key)), None, Rc::new(|| {}));
             let copy = signal_with(
-                Rc::new(RefCell::new(octarium_i18n::I18n::new(Default::default()))),
+                Rc::new(RefCell::new(I18n::new(Default::default()))),
                 SignalEquals::Never,
             )
             .read_only();
@@ -654,9 +666,7 @@ mod tests {
             let mut choice = SettingChoice::new(
                 format!("session-model-option-{id}"),
                 label,
-                SettingAction::Settings(SettingsIntent::Model(
-                    octarium_api::commands::ModelChoice::new("codex", id),
-                )),
+                SettingAction::Settings(SettingsIntent::Model(ModelChoice::new("codex", id))),
             );
             choice.selected = true;
             SettingControl::new(label, true, vec![choice])
@@ -669,9 +679,9 @@ mod tests {
                     let mut choice = SettingChoice::new(
                         format!("session-thinking-option-{level}"),
                         *level,
-                        SettingAction::Settings(SettingsIntent::Thinking(
-                            octarium_api::commands::ThinkingChoice(level.to_string()),
-                        )),
+                        SettingAction::Settings(SettingsIntent::Thinking(ThinkingChoice(
+                            level.to_string(),
+                        ))),
                     );
                     choice.selected = *level == selected;
                     choice
@@ -727,8 +737,7 @@ mod tests {
                     let model = TOOLBAR_MODEL
                         .with(|slot| slot.borrow().as_ref().copied().expect("toolbar model"));
                     model.update(|model| {
-                        let settings =
-                            std::sync::Arc::make_mut(&mut model.sessions[0].session_settings);
+                        let settings = Arc::make_mut(&mut model.sessions[0].session_settings);
                         settings.model = Some(model_control("Model A", "model-a"));
                         settings.thinking =
                             Some(thinking_control("Balanced", &["Balanced", "Deep"]));
@@ -845,7 +854,7 @@ mod tests {
 
         #[component]
         fn BrandedAgentPillFixture() -> impl IntoElement {
-            provide_context(octarium_ui_kit::style::MobileSurface(computed(|| false)));
+            provide_context(MobileSurface(computed(|| false)));
             let mut pi = SettingChoice::new(
                 "session-agent-option-pi",
                 "Pi",
@@ -977,8 +986,9 @@ mod tests {
     #[test]
     fn native_wrapper_preserves_total_budget_and_asymmetric_insets() {
         assert_eq!(
-            dimension::COMPOSER_NATIVE_TOP + dimension::COMPOSER_INSET_BOTTOM,
-            dimension::COMPOSER_INSET_TOP
+            crate::style::dimension::COMPOSER_NATIVE_TOP
+                + crate::style::dimension::COMPOSER_INSET_BOTTOM,
+            crate::style::dimension::COMPOSER_INSET_TOP
         );
         for height in [
             0.0,
@@ -992,10 +1002,11 @@ mod tests {
         ] {
             for short in [false, true] {
                 for extras in [0.0, 64.0, 180.0] {
-                    let total = textarea_height(measured(100.0), Some(height), short, extras);
+                    let total =
+                        composer_textarea_height(measured(100.0), Some(height), short, extras);
                     let native = native_textarea_height(total);
                     assert!(native.is_finite() && native >= 0.0);
-                    assert_eq!(native + dimension::COMPOSER_NATIVE_TOP, total);
+                    assert_eq!(native + crate::style::dimension::COMPOSER_NATIVE_TOP, total);
                     assert!(native >= 31.0);
                 }
             }
@@ -1004,18 +1015,22 @@ mod tests {
         assert_eq!(native_textarea_height(-1.0), 0.0);
         assert_eq!(
             native_textarea_height(66.0),
-            66.0 - dimension::COMPOSER_NATIVE_TOP
+            66.0 - crate::style::dimension::COMPOSER_NATIVE_TOP
         );
     }
     #[test]
     fn measured_native_content_grows_shrinks_and_caps_without_fake_line_counts() {
-        let measure = |content| textarea_height(measured(content), Some(900.0), false, 15.0);
+        let measure =
+            |content| composer_textarea_height(measured(content), Some(900.0), false, 15.0);
         let small = measure(38.0);
         let wrapped = measure(118.0);
         let capped = measure(800.0);
         assert!(small < wrapped && wrapped < capped);
-        assert_eq!(wrapped, 118.0 + dimension::COMPOSER_NATIVE_TOP);
-        assert_eq!(capped, dimension::COMPOSER_TEXTAREA_MAX);
+        assert_eq!(
+            wrapped,
+            118.0 + crate::style::dimension::COMPOSER_NATIVE_TOP
+        );
+        assert_eq!(capped, crate::style::dimension::COMPOSER_TEXTAREA_MAX);
         assert_eq!(
             measure(38.0),
             small,
@@ -1023,8 +1038,8 @@ mod tests {
         );
         for invalid in [None, measured(f32::NAN), measured(-1.0)] {
             assert_eq!(
-                textarea_height(invalid, Some(900.0), false, 0.0),
-                dimension::COMPOSER_LINE_MIN
+                composer_textarea_height(invalid, Some(900.0), false, 0.0),
+                crate::style::dimension::COMPOSER_LINE_MIN
             );
         }
     }
@@ -1032,7 +1047,7 @@ mod tests {
     #[test]
     fn first_line_snaps_to_the_theme_line_box() {
         let size = |minimum_height| {
-            textarea_height(
+            composer_textarea_height(
                 Some(EditorMeasure {
                     width: 400.0,
                     height: minimum_height,
@@ -1046,8 +1061,8 @@ mod tests {
         // AppKit observes 31 for a Latin-only face and 35 when CJK falls back to a
         // taller line fragment. Both single lines use the theme line box, so
         // typing the first glyph never changes the composer height.
-        assert_eq!(size(31.0), dimension::COMPOSER_LINE_MIN);
-        assert_eq!(size(35.0), dimension::COMPOSER_LINE_MIN);
+        assert_eq!(size(31.0), crate::style::dimension::COMPOSER_LINE_MIN);
+        assert_eq!(size(35.0), crate::style::dimension::COMPOSER_LINE_MIN);
         assert_eq!(size(31.0), size(35.0));
     }
 
@@ -1097,30 +1112,31 @@ mod tests {
     #[test]
     fn short_textarea_reserves_measured_attachments_queue_and_keeps_one_native_line() {
         for height in [0.0, 64.0, 120.0, 180.0, 240.0, 400.0, 599.0] {
-            let bare = textarea_height(measured(900.0), Some(height), true, 15.0);
-            let attachments = textarea_height(measured(900.0), Some(height), true, 79.0);
-            let queue_and_attachments = textarea_height(measured(900.0), Some(height), true, 179.0);
-            assert!((32.0..=dimension::COMPOSER_TEXTAREA_MAX).contains(&bare));
+            let bare = composer_textarea_height(measured(900.0), Some(height), true, 15.0);
+            let attachments = composer_textarea_height(measured(900.0), Some(height), true, 79.0);
+            let queue_and_attachments =
+                composer_textarea_height(measured(900.0), Some(height), true, 179.0);
+            assert!((32.0..=crate::style::dimension::COMPOSER_TEXTAREA_MAX).contains(&bare));
             assert!(queue_and_attachments <= attachments && attachments <= bare);
-            assert!(bare <= textarea_height(measured(900.0), Some(height), false, 15.0));
+            assert!(bare <= composer_textarea_height(measured(900.0), Some(height), false, 15.0));
         }
         assert_eq!(
-            textarea_height(measured(900.0), Some(0.0), true, 100.0),
+            composer_textarea_height(measured(900.0), Some(0.0), true, 100.0),
             32.0
         );
         assert!(
-            textarea_height(measured(900.0), Some(599.0), true, 15.0)
-                > textarea_height(measured(900.0), Some(599.0), true, 79.0)
+            composer_textarea_height(measured(900.0), Some(599.0), true, 15.0)
+                > composer_textarea_height(measured(900.0), Some(599.0), true, 79.0)
         );
     }
 
     #[test]
     fn textarea_height_respects_thirty_percent_and_240_cap_across_short_panes() {
         for height in [220.0, 400.0, 600.0, 900.0] {
-            let short = height <= octarium_ui_kit::design::breakpoint::SHORT_HEIGHT;
-            let bare = textarea_height(measured(900.0), Some(height), short, 0.0);
+            let short = height <= SHORT_HEIGHT;
+            let bare = composer_textarea_height(measured(900.0), Some(height), short, 0.0);
             let ceiling = (height * 0.30)
-                .min(dimension::COMPOSER_TEXTAREA_MAX)
+                .min(crate::style::dimension::COMPOSER_TEXTAREA_MAX)
                 .max(32.0);
             assert!(
                 bare <= ceiling + 0.01,
@@ -1130,14 +1146,14 @@ mod tests {
             assert!(bare.is_finite());
         }
         assert_eq!(
-            textarea_height(measured(900.0), Some(500.0), true, 0.0),
+            composer_textarea_height(measured(900.0), Some(500.0), true, 0.0),
             150.0,
             "500pt * 0.30 = 150pt cap"
         );
     }
 
     mod composer_layout_metrics {
-        use std::{cell::RefCell, collections::HashMap, rc::Rc};
+        use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
         use nsh_core::{
             ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
@@ -1146,14 +1162,16 @@ mod tests {
         use octarium_api::{
             BackendId, ServiceId, SessionKey, WorkspaceKey,
             commands::{ModelChoice, PromptMode, SettingsIntent, ThinkingChoice},
+            identity::RuntimeLease,
             snapshots::{SettingAction, SettingChoice, SettingControl},
         };
         use octarium_domain::{
             RuntimeState, SessionId,
-            session::DraftMode,
+            session::{DraftMode, settings::SessionOptionChange},
             workspace::{ProjectId, WorkspaceId},
         };
         use octarium_i18n::{I18n, message::MessageId};
+        use octarium_ui_kit::style::MobileSurface;
 
         use crate::{
             composer::{
@@ -1165,7 +1183,7 @@ mod tests {
             controller::{
                 AgentIntent, AgentTarget, DecisionIntent, DiscoveryIntent, RemoveAttachment,
                 SendIntent, SettingsInput, SettingsSlot, SettingsSubmission, StopIntent,
-                StopTarget,
+                StopTarget, mailbox::Watermarks,
             },
             reading::row::{RowRecord, SessionRow},
         };
@@ -1256,9 +1274,9 @@ mod tests {
             let mut choice = SettingChoice::new(
                 "session-options-default",
                 selected,
-                SettingAction::Settings(SettingsIntent::Option(
-                    octarium_domain::session::settings::SessionOptionChange::new("mode", "default"),
-                )),
+                SettingAction::Settings(SettingsIntent::Option(SessionOptionChange::new(
+                    "mode", "default",
+                ))),
             );
             choice.selected = true;
             SettingControl::new(selected, true, vec![choice])
@@ -1303,14 +1321,14 @@ mod tests {
             row.stop.enabled = true;
             row.composer.mode = Some(PromptMode::Prompt);
             row.queue.target = Some(StopTarget {
-                lease: octarium_api::identity::RuntimeLease {
+                lease: RuntimeLease {
                     service: service.clone(),
                     session: key.clone(),
                     generation: 1,
                 },
                 incarnation: 1,
             });
-            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            let settings = Arc::make_mut(&mut row.session_settings);
             settings.target = Some(AgentTarget {
                 service: service.clone(),
                 session: key.clone(),
@@ -1318,8 +1336,7 @@ mod tests {
                 generation: Some(1),
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new("/composer-a3"))
-                    .unwrap(),
+                project: ProjectId::from_persisted_path(Path::new("/composer-a3")).unwrap(),
             });
             settings.enabled = true;
             settings.model = Some(make_model_control("Sonnet", "sonnet"));
@@ -1610,18 +1627,18 @@ mod tests {
             let mut model_a = SettingChoice::new(
                 "session-model-option-a",
                 "Model A",
-                SettingAction::Settings(SettingsIntent::Model(
-                    octarium_api::commands::ModelChoice::new("provider", "model-a"),
-                )),
+                SettingAction::Settings(SettingsIntent::Model(ModelChoice::new(
+                    "provider", "model-a",
+                ))),
             );
             model_a.group = Some("Group A".into());
             model_a.selected = true;
             let mut model_b = SettingChoice::new(
                 "session-model-option-b",
                 "Model B",
-                SettingAction::Settings(SettingsIntent::Model(
-                    octarium_api::commands::ModelChoice::new("provider", "model-b"),
-                )),
+                SettingAction::Settings(SettingsIntent::Model(ModelChoice::new(
+                    "provider", "model-b",
+                ))),
             );
             model_b.group = Some("Group B".into());
 
@@ -1631,9 +1648,9 @@ mod tests {
                     let mut c = SettingChoice::new(
                         format!("session-thinking-option-{level}"),
                         level,
-                        SettingAction::Settings(SettingsIntent::Thinking(
-                            octarium_api::commands::ThinkingChoice(level.to_owned()),
-                        )),
+                        SettingAction::Settings(SettingsIntent::Thinking(ThinkingChoice(
+                            level.to_owned(),
+                        ))),
                     );
                     c.selected = level == "High";
                     c
@@ -1643,22 +1660,22 @@ mod tests {
             let mut mode_plan = SettingChoice::new(
                 "session-options-plan",
                 "Plan",
-                SettingAction::Settings(SettingsIntent::Option(
-                    octarium_domain::session::settings::SessionOptionChange::new("mode", "plan"),
-                )),
+                SettingAction::Settings(SettingsIntent::Option(SessionOptionChange::new(
+                    "mode", "plan",
+                ))),
             );
             mode_plan.group = Some("Mode".into());
             let mut mode_build = SettingChoice::new(
                 "session-options-build",
                 "Build",
-                SettingAction::Settings(SettingsIntent::Option(
-                    octarium_domain::session::settings::SessionOptionChange::new("mode", "build"),
-                )),
+                SettingAction::Settings(SettingsIntent::Option(SessionOptionChange::new(
+                    "mode", "build",
+                ))),
             );
             mode_build.group = Some("Mode".into());
             mode_build.selected = true;
 
-            let settings = std::sync::Arc::make_mut(&mut row.session_settings);
+            let settings = Arc::make_mut(&mut row.session_settings);
             settings.target = Some(AgentTarget {
                 service: service.clone(),
                 session: key.clone(),
@@ -1666,8 +1683,7 @@ mod tests {
                 generation: Some(1),
                 revision: 1,
                 connection: 1,
-                project: ProjectId::from_persisted_path(std::path::Path::new("/mobile-composer"))
-                    .unwrap(),
+                project: ProjectId::from_persisted_path(Path::new("/mobile-composer")).unwrap(),
             });
             settings.enabled = true;
             settings.agent = Some(SettingControl::new("Pi", true, vec![pi]));
@@ -1706,7 +1722,7 @@ mod tests {
             .read_only();
             STATE.with(|slot| *slot.borrow_mut() = Some((model, port)));
             MOBILE_COMPOSER.with(|slot| *slot.borrow_mut() = Some(composer.clone()));
-            provide_context(octarium_ui_kit::style::MobileSurface(computed(|| true)));
+            provide_context(MobileSurface(computed(|| true)));
             view()
                 .flex_col()
                 .w_full()
@@ -1722,7 +1738,7 @@ mod tests {
                     signal(700.0),
                     computed(|| false),
                     copy,
-                    crate::composer::view::ComposerOptions {
+                    ComposerOptions {
                         ui_font_family: computed(|| None),
                         focus: None,
                     },
@@ -1828,7 +1844,7 @@ mod tests {
             let ack = composer.clone();
             ACTION.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || {
-                    ack.observe_watermarks(crate::controller::mailbox::Watermarks {
+                    ack.observe_watermarks(Watermarks {
                         settings,
                         ..Default::default()
                     });
@@ -1842,13 +1858,12 @@ mod tests {
             ACTION.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || {
                     model.update(|model| {
-                        let control =
-                            std::sync::Arc::make_mut(&mut model.sessions[0].session_settings)
-                                .thinking
-                                .as_mut()
-                                .unwrap();
+                        let control = Arc::make_mut(&mut model.sessions[0].session_settings)
+                            .thinking
+                            .as_mut()
+                            .unwrap();
                         control.value = "Low".into();
-                        for choice in std::sync::Arc::make_mut(&mut control.choices) {
+                        for choice in Arc::make_mut(&mut control.choices) {
                             choice.selected = choice.label == "Low";
                         }
                     });
@@ -1871,7 +1886,7 @@ mod tests {
             ACTION.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || {
                     model.update(|model| {
-                        std::sync::Arc::make_mut(&mut model.sessions[0].session_settings).status =
+                        Arc::make_mut(&mut model.sessions[0].session_settings).status =
                             "Rejected".into();
                     });
                 }));
@@ -1943,11 +1958,11 @@ mod tests {
             ACTION.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || {
                     use crate::composer::protocol::{
-                        EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection,
+                        EditorEvent, EditorSnapshot, EventKind, Selection,
                     };
                     let proposal = adopt_composer.editor_proposal().unwrap();
                     adopt_composer.editor_event(&EditorEvent {
-                        kind: EditorKind::Adopted,
+                        kind: EventKind::Adopted,
                         request_id: Some(proposal.request.request_id),
                         source: Some(proposal.source.clone()),
                         authority_request: Some(proposal.authority_request),
@@ -1959,7 +1974,7 @@ mod tests {
                         marked: false,
                     });
                     adopt_composer.editor_event(&EditorEvent {
-                        kind: EditorKind::Changed,
+                        kind: EventKind::Changed,
                         request_id: Some(proposal.request.request_id),
                         source: Some(proposal.source),
                         authority_request: Some(proposal.authority_request),
@@ -1993,14 +2008,14 @@ mod tests {
             ACTION.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || {
                     use crate::composer::protocol::{
-                        EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection,
+                        EditorEvent, EditorSnapshot, EventKind, Selection,
                     };
                     model.update(|s| {
                         s.sessions[0].stop.visible = false;
                     });
                     let proposal = composer.editor_proposal().unwrap();
                     composer.editor_event(&EditorEvent {
-                        kind: EditorKind::Changed,
+                        kind: EventKind::Changed,
                         request_id: Some(proposal.request.request_id),
                         source: Some(proposal.source),
                         authority_request: Some(proposal.authority_request),

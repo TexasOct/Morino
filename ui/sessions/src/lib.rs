@@ -21,6 +21,7 @@ pub mod plugin;
 pub mod reading;
 pub mod runtime;
 pub mod store;
+pub mod style;
 pub mod subagents;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod surface;

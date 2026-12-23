@@ -1,3 +1,9 @@
+use nsh_base::{ButtonElement, MenuItemElement};
+
+use crate::{
+    button::{ButtonSize, ButtonTone},
+    dialog::DialogAction,
+};
 mod presets;
 mod scroll;
 
@@ -68,7 +74,6 @@ fn StateFixture() -> impl IntoElement {
                 .child(text("Dark")),
         )
         .child(tab_close().accessibility_label("Close tab"))
-        .child(send_action().accessibility_label("Send"))
         .child(icon_action("plus").accessibility_label("Icon action"))
         .child(label_action("plus").accessibility_label("Label action"))
         .child(
@@ -131,14 +136,12 @@ fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
         Points(shape::SEGMENTED)
     );
     let selected = styles[&labels["Selected tab"]].background_color;
-    let send = styles[&labels["Send"]].background_color;
     assert_ne!(selected, nsh_core::Color::TRANSPARENT);
     for label in [
         "Selected tab",
         "Idle tab",
         "Selected segment",
         "Idle segment",
-        "Send",
     ] {
         core.set_states(labels[label], nsh_core::tailwind::state::HOVERED);
     }
@@ -156,7 +159,6 @@ fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
             nsh_core::Color::TRANSPARENT
         );
     }
-    assert_ne!(styles[&labels["Send"]].background_color, send);
 }
 
 #[component]
@@ -358,7 +360,6 @@ fn buttons_and_selectors_never_draw_focus_outlines_or_take_focus_stops() {
         "Close tab",
         "Selected file",
         "Selected card",
-        "Send",
         "Icon action",
         "Label action",
     ] {
@@ -563,9 +564,9 @@ fn status_kinds_map_only_to_real_semantic_roles() {
 
 #[test]
 fn every_new_recipe_has_the_published_additive_signature() {
-    let _: fn() -> nsh_base::ButtonElement = tab;
-    let _: fn() -> nsh_base::ButtonElement = tab_close;
-    let _: fn(&str) -> nsh_base::ButtonElement = segmented_option;
+    let _: fn() -> ButtonElement = tab;
+    let _: fn() -> ButtonElement = tab_close;
+    let _: fn(&str) -> ButtonElement = segmented_option;
     fn published_status_recipe<F, E>(_: F)
     where
         F: Fn(Memo<StatusLight>) -> E,
@@ -573,13 +574,11 @@ fn every_new_recipe_has_the_published_additive_signature() {
     {
     }
     published_status_recipe(status_light);
-    let _: fn() -> nsh_base::ButtonElement = send_action;
-    let _: fn() -> nsh_base::ButtonElement = stop_action;
     let _: fn(&str) -> Svg = icon;
-    let _: fn(&str) -> nsh_base::ButtonElement = icon_action;
-    let _: fn(&str) -> nsh_base::ButtonElement = label_action;
-    let _: fn() -> nsh_base::MenuItemElement = picker_option;
-    let _: fn() -> nsh_base::ButtonElement = selectable_card;
+    let _: fn(&str) -> ButtonElement = icon_action;
+    let _: fn(&str) -> ButtonElement = label_action;
+    let _: fn() -> MenuItemElement = picker_option;
+    let _: fn() -> ButtonElement = selectable_card;
     let _: fn(&str, &str, &str) -> View = empty_state;
     let _: fn() -> View = row;
     let _: fn() -> View = files_tree_row;
@@ -597,8 +596,6 @@ fn every_new_recipe_has_the_published_additive_signature() {
         let _ = tab_close().into_element();
         let _ = segmented_option("files").into_element();
         let _ = status_light(computed(|| StatusLight::Running)).into_element();
-        let _ = send_action().into_element();
-        let _ = stop_action().into_element();
         let _ = sidebar_heading_text(String::from("caller-owned copy")).into_element();
         let _ = kbd(SharedString::from("caller-owned binding")).into_element();
     });
@@ -794,16 +791,9 @@ fn kit_primitives_and_presets_resolve_cleanly() {
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
     let (owner, ()) = nsh_core::element::reactive::create_root(|| {
-        let _ = crate::surface::composer_column().into_element();
-        let _ = crate::surface::composer_frame().into_element();
         let _ = crate::surface::sidebar_group_card(|| true).into_element();
         let _ = crate::surface::sidebar_group_card(|| false).into_element();
-        let _ = view().composer_card_surface().into_element();
-        let _ = crate::button::pill_button(
-            crate::button::ButtonTone::Primary,
-            crate::button::ButtonSize::Dense,
-        )
-        .into_element();
+        let _ = crate::button::pill_button(ButtonTone::Primary, ButtonSize::Dense).into_element();
         assert_ne!(wash_surface().light, tile_surface().light);
         assert_ne!(line_border().dark, wash_surface().dark);
         assert_eq!(composer_shadows().len(), 2);
@@ -884,324 +874,38 @@ fn region_divider_reserves_space_without_painting_a_line() {
 }
 
 #[test]
-fn canvas_fade_fill_matches_solid_canvas_and_blends_vibrancy_over_shell() {
-    use octarium_domain::settings::appearance::ThemePreset;
-
-    let blend = |fg: u32, bg: u32, alpha: f32| -> u32 {
-        let ch = |shift: u32| -> u32 {
-            let f = ((fg >> shift) & 0xff) as f32;
-            let b = ((bg >> shift) & 0xff) as f32;
-            (f * alpha + b * (1.0 - alpha) + 0.5).clamp(0.0, 255.0) as u32
-        };
-        (ch(16) << 16) | (ch(8) << 8) | ch(0)
+fn reading_fading_edge_sets_native_scroll_behavior_lengths() {
+    let expected = nsh_core::FadingEdge {
+        start: Points(dimension::READING_FADE_TOP),
+        end: Points(dimension::READING_FADE_BOTTOM),
     };
-
-    for preset in ThemePreset::ALL {
-        let solid = crate::design::surfaces::canvas_fade_fill(Some(preset), SurfaceMode::Solid);
-        let solid_canvas = crate::design::surfaces::palette_for(
-            Some(preset),
-            SurfaceMode::Solid,
-            SurfaceRole::Canvas,
-            0.0,
-        )
-        .fill;
-        assert_eq!(solid, solid_canvas, "{preset:?} solid matches Canvas");
-
-        let vib = crate::design::surfaces::canvas_fade_fill(Some(preset), SurfaceMode::Vibrancy);
-        let vib_canvas = crate::design::surfaces::palette_for(
-            Some(preset),
-            SurfaceMode::Vibrancy,
-            SurfaceRole::Canvas,
-            0.0,
-        )
-        .fill;
-        let p = crate::design::surface_palette(Some(preset));
-        for (idx, shell_rgb) in [p.shell.light, p.shell.dark].into_iter().enumerate() {
-            assert_eq!(
-                vib[idx].alpha, 1.0,
-                "{preset:?} vibrancy fade reaches opaque"
-            );
-            assert_eq!(
-                vib[idx].rgb,
-                blend(vib_canvas[idx].rgb, shell_rgb, vib_canvas[idx].alpha),
-                "{preset:?} vibrancy fade blends Canvas over Shell (idx={idx})"
-            );
-        }
-    }
-}
-
-#[test]
-fn reading_edge_fades_mount_non_interactive_canvas_matched_gradients() {
-    use nsh_core::{
-        EventKind, EventPayload, GradientKind, PointerEvents, ViewProps, element::Environment,
-        geometry::deg, platform::Appearance,
-    };
+    assert_eq!(reading_fading_edge(), expected);
 
     #[component]
-    fn ReadingEdgeFadeHarness() -> impl IntoElement {
-        let mode = signal(SurfaceMode::Solid);
-        install_surface_mode(computed(move || mode.get()), computed(Default::default));
-        view()
-            .relative()
+    fn ReadingFadingEdgeHarness() -> impl IntoElement {
+        scroll()
             .w(px(300.0))
             .h(px(200.0))
-            .children(reading_edge_fades())
-            .child(
-                nsh_base::button()
-                    .accessibility_label("Toggle fade mode")
-                    .on_press(move || {
-                        mode.update(|current| {
-                            *current = match *current {
-                                SurfaceMode::Solid => SurfaceMode::Vibrancy,
-                                SurfaceMode::Vibrancy => SurfaceMode::Solid,
-                            };
-                        });
-                    }),
-            )
+            .fading_edge_length(reading_fading_edge)
     }
 
-    for dark in [false, true] {
-        let size = nsh_core::Size::new(Points(300.0), Points(200.0));
-        let mut core = Core::new(ApproxTextEngine, size);
-        core.set_components(nsh_base::registry());
-        core.set_environment(Environment {
-            dark,
-            window: size,
-            ..Default::default()
-        });
-        core.set_appearance(if dark {
-            Appearance::Dark
-        } else {
-            Appearance::Light
-        });
-        core.mount_root(&Root::new::<ReadingEdgeFadeHarness>(|| ()));
+    let size = nsh_core::Size::new(Points(300.0), Points(200.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<ReadingFadingEdgeHarness>(|| ()));
 
-        let mut props_by_id: HashMap<NodeId, ViewProps> = HashMap::new();
-        let mut styles: HashMap<NodeId, ViewStyle> = HashMap::new();
-        let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
-        let mut toggle_id = None;
-        let mut top_id = None;
-        let mut bottom_id = None;
-
-        let drain = |core: &mut Core<ApproxTextEngine>,
-                     props_by_id: &mut HashMap<NodeId, ViewProps>,
-                     styles: &mut HashMap<NodeId, ViewStyle>,
-                     frames: &mut HashMap<NodeId, nsh_core::Bounds<Points>>,
-                     toggle_id: &mut Option<NodeId>,
-                     top_id: &mut Option<NodeId>,
-                     bottom_id: &mut Option<NodeId>| {
-            for _ in 0..4 {
-                core.run_component_tasks();
-                if let Some(batch) = core.commit() {
-                    for item in batch.items {
-                        match item {
-                            MountItem::ViewProps { id, props } => {
-                                if props.accessibility.label.as_deref() == Some("Toggle fade mode")
-                                {
-                                    *toggle_id = Some(id);
-                                }
-                                match props.test_id.as_deref() {
-                                    Some("reading-fade-top") => *top_id = Some(id),
-                                    Some("reading-fade-bottom") => *bottom_id = Some(id),
-                                    _ => {}
-                                }
-                                props_by_id.insert(id, *props);
-                            }
-                            MountItem::ViewStyle { id, style } => {
-                                styles.insert(id, *style);
-                            }
-                            MountItem::Frame { id, frame } => {
-                                frames.insert(id, frame);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        };
-
-        drain(
-            &mut core,
-            &mut props_by_id,
-            &mut styles,
-            &mut frames,
-            &mut toggle_id,
-            &mut top_id,
-            &mut bottom_id,
-        );
-        let top = top_id.expect("reading-fade-top mounts");
-        let bottom = bottom_id.expect("reading-fade-bottom mounts");
-
-        assert_eq!(frames[&top].origin.y.0, 0.0);
-        assert_eq!(frames[&top].size.height.0, dimension::READING_FADE_TOP);
-        assert_eq!(frames[&top].size.width.0, 300.0 - space::SM);
-        assert_eq!(
-            frames[&bottom].origin.y.0,
-            200.0 - dimension::READING_FADE_BOTTOM
-        );
-        assert_eq!(
-            frames[&bottom].size.height.0,
-            dimension::READING_FADE_BOTTOM
-        );
-        assert_eq!(frames[&bottom].size.width.0, 300.0 - space::SM);
-
-        let check_mode = |mode: SurfaceMode,
-                          props_by_id: &HashMap<NodeId, ViewProps>,
-                          styles: &HashMap<NodeId, ViewStyle>| {
-            let expected_paint =
-                crate::design::surfaces::canvas_fade_fill(None, mode)[usize::from(dark)];
-            let expected_from: nsh_core::Color = nsh_core::color::rgb(expected_paint.rgb)
-                .to_hsla()
-                .alpha(expected_paint.alpha)
-                .into();
-
-            for (id, expected_angle, label) in
-                [(top, deg(180.0), "top"), (bottom, deg(0.0), "bottom")]
-            {
-                assert_eq!(
-                    props_by_id[&id].pointer_events,
-                    PointerEvents::None,
-                    "{label} fade must not intercept pointer or scroll events"
-                );
-                let gradients = &styles[&id]
-                    .effects
-                    .as_ref()
-                    .expect("fade gradient effect")
-                    .background_images;
-                assert_eq!(gradients.len(), 1, "{label} has one linear gradient");
-                assert_eq!(
-                    gradients[0].kind,
-                    GradientKind::Linear {
-                        angle: expected_angle,
-                    },
-                    "{label} gradient direction"
-                );
-                assert_eq!(gradients[0].stops.len(), 2, "{label} has 2 stops");
-                let start = gradients[0].stops[0].color;
-                let end = gradients[0].stops[1].color;
-                assert_eq!(start, expected_from, "{label} start matches {mode:?}");
-                assert_eq!(start.0 & 0xff, 0xff, "{label} start is opaque");
-                assert_eq!(end.0 & 0xff, 0x00, "{label} end is transparent");
-                assert_eq!(
-                    start.0 >> 8,
-                    end.0 >> 8,
-                    "{label} transparent stop keeps same RGB hue"
-                );
-            }
-        };
-
-        check_mode(SurfaceMode::Solid, &props_by_id, &styles);
-
-        assert!(core.component_event(
-            toggle_id.expect("toggle button"),
-            EventKind::Press,
-            &EventPayload::None,
-        ));
-        drain(
-            &mut core,
-            &mut props_by_id,
-            &mut styles,
-            &mut frames,
-            &mut toggle_id,
-            &mut top_id,
-            &mut bottom_id,
-        );
-        check_mode(SurfaceMode::Vibrancy, &props_by_id, &styles);
-    }
-}
-
-#[test]
-fn composer_action_caps_separate_mobile_touch_target_from_visual_circle() {
-    use nsh_core::{
-        element::Environment,
-        platform::{Appearance, Idiom, Os},
-    };
-
-    #[component]
-    fn ComposerActionsFixture() -> impl IntoElement {
-        view()
-            .flex_row()
-            .child(
-                composer_send_action(computed(|| false), computed(|| false), computed(|| true))
-                    .test_id("send-target")
-                    .accessibility_label("Send"),
-            )
-            .child(
-                stop_action()
-                    .test_id("stop-target")
-                    .accessibility_label("Stop"),
-            )
-    }
-
-    for (os, idiom, width, height, expected_target, expected_cap) in [
-        (
-            Os::MacOs,
-            Idiom::Desktop,
-            1200.0,
-            800.0,
-            dimension::COMPOSER_ACTION,
-            dimension::COMPOSER_ACTION,
-        ),
-        (
-            Os::Ios,
-            Idiom::Phone,
-            402.0,
-            874.0,
-            dimension::MOBILE_TOUCH,
-            dimension::MOBILE_COMPOSER_ACTION,
-        ),
-    ] {
-        let size = nsh_core::Size::new(Points(width), Points(height));
-        let mut core = Core::new(ApproxTextEngine, size);
-        core.set_environment(Environment {
-            os,
-            idiom,
-            window: size,
-            ..Default::default()
-        });
-        core.set_appearance(Appearance::Light);
-        core.set_components(nsh_base::registry());
-        core.mount_root(&Root::new::<ComposerActionsFixture>(|| ()));
-
-        let mut test_ids = HashMap::<String, NodeId>::new();
-        let mut frames = HashMap::<NodeId, nsh_core::Bounds<Points>>::new();
-        for _ in 0..16 {
-            let Some(batch) = core.commit() else {
-                continue;
-            };
+    let mut behaviors = Vec::new();
+    for _ in 0..4 {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
             for item in batch.items {
-                match item {
-                    MountItem::ViewProps { id, props } => {
-                        if let Some(test_id) = props.test_id {
-                            test_ids.insert(test_id.to_string(), id);
-                        }
-                    }
-                    MountItem::Frame { id, frame } => {
-                        frames.insert(id, frame);
-                    }
-                    _ => {}
+                if let MountItem::ScrollBehavior { behavior, .. } = item {
+                    behaviors.push(behavior.fading_edge);
                 }
             }
         }
-
-        for (target_id, cap_id) in [
-            ("send-target", "composer-send-cap"),
-            ("stop-target", "composer-stop-cap"),
-        ] {
-            let target = frames[&test_ids[target_id]];
-            let cap = frames[&test_ids[cap_id]];
-            assert_eq!(
-                target.size.width.0, expected_target,
-                "{idiom:?} {target_id} width"
-            );
-            assert_eq!(
-                target.size.height.0, expected_target,
-                "{idiom:?} {target_id} height"
-            );
-            assert_eq!(cap.size.width.0, expected_cap, "{idiom:?} {cap_id} width");
-            assert_eq!(cap.size.height.0, expected_cap, "{idiom:?} {cap_id} height");
-        }
     }
+    assert_eq!(behaviors, vec![expected]);
 }
 
 #[test]
@@ -1217,11 +921,9 @@ fn mobile_button_primitives_separate_touch_targets_from_visual_caps() {
             .flex_row()
             .items_center()
             .child(
-                crate::button::compact_action_button(
-                    crate::button::ButtonTone::AccentSoft,
-                    "check",
-                    || "Allow once".to_owned(),
-                )
+                crate::button::compact_action_button(ButtonTone::AccentSoft, "check", || {
+                    "Allow once".to_owned()
+                })
                 .test_id("compact-action")
                 .accessibility_label("Allow once"),
             )
@@ -1231,7 +933,7 @@ fn mobile_button_primitives_separate_touch_targets_from_visual_caps() {
                     .accessibility_label("Jump to latest"),
             )
             .child(
-                crate::dialog::action("link", crate::dialog::DialogAction::Primary)
+                crate::dialog::action("link", DialogAction::Primary)
                     .test_id("dialog-action")
                     .accessibility_label("Connect to host")
                     .child(text("Connect to host")),
@@ -1360,28 +1062,27 @@ fn ios_shapes_use_larger_continuous_radii_without_changing_desktop() {
             .flex_col()
             .child(crate::dialog::card(360.0).test_id("shape-dialog"))
             .child(
-                crate::dialog::text_action(|| crate::dialog::DialogAction::Primary)
+                crate::dialog::text_action(|| DialogAction::Primary)
                     .test_id("shape-dialog-action")
                     .child(text("Confirm")),
             )
             .child(crate::input::text_field().test_id("shape-input"))
             .child(crate::surface::item_card().test_id("shape-card"))
-            .child(agent_row().test_id("shape-agent-row").child(text("Agent")))
             .child(
-                crate::button::pill_button(
-                    crate::button::ButtonTone::Secondary,
-                    crate::button::ButtonSize::Default,
-                )
-                .test_id("shape-pill-button")
-                .child(text("Pill")),
+                row()
+                    .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
+                    .test_id("shape-agent-row")
+                    .child(text("Row")),
             )
             .child(
-                crate::button::button(
-                    crate::button::ButtonTone::ElevatedRound,
-                    crate::button::ButtonSize::Default,
-                )
-                .test_id("shape-elevated-round")
-                .child(text("Round")),
+                crate::button::pill_button(ButtonTone::Secondary, ButtonSize::Default)
+                    .test_id("shape-pill-button")
+                    .child(text("Pill")),
+            )
+            .child(
+                crate::button::button(ButtonTone::ElevatedRound, ButtonSize::Default)
+                    .test_id("shape-elevated-round")
+                    .child(text("Round")),
             )
             .child(elevated_round_icon_button("arrow-down").test_id("shape-elevated-icon"))
             .child(crate::dialog::close_button().test_id("shape-dialog-close"))
@@ -1437,7 +1138,7 @@ fn ios_shapes_use_larger_continuous_radii_without_changing_desktop() {
 
         let mut test_ids = HashMap::<String, NodeId>::new();
         let mut parents = HashMap::<NodeId, NodeId>::new();
-        let mut styles = HashMap::<NodeId, nsh_core::ViewStyle>::new();
+        let mut styles = HashMap::<NodeId, ViewStyle>::new();
         for _ in 0..8 {
             core.run_component_tasks();
             let Some(batch) = core.commit() else {

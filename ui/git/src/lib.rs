@@ -16,5 +16,6 @@ pub mod port;
 pub mod reader;
 pub mod runtime;
 pub mod setup;
+pub(crate) mod style;
 pub mod surface;
 pub mod view;

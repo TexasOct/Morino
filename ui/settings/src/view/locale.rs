@@ -1,11 +1,10 @@
 //! Interface language category. The selector emits the existing typed locale
 //! intent; persistence and unsupported-tag handling remain with the store.
-use nsh_base::{SelectItem, SelectValue};
+use nsh_base::{SelectEvent, SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
-use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style;
-use octarium_ui_kit::{input::select_trigger, row::setting_row};
+use octarium_i18n::message::MessageId;
+use octarium_ui_kit::input::select_trigger;
 
 use super::panel::SettingsPanel;
 
@@ -20,10 +19,10 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let blocked =
         computed(move || composing.get() || search_composing.get() || import_picker_open.get());
     let choose = panel;
-    view().flex_col().child(setting_row(
-        move || copy.text(T::SettingsLanguageHint),
+    view().flex_col().child(crate::style::setting_row(
+        move || copy.text(MessageId::SettingsLanguageHint),
         None::<fn() -> String>,
-        style::settings_select()
+        crate::style::settings_select()
             .items(move || {
                 [LocalePreference::System]
                     .into_iter()
@@ -40,9 +39,9 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 ))
             })
             .disabled(move || blocked.get())
-            .accessibility_label(move || Some(copy.text(T::SettingsLanguageHint).into()))
-            .on_open_change(move |event: &nsh_base::SelectEvent| {
-                if let nsh_base::SelectEvent::OpenChange(open, _) = event {
+            .accessibility_label(move || Some(copy.text(MessageId::SettingsLanguageHint).into()))
+            .on_open_change(move |event: &SelectEvent| {
+                if let SelectEvent::OpenChange(open, _) = event {
                     expanded.set(*open);
                     picker_open.set(*open);
                 }
@@ -82,10 +81,10 @@ fn key(value: LocalePreference) -> &'static str {
     }
 }
 
-fn label(value: LocalePreference) -> T {
+fn label(value: LocalePreference) -> MessageId {
     match value {
-        LocalePreference::System => T::AppearanceSystem,
-        LocalePreference::Explicit(SupportedLocale::EnUs) => T::LocaleEnglish,
-        LocalePreference::Explicit(SupportedLocale::ZhCn) => T::LocaleChinese,
+        LocalePreference::System => MessageId::AppearanceSystem,
+        LocalePreference::Explicit(SupportedLocale::EnUs) => MessageId::LocaleEnglish,
+        LocalePreference::Explicit(SupportedLocale::ZhCn) => MessageId::LocaleChinese,
     }
 }

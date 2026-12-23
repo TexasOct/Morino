@@ -22,19 +22,24 @@ use objc2_foundation::{
     NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
     NSString,
 };
-use octarium_ui_sessions::composer::{
-    binding::Proposal,
-    protocol::{
-        AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
-        EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
+/// The NSH component name views mount the composer host under. The feature
+/// crate declares the name it mounts; this module serves it.
+pub use octarium_ui_sessions::composer::NATIVE_COMPONENT;
+use octarium_ui_sessions::{
+    composer::{
+        binding::Proposal,
+        protocol::{
+            AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
+            EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
+        },
+    },
+    style::{
+        dimension::{COMPOSER_INSET_BOTTOM, COMPOSER_INSET_X},
+        typography::COMPOSER,
     },
 };
 
 use super::NativeView;
-
-/// The NSH component name views mount the composer host under. The feature
-/// crate declares the name it mounts; this module serves it.
-pub use octarium_ui_sessions::composer::NATIVE_COMPONENT as NAME;
 
 mod placeholder;
 #[cfg(test)]
@@ -797,13 +802,7 @@ fn configure_font(view: &NSTextView, font: &NSFont) {
         .defaultLineHeightForFont(font);
     let paragraph = NSMutableParagraphStyle::new();
     paragraph.setLineSpacing(
-        (font.pointSize()
-            * f64::from(
-                octarium_ui_kit::design::typography::COMPOSER.line_height
-                    / octarium_ui_kit::design::typography::COMPOSER.size,
-            )
-            - natural)
-            .max(0.0),
+        (font.pointSize() * f64::from(COMPOSER.line_height / COMPOSER.size) - natural).max(0.0),
     );
     view.setDefaultParagraphStyle(Some(&paragraph));
     // SAFETY: our retained plain-text storage, paragraph-style key and value.
@@ -838,15 +837,10 @@ pub(super) fn configure_text_view(view: &NSTextView) {
     view.setDrawsBackground(false);
     view.setTextColor(Some(&NSColor::textColor()));
     view.setInsertionPointColor(Some(&NSColor::textColor()));
-    configure_font(
-        view,
-        &NSFont::systemFontOfSize(f64::from(
-            octarium_ui_kit::design::typography::COMPOSER.size,
-        )),
-    );
+    configure_font(view, &NSFont::systemFontOfSize(f64::from(COMPOSER.size)));
     view.setTextContainerInset(NSSize::new(
-        f64::from(octarium_ui_kit::design::dimension::COMPOSER_INSET_X),
-        f64::from(octarium_ui_kit::design::dimension::COMPOSER_INSET_BOTTOM),
+        f64::from(COMPOSER_INSET_X),
+        f64::from(COMPOSER_INSET_BOTTOM),
     ));
     view.setVerticallyResizable(true);
     view.setHorizontallyResizable(false);
@@ -886,9 +880,7 @@ impl Host {
             quarantine: RefCell::new(None),
             pending: RefCell::new(None),
             font_family: RefCell::new(None),
-            font_size: Cell::new(f64::from(
-                octarium_ui_kit::design::typography::COMPOSER.size,
-            )),
+            font_size: Cell::new(f64::from(COMPOSER.size)),
             font_pending: Cell::new(false),
             placeholder: RefCell::default(),
             completion: RefCell::new(None),
@@ -935,10 +927,7 @@ impl NativeView for Host {
                 window.makeFirstResponder(Some(&self.state.view));
             }
             window.firstResponder().is_some_and(|responder| {
-                std::ptr::eq(
-                    &*responder,
-                    &*self.state.view as &objc2_app_kit::NSResponder,
-                )
+                std::ptr::eq(&*responder, &*self.state.view as &NSResponder)
             })
         });
         if focused && (!self.reported_focus || name == "restoreFocus") {
@@ -984,7 +973,7 @@ impl NativeView for Host {
             self.state.apply_font();
         }
         if name == "fontSize" {
-            let default = f64::from(octarium_ui_kit::design::typography::COMPOSER.size);
+            let default = f64::from(COMPOSER.size);
             self.state.font_size.set(
                 value
                     .and_then(|value| value.as_f64())

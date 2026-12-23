@@ -2,22 +2,30 @@
 //! the same tree the Files pane teaches. Selecting a file opens its read-only
 //! working-tree comparison in the preview area.
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 
 use nsh_core::prelude::*;
-use octarium_api::git::{GitChange, GitDiffContent, GitWorktreeDiff};
-use octarium_i18n::message::MessageId;
+use octarium_api::git::{GitChange, GitDiffContent, GitDiffSide, GitLineStats, GitWorktreeDiff};
+use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
+    badge::BadgeTone,
+    button::{ButtonSize, ButtonTone},
     design::dimension,
-    style::{self, ColorRole, ModernStyled, space, typography, weight},
+    style::{
+        self, ColorRole, ModernStyled, space, typography,
+        weight::{self, SELECTED_ROW},
+    },
 };
-use std::sync::Arc;
 
-use super::super::{changed_file_icon_for, changes, folder_icon_for, read_button, status, tr};
-use super::{TileContext, icon_action};
+use super::{
+    super::{changed_file_icon_for, changes, folder_icon_for, read_button, status, tr},
+    GitCopy, TileContext, icon_action,
+};
 use crate::{
-    pane::{GitChangeSide, GitWorktreeFile},
-    reader::GitAction,
+    pane::{GitChangeSide, GitPaneView, GitWorktreeFile},
+    patch::Patch,
+    reader::{GitAction, GitView},
+    style::dimension::{DIFF_ROW_HEIGHT, GIT_STAT_GAP, GIT_TOOLBAR_ICON},
 };
 
 #[derive(Clone, Copy)]
@@ -44,7 +52,7 @@ fn patch_text(diff: &GitWorktreeDiff) -> Option<&str> {
 }
 
 impl Preview {
-    pub(super) fn new(model: Prop<crate::reader::GitView>) -> Self {
+    pub(super) fn new(model: Prop<GitView>) -> Self {
         let files = computed(move || {
             model.with(|m| {
                 let (Some(status), Some(repository), Some(scope)) = (
@@ -114,7 +122,7 @@ impl Preview {
             if patch.len() > 64 * 1024 {
                 return None;
             }
-            used += 52. + patch.lines().count() as f32 * dimension::DIFF_ROW_HEIGHT;
+            used += 52. + patch.lines().count() as f32 * DIFF_ROW_HEIGHT;
         }
         if patches.len() >= 8 || used >= height {
             return None;
@@ -133,8 +141,10 @@ impl Preview {
 }
 
 pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyElement) {
-    use super::super::{count, head};
-    use super::layout::{self, Edge};
+    use super::{
+        super::{count, head},
+        layout::{self, Edge},
+    };
     let pane = ctx.pane.clone();
     let model = ctx.model;
     let copy = ctx.copy;
@@ -207,7 +217,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
     };
     let active = computed({
         let pane = pane.clone();
-        move || pane.view() == crate::pane::GitPaneView::Worktree
+        move || pane.view() == GitPaneView::Worktree
     });
     {
         let pane = pane.clone();
@@ -229,7 +239,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
             .iter()
             .flat_map(|p| [p.index_lines, p.worktree_lines])
             .flatten()
-            .reduce(|a, b| octarium_api::git::GitLineStats {
+            .reduce(|a, b| GitLineStats {
                 added: a.added.saturating_add(b.added),
                 removed: a.removed.saturating_add(b.removed),
             })
@@ -251,7 +261,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                     .py(px(space::LG))
                     .child(octarium_ui_kit::badge::icon_circle(
                         "check",
-                        octarium_ui_kit::badge::BadgeTone::Success,
+                        BadgeTone::Success,
                         dimension::CONTROL_HEIGHT,
                         dimension::ICON,
                     ))
@@ -327,12 +337,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                                 copy.with(|i18n| {
                                     i18n.borrow_mut().tr(
                                         group.title(),
-                                        &[(
-                                            "count",
-                                            octarium_i18n::message::UiValue::Unsigned(
-                                                count.get() as u64
-                                            ),
-                                        )],
+                                        &[("count", UiValue::Unsigned(count.get() as u64))],
                                     )
                                 })
                             },
@@ -382,7 +387,9 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                                     .items_center()
                                     .min_w(px(0.0))
                                     .h(px(dimension::FILE_TREE_ROW_HEIGHT))
-                                    .child(dynamic(move || style::git_tree_guides(row().depth)))
+                                    .child(dynamic(move || {
+                                        crate::style::git_tree_guides(row().depth)
+                                    }))
                                     .child(
                                         style::files_tree_row()
                                             .flex_1()
@@ -392,7 +399,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                                                 |s| {
                                                     s.bg(style::color(ColorRole::Selection))
                                                         .text_color(style::color(ColorRole::Text))
-                                                        .font_weight(style::weight::SELECTED_ROW)
+                                                        .font_weight(SELECTED_ROW)
                                                 },
                                             )
                                             .hover(move |s| {
@@ -621,8 +628,8 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
     let parsed = computed(move || {
         let content = content.get()?;
         let text = match &content {
-            octarium_api::git::GitDiffContent::Text(text) => text,
-            octarium_api::git::GitDiffContent::Sides { patch, .. } => patch,
+            GitDiffContent::Text(text) => text,
+            GitDiffContent::Sides { patch, .. } => patch,
             _ => return None,
         };
         Some(crate::patch::parse_hunks(text, expanded.get()))
@@ -673,7 +680,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 .child(navigate(false))
                 .child(navigate(true))
                 .child(style::toolbar_copy_action(
-                    dimension::GIT_TOOLBAR_ICON,
+                    GIT_TOOLBAR_ICON,
                     move || tr(copy, MessageId::GitDiffCopyPath),
                     move || {
                         let Some(file) = selected.get_untracked() else {
@@ -731,12 +738,11 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                     .gap(px(space::XS))
                     .child(text(move || error.get().unwrap_or_default()).modern_secondary())
                     .child(
-                        octarium_ui_kit::button::button(
-                            octarium_ui_kit::button::ButtonTone::Ghost,
-                            octarium_ui_kit::button::ButtonSize::Compact,
-                        )
-                        .on_press(move || reload.update(|n| *n = n.wrapping_add(1)))
-                        .child(text(move || tr(copy, MessageId::GitDiffRetry)).modern_secondary()),
+                        octarium_ui_kit::button::button(ButtonTone::Ghost, ButtonSize::Compact)
+                            .on_press(move || reload.update(|n| *n = n.wrapping_add(1)))
+                            .child(
+                                text(move || tr(copy, MessageId::GitDiffRetry)).modern_secondary(),
+                            ),
                     )
             },
         ));
@@ -759,10 +765,8 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 nsh_base::diff_view()
                     .patch(move || {
                         content.get().and_then(|content| match content {
-                            octarium_api::git::GitDiffContent::Text(text)
-                            | octarium_api::git::GitDiffContent::Sides { patch: text, .. } => {
-                                Some(text.into())
-                            }
+                            GitDiffContent::Text(text)
+                            | GitDiffContent::Sides { patch: text, .. } => Some(text.into()),
                             _ => None,
                         })
                     })
@@ -826,7 +830,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                     parsed.with(|p| {
                         p.as_ref().map_or(
                             0,
-                            |p: &crate::patch::Patch| {
+                            |p: &Patch| {
                                 if show_native.get() { 0 } else { p.rows.len() }
                             },
                         )
@@ -844,7 +848,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 },
             )
             .viewport(ListViewport::Parent)
-            .estimated_item_size(px(dimension::DIFF_ROW_HEIGHT))
+            .estimated_item_size(px(DIFF_ROW_HEIGHT))
             .w_full()
             .style_when(move || show_native.get(), |s| s.hidden()),
         );
@@ -972,7 +976,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
                 .child(when(
                     {
                         let pane = pane.clone();
-                        move || pane.state().view == crate::pane::GitPaneView::Worktree
+                        move || pane.state().view == GitPaneView::Worktree
                     },
                     {
                         let refresh = refresh.clone();
@@ -1108,15 +1112,15 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> (AnyElement, AnyEle
     (content.into_element(), inspector.into_element())
 }
 
-fn file_heading(diff: Arc<GitWorktreeDiff>, copy: super::GitCopy, selected: bool) -> View {
+fn file_heading(diff: Arc<GitWorktreeDiff>, copy: GitCopy, selected: bool) -> View {
     let path = String::from_utf8_lossy(diff.path.as_bytes()).into_owned();
     let icon_path = path.clone();
     let range = match diff.side {
-        octarium_api::git::GitDiffSide::Staged => MessageId::GitDiffStagedRange,
-        octarium_api::git::GitDiffSide::Unstaged => MessageId::GitDiffUnstagedRange,
-        octarium_api::git::GitDiffSide::Untracked => MessageId::GitDiffUntrackedRange,
+        GitDiffSide::Staged => MessageId::GitDiffStagedRange,
+        GitDiffSide::Unstaged => MessageId::GitDiffUnstagedRange,
+        GitDiffSide::Untracked => MessageId::GitDiffUntrackedRange,
     };
-    let mut lines = octarium_api::git::GitLineStats {
+    let mut lines = GitLineStats {
         added: 0,
         removed: 0,
     };
@@ -1163,12 +1167,8 @@ fn side_for(group: status::Group, change: Option<GitChange>) -> GitChangeSide {
     }
 }
 
-fn reactive_lines(
-    lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
-) -> impl IntoElement {
-    let side = move |sign: &'static str,
-                     role: ColorRole,
-                     count: fn(octarium_api::git::GitLineStats) -> u64| {
+fn reactive_lines(lines: impl Fn() -> Option<GitLineStats> + Copy + 'static) -> impl IntoElement {
+    let side = move |sign: &'static str, role: ColorRole, count: fn(GitLineStats) -> u64| {
         let value = move || lines().map_or(0, count);
         when(
             move || value() > 0,
@@ -1186,7 +1186,7 @@ fn reactive_lines(
         .flex_row()
         .items_center()
         .flex_none()
-        .gap(px(dimension::GIT_STAT_GAP))
+        .gap(px(GIT_STAT_GAP))
         .style_when(
             move || lines().is_none_or(|n| n.added == 0 && n.removed == 0),
             |s| s.hidden(),

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_api::git::{GitCommitTarget, GitLineStats};
+use octarium_api::git::{GitChange, GitCommitTarget, GitLineStats};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     badge,
@@ -13,12 +13,19 @@ use octarium_ui_kit::{
     style::{self, ColorRole, ModernStyled, space, typography, weight},
 };
 
-use super::super::{
-    HistoryIdentity, changed_file_icon_for, changes, commit_line_totals, folder_icon_for,
-    git_search_field, head, labels, read_button, status, tr,
+use super::{
+    super::{
+        HistoryIdentity, changed_file_icon_for, changes, commit_line_totals, folder_icon_for,
+        git_search_field, head, labels, read_button, status, tr,
+    },
+    TileContext,
+    layout::Edge,
 };
-use super::TileContext;
-use crate::{pane::GitHistoryFile, reader::GitAction};
+use crate::{
+    pane::{GitHistoryFile, GitPaneView},
+    reader::GitAction,
+    style::dimension::{GIT_STAT_GAP, GIT_TOOLBAR_ICON},
+};
 
 const META_LABEL_WIDTH: f32 = 52.0;
 const STATUS_CODE_WIDTH: f32 = 16.0;
@@ -232,7 +239,9 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                         .items_center()
                         .min_w(px(0.0))
                         .h(px(dimension::FILE_TREE_ROW_HEIGHT))
-                        .child(dynamic(move || style::git_tree_guides(row_now().depth)))
+                        .child(dynamic(move || {
+                            crate::style::git_tree_guides(row_now().depth)
+                        }))
                         .child(
                             style::files_tree_row()
                                 .flex_1()
@@ -332,11 +341,8 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
                                 .child(when(
                                     move || !is_directory() && row_now().change.is_some(),
                                     move || {
-                                        let change_now = move || {
-                                            row_now()
-                                                .change
-                                                .unwrap_or(octarium_api::git::GitChange::Modified)
-                                        };
+                                        let change_now =
+                                            move || row_now().change.unwrap_or(GitChange::Modified);
                                         text(move || status::code(change_now()))
                                             .font_family("monospace")
                                             .modern_type(typography::SECONDARY)
@@ -510,7 +516,7 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
             .flex_none(),
         )
         .child(style::toolbar_copy_action(
-            dimension::GIT_TOOLBAR_ICON,
+            GIT_TOOLBAR_ICON,
             move || tr(copy, MessageId::GitCopyCommitSha),
             move || {
                 if let Some(target) = selected.get_untracked() {
@@ -717,12 +723,9 @@ pub(super) fn panel(ctx: TileContext, narrow: Memo<bool>) -> AnyElement {
     let size = super::layout::measure();
     let details_pane = ctx.pane.clone();
     let show_details = computed(move || {
-        !narrow.get()
-            && has_changes.get()
-            && details_pane.view() != crate::pane::GitPaneView::Worktree
+        !narrow.get() && has_changes.get() && details_pane.view() != GitPaneView::Worktree
     });
-    let (height, grip) =
-        super::layout::divider(&ctx, size, super::layout::Edge::Details, show_details, None);
+    let (height, grip) = super::layout::divider(&ctx, size, Edge::Details, show_details, None);
     let commit_section = view()
         .test_id("git-commit-details")
         .flex_col()
@@ -917,7 +920,7 @@ fn reactive_lines(lines: impl Fn() -> Option<GitLineStats> + Copy + 'static) -> 
         .flex_row()
         .items_center()
         .flex_none()
-        .gap(px(dimension::GIT_STAT_GAP))
+        .gap(px(GIT_STAT_GAP))
         .style_when(
             move || lines().is_none_or(|n| n.added == 0 && n.removed == 0),
             |s| s.hidden(),

@@ -1,9 +1,17 @@
 //! Native saved/live notices through adapter, owned wire JSON and row owners.
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+
+use octarium_domain::{
+    ConversationPhase, ConversationState, HistoryApplyMode, session::projection::StreamingMessage,
+    settings::locale::SupportedLocale,
+};
+use octarium_pi::protocol::DecodedRecord;
+
 use super::*;
 use crate::{
-    domain::ConversationPhase,
     input::{TranscriptRead, TranscriptRevision},
     presentation::Presentation,
+    style::typography::TOOL_COMMAND,
 };
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
@@ -18,34 +26,34 @@ fn project(raw: serde_json::Value, live: bool) -> Vec<TranscriptRow> {
 pub(super) fn project_locale(
     raw: serde_json::Value,
     live: bool,
-    locale: crate::domain::settings::locale::SupportedLocale,
+    locale: SupportedLocale,
 ) -> Vec<TranscriptRow> {
-    let mut state = crate::domain::ConversationState::default();
+    let mut state = ConversationState::default();
     if live {
         let mut raw = raw;
         raw["role"] = serde_json::json!("custom");
         let event = octarium_pi::protocol::decode_record(
             serde_json::json!({"type":"message_end","message":raw}),
         );
-        let octarium_pi::protocol::DecodedRecord::Event(event) = event else {
+        let DecodedRecord::Event(event) = event else {
             panic!("expected native event")
         };
         state.apply(*event);
     } else {
         state.apply_history_batch(
             octarium_pi::history::entry::decode_history_batch(serde_json::json!({"entries":[raw]})),
-            crate::domain::HistoryApplyMode::Full,
+            HistoryApplyMode::Full,
         );
     }
     // `WireTimelineItem` re-exports the domain item, so the wire shape is
     // exercised by a serde round trip rather than a type conversion.
-    let timeline: Vec<crate::domain::TimelineItem> =
+    let timeline: Vec<octarium_domain::TimelineItem> =
         serde_json::from_value::<Vec<octarium_domain::session::conversation::TimelineItem>>(
             serde_json::to_value(&state.timeline).unwrap(),
         )
         .unwrap();
     let mut p = Presentation::default();
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     p.update_read(
         TranscriptRead::new(
             &timeline,
@@ -174,11 +182,7 @@ fn supervisor_notice_provenance_schema_visibility_and_locale_controls() {
         let mut raw = fixture();
         raw["details"]["reason"] = serde_json::json!(reason);
         raw["role"] = serde_json::json!("custom");
-        let rows = project_locale(
-            raw,
-            true,
-            crate::domain::settings::locale::SupportedLocale::ZhCn,
-        );
+        let rows = project_locale(raw, true, SupportedLocale::ZhCn);
         assert_eq!(rows[0].title, title);
     }
 }
@@ -202,7 +206,7 @@ fn Supervisor(props: SupervisorProps, _: Scope<NoEvent>) -> impl IntoElement {
         rows
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let disclosures = signal(HashMap::new());
@@ -251,7 +255,7 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
         } else {
             nsh_core::platform::Appearance::Light
         });
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         core.mount_root(&Root::new::<Supervisor>(move || SupervisorProps { child }));
         let mut m = Mounted::default();
@@ -282,12 +286,8 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
         );
         assert!(!m.styles[&surface].overflow_hidden);
         assert!(m.origin(surface).0 + m.frames[&surface].size.width.0 <= width + 0.2);
-        let body = assert_type(&m, "需要确认受限修改范围。", typography::TOOL_COMMAND);
-        let raw = assert_type(
-            &m,
-            "Subagent needs a supervisor decision.",
-            typography::TOOL_COMMAND,
-        );
+        let body = assert_type(&m, "需要确认受限修改范围。", TOOL_COMMAND);
+        let raw = assert_type(&m, "Subagent needs a supervisor decision.", TOOL_COMMAND);
         assert_eq!(
             m.texts[&body].text.as_str(),
             fixture()["details"]["requestBody"].as_str().unwrap()
@@ -354,13 +354,8 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
     }
 }
 
-pub(super) fn wire_stream(
-    stream: &crate::domain::session::projection::StreamingMessage,
-) -> crate::domain::session::projection::StreamingMessage {
-    serde_json::from_value::<octarium_domain::session::projection::StreamingMessage>(
-        serde_json::to_value(stream).unwrap(),
-    )
-    .unwrap()
+pub(super) fn wire_stream(stream: &StreamingMessage) -> StreamingMessage {
+    serde_json::from_value::<StreamingMessage>(serde_json::to_value(stream).unwrap()).unwrap()
 }
 
 #[test]
@@ -370,10 +365,10 @@ fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operat
     let event = octarium_pi::protocol::decode_record(
         serde_json::json!({"type":"message_start","message":raw}),
     );
-    let octarium_pi::protocol::DecodedRecord::Event(event) = event else {
+    let DecodedRecord::Event(event) = event else {
         panic!("native event")
     };
-    let mut state = crate::domain::ConversationState::default();
+    let mut state = ConversationState::default();
     state.apply(*event);
     state.streaming = Some(wire_stream(state.streaming.as_ref().unwrap()));
     assert!(state.activities.is_empty());
@@ -386,7 +381,7 @@ fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operat
         Some(&fixture()["details"])
     );
     assert!(metadata.supervisor_notice.is_some());
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     let mut p = Presentation::default();
     p.update_read(
         TranscriptRead::new(

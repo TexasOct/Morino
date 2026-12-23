@@ -1,16 +1,29 @@
 //! Production user-media flow, including source identity and literal framing.
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
 use nsh_core::{
     ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, clipboard::ClipboardBackend as _,
     element::Root,
 };
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_text::{
+    image::{ImageOverlayHost, ImageRequest},
+    markdown::ImageSourceHost,
+};
+use tokio::runtime::Builder;
 
 use super::*;
+use crate::content::{Content, PreparedImage};
 
 fn image_section(
     base: &TranscriptRow,
     slot: usize,
     label: &str,
-    prepared: crate::content::PreparedImage,
+    prepared: PreparedImage,
 ) -> Section {
     let mut section = base.sections[0].clone();
     section.key.3 = slot;
@@ -21,8 +34,8 @@ fn image_section(
 }
 fn fixture() -> TranscriptRow {
     let mut source = row(2200, 1, "before media");
-    let prepared = crate::content::Content::blocks(
-        &[crate::domain::session::message::ContentBlock::Image {
+    let prepared = Content::blocks(
+        &[octarium_domain::session::message::ContentBlock::Image {
             mime_type: Some("image/png".into()),
             data: Some("bm90IGEgcG5n".into()),
         }],
@@ -73,7 +86,7 @@ fn Media(props: MediaProps, _: Scope<NoEvent>) -> impl IntoElement {
     let source = signal(source);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -112,8 +125,8 @@ fn Media(props: MediaProps, _: Scope<NoEvent>) -> impl IntoElement {
                 .on_press(move || {
                     source.update(|s| {
                         s.sections.iter_mut().find(|s| s.key.3 == 4).unwrap().image =
-                            crate::content::Content::blocks(
-                                &[crate::domain::session::message::ContentBlock::Image {
+                            Content::blocks(
+                                &[octarium_domain::session::message::ContentBlock::Image {
                                     mime_type: Some("image/jpeg".into()),
                                     data: Some("bm90IGEgcG5n".into()),
                                 }],
@@ -291,7 +304,7 @@ fn small_media_wraps_above_the_bubble_without_replacing_focus_targets() {
     assert!(mounted.is_inside(mounted.text("prose interrupts media"), bubble));
     let (bubble_x, bubble_y) = mounted.origin(bubble);
     let right = bubble_x + mounted.frames[&bubble].size.width.0;
-    let size = dimension::TRANSCRIPT_MEDIA_TILE;
+    let size = crate::style::dimension::TRANSCRIPT_MEDIA_TILE;
     let step = size + dimension::DETAIL_GAP;
     for (column, tile) in tiles.into_iter().enumerate() {
         let frame = mounted.frames[&tile];
@@ -356,7 +369,7 @@ fn attachment_stack_opens_all_occurrences_and_selects_a_viewer() {
     let stack = mounted.labeled("Browse 7 images");
     let bubble = mounted.user_bubble().unwrap();
     assert_eq!(
-        mounted.origin(stack).1 + dimension::TRANSCRIPT_MEDIA_TILE + space::SM,
+        mounted.origin(stack).1 + crate::style::dimension::TRANSCRIPT_MEDIA_TILE + space::SM,
         mounted.origin(bubble).1
     );
     mounted.press(&mut core, "Browse 7 images");
@@ -445,7 +458,7 @@ fn FileAttachments(props: FileAttachmentsProps, _: Scope<NoEvent>) -> impl IntoE
     );
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(
@@ -485,7 +498,7 @@ fn file_snapshots_only_render_after_opening_the_inline_tile_or_mixed_stack() {
             let bubble = mounted.user_bubble().unwrap();
             assert!(!mounted.is_inside(tile, bubble));
             assert_eq!(
-                mounted.origin(tile).1 + dimension::TRANSCRIPT_MEDIA_TILE + space::SM,
+                mounted.origin(tile).1 + crate::style::dimension::TRANSCRIPT_MEDIA_TILE + space::SM,
                 mounted.origin(bubble).1
             );
             mounted.press(&mut core, "Preview file: notes-0.txt");
@@ -516,7 +529,7 @@ fn LiteralMarker() -> impl IntoElement {
     ));
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(
@@ -562,7 +575,7 @@ fn untrusted_file_marker_is_literal_selectable_source_not_attachment_provenance(
 
 #[test]
 fn canonical_image_prose_projection_keeps_sparse_source_keys_duplicates_and_literal_marker() {
-    use crate::domain::session::message::ContentBlock;
+    use octarium_domain::session::message::ContentBlock;
     let blocks = vec![
         ContentBlock::Image {
             mime_type: Some("image/png".into()),
@@ -641,7 +654,7 @@ fn SeparateMessages() -> impl IntoElement {
     let b = signal(b);
     let current = computed(move || vec![a.get(), b.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let disclosures = signal(HashMap::new());
@@ -698,7 +711,7 @@ fn UserCopy(props: UserCopyProps, _: Scope<NoEvent>) -> impl IntoElement {
     let source = signal(value);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -708,9 +721,7 @@ fn UserCopy(props: UserCopyProps, _: Scope<NoEvent>) -> impl IntoElement {
             nsh_base::button()
                 .accessibility_label(Some("change locale".into()))
                 .on_press(move || {
-                    copy.set(std::rc::Rc::new(std::cell::RefCell::new(I18n::new(
-                        crate::domain::settings::locale::SupportedLocale::ZhCn,
-                    ))))
+                    copy.set(Rc::new(RefCell::new(I18n::new(SupportedLocale::ZhCn))))
                 }),
         )
         .child(
@@ -790,8 +801,7 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
         mounted.press(&mut core, "change locale");
         core.set_viewport(nsh_core::Size::new(Points(760.0), Points(1800.0)));
         mounted.collect(&mut core);
-        let chinese = I18n::new(crate::domain::settings::locale::SupportedLocale::ZhCn)
-            .tr(MessageId::SubagentsCopy, &[]);
+        let chinese = I18n::new(SupportedLocale::ZhCn).tr(MessageId::SubagentsCopy, &[]);
         assert_eq!(
             mounted
                 .labels
@@ -828,11 +838,12 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
 
 #[test]
 fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
-    use base64::Engine as _;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    use base64::Engine as _;
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -853,28 +864,24 @@ fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
         let source = signal(row);
         let current = computed(move || vec![source.get()]);
         let copy = signal_with(
-            std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+            Rc::new(RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         );
-        let host = octarium_ui_text::markdown::ImageSourceHost::new(
+        let host = ImageSourceHost::new(
             "daemon-a:ws-1",
-            std::rc::Rc::new(move |src, alt| {
+            Rc::new(move |src, alt| {
                 let bytes = png_bytes.clone();
                 let src = src.to_owned();
                 let alt = alt.to_owned();
                 Box::pin(async move {
                     assert_eq!(src, "assets/chart.png");
                     CALLS.fetch_add(1, Ordering::SeqCst);
-                    Ok(octarium_ui_text::image::ImageRequest::new(
-                        bytes,
-                        "image/png",
-                        alt,
-                    ))
+                    Ok(ImageRequest::new(bytes, "image/png", alt))
                 })
             }),
         );
         provide_context(host);
-        let overlay = octarium_ui_text::image::ImageOverlayHost::install();
+        let overlay = ImageOverlayHost::install();
         view()
             .relative()
             .w_full()
@@ -890,7 +897,7 @@ fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
     }
 
     let before = CALLS.load(Ordering::SeqCst);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
@@ -906,11 +913,11 @@ fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
     core.mount_root(&Root::new::<MarkdownMedia>(|| ()));
 
     let mut mounted = Mounted::default();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while mounted.images.len() < 2 && std::time::Instant::now() < deadline {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mounted.images.len() < 2 && Instant::now() < deadline {
         core.run_component_tasks();
         mounted.collect(&mut core);
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
         CALLS.load(Ordering::SeqCst) - before,
@@ -937,11 +944,11 @@ fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None,
     ));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !mounted.ids.contains_key("image-viewer-canvas") && std::time::Instant::now() < deadline {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !mounted.ids.contains_key("image-viewer-canvas") && Instant::now() < deadline {
         core.run_component_tasks();
         mounted.collect(&mut core);
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert!(
         mounted.ids.contains_key("image-viewer-canvas"),

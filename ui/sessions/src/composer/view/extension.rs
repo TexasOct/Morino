@@ -4,11 +4,25 @@ use nsh_core::prelude::*;
 use octarium_api::commands::ExtensionAnswer;
 use octarium_domain::session::message::ExtensionMethod;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    button::ButtonTone,
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        space, typography,
+        weight::MEDIUM,
+    },
+};
 
 use super::{Translations, tr};
-use crate::composer::state::Composer;
-use crate::controller::ExtensionView;
+use crate::{
+    composer::state::Composer,
+    controller::ExtensionView,
+    style::{
+        dimension::COMPOSER_INSET_X,
+        typography::{COMPOSER_HINT, COMPOSER_PICKER},
+    },
+};
 
 pub(super) fn question(state: Composer, copy: Translations) -> impl IntoElement {
     let current = state.current();
@@ -102,11 +116,11 @@ fn card(
         )
         .child(
             text(move || tr(copy, MessageId::SessionExtensionRequest, &[]))
-                .modern_type(typography::COMPOSER_PICKER)
+                .modern_type(COMPOSER_PICKER)
                 .style_when(style::is_touch_layout, |s| {
                     s.modern_type(typography::MOBILE_SEGMENT)
                 })
-                .font_weight(style::weight::MEDIUM)
+                .font_weight(MEDIUM)
                 .text_color(style::color(ColorRole::Muted)),
         )
         .child(
@@ -117,7 +131,7 @@ fn card(
                 .bg(style::wash_surface())
                 .child(
                     text(move || tr(copy, method_label(method()), &[]))
-                        .modern_type(typography::COMPOSER_HINT)
+                        .modern_type(COMPOSER_HINT)
                         .style_when(style::is_touch_layout, |s| {
                             s.modern_type(typography::MOBILE_META)
                         })
@@ -140,7 +154,7 @@ fn card(
                         &[("count", UiValue::Unsigned(seconds))],
                     )
                 })
-                .modern_type(typography::COMPOSER_HINT)
+                .modern_type(COMPOSER_HINT)
                 .text_color(style::color(ColorRole::Quiet))
             },
         ));
@@ -174,7 +188,7 @@ fn card(
                         .min_w(px(0.0))
                         .min_h(px(dimension::CONTROL_HEIGHT))
                         .px(px(space::SM))
-                        .rounded(px(style::shape::CONTROL))
+                        .rounded(px(CONTROL))
                         .bg(move || {
                             if checked() {
                                 style::tile_surface()
@@ -227,7 +241,7 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionCancel, &[]),
                     "close",
-                    octarium_ui_kit::button::ButtonTone::Secondary,
+                    ButtonTone::Secondary,
                     editable,
                     move || {
                         submit(
@@ -241,7 +255,7 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionDecline, &[]),
                     "close",
-                    octarium_ui_kit::button::ButtonTone::DangerSoft,
+                    ButtonTone::DangerSoft,
                     editable,
                     move || {
                         submit(
@@ -255,7 +269,7 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionConfirm, &[]),
                     "check",
-                    octarium_ui_kit::button::ButtonTone::Primary,
+                    ButtonTone::Primary,
                     editable,
                     move || {
                         submit(
@@ -299,7 +313,7 @@ fn card(
                         .child(action_button(
                             move || tr(copy, MessageId::SessionCancel, &[]),
                             "close",
-                            octarium_ui_kit::button::ButtonTone::Secondary,
+                            ButtonTone::Secondary,
                             editable,
                             {
                                 let state = state.clone();
@@ -311,7 +325,7 @@ fn card(
                         .child(action_button(
                             move || tr(copy, MessageId::SessionSubmit, &[]),
                             "check",
-                            octarium_ui_kit::button::ButtonTone::Primary,
+                            ButtonTone::Primary,
                             move || editable() && !draft_text.get().trim().is_empty(),
                             move || {
                                 submit(
@@ -341,7 +355,7 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionCancel, &[]),
                     "close",
-                    octarium_ui_kit::button::ButtonTone::Secondary,
+                    ButtonTone::Secondary,
                     editable,
                     move || {
                         submit(
@@ -355,7 +369,7 @@ fn card(
                 .child(action_button(
                     move || tr(copy, MessageId::SessionSubmit, &[]),
                     "check",
-                    octarium_ui_kit::button::ButtonTone::Primary,
+                    ButtonTone::Primary,
                     move || editable() && selected.get().is_some(),
                     move || {
                         let Some(index) = selected.get_untracked() else {
@@ -383,14 +397,14 @@ fn card(
         .test_id("composer-extension-question")
         .flex_col()
         .gap(px(space::SM))
-        .px(px(dimension::COMPOSER_INSET_X))
+        .px(px(COMPOSER_INSET_X))
         .py(px(space::MD))
         .style_when(style::is_touch_layout, |s| {
             s.p(px(space::MD))
                 .pb(px(space::MD - dimension::MOBILE_COMPACT_ACTION_HALO_Y))
                 .gap(px(space::MOBILE_TOOLBAR_GAP))
         })
-        .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
+        .adaptive_rounded(SHELF_CARD, MOBILE_CARD)
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
@@ -400,8 +414,8 @@ fn card(
             move || !title().is_empty(),
             move || {
                 text(title)
-                    .modern_type(typography::COMPOSER_PICKER)
-                    .font_weight(style::weight::MEDIUM)
+                    .modern_type(COMPOSER_PICKER)
+                    .font_weight(MEDIUM)
                     .text_color(style::color(ColorRole::Text))
                     .min_w(px(0.0))
             },
@@ -428,7 +442,7 @@ fn card(
 fn action_button(
     label: impl Fn() -> String + Clone + 'static,
     icon: &'static str,
-    tone: octarium_ui_kit::button::ButtonTone,
+    tone: ButtonTone,
     enabled: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {

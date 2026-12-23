@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use octarium_ui_kit::style::MobileSurface;
+
 use super::scroll::{TailScroll, disclosure_scroll_target, should_pause_follow_on_upward_move};
 
 #[test]
@@ -59,12 +61,13 @@ fn upward_user_move_pauses_follow_only_outside_programmatic_scrolls() {
 
 #[test]
 fn mobile_transcript_and_composer_share_the_same_content_width() {
-    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root, prelude::*};
     use std::collections::HashMap;
+
+    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root, prelude::*};
 
     #[component]
     fn MobileColumns() -> impl IntoElement {
-        provide_context(octarium_ui_kit::style::MobileSurface(computed(|| true)));
+        provide_context(MobileSurface(computed(|| true)));
         view()
             .flex_col()
             .w_full()
@@ -108,7 +111,8 @@ fn mobile_transcript_and_composer_share_the_same_content_width() {
         assert_eq!(stream.origin.x, composer.origin.x);
         assert_eq!(
             stream.size.width.0,
-            width.min(super::dimension::COMPOSER_MAX) - 2.0 * super::space::MOBILE_COMPOSER_X
+            width.min(crate::style::dimension::COMPOSER_MAX)
+                - 2.0 * crate::style::space::MOBILE_COMPOSER_X
         );
     }
 }

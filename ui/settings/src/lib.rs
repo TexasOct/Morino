@@ -12,6 +12,7 @@
 pub mod preferences;
 pub mod selection;
 mod state;
+pub(crate) mod style;
 pub mod surface;
 pub mod view;
 

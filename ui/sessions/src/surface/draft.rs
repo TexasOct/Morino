@@ -1,12 +1,33 @@
 //! First prompt in an already selected workspace. The worker owns delivery,
 //! so leaving this page never cancels or resubmits an admitted command.
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Instant,
+};
+
+use nsh_core::prelude::*;
+use octarium_api::{
+    SessionKey, WorkspaceKey,
+    commands::SessionInitialState,
+    workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftTarget},
+};
+use octarium_i18n::message::MessageId;
+use octarium_ui_core::runtime::scope::ScopeStamp;
+use octarium_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space::XS};
+use octarium_ui_surface::plugin::{
+    FailureDisposition, GuardKind, HostBridge, HostCommand, RequestKind,
+};
+
 use super::SessionBinding;
 use crate::{
     composer::{
         local_draft::LocalDraftEditor,
         view::{
-            ComposerFocus, ComposerFont, ComposerOptions, DraftComposerPanel, composer_column,
-            draft_completion_panel, draft_panel_with_ref,
+            ComposerDensityHost, ComposerFocus, ComposerFont, ComposerOptions, ComposerPickerKind,
+            DraftAttachment, DraftComposerPanel, composer_column, draft_completion_panel,
+            draft_panel_with_ref,
         },
     },
     controller::{
@@ -22,27 +43,11 @@ use crate::{
         },
     },
 };
-use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_i18n::message::MessageId;
-use octarium_ui_core::runtime::scope::ScopeStamp;
-use octarium_ui_kit::{design::FeedbackLevel, style};
-use octarium_ui_surface::plugin::{GuardKind, HostBridge, HostCommand};
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-    time::Instant,
-};
 
 mod attachments;
 pub(super) mod catalog;
 #[cfg(test)]
 mod tests;
-use crate::composer::view::DraftAttachment;
-use octarium_api::workspace::drafts::{
-    WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftTarget,
-};
 
 #[derive(Default)]
 struct Document {
@@ -106,7 +111,7 @@ impl Drafts {
         leaf: u64,
         mailbox: &SessionMailbox,
         text: String,
-        mut initial: octarium_api::commands::SessionInitialState,
+        mut initial: SessionInitialState,
     ) -> Result<(), String> {
         let Some(key) = scope.workspace.as_ref() else {
             return Ok(());
@@ -353,14 +358,14 @@ fn editor(
         .map(|d| (d.text.clone(), d.entries.clone()))
         .unwrap_or_default();
     let settings = catalog::Controls::new(state.clone(), &host, &key);
-    let density_host = crate::composer::view::ComposerDensityHost::new();
+    let density_host = ComposerDensityHost::new();
     provide_context(density_host);
-    let agent = settings.picker(crate::composer::view::ComposerPickerKind::Agent);
+    let agent = settings.picker(ComposerPickerKind::Agent);
     let controls = view()
         .flex_row()
         .flex_none()
         .items_center()
-        .gap(px(style::space::XS))
+        .gap(px(XS))
         .child(agent);
     let editor = LocalDraftEditor::new(initial.clone(), &tr(MessageId::WorkspaceDraftEditorLabel));
     let body = signal(initial);
@@ -390,7 +395,7 @@ fn editor(
     let store = state.window.store;
     let available = state.handle.is_some();
     let target = key.clone();
-    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
+    let occlusion = use_context::<Occlusion>();
     let disabled = computed(move || {
         if !connected.get()
             || occlusion.is_some_and(|cover| cover.blocked())
@@ -412,22 +417,22 @@ fn editor(
     let error = Rc::new(move |message: String| {
         let phase = host.snapshot.link_phase.get_untracked();
         match octarium_ui_surface::plugin::evaluate_error_text(
-            octarium_ui_surface::plugin::RequestKind::Mutation,
+            RequestKind::Mutation,
             &message,
             phase,
         ) {
-            octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-            octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+            FailureDisposition::Silent => {}
+            FailureDisposition::WakeSilently => {
                 host.dispatch(HostCommand::RequestReconnect);
             }
-            octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+            FailureDisposition::WakeAndNotify(text) => {
                 host.dispatch(HostCommand::RequestReconnect);
                 host.dispatch(HostCommand::ShowToast {
                     message: text,
                     level: FeedbackLevel::Error,
                 });
             }
-            octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+            FailureDisposition::Notify(text) => {
                 host.dispatch(HostCommand::ShowToast {
                     message: text,
                     level: FeedbackLevel::Error,
@@ -536,15 +541,15 @@ fn editor(
                 add_attachment: attachments.pick,
                 add_attachment_disabled: attachments.disabled,
             },
-            settings.picker(crate::composer::view::ComposerPickerKind::Model),
-            settings.picker(crate::composer::view::ComposerPickerKind::Thinking),
+            settings.picker(ComposerPickerKind::Model),
+            settings.picker(ComposerPickerKind::Thinking),
             when(
                 move || settings.has_options(),
-                move || settings.picker(crate::composer::view::ComposerPickerKind::Options),
+                move || settings.picker(ComposerPickerKind::Options),
             ),
             dynamic(move || {
                 let press = press.clone();
-                style::send_action_with_status(disabled, computed(move || busy.get()))
+                crate::style::send_action_with_status(disabled, computed(move || busy.get()))
                     .disabled(move || disabled.get())
                     .accessibility_label(move || {
                         Some(tr(MessageId::WorkspaceDraftSendAccessibility).into())

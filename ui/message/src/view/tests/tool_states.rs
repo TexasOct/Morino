@@ -1,12 +1,13 @@
 //! Typed tool-state controls and the actual shared session/child renderer.
-use std::{collections::HashSet, time::Duration};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
 use nsh_core::{
     ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, ViewStyle, element::Root,
 };
+use octarium_domain::ActivityState;
 
 use super::*;
-use crate::{domain::ActivityState, locale, rows::ActivityVisual};
+use crate::{locale, rows::ActivityVisual};
 
 fn tool(state: ActivityState) -> TranscriptRow {
     let mut tool = row(2100, 1, "tool payload");
@@ -79,7 +80,7 @@ fn ToolChain() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view()
@@ -154,7 +155,7 @@ fn RunningTool(props: RunningProps, _: Scope<NoEvent>) -> impl IntoElement {
     let source = signal(value);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(
@@ -431,7 +432,9 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
             mounted.origin(child_outcome).0 >= x + mounted.frames[&duration].size.width.0,
             "duration precedes outcome"
         );
-        assert!((mounted.origin(child_outcome).1 - y).abs() < dimension::ACTIVITY_ICON);
+        assert!(
+            (mounted.origin(child_outcome).1 - y).abs() < crate::style::dimension::ACTIVITY_ICON
+        );
         core.component_event(
             mounted.labels["queue tools"],
             nsh_core::EventKind::Press,
@@ -544,7 +547,7 @@ fn TerminalGroup(props: TerminalGroupProps, _: Scope<NoEvent>) -> impl IntoEleme
     let source = signal(group);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(
@@ -624,7 +627,8 @@ fn mounted_collapsed_terminal_groups_are_neutral_and_expansion_preserves_child_o
                 {
                     assert!(
                         mounted.frames[&id].size.height.0 == 0.0
-                            || mounted.origin(id).1 >= header_y + dimension::TOOL_ROW_MIN,
+                            || mounted.origin(id).1
+                                >= header_y + crate::style::dimension::TOOL_ROW_MIN,
                         "no group terminal outcome: {label}, {state:?}"
                     );
                 }
@@ -691,7 +695,7 @@ fn GroupCeiling(props: GroupCeilingProps, _: Scope<NoEvent>) -> impl IntoElement
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -717,7 +721,7 @@ fn TallTool() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -752,12 +756,12 @@ fn expanded_groups_scroll_at_a_ceiling_but_plain_bodies_flow() {
         let height = m.frames[&scroll].size.height.0;
         if capped {
             assert!(
-                (height - dimension::TOOL_GROUP_MAX).abs() < 1.0,
+                (height - crate::style::dimension::TOOL_GROUP_MAX).abs() < 1.0,
                 "30 children cap the group at {height}"
             );
         } else {
             assert!(
-                height > 0.0 && height < dimension::TOOL_GROUP_MAX,
+                height > 0.0 && height < crate::style::dimension::TOOL_GROUP_MAX,
                 "two children keep the group content sized at {height}"
             );
         }
@@ -801,7 +805,7 @@ fn CollapsibleGroupFixture() -> impl IntoElement {
     let current = computed(move || vec![source.get()]);
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     view().flex_col().w_full().child(message_row(
@@ -967,7 +971,7 @@ fn FailedCommandGroup() -> impl IntoElement {
     let source = signal(projected.into_iter().next().unwrap());
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     message_row(

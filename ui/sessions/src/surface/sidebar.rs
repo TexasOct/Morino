@@ -4,8 +4,12 @@
 //! exposing active/open/tucked/draft and runtime/permission states through
 //! neutral frame facts and localized copy.
 
-use std::rc::Rc;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
+use nsh_base::MenuEvent;
 use nsh_core::{
     overlay::{Align, Placement},
     prelude::*,
@@ -24,14 +28,18 @@ use octarium_ui_kit::{
 };
 use octarium_ui_surface::{
     frame::{StageId, navigation_blocked},
-    plugin::{HostBridge, HostCommand, PlacementHint, ResourceKey, SurfaceSlot},
+    plugin::{
+        AddMenuService, FailureDisposition, HostBridge, HostCommand, PlacementHint, RequestKind,
+        ResourceKey, SurfaceSlot,
+    },
 };
+
+use crate::{style::dimension::MOBILE_SESSION_ROW, window::tab::SessionTab};
 
 mod drag;
 
 use self::drag::{RowDragSpec, RowPlacement, SidebarDrag};
 use super::{SessionBinding, identity};
-use crate::window::tab::SessionTab;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SessionPlacement {
@@ -149,19 +157,17 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         let tucked_set = tucked_resources.get();
         store.with(|s| {
             let mut entries = Vec::new();
-            let mut handled = std::collections::HashSet::new();
+            let mut handled = HashSet::new();
 
             if !stage_list.is_empty() {
-                let mut visible_counts: std::collections::HashMap<StageId, usize> =
-                    std::collections::HashMap::new();
+                let mut visible_counts: HashMap<StageId, usize> = HashMap::new();
                 for p in &stage_list {
                     if !p.tucked {
                         *visible_counts.entry(p.stage_id).or_default() += 1;
                     }
                 }
                 let mut ordered_stages: Vec<StageId> = Vec::new();
-                let mut by_stage: std::collections::HashMap<StageId, Vec<(OpenSidebarItem, bool)>> =
-                    std::collections::HashMap::new();
+                let mut by_stage: HashMap<StageId, Vec<(OpenSidebarItem, bool)>> = HashMap::new();
                 for p in &stage_list {
                     if !ordered_stages.contains(&p.stage_id) {
                         ordered_stages.push(p.stage_id);
@@ -272,9 +278,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
 
     let create_state = state.clone();
     let create_host = host.clone();
-    let header_action: AnyElement = if let Some(add_menu) =
-        host.service::<octarium_ui_surface::plugin::AddMenuService>()
-    {
+    let header_action: AnyElement = if let Some(add_menu) = host.service::<AddMenuService>() {
         let add_menu = (*add_menu).clone();
         let check_entries = add_menu.has_entries.clone();
         let build_rows = add_menu.build_rows.clone();
@@ -308,8 +312,8 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         popup
             .menu()
             .open(move || Some(open.get()))
-            .on_open_change(move |event: &nsh_base::MenuEvent| {
-                if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+            .on_open_change(move |event: &MenuEvent| {
+                if let MenuEvent::OpenChange(next, _) = event {
                     let next = *next && !blocked.get_untracked() && has_entries.get_untracked();
                     if next && !open.get_untracked() {
                         opening.update(|n| *n = n.wrapping_add(1));
@@ -391,26 +395,22 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             create_state.awaiting_placement.set(None);
                             let phase = create_host.snapshot.link_phase.get_untracked();
                             match octarium_ui_surface::plugin::evaluate_error_text(
-                                octarium_ui_surface::plugin::RequestKind::Mutation,
+                                RequestKind::Mutation,
                                 &error,
                                 phase,
                             ) {
-                                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                                FailureDisposition::Silent => {}
+                                FailureDisposition::WakeSilently => {
                                     create_host.dispatch(HostCommand::RequestReconnect);
                                 }
-                                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(
-                                    message,
-                                ) => {
+                                FailureDisposition::WakeAndNotify(message) => {
                                     create_host.dispatch(HostCommand::RequestReconnect);
                                     create_host.dispatch(HostCommand::ShowToast {
                                         message,
                                         level: FeedbackLevel::Error,
                                     });
                                 }
-                                octarium_ui_surface::plugin::FailureDisposition::Notify(
-                                    message,
-                                ) => {
+                                FailureDisposition::Notify(message) => {
                                     create_host.dispatch(HostCommand::ShowToast {
                                         message,
                                         level: FeedbackLevel::Error,
@@ -910,10 +910,7 @@ fn sidebar_open_row_button(
         .w_full()
         .min_w(px(0.0))
         .min_h(px(dimension::WORKSPACE_ROW_MIN))
-        .style_when(
-            move || compact.get(),
-            |s| s.min_h(px(dimension::MOBILE_SESSION_ROW)),
-        )
+        .style_when(move || compact.get(), |s| s.min_h(px(MOBILE_SESSION_ROW)))
         .flex_row()
         .items_center()
         .justify_between()

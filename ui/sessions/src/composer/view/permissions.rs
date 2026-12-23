@@ -4,12 +4,25 @@ use octarium_domain::session::permission::{
     PermissionDecision, PermissionOptionKind, PermissionRequest,
 };
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::{
+    button::ButtonTone,
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        space, typography,
+        weight::MEDIUM,
+    },
+};
+use octarium_ui_message::style::typography::TOOL_COMMAND;
 
 use super::{Translations, tr};
 use crate::{
     composer::{binding::Proposal, state::Composer},
     controller::{DecisionIntent, PermissionTarget, PermissionView},
+    style::{
+        dimension::COMPOSER_INSET_X,
+        typography::{COMPOSER_HINT, COMPOSER_PICKER},
+    },
 };
 
 #[derive(Clone, PartialEq)]
@@ -251,7 +264,7 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
         .test_id("composer-permission")
         .flex_col()
         .gap(px(space::SM))
-        .px(px(dimension::COMPOSER_INSET_X))
+        .px(px(COMPOSER_INSET_X))
         .py(px(space::MD))
         .style_when(style::is_touch_layout, |s| {
             s.p(px(space::MD))
@@ -260,7 +273,7 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
                     space::MOBILE_TOOLBAR_GAP - dimension::MOBILE_COMPACT_ACTION_HALO_Y
                 ))
         })
-        .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
+        .adaptive_rounded(SHELF_CARD, MOBILE_CARD)
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
@@ -305,16 +318,10 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
                             | PermissionOptionKind::RejectAlways => "close",
                         };
                         let tone = match kind {
-                            PermissionOptionKind::AllowOnce => {
-                                octarium_ui_kit::button::ButtonTone::AccentSoft
-                            }
-                            PermissionOptionKind::AllowAlways => {
-                                octarium_ui_kit::button::ButtonTone::SuccessSoft
-                            }
+                            PermissionOptionKind::AllowOnce => ButtonTone::AccentSoft,
+                            PermissionOptionKind::AllowAlways => ButtonTone::SuccessSoft,
                             PermissionOptionKind::RejectOnce
-                            | PermissionOptionKind::RejectAlways => {
-                                octarium_ui_kit::button::ButtonTone::DangerSoft
-                            }
+                            | PermissionOptionKind::RejectAlways => ButtonTone::DangerSoft,
                         };
                         choice_button(
                             move || option.get().label,
@@ -370,11 +377,11 @@ fn operation(
                         )
                         .child(
                             text(move || tr(copy, MessageId::ComposerPermissionTitle, &[]))
-                                .modern_type(typography::COMPOSER_PICKER)
+                                .modern_type(COMPOSER_PICKER)
                                 .style_when(style::is_touch_layout, |s| {
                                     s.modern_type(typography::MOBILE_SEGMENT)
                                 })
-                                .font_weight(style::weight::MEDIUM),
+                                .font_weight(MEDIUM),
                         )
                         .text_color(style::color(ColorRole::Muted)),
                 )
@@ -386,7 +393,7 @@ fn operation(
                         .bg(style::wash_surface())
                         .child(
                             text(tool)
-                                .modern_type(typography::COMPOSER_HINT)
+                                .modern_type(COMPOSER_HINT)
                                 .style_when(style::is_touch_layout, |s| {
                                     s.modern_type(typography::MOBILE_META)
                                 })
@@ -401,7 +408,7 @@ fn operation(
         .child(
             octarium_ui_kit::surface::code_box()
                 .flex_col()
-                .rounded(px(style::shape::CONTROL))
+                .rounded(px(CONTROL))
                 .child(when(move || expanded.get(), {
                     let title = title.clone();
                     move || {
@@ -429,7 +436,7 @@ fn operation(
 fn command_text(title: impl Fn() -> String + 'static) -> Text {
     text(title)
         .font_family("monospace")
-        .modern_type(typography::TOOL_COMMAND)
+        .modern_type(TOOL_COMMAND)
         .text_color(style::color(ColorRole::Text))
         .min_w(px(0.0))
 }
@@ -453,7 +460,7 @@ fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
         move || expanded.update(|open| *open = !*open),
     )
     .min_h(px(dimension::CONTROL_HEIGHT))
-    .modern_type(typography::COMPOSER_PICKER)
+    .modern_type(COMPOSER_PICKER)
     .accessibility_label(move || Some(label().into()))
 }
 
@@ -465,7 +472,7 @@ fn folds(title: &str) -> bool {
 fn choice_button(
     label: impl Fn() -> String + Clone + 'static,
     icon: &str,
-    tone: octarium_ui_kit::button::ButtonTone,
+    tone: ButtonTone,
     disabled: impl Fn() -> bool + 'static,
     unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,

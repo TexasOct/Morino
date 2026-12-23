@@ -15,18 +15,20 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_api::git::GitHead;
-use octarium_i18n::message::MessageId;
+use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
     badge,
     button::{ButtonSize, ButtonTone, button},
     design::motion,
     style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
 };
+use octarium_ui_surface::plugin::LinkPhase;
 
 use super::{GitCopy, tr};
 use crate::{
     pane::{GitPaneBinding, GitPaneView},
     reader::WorkspaceGitSummary,
+    style::dimension::GIT_GRAPH_FILTER_POPUP,
 };
 
 const NAV_LABEL_BREAKPOINT: f32 = 478.0;
@@ -50,7 +52,7 @@ pub(crate) struct GitHeader {
     /// Number of unique changed paths, `None` while unknown.
     pub changed_paths: Memo<Option<usize>>,
     pub connected: Memo<bool>,
-    pub link_phase: Memo<octarium_ui_surface::plugin::LinkPhase>,
+    pub link_phase: Memo<LinkPhase>,
     pub composing: Memo<bool>,
     pub blocked: Memo<bool>,
     /// Focus this tile's pane through the frame's generic focus command.
@@ -105,10 +107,7 @@ fn workspace_count_label(header: &GitHeader) -> Option<String> {
     Some(header.copy.with(|i18n| {
         i18n.borrow_mut().tr(
             MessageId::GitWorkspaceCount,
-            &[(
-                "count",
-                octarium_i18n::message::UiValue::Unsigned(count as u64),
-            )],
+            &[("count", UiValue::Unsigned(count as u64))],
         )
     }))
 }
@@ -394,7 +393,7 @@ pub(crate) fn leading(header: GitHeader) -> AnyElement {
             let text_width = header.width;
             let text_pane = header.pane.clone();
             let text_copy = header.copy;
-            style::menu_select(dimension::GIT_GRAPH_FILTER_POPUP)
+            style::menu_select(GIT_GRAPH_FILTER_POPUP)
                 .test_id("git-view-select")
                 .align(Align::End)
                 .items(move || -> Vec<SelectItem> {
@@ -487,12 +486,8 @@ pub(crate) fn badge(header: GitHeader) -> AnyElement {
     let branch_label = computed(move || {
         if !connected.get() {
             let id = match link_phase.get() {
-                octarium_ui_surface::plugin::LinkPhase::Reconnecting => {
-                    MessageId::NavigatorHostReconnecting
-                }
-                octarium_ui_surface::plugin::LinkPhase::Connecting => {
-                    MessageId::NavigatorHostConnecting
-                }
+                LinkPhase::Reconnecting => MessageId::NavigatorHostReconnecting,
+                LinkPhase::Connecting => MessageId::NavigatorHostConnecting,
                 _ => MessageId::ShellNotConnected,
             };
             return Some(tr(copy, id));

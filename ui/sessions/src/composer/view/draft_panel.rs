@@ -4,15 +4,21 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
-use octarium_ui_kit::design::breakpoint::SHORT_HEIGHT;
+use octarium_i18n::message::MessageId;
+use octarium_ui_kit::{
+    design::breakpoint::SHORT_HEIGHT, style::dimension::VIEWPORT_BOUNDING_FLOOR, viewport,
+};
 
 use super::{
     ComposerOptions, SourceEditor, Translations, composer_attachment_tile,
     composer_attachment_tray, composer_picker_group, composer_surface, composer_textarea_height,
     composer_toolbar, source_editor::source_editor_with_ref,
 };
-use crate::{composer::protocol::EditorMeasure, controller::AttachmentView};
-use octarium_ui_kit::viewport;
+use crate::{
+    composer::protocol::EditorMeasure,
+    controller::AttachmentView,
+    style::shape::{COMPOSER, MOBILE_COMPOSER},
+};
 
 /// Equal payloads may appear more than once. The occurrence, not the payload,
 /// identifies a tile for its entire mounted lifetime.
@@ -79,11 +85,7 @@ pub fn draft_panel_with_ref(
         // A host that draws the app in a window of its own reports that window
         // instead of the app's; a report that cannot hold the composer must not
         // shorten it.
-        let height = viewport::room(
-            viewport::size().height.0,
-            0.0,
-            octarium_ui_kit::style::dimension::VIEWPORT_BOUNDING_FLOOR,
-        );
+        let height = viewport::room(viewport::size().height.0, 0.0, VIEWPORT_BOUNDING_FLOOR);
         composer_textarea_height(
             measurement.get(),
             height,
@@ -140,9 +142,9 @@ pub fn draft_panel_with_ref(
             card_ref,
             || {
                 if octarium_ui_kit::style::is_mobile_layout() {
-                    octarium_ui_kit::style::shape::MOBILE_COMPOSER
+                    MOBILE_COMPOSER
                 } else {
-                    octarium_ui_kit::style::shape::COMPOSER
+                    COMPOSER
                 }
             },
             move || {
@@ -165,7 +167,7 @@ pub fn draft_panel_with_ref(
                 .child(
                     super::attachments::add_button(
                         copy,
-                        octarium_i18n::message::MessageId::ComposerAttachmentAdd,
+                        MessageId::ComposerAttachmentAdd,
                         add_attachment_disabled,
                     )
                     .disabled(move || add_attachment_disabled.get())
@@ -191,6 +193,8 @@ mod tests {
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Size, element::Root,
     };
+    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_i18n::I18n;
 
     use super::*;
     use crate::composer::{NATIVE_COMPONENT, local_draft::LocalDraftEditor};
@@ -218,9 +222,7 @@ mod tests {
         ]);
         let editor = LocalDraftEditor::new("unsent".into(), "Draft");
         let copy = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(
-                octarium_domain::settings::locale::SupportedLocale::EnUs,
-            ))),
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         );
         draft_panel(

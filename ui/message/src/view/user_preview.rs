@@ -1,19 +1,26 @@
 //! The preview is a viewport over the retained body, not a shortened copy of
 //! the source. Measure the unconstrained inner flow so soft wraps count too.
+use std::sync::Arc;
+
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style::{ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{ModernStyled, space};
 
 use super::{Disclosures, ViewCopy};
-use crate::rows::{RowPresentation, TranscriptRow, find_row};
+use crate::{
+    rows::{RowPresentation, TranscriptRow, find_row},
+    style::{
+        dimension::USER_PREVIEW_LINES,
+        typography::{REPLY_ACTION, USER_MESSAGE},
+    },
+};
 
-const PREVIEW_HEIGHT: f32 =
-    dimension::USER_PREVIEW_LINES as f32 * typography::USER_MESSAGE.line_height;
+const PREVIEW_HEIGHT: f32 = USER_PREVIEW_LINES as f32 * USER_MESSAGE.line_height;
 
 pub(super) fn body(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
-    current: Memo<std::sync::Arc<Vec<TranscriptRow>>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     copy: ViewCopy,
     content: impl IntoElement,
 ) -> View {
@@ -81,7 +88,7 @@ pub(super) fn body(
                 )
                 .mr(auto())
                 .mt(px(space::XS))
-                .modern_type(typography::REPLY_ACTION)
+                .modern_type(REPLY_ACTION)
             },
         ))
 }

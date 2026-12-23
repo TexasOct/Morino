@@ -1,22 +1,12 @@
 //! Unified surfaces, inset code panels, callouts, banners, empty/loading states, and progress.
 
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use nsh_core::{element::ImageSrc, prelude::*};
 
 use crate::style::{
     self, ColorRole, ModernStyled, RoleColor, dimension, motion, shape, space, typography,
 };
-use nsh_core::{element::ImageSrc, prelude::*};
-
-/// Preserve the inset code-box border in transcript messages.
-pub fn style_code_box(
-    style: nsh_core::element::StyleRefinement,
-) -> nsh_core::element::StyleRefinement {
-    style
-        .modern_inset()
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
-        .adaptive_rounded(shape::CODE, shape::MOBILE_CARD)
-}
 
 /// Bordered inset box for code snippets, commands, terminal payloads, and evidence text.
 pub fn code_box() -> View {
@@ -36,33 +26,6 @@ pub fn item_card() -> View {
         .p(px(space::MD))
         .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
         .bg(style::surface_tint())
-}
-
-/// Centered reading-measure column shared by transcript, preview, and empty-state wrappers.
-pub fn reading_column() -> View {
-    view()
-        .flex_col()
-        .w_full()
-        .max_w(px(dimension::READING))
-        .mx(auto())
-        .min_w(px(0.0))
-        .px(px(dimension::READING_INSET_X))
-}
-
-/// Centered composer-measure column sharing the reading axis width.
-pub fn composer_column() -> View {
-    view()
-        .flex_col()
-        .w_full()
-        .max_w(px(dimension::COMPOSER_MAX))
-        .mx(auto())
-        .min_w(px(0.0))
-        .px(px(dimension::READING_INSET_X))
-}
-
-/// Composer card elevated above the transcript.
-pub fn composer_frame() -> View {
-    view().flex_col().w_full().composer_card_surface()
 }
 
 /// Sidebar project group container: translucent wash when expanded.
@@ -91,7 +54,7 @@ pub fn banner_strip(message: impl Fn() -> String + 'static) -> View {
         .w_full()
         .min_w(px(0.0))
         .gap(px(space::SM))
-        .px(px(dimension::FILE_MODE_INSET_X))
+        .px(px(dimension::BANNER_INSET_X))
         .py(px(space::SM))
         .bg(style::wash_surface())
         .child(text(message).modern_secondary().flex_1().min_w(px(0.0)))
@@ -306,9 +269,8 @@ pub fn edge_progress_bar(
 
     let track_width = signal(0.0_f32);
     let phase = signal(0.0_f32);
-    let task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let cleanup_task = std::rc::Rc::clone(&task);
+    let task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::new(RefCell::new(None));
+    let cleanup_task = Rc::clone(&task);
     cleanup(move || {
         if let Some(handle) = cleanup_task.borrow_mut().take() {
             handle.cancel();

@@ -1,31 +1,32 @@
 //! Accent choices project the domain palette, never a second view-owned table.
 use nsh_core::prelude::*;
 use octarium_domain::settings::appearance::ThemePreset;
-use octarium_i18n::message::MessageId as T;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_i18n::message::MessageId;
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, shape::MOBILE_ROW, space};
 
 use super::panel::SettingsPanel;
+use crate::style::{
+    dimension::{SETTINGS_CHOICES, SETTINGS_STACK_WINDOW, SETTINGS_SWATCH, SETTINGS_SWATCH_OPTION},
+    typography::SETTINGS_SWATCH_LABEL,
+};
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let mut options = view()
         .flex_row()
         .flex_wrap()
-        .w(px(dimension::SETTINGS_CHOICES))
+        .w(px(SETTINGS_CHOICES))
         .max_w(percentage(1.0))
         .gap(px(10.0))
-        .style_when(
-            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-            |s| s.w_full(),
-        )
+        .style_when(|| window().width.0 <= SETTINGS_STACK_WINDOW, |s| s.w_full())
         .style_when(super::navigation::mobile_pruned, |s| {
             s.gap(px(0.0)).gap_y(px(space::XS))
         });
     for preset in ThemePreset::ALL {
         options = options.child(option(panel.clone(), preset));
     }
-    octarium_ui_kit::row::setting_row(
-        move || copy.text(T::SettingsThemeColors),
+    crate::style::setting_row(
+        move || copy.text(MessageId::SettingsThemeColors),
         None::<fn() -> String>,
         options,
     )
@@ -41,7 +42,7 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
         // NSH flex_none preserves the previous zero basis; reset it first.
         .flex_auto()
         .flex_none()
-        .min_w(px(dimension::SETTINGS_SWATCH_OPTION))
+        .min_w(px(SETTINGS_SWATCH_OPTION))
         .px(px(2.0))
         .py(px(space::XS))
         .style_when(super::navigation::mobile_pruned, |s| {
@@ -50,7 +51,7 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                 .min_h(px(style::mobile_touch_target()))
                 .px(px(4.0))
                 .py(px(space::SM))
-                .rounded(px(style::shape::MOBILE_ROW))
+                .rounded(px(MOBILE_ROW))
                 .border_curve(style::mobile_border_curve())
         })
         // A swatch is a circular choice, not a rectangular selectable card.
@@ -77,12 +78,12 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                 .w_full()
                 .child(
                     view()
-                        .w(px(dimension::SETTINGS_SWATCH))
-                        .h(px(dimension::SETTINGS_SWATCH))
+                        .w(px(SETTINGS_SWATCH))
+                        .h(px(SETTINGS_SWATCH))
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .rounded(px(dimension::SETTINGS_SWATCH))
+                        .rounded(px(SETTINGS_SWATCH))
                         .style_when(super::navigation::mobile_pruned, |s| {
                             s.w(px(34.0)).h(px(34.0)).rounded_full()
                         })
@@ -98,22 +99,22 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                 )
                 .child(
                     text(move || copy.text(label))
-                        .modern_type(style::typography::SETTINGS_SWATCH_LABEL)
+                        .modern_type(SETTINGS_SWATCH_LABEL)
                         .text_center()
                         .mt(px(space::XS)),
                 ),
         )
 }
 
-fn caption(value: ThemePreset) -> T {
+fn caption(value: ThemePreset) -> MessageId {
     match value {
-        ThemePreset::Original => T::ThemePresetOriginal,
-        ThemePreset::Blue => T::ThemePresetBlue,
-        ThemePreset::Indigo => T::ThemePresetIndigo,
-        ThemePreset::Violet => T::ThemePresetViolet,
-        ThemePreset::Rose => T::ThemePresetRose,
-        ThemePreset::Amber => T::ThemePresetAmber,
-        ThemePreset::Green => T::ThemePresetGreen,
+        ThemePreset::Original => MessageId::ThemePresetOriginal,
+        ThemePreset::Blue => MessageId::ThemePresetBlue,
+        ThemePreset::Indigo => MessageId::ThemePresetIndigo,
+        ThemePreset::Violet => MessageId::ThemePresetViolet,
+        ThemePreset::Rose => MessageId::ThemePresetRose,
+        ThemePreset::Amber => MessageId::ThemePresetAmber,
+        ThemePreset::Green => MessageId::ThemePresetGreen,
     }
 }
 

@@ -57,6 +57,8 @@ pub fn reading_family_for(family: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
 
     use super::*;
@@ -94,8 +96,8 @@ mod tests {
 
     #[test]
     fn bundled_hack_nerd_font_mono_contains_expected_family_and_glyphs() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/fonts/hack-nerd-font-mono");
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/hack-nerd-font-mono");
         for file in ["HackNerdFontMono-Regular.ttf", "HackNerdFontMono-Bold.ttf"] {
             let data = std::fs::read(dir.join(file)).expect("bundled font must exist");
             assert!(data.len() > 1_000_000, "{file} unexpectedly small");
@@ -138,7 +140,9 @@ mod tests {
                 if pid == 3 && nid == 1 {
                     let raw = &nt[str_off + roff..str_off + roff + len];
                     let units: Vec<u16> = raw
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
                         .collect();
                     if String::from_utf16_lossy(&units) == EMBEDDED_NERD_MONO_FAMILY {

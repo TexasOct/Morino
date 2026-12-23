@@ -1,18 +1,33 @@
 //! One retained Settings document, with a flat 6-category directory.
 use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
-use octarium_i18n::message::MessageId as T;
+use octarium_domain::settings::fonts::FontTarget;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     design::{breakpoint, motion, weight},
     input::{search_field_frame, search_inner_input},
     row::section_heading,
-    style::{self, ColorRole, ModernStyled, dimension, shape, space, typography},
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{self, CARD, MOBILE_CARD},
+        space, typography,
+    },
 };
 
 use super::{
     copy::Copy,
     panel::SettingsPanel,
     updates::{ReleasePhase, UpdateStatus},
+};
+use crate::style::{
+    dimension::{
+        SETTINGS_GROUP_GAP, SETTINGS_INSET_COMPACT_X, SETTINGS_INSET_COMPACT_Y,
+        SETTINGS_INSET_DENSE_X, SETTINGS_INSET_DENSE_Y, SETTINGS_INSET_X, SETTINGS_INSET_Y,
+        SETTINGS_NAV_INSET_X, SETTINGS_NAV_INSET_Y, SETTINGS_NAV_ROW_INSET_X, SETTINGS_READING,
+        SETTINGS_SEARCH_GAP, SETTINGS_SEARCH_MARGIN_BOTTOM, SETTINGS_SEARCH_MARGIN_TOP,
+        SETTINGS_SEARCH_MARGIN_X,
+    },
+    typography::SETTINGS_NAV,
 };
 
 pub(super) mod document;
@@ -48,19 +63,19 @@ impl Page {
             Self::About => 5,
         }
     }
-    pub(super) fn caption(self) -> T {
+    pub(super) fn caption(self) -> MessageId {
         match self {
-            Self::Appearance => T::SettingsAppearance,
-            Self::Fonts => T::SettingsFonts,
-            Self::Syntax => T::SettingsCodeHighlighting,
-            Self::Language => T::LocaleAccessibility,
-            Self::Shortcuts => T::SettingsShortcuts,
-            Self::About => T::SettingsAbout,
+            Self::Appearance => MessageId::SettingsAppearance,
+            Self::Fonts => MessageId::SettingsFonts,
+            Self::Syntax => MessageId::SettingsCodeHighlighting,
+            Self::Language => MessageId::LocaleAccessibility,
+            Self::Shortcuts => MessageId::SettingsShortcuts,
+            Self::About => MessageId::SettingsAbout,
         }
     }
-    pub(super) fn caption_for(self, mobile: bool) -> T {
+    pub(super) fn caption_for(self, mobile: bool) -> MessageId {
         if mobile && self == Self::About {
-            T::SettingsAboutMobile
+            MessageId::SettingsAboutMobile
         } else {
             self.caption()
         }
@@ -152,13 +167,13 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(section_heading(move || copy.text(T::SettingsTitle)))
+        .child(section_heading(move || copy.text(MessageId::SettingsTitle)))
         .child(
             search_field_frame(
                 None::<fn() -> bool>,
                 search_inner_input()
-                    .label(move || copy.text(T::SettingsSearchLabel))
-                    .placeholder(move || copy.text(T::SettingsSearch))
+                    .label(move || copy.text(MessageId::SettingsSearchLabel))
+                    .placeholder(move || copy.text(MessageId::SettingsSearch))
                     .value(move || search.get())
                     .on_change(move |value: &str| search.set(value.to_owned()))
                     .on_submit(move |value: &str| {
@@ -183,7 +198,9 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                     .w(px(18.0))
                     .h(px(18.0))
                     .test_id("settings-search-clear")
-                    .accessibility_label(move || Some(copy.text(T::SettingsSearchClear).into()))
+                    .accessibility_label(move || {
+                        Some(copy.text(MessageId::SettingsSearchClear).into())
+                    })
                     .style_when(move || search.get().is_empty(), |s| s.hidden())
                     .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || {
@@ -195,10 +212,10 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         }
                     }),
             )
-            .gap(px(dimension::SETTINGS_SEARCH_GAP))
-            .mx(px(dimension::SETTINGS_SEARCH_MARGIN_X))
-            .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
-            .mb(px(dimension::SETTINGS_SEARCH_MARGIN_BOTTOM))
+            .gap(px(SETTINGS_SEARCH_GAP))
+            .mx(px(SETTINGS_SEARCH_MARGIN_X))
+            .mt(px(SETTINGS_SEARCH_MARGIN_TOP))
+            .mb(px(SETTINGS_SEARCH_MARGIN_BOTTOM))
             .style_when(compact, |s| {
                 s.mx(px(space::LG)).min_h(px(dimension::MOBILE_TOUCH))
             }),
@@ -221,7 +238,9 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         .modern_type(typography::SIDEBAR_FOOTER)
                         .text_color(style::color(ColorRole::Muted))
                         .px(px(space::SM))
-                        .accessibility_label(move || Some(copy.text(T::SettingsReturn).into()))
+                        .accessibility_label(move || {
+                            Some(copy.text(MessageId::SettingsReturn).into())
+                        })
                         .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .on_press(move || {
@@ -229,7 +248,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                                 open.set(false);
                             }
                         })
-                        .child(text(move || copy.text(T::SettingsReturn))),
+                        .child(text(move || copy.text(MessageId::SettingsReturn))),
                 ),
         )
 }
@@ -261,13 +280,13 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
             )
         })
     });
-    let heading = |caption: T, items: &'static [Page], top_pad: f32| {
+    let heading = |caption: MessageId, items: &'static [Page], top_pad: f32| {
         text(move || copy.text(caption))
             .modern_type(typography::SIDEBAR_HEADING)
             .font_weight(weight::STRONG)
             .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
             .text_color(style::color(ColorRole::Quiet))
-            .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+            .px(px(SETTINGS_NAV_ROW_INSET_X))
             .pt(px(top_pad))
             .pb(px(space::XS))
             .style_when(
@@ -287,8 +306,8 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
         .relative()
         .flex_col()
         .gap(px(2.0))
-        .mx(px(dimension::SETTINGS_NAV_INSET_X))
-        .my(px(dimension::SETTINGS_NAV_INSET_Y))
+        .mx(px(SETTINGS_NAV_INSET_X))
+        .my(px(SETTINGS_NAV_INSET_Y))
         .child(
             view()
                 .absolute()
@@ -305,11 +324,15 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 .accessibility_elements_hidden(true)
                 .test_id("settings-nav-indicator"),
         )
-        .child(heading(T::SettingsInterface, &Page::INTERFACE, space::XS));
+        .child(heading(
+            MessageId::SettingsInterface,
+            &Page::INTERFACE,
+            space::XS,
+        ));
 
     let make_row = |item: Page| {
         let index = item.index();
-        style::settings_nav()
+        crate::style::settings_nav()
             .w_full()
             .justify_start()
             .gap(px(space::SM))
@@ -324,10 +347,10 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                     .text_color(style::color(ColorRole::Text))
                     .selected(|s| s.bg(AdaptiveColor::TRANSPARENT))
             })
-            .modern_type(typography::SETTINGS_NAV)
+            .modern_type(SETTINGS_NAV)
             .font_weight(weight::MEDIUM)
             .text_color(style::color(ColorRole::Body))
-            .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+            .px(px(SETTINGS_NAV_ROW_INSET_X))
             .py(px(7.0))
             .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
             .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
@@ -408,11 +431,11 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
         .child(
             style::divider()
                 .my(px(space::SM))
-                .mx(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+                .mx(px(SETTINGS_NAV_ROW_INSET_X))
                 .style_when(move || !show_divider(), |s| s.hidden()),
         )
         .child(heading(
-            T::SettingsPreferences,
+            MessageId::SettingsPreferences,
             &Page::PREFERENCES,
             space::XXS,
         ));
@@ -420,7 +443,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
         list = list.child(make_row(item));
     }
     list.child(
-        text(move || copy.text(T::SettingsSearchEmpty))
+        text(move || copy.text(MessageId::SettingsSearchEmpty))
             .modern_type(typography::SETTINGS_NOTE)
             .text_color(style::color(ColorRole::Muted))
             .p(px(space::LG))
@@ -445,11 +468,7 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
         .filter(|s| s.page() == page)
         .last()
         == Some(section);
-    let radius = if compact() {
-        style::shape::MOBILE_CARD
-    } else {
-        style::shape::CARD
-    };
+    let radius = if compact() { MOBILE_CARD } else { CARD };
     let mut card = view()
         .flex_col()
         .min_w(px(0.0))
@@ -493,7 +512,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .pt(px(if page == Page::Appearance {
             space::XS
         } else {
-            dimension::SETTINGS_GROUP_GAP
+            SETTINGS_GROUP_GAP
         }))
         .style_when(compact, |s| {
             s.pt(px(if page == Page::Appearance {
@@ -530,7 +549,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                     Some(
                         format!(
                             "{} · {}",
-                            copy.text(T::SettingsResetGroup),
+                            copy.text(MessageId::SettingsResetGroup),
                             copy.text(caption())
                         )
                         .into(),
@@ -542,7 +561,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                     }
                 })
                 .child(
-                    text(move || copy.text(T::SettingsResetGroup))
+                    text(move || copy.text(MessageId::SettingsResetGroup))
                         .modern_type(typography::SETTINGS_NOTE),
                 )
         }))
@@ -622,7 +641,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .test_id("settings-mobile-categories")
             .flex_none()
             .w_full()
-            .px(px(dimension::SETTINGS_INSET_COMPACT_X))
+            .px(px(SETTINGS_INSET_COMPACT_X))
             .py(px(space::XS))
             .bg(style::surface_fill(style::SurfaceRole::Canvas))
             .child(style::quiet_scroll_x().w_full().child(row))
@@ -641,21 +660,21 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                 .flex_col()
                 .on_layout(move |bounds: &Bounds<Points>| document.content_layout(bounds))
                 .w_full()
-                .max_w(px(dimension::SETTINGS_READING))
+                .max_w(px(SETTINGS_READING))
                 .mx(auto())
-                .px(px(dimension::SETTINGS_INSET_X))
-                .py(px(dimension::SETTINGS_INSET_Y))
+                .px(px(SETTINGS_INSET_X))
+                .py(px(SETTINGS_INSET_Y))
                 .style_when(
                     || window().width.0 <= breakpoint::DENSE,
                     |s| {
-                        s.px(px(dimension::SETTINGS_INSET_DENSE_X))
-                            .py(px(dimension::SETTINGS_INSET_DENSE_Y))
+                        s.px(px(SETTINGS_INSET_DENSE_X))
+                            .py(px(SETTINGS_INSET_DENSE_Y))
                     },
                 )
                 .style_when(compact, |s| {
-                    s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
+                    s.px(px(SETTINGS_INSET_COMPACT_X))
                         .pt(px(space::MD))
-                        .pb(move || px(dimension::SETTINGS_INSET_COMPACT_Y + safe_area().bottom.0))
+                        .pb(move || px(SETTINGS_INSET_COMPACT_Y + safe_area().bottom.0))
                 })
                 .child(anchor(&panel, Section::Theme, panel.theme()))
                 .child(anchor(
@@ -677,40 +696,28 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     anchor(
                         &panel,
                         Section::UnifiedFont,
-                        super::fonts::row(
-                            panel.clone(),
-                            octarium_domain::settings::fonts::FontTarget::Unified,
-                        ),
+                        super::fonts::row(panel.clone(), FontTarget::Unified),
                     )
                 }))
                 .child((!mobile_pruned()).then(|| {
                     anchor(
                         &panel,
                         Section::UiFont,
-                        super::fonts::row(
-                            panel.clone(),
-                            octarium_domain::settings::fonts::FontTarget::Ui,
-                        ),
+                        super::fonts::row(panel.clone(), FontTarget::Ui),
                     )
                 }))
                 .child((!mobile_pruned()).then(|| {
                     anchor(
                         &panel,
                         Section::FileFont,
-                        super::fonts::row(
-                            panel.clone(),
-                            octarium_domain::settings::fonts::FontTarget::File,
-                        ),
+                        super::fonts::row(panel.clone(), FontTarget::File),
                     )
                 }))
                 .child((!mobile_pruned()).then(|| {
                     anchor(
                         &panel,
                         Section::TerminalFont,
-                        super::fonts::row(
-                            panel.clone(),
-                            octarium_domain::settings::fonts::FontTarget::Terminal,
-                        ),
+                        super::fonts::row(panel.clone(), FontTarget::Terminal),
                     )
                 }))
                 .child(anchor(
@@ -754,7 +761,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         .items_center()
                         .justify_end()
                         .gap(px(space::SM))
-                        .mt(px(dimension::SETTINGS_GROUP_GAP))
+                        .mt(px(SETTINGS_GROUP_GAP))
                         .pt(px(space::MD))
                         .px(px(4.0))
                         .style_when(move || !feedback.get().can_save(), |s| s.hidden())
@@ -765,12 +772,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                 "refresh-cw",
                             )
                             .accessibility_label(move || {
-                                Some(copy.text(T::SettingsRetrySave).into())
+                                Some(copy.text(MessageId::SettingsRetrySave).into())
                             })
                             .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_press(move || save.save())
-                            .child(text(move || copy.text(T::SettingsRetrySave))),
+                            .child(text(move || copy.text(MessageId::SettingsRetrySave))),
                         ),
                 ),
         );

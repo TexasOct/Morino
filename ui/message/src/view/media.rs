@@ -1,15 +1,22 @@
 //! User attachment strip. Keying by section keeps surviving tiles mounted
 //! when prose or another occurrence is removed.
 use nsh_core::prelude::*;
+use octarium_domain::session::PromptFile;
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_kit::{
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+    button::{ButtonSize, ButtonTone},
+    style::{self, ColorRole, ModernStyled, dimension, shape::MOBILE_MEDIA, space, typography},
     viewport,
 };
 use octarium_ui_text::image;
 
 use super::ViewCopy;
-use crate::rows::{Section, TranscriptRow};
+use crate::{
+    rows::{Section, SectionKey, TranscriptRow},
+    style::dimension::{
+        TRANSCRIPT_MEDIA_POPUP_HEIGHT, TRANSCRIPT_MEDIA_POPUP_WIDTH, TRANSCRIPT_MEDIA_TILE,
+    },
+};
 
 const INLINE_LIMIT: usize = 4;
 
@@ -68,7 +75,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
             )
         })
     };
-    let edge = dimension::TRANSCRIPT_MEDIA_TILE;
+    let edge = TRANSCRIPT_MEDIA_TILE;
     view()
         .flex_none()
         .w(move || px(tile_width(width)))
@@ -89,8 +96,8 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                             2.0 * space::MD,
                             dimension::MENU_MIN_WIDTH,
                         )
-                        .map_or(dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH, |room| {
-                            dimension::TRANSCRIPT_MEDIA_POPUP_WIDTH.min(room)
+                        .map_or(TRANSCRIPT_MEDIA_POPUP_WIDTH, |room| {
+                            TRANSCRIPT_MEDIA_POPUP_WIDTH.min(room)
                         }))
                     })
                 })
@@ -101,7 +108,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                         .element_ref(&trigger)
                         .accessibility_label(move || Some(count_label().into()))
                         .w_full()
-                        .adaptive_rounded(style::shape::CODE, style::shape::MOBILE_MEDIA)
+                        .adaptive_rounded(style::shape::CODE, MOBILE_MEDIA)
                         .gap(px(space::XS))
                         .child(
                             style::icon("window-restore")
@@ -123,8 +130,8 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                                 0.0,
                                 dimension::VIEWPORT_BOUNDING_FLOOR,
                             )
-                            .map_or(dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT, |room| {
-                                dimension::TRANSCRIPT_MEDIA_POPUP_HEIGHT.min(room * 0.5)
+                            .map_or(TRANSCRIPT_MEDIA_POPUP_HEIGHT, |room| {
+                                TRANSCRIPT_MEDIA_POPUP_HEIGHT.min(room * 0.5)
                             }))
                         })
                         .child(view().flex_col().w_full().child(each(
@@ -253,7 +260,7 @@ pub(super) fn image(
                 image::mount_transcript_thumbnail(
                     key,
                     request,
-                    dimension::TRANSCRIPT_MEDIA_TILE,
+                    TRANSCRIPT_MEDIA_TILE,
                     available,
                     labels,
                 )
@@ -275,11 +282,7 @@ fn attachment_identity(section: &Section) -> (ImageIdentity, Option<usize>) {
     )
 }
 
-type ImageIdentity = (
-    crate::rows::SectionKey,
-    Option<(usize, &'static str)>,
-    String,
-);
+type ImageIdentity = (SectionKey, Option<(usize, &'static str)>, String);
 
 // SectionKey distinguishes equal occurrences; changed bytes, MIME or label
 // retire only this request and cannot leave a stale viewer selectable.
@@ -341,7 +344,7 @@ fn file_title(copy: ViewCopy, name: &str) -> String {
 }
 
 fn tile_width(width: ReadSignal<Option<f32>>) -> f32 {
-    let edge = dimension::TRANSCRIPT_MEDIA_TILE;
+    let edge = TRANSCRIPT_MEDIA_TILE;
     width.get().unwrap_or(edge).clamp(0.0, edge)
 }
 
@@ -371,7 +374,7 @@ fn file_tile(
             let trigger = element_ref();
             let name = file.name.clone();
             let title = name.clone();
-            let edge = dimension::TRANSCRIPT_MEDIA_TILE;
+            let edge = TRANSCRIPT_MEDIA_TILE;
             view()
                 .flex_none()
                 .w(move || px(tile_width(width)))
@@ -384,7 +387,7 @@ fn file_tile(
                         .w_full()
                         .h_full()
                         .p(px(space::XS))
-                        .adaptive_rounded(style::shape::CODE, style::shape::MOBILE_MEDIA)
+                        .adaptive_rounded(style::shape::CODE, MOBILE_MEDIA)
                         .gap(px(space::XS))
                         .accessibility_label(move || Some(file_title(copy, &title).into()))
                         .on_press(move || open.set(true))
@@ -412,7 +415,7 @@ fn file_tile(
 
 // The filename is a label, never a workspace target. Only view the sent bytes.
 fn file_preview(
-    file: octarium_domain::session::PromptFile,
+    file: PromptFile,
     copy: ViewCopy,
     close: impl Fn() + Clone + 'static,
 ) -> AnyElement {
@@ -458,8 +461,8 @@ fn file_preview(
                         )
                         .child(
                             octarium_ui_kit::button::button(
-                                octarium_ui_kit::button::ButtonTone::Secondary,
-                                octarium_ui_kit::button::ButtonSize::Compact,
+                                ButtonTone::Secondary,
+                                ButtonSize::Compact,
                             )
                             .on_press(close)
                             .child(text(move || {

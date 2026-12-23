@@ -1,17 +1,18 @@
 //! Unified menu items, separators, tooltips, popup sizing, and overlay cards.
 
+use nsh_base::MenuItemElement;
+use nsh_core::prelude::*;
+
 use crate::{
     occlusion::TooltipContent,
     style::{self, ColorRole, ModernStyled, dimension, shape, space, state, typography, weight},
     viewport,
 };
-use nsh_base::{MenuItemElement, menu_item as raw_menu_item, menu_separator as raw_menu_separator};
-use nsh_core::prelude::*;
 
 fn menu_item_shell() -> MenuItemElement {
     let touch_item = style::is_touch_layout;
     style::state_transition(
-        raw_menu_item()
+        nsh_base::menu_item()
             .flex_row_reverse()
             .items_center()
             .flex_none()
@@ -179,7 +180,7 @@ pub fn reactive_menu_radio_item(
 
 /// Hairline menu separator shared across context menus and popups.
 pub fn menu_separator() -> impl IntoElement {
-    raw_menu_separator()
+    nsh_base::menu_separator()
         .h(px(dimension::BORDER))
         .my(px(space::XS))
         .mx(px(space::XXS))
@@ -261,12 +262,15 @@ pub fn overlay_card() -> View {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashMap;
+
     use nsh_core::{
         ApproxTextEngine, Core, MountItem, Size,
         element::{Environment, Root, component},
         platform::{Idiom, Os},
     };
+
+    use super::*;
 
     fn popup_probe(
         os: Os,
@@ -295,8 +299,8 @@ mod tests {
         core.mount_root(&Root::new::<Probe>(|| ()));
         core.run_component_tasks();
         let mut target = None;
-        let mut styles = std::collections::HashMap::new();
-        let mut frames = std::collections::HashMap::new();
+        let mut styles = HashMap::new();
+        let mut frames = HashMap::new();
         for _ in 0..8 {
             core.run_component_tasks();
             let Some(batch) = core.commit() else { continue };
@@ -330,17 +334,14 @@ mod tests {
         assert_eq!(dimension::ANDROID_TOUCH, 48.0);
         assert_eq!(dimension::MOBILE_HEADER, 60.0);
         assert_eq!(shape::MOBILE_PANE, 20.0);
-        assert_eq!(shape::MOBILE_COMPOSER, 22.0);
         assert_eq!(shape::MOBILE_DIALOG, 22.0);
         assert_eq!(shape::MOBILE_SHEET, 24.0);
-        assert_eq!(shape::MOBILE_MESSAGE, 18.0);
         assert_eq!(shape::MOBILE_CONTROL, 10.0);
         assert_eq!(shape::MOBILE_COMPOSER_CONTROL, 10.0);
         assert_eq!(shape::MOBILE_DIALOG_ACTION, 12.0);
         assert_eq!(shape::MOBILE_INPUT, 12.0);
         assert_eq!(shape::MOBILE_ROW, 12.0);
         assert_eq!(shape::MOBILE_MEDIA, 12.0);
-        assert_eq!(shape::MOBILE_TOOL_GROUP, 12.0);
         assert_eq!(shape::MOBILE_CARD, 16.0);
         assert_eq!(shape::MOBILE_SEGMENTED_TRACK, 13.0);
         assert_eq!(shape::MOBILE_SEGMENTED, 10.0);

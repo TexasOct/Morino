@@ -1,13 +1,36 @@
 //! Workspace-level text editor. Buffers belong to [`crate::editor`] and are
 //! keyed independently of sessions. Native input state only bridges pending edits.
 
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
+
+use nsh_base::{
+    ButtonElement,
+    editor::{EditorApi, EditorEvent, editor},
+};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiText, UiValue},
+};
+use octarium_ui_kit::{
+    button::{ButtonSize, ButtonTone},
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
+use octarium_ui_text::image::{ImageLabels, ImageRequest};
+
+use crate::{
+    editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView},
+    style::dimension::{FILE_MODE_INSET_X, FILE_SOURCE_END, FILE_SOURCE_INSET_Y},
+    surface::FileViewerStateService,
+};
 #[cfg(test)]
 mod tests;
-use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
-use nsh_base::editor::editor;
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 
 mod body;
@@ -24,13 +47,7 @@ pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,
 };
 use octarium_ui_core::store::{FileViewMode, ScrollOffset};
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 use preview::PreviewKind;
-
-use crate::{
-    editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView},
-    surface::FileViewerStateService,
-};
 
 /// The retained editor of the workspace the App currently shows, if any.
 pub type Current = Rc<dyn Fn() -> Option<Editor>>;
@@ -80,7 +97,7 @@ fn dispatch(
     owner: Signal<Option<Editor>>,
     snapshot: Signal<EditorView>,
     composing: Signal<bool>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     surface: Surface,
 ) -> Dispatch {
     Rc::new(move |document, action| {
@@ -132,7 +149,7 @@ fn document_panel(
     snapshot: Signal<EditorView>,
     composing: Signal<bool>,
     catalog: Signal<Option<CatalogSnapshot>>,
-    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> impl IntoElement {
     document_surface(
         row,
@@ -179,7 +196,7 @@ fn document_surface(
     snapshot: Signal<EditorView>,
     custody: CompositionPin,
     catalog: Signal<Option<CatalogSnapshot>>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     modern: bool,
 ) -> impl IntoElement {
     retained_document_surface(
@@ -209,7 +226,7 @@ fn retained_document_surface(
     snapshot: Signal<EditorView>,
     custody: CompositionPin,
     catalog: Signal<Option<CatalogSnapshot>>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     presentation: Presentation,
 ) -> impl IntoElement {
     let retry = dispatch(owner, snapshot, custody.signal, copy, presentation.surface);
@@ -290,8 +307,8 @@ fn retained_document_surface(
                                 })
                             };
                             octarium_ui_kit::button::labeled_button(
-                                octarium_ui_kit::button::ButtonTone::Secondary,
-                                octarium_ui_kit::button::ButtonSize::Default,
+                                ButtonTone::Secondary,
+                                ButtonSize::Default,
                                 "refresh-cw",
                             )
                             .accessibility_label(move || Some(label().into()))
@@ -338,7 +355,7 @@ fn loaded_document_surface(
     snapshot: Signal<EditorView>,
     custody: CompositionPin,
     catalog: Signal<Option<CatalogSnapshot>>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     presentation: Presentation,
 ) -> AnyElement {
     if row.with_untracked(|document| document.image.is_some()) {
@@ -465,7 +482,7 @@ fn loaded_document_surface(
             if !laid_out {
                 return;
             }
-            let Some(api) = reference.api::<nsh_base::editor::EditorApi>() else {
+            let Some(api) = reference.api::<EditorApi>() else {
                 return;
             };
             // NSH takes a zero-based line and rejects locations past EOF.
@@ -492,7 +509,7 @@ fn loaded_document_surface(
             after_answer(move || {
                 if !handled.get()
                     && (saved.x != 0.0 || saved.y != 0.0)
-                    && let Some(api) = reference.api::<nsh_base::editor::EditorApi>()
+                    && let Some(api) = reference.api::<EditorApi>()
                 {
                     api.set_scroll_offset(point(px(saved.x), px(saved.y)));
                 }
@@ -636,15 +653,14 @@ fn loaded_document_surface(
                     move || preview_available.get(),
                     move || {
                         octarium_ui_kit::button::icon_button(
-                            octarium_ui_kit::button::ButtonTone::Ghost,
-                            octarium_ui_kit::button::ButtonSize::Default,
+                            ButtonTone::Ghost,
+                            ButtonSize::Default,
                             "code",
                         )
                         .accessibility_label(move || {
                             Some(
                                 copy.with(|i18n| {
-                                    i18n.borrow_mut()
-                                        .tr(octarium_i18n::message::MessageId::FileShowSource, &[])
+                                    i18n.borrow_mut().tr(MessageId::FileShowSource, &[])
                                 })
                                 .into(),
                             )
@@ -668,8 +684,8 @@ fn loaded_document_surface(
                     move || preview_available.get(),
                     move || {
                         octarium_ui_kit::button::icon_button(
-                            octarium_ui_kit::button::ButtonTone::Ghost,
-                            octarium_ui_kit::button::ButtonSize::Default,
+                            ButtonTone::Ghost,
+                            ButtonSize::Default,
                             "eye",
                         )
                         .accessibility_label(move || {
@@ -700,21 +716,18 @@ fn loaded_document_surface(
                     },
                 ))
                 .child(
-                    button(
-                        octarium_i18n::message::UiText::message(MessageId::FileSave),
-                        EditorAction::Save,
-                    )
-                    .disabled_style(move |s| {
-                        s.opacity(move || {
-                            style::availability_opacity(
-                                !row.get().dirty || row.get().saving || !current(),
-                                1.0,
-                            )
+                    button(UiText::message(MessageId::FileSave), EditorAction::Save)
+                        .disabled_style(move |s| {
+                            s.opacity(move || {
+                                style::availability_opacity(
+                                    !row.get().dirty || row.get().saving || !current(),
+                                    1.0,
+                                )
+                            })
                         })
-                    })
-                    .disabled(move || {
-                        composing.get() || !row.get().dirty || row.get().saving || !current()
-                    }),
+                        .disabled(move || {
+                            composing.get() || !row.get().dirty || row.get().saving || !current()
+                        }),
                 )
                 .child(
                     button(
@@ -746,14 +759,11 @@ fn loaded_document_surface(
                     }),
                 )
                 .child(
-                    button(
-                        octarium_i18n::message::UiText::message(MessageId::FileClose),
-                        EditorAction::Close,
-                    )
-                    .disabled_style(move |s| {
-                        s.opacity(move || style::availability_opacity(!current(), 1.0))
-                    })
-                    .disabled(move || composing.get() || !current()),
+                    button(UiText::message(MessageId::FileClose), EditorAction::Close)
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!current(), 1.0))
+                        })
+                        .disabled(move || composing.get() || !current()),
                 )
         }))
         .children((modern && !has_header).then(|| {
@@ -779,11 +789,11 @@ fn loaded_document_surface(
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileConflictPrompt, &[]))
                 })
                 .child(button(
-                    octarium_i18n::message::UiText::message(MessageId::FileReload),
+                    UiText::message(MessageId::FileReload),
                     EditorAction::ReloadConflict,
                 ))
                 .child(button(
-                    octarium_i18n::message::UiText::message(MessageId::FileOverwrite),
+                    UiText::message(MessageId::FileOverwrite),
                     EditorAction::OverwriteConflict,
                 ))
             },
@@ -811,7 +821,7 @@ fn loaded_document_surface(
                     EditorAction::SaveAndClose,
                 ))
                 .child(button(
-                    octarium_i18n::message::UiText::message(MessageId::FileDiscardAndClose),
+                    UiText::message(MessageId::FileDiscardAndClose),
                     EditorAction::DiscardAndClose,
                 ))
                 .child(button(
@@ -877,7 +887,7 @@ fn loaded_document_surface(
                                             .as_path()
                                             .parent()
                                             .filter(|parent| !parent.as_os_str().is_empty())
-                                            .map(std::path::Path::to_path_buf)
+                                            .map(Path::to_path_buf)
                                     })
                                 });
                                 move || {
@@ -897,11 +907,11 @@ fn loaded_document_surface(
             let scroll_state = view_state.clone();
             let scroll_ready = source_ready.clone();
             let source = editor
-                .on_scroll(move |event: &nsh_base::editor::EditorEvent| {
+                .on_scroll(move |event: &EditorEvent| {
                     if !scroll_ready.get() {
                         return;
                     }
-                    if let nsh_base::editor::EditorEvent::Scroll(offset, _, _) = event {
+                    if let EditorEvent::Scroll(offset, _, _) = event {
                         scroll_state.set_source_scroll(ScrollOffset::new(offset.x.0, offset.y.0));
                     }
                 })
@@ -966,9 +976,9 @@ fn loaded_document_surface(
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .py(px(dimension::FILE_SOURCE_INSET_Y))
-                .pl(px(dimension::FILE_MODE_INSET_X))
-                .pr(px(dimension::FILE_SOURCE_END));
+                .py(px(FILE_SOURCE_INSET_Y))
+                .pl(px(FILE_MODE_INSET_X))
+                .pr(px(FILE_SOURCE_END));
             view()
                 .flex_col()
                 .flex_1()
@@ -1034,7 +1044,7 @@ fn image_document_surface(
     owner: Signal<Option<Editor>>,
     snapshot: Signal<EditorView>,
     custody: CompositionPin,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     presentation: Presentation,
 ) -> AnyElement {
     let surface = presentation.surface;
@@ -1088,7 +1098,7 @@ fn image_document_surface(
     let image_labels = move || {
         copy.with(|i18n| {
             let mut i18n = i18n.borrow_mut();
-            octarium_ui_text::image::ImageLabels {
+            ImageLabels {
                 open: i18n.tr(MessageId::SessionImageOpen, &[]),
                 preview: i18n.tr(MessageId::SessionImagePreview, &[]),
                 copy: i18n.tr(MessageId::SessionImageCopy, &[]),
@@ -1238,8 +1248,7 @@ fn image_document_surface(
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| path.to_str().unwrap_or("image"));
                 let mime = image_mime_for_path(path);
-                let request =
-                    octarium_ui_text::image::ImageRequest::new(image.0.bytes(), mime, label);
+                let request = ImageRequest::new(image.0.bytes(), mime, label);
                 octarium_ui_text::image::mount_tab_image(
                     format!(
                         "file-image-{}-{incarnation}-{revision}",
@@ -1317,31 +1326,27 @@ fn document_action_button(
     owner: Signal<Option<Editor>>,
     snapshot: Signal<EditorView>,
     composing: Signal<bool>,
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
     surface: Surface,
     current: impl Fn() -> bool + Copy + 'static,
     label: UiText,
     intent: EditorAction,
     icon_name: &'static str,
     with_label: bool,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     let accessible_label = label.clone();
     let action = dispatch(owner, snapshot, composing, copy, surface);
     let base = if with_label {
         octarium_ui_kit::button::labeled_button(
-            octarium_ui_kit::button::ButtonTone::Secondary,
-            octarium_ui_kit::button::ButtonSize::Default,
+            ButtonTone::Secondary,
+            ButtonSize::Default,
             icon_name,
         )
         .child(text(move || {
             copy.with(|i18n| i18n.borrow_mut().render(&label))
         }))
     } else {
-        octarium_ui_kit::button::icon_button(
-            octarium_ui_kit::button::ButtonTone::Ghost,
-            octarium_ui_kit::button::ButtonSize::Default,
-            icon_name,
-        )
+        octarium_ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon_name)
     };
     base.accessibility_label(move || {
         Some(

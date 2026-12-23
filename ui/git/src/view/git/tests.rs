@@ -1,11 +1,19 @@
 use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
-use octarium_api::{BackendId, ServiceId, WorkspaceKey, git::*};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, git::*, observe::resources::GitOverview};
 use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use octarium_ui_surface::plugin::LinkPhase;
 
-use super::*;
-use crate::pane::{GitPaneBinding, GitPaneStore, GitPaneView};
+use super::{header::GitHeader, *};
+use crate::{
+    pane::{
+        GitChangeSide, GitHistoryFile, GitPaneBinding, GitPaneState, GitPaneStore, GitPaneView,
+        GitWorktreeFile,
+    },
+    setup::GitSetup,
+    view::GitFeedback,
+};
 
 mod authority;
 
@@ -61,12 +69,10 @@ fn model() -> GitView {
             incarnation: 1,
         }),
         generation: 7,
-        overview: Some(Arc::new(
-            octarium_api::observe::resources::GitOverview::Repository {
-                repository: repository.clone(),
-                status: snapshot.status.clone(),
-            },
-        )),
+        overview: Some(Arc::new(GitOverview::Repository {
+            repository: repository.clone(),
+            status: snapshot.status.clone(),
+        })),
         presence: GitPresence::Repository,
         snapshot: Some(Arc::new(GitObservation {
             workspace,
@@ -144,7 +150,7 @@ fn HeaderFixture() -> impl IntoElement {
         SignalEquals::Never,
     )
     .read_only();
-    let header = super::header::GitHeader {
+    let header = GitHeader {
         pane,
         copy,
         width: computed(move || width.get()),
@@ -154,9 +160,9 @@ fn HeaderFixture() -> impl IntoElement {
         connected: computed(move || connected.get()),
         link_phase: computed(move || {
             if connected.get() {
-                octarium_ui_surface::plugin::LinkPhase::Connected
+                LinkPhase::Connected
             } else {
-                octarium_ui_surface::plugin::LinkPhase::Disconnected
+                LinkPhase::Disconnected
             }
         }),
         composing: computed(|| false),
@@ -184,7 +190,7 @@ fn HeaderFixture() -> impl IntoElement {
 }
 
 fn build_fixture(tiled: bool) -> impl IntoElement {
-    provide_context(crate::view::GitFeedback(Rc::new(|message, _level| {
+    provide_context(GitFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|slot| slot.borrow_mut().push(message));
     })));
     let model = signal(model());
@@ -695,7 +701,7 @@ fn tiled_diff_preview_switches_layout_without_reading_git_again() {
             old_oid: "a".repeat(40),
             new_oid: "b".repeat(40),
         };
-        pane.files.history = Some(crate::pane::GitHistoryFile { target, file });
+        pane.files.history = Some(GitHistoryFile { target, file });
     });
     INTENTS.with(|slot| slot.borrow_mut().clear());
     let preview = ui.marker("git-diff-preview");
@@ -1031,9 +1037,8 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                if let octarium_api::observe::resources::GitOverview::Repository {
-                    status, ..
-                } = Arc::make_mut(m.overview.as_mut().unwrap())
+                if let GitOverview::Repository { status, .. } =
+                    Arc::make_mut(m.overview.as_mut().unwrap())
                 {
                     status.head.branch = None;
                 }
@@ -1184,9 +1189,8 @@ fn tiled_worktree_lists_each_path_once_without_empty_groups() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                if let octarium_api::observe::resources::GitOverview::Repository {
-                    status, ..
-                } = Arc::make_mut(m.overview.as_mut().unwrap())
+                if let GitOverview::Repository { status, .. } =
+                    Arc::make_mut(m.overview.as_mut().unwrap())
                 {
                     status.paths = vec![
                         path("a.rs", GitChange::Unchanged, GitChange::Modified),
@@ -1287,11 +1291,11 @@ fn tiled_worktree_view_reads_selected_file_diff_and_persists_preferences() {
         move |pane| {
             pane.view = GitPaneView::Worktree;
             pane.preview_open = true;
-            pane.files.worktree = Some(crate::pane::GitWorktreeFile {
+            pane.files.worktree = Some(GitWorktreeFile {
                 workspace: pane_workspace.clone(),
                 repository,
                 path,
-                side: crate::pane::GitChangeSide::Unstaged,
+                side: GitChangeSide::Unstaged,
                 status_version,
             });
         }
@@ -1554,7 +1558,7 @@ impl Mounted {
         ui.commit();
         ui
     }
-    fn header_pane_state(&mut self) -> crate::pane::GitPaneState {
+    fn header_pane_state(&mut self) -> GitPaneState {
         let out = Rc::new(RefCell::new(None));
         let slot = out.clone();
         self.update(move || {
@@ -1727,7 +1731,7 @@ impl Mounted {
         });
         out.borrow_mut().take().expect("fixture read")
     }
-    fn pane_state(&mut self) -> crate::pane::GitPaneState {
+    fn pane_state(&mut self) -> GitPaneState {
         let out = Rc::new(RefCell::new(None));
         let slot = out.clone();
         self.update(move || {
@@ -1744,7 +1748,7 @@ impl Mounted {
             });
         });
     }
-    fn update_pane(&mut self, update: impl FnOnce(&mut crate::pane::GitPaneState) + 'static) {
+    fn update_pane(&mut self, update: impl FnOnce(&mut GitPaneState) + 'static) {
         self.update(move || {
             PANE.with(|slot| {
                 if let Some(pane) = slot.borrow().as_ref() {
@@ -1830,7 +1834,7 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     let wide_changes = ui.core.measure(changes_tab).unwrap();
     let wide_log = ui.core.measure(log_tab).unwrap();
     let wide_span = wide_log.page.x.0 + wide_log.frame.size.width.0 - wide_changes.page.x.0;
-    assert!(wide_span <= dimension::GIT_SIDEBAR_SELECTOR_WIDTH);
+    assert!(wide_span <= crate::style::dimension::GIT_SIDEBAR_SELECTOR_WIDTH);
     ui.core
         .set_viewport(Size::new(Points(218.0), Points(700.0)));
     ui.commit();
@@ -1838,7 +1842,7 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     let log = ui.core.measure(log_tab).unwrap();
     assert!(log.frame.size.width.0 < wide_log.frame.size.width.0);
     assert!((changes.frame.size.width.0 - log.frame.size.width.0).abs() <= 1.0);
-    assert!(changes.frame.size.height.0 >= dimension::GIT_FIELD_HEIGHT);
+    assert!(changes.frame.size.height.0 >= dimension::DENSE_CONTROL_HEIGHT);
     assert_eq!(changes.frame.size.height, log.frame.size.height);
     assert!(changes.page.x.0 + changes.frame.size.width.0 <= log.page.x.0);
     assert!(log.page.x.0 + log.frame.size.width.0 <= 218.0);
@@ -2119,18 +2123,13 @@ fn mounted_status_tree_depth_tracks_parent_compression_after_refresh() {
                     .expect("fixture status head");
                 let status = GitStatus { head, paths };
                 if let Some(overview) = m.overview.as_ref()
-                    && let octarium_api::observe::resources::GitOverview::Repository {
-                        repository,
-                        ..
-                    } = overview.as_ref()
+                    && let GitOverview::Repository { repository, .. } = overview.as_ref()
                 {
                     let repository = repository.clone();
-                    m.overview = Some(Arc::new(
-                        octarium_api::observe::resources::GitOverview::Repository {
-                            repository,
-                            status: status.clone(),
-                        },
-                    ));
+                    m.overview = Some(Arc::new(GitOverview::Repository {
+                        repository,
+                        status: status.clone(),
+                    }));
                 }
                 if let Some(snapshot) = m.snapshot.as_mut() {
                     Arc::make_mut(snapshot).value.status = status;
@@ -2163,7 +2162,7 @@ fn mounted_status_tree_depth_tracks_parent_compression_after_refresh() {
     });
     let split = ui.text_bounds("git.rs").page.x.0;
     assert!(
-        ((split - compressed) - dimension::GIT_TREE_DEPTH).abs() <= 1.0,
+        ((split - compressed) - crate::style::dimension::GIT_TREE_DEPTH).abs() <= 1.0,
         "expected one more guide after parent chain split, got {compressed} -> {split}"
     );
 }
@@ -2297,9 +2296,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
             slot.borrow().unwrap().update(|m| {
                 m.error = None;
                 if let Some(overview) = m.overview.as_mut()
-                    && let octarium_api::observe::resources::GitOverview::Repository {
-                        status, ..
-                    } = Arc::make_mut(overview)
+                    && let GitOverview::Repository { status, .. } = Arc::make_mut(overview)
                 {
                     status.paths.clear();
                 }
@@ -2334,9 +2331,7 @@ fn mounted_status_group_virtualizes_past_200_paths_without_limit_notice() {
                     })
                     .collect();
                 if let Some(overview) = m.overview.as_mut()
-                    && let octarium_api::observe::resources::GitOverview::Repository {
-                        status, ..
-                    } = Arc::make_mut(overview)
+                    && let GitOverview::Repository { status, .. } = Arc::make_mut(overview)
                 {
                     status.paths = paths;
                 }
@@ -2356,7 +2351,7 @@ fn absent_root_offers_creation_and_dispatches_an_init_intent() {
                 m.snapshot = None;
                 m.overview = None;
                 m.presence = GitPresence::Absent;
-                m.setup = crate::setup::GitSetup::default();
+                m.setup = GitSetup::default();
             })
         })
     });
@@ -2445,10 +2440,7 @@ fn unborn_repository_offers_the_first_commit_and_stages_what_it_shows() {
                 m.presence = GitPresence::Repository;
                 m.probe = None;
                 let overview = Arc::make_mut(m.overview.as_mut().unwrap());
-                if let octarium_api::observe::resources::GitOverview::Repository {
-                    status, ..
-                } = overview
-                {
+                if let GitOverview::Repository { status, .. } = overview {
                     status.head.oid = None;
                 }
                 if let Some(snapshot) = m.snapshot.as_mut() {
@@ -2862,7 +2854,10 @@ fn tiled_topology_timeline_loads_older_pages_on_scroll() {
 
 #[test]
 fn changes_tree_unifies_depth_with_files_and_toggles_directory_disclosure() {
-    assert_eq!(dimension::GIT_TREE_DEPTH, dimension::FILE_TREE_DEPTH);
+    assert_eq!(
+        crate::style::dimension::GIT_TREE_DEPTH,
+        dimension::FILE_TREE_DEPTH
+    );
     let mut ui = Mounted::new();
     ui.update(|| {
         MODEL.with(|slot| {
@@ -2884,17 +2879,12 @@ fn changes_tree_unifies_depth_with_files_and_toggles_directory_disclosure() {
                     paths: vec![modified, added],
                 };
                 if let Some(overview) = m.overview.as_ref()
-                    && let octarium_api::observe::resources::GitOverview::Repository {
-                        repository,
-                        ..
-                    } = overview.as_ref()
+                    && let GitOverview::Repository { repository, .. } = overview.as_ref()
                 {
-                    m.overview = Some(Arc::new(
-                        octarium_api::observe::resources::GitOverview::Repository {
-                            repository: repository.clone(),
-                            status: status.clone(),
-                        },
-                    ));
+                    m.overview = Some(Arc::new(GitOverview::Repository {
+                        repository: repository.clone(),
+                        status: status.clone(),
+                    }));
                 }
                 if let Some(snapshot) = m.snapshot.as_mut() {
                     Arc::make_mut(snapshot).value.status = status;

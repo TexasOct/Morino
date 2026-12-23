@@ -584,52 +584,12 @@ pub mod surfaces {
             edge: [paint(p.ink.light, light_edge), paint(p.ink.dark, dark_edge)],
         }
     }
-
-    const fn blend_channel(fg: u32, bg: u32, alpha: f32) -> u32 {
-        let value = fg as f32 * alpha + bg as f32 * (1.0 - alpha) + 0.5;
-        if value <= 0.0 {
-            0
-        } else if value >= 255.0 {
-            255
-        } else {
-            value as u32
-        }
-    }
-
-    const fn blend_rgb(fg: u32, bg: u32, alpha: f32) -> u32 {
-        let r = blend_channel((fg >> 16) & 0xff, (bg >> 16) & 0xff, alpha);
-        let g = blend_channel((fg >> 8) & 0xff, (bg >> 8) & 0xff, alpha);
-        let b = blend_channel(fg & 0xff, bg & 0xff, alpha);
-        (r << 16) | (g << 8) | b
-    }
-
-    /// Opaque canvas-matched RGB stops `[light, dark]` used at the opaque edge
-    /// of scrolling fade scrims so content dissolves smoothly without a hard
-    /// clip edge in either Solid or Vibrancy mode.
-    pub(crate) const fn canvas_fade_fill(
-        preset: Option<ThemePreset>,
-        mode: SurfaceMode,
-    ) -> [Paint; 2] {
-        let canvas = palette_for(preset, mode, SurfaceRole::Canvas, 0.0).fill;
-        match mode {
-            SurfaceMode::Solid => canvas,
-            SurfaceMode::Vibrancy => {
-                let p = super::surface_palette(preset);
-                [
-                    paint(
-                        blend_rgb(canvas[0].rgb, p.shell.light, canvas[0].alpha),
-                        1.0,
-                    ),
-                    paint(blend_rgb(canvas[1].rgb, p.shell.dark, canvas[1].alpha), 1.0),
-                ]
-            }
-        }
-    }
 }
 
 /// Modern shell tint over native BehindWindow material. The app shell replaces
 /// this translucent fill with the opaque Shell role for accessibility/full screen.
 pub mod material {
+    use octarium_domain::settings::material::MaterialIntensity;
     pub const SHELL_TINT: f32 = 0.72;
     const SHELL_OPACITY_FLOOR: f32 = 0.58;
     // AppKit's `HUDWindow` material keeps a native frosted tint under our fill
@@ -662,19 +622,14 @@ pub mod material {
     }
 
     /// The reading plane keeps a contrast floor even at minimum frosting.
-    pub const fn workspace_tint(
-        intensity: octarium_domain::settings::material::MaterialIntensity,
-        dark: bool,
-    ) -> f32 {
+    pub const fn workspace_tint(intensity: MaterialIntensity, dark: bool) -> f32 {
         let floor = if dark { 0.70 } else { 0.78 };
         floor + (1.0 - floor) * shell_tint(intensity)
     }
 
     /// Stronger frosting covers more of the native material with the shell tint;
     /// it does not claim control of the platform-owned blur radius.
-    pub const fn shell_tint(
-        intensity: octarium_domain::settings::material::MaterialIntensity,
-    ) -> f32 {
+    pub const fn shell_tint(intensity: MaterialIntensity) -> f32 {
         intensity.percent() as f32 / 100.0
     }
 }
@@ -729,12 +684,7 @@ pub mod surface {
     pub const CANVAS_RESIZE_HOVER: f32 = 0.36;
     pub const CANVAS_RESIZE_DRAG: f32 = 1.0;
     pub const INLINE_CODE_FILL: [f32; 2] = [0.055, 0.07];
-    pub const TOOL_HOVER_EDGE: [f32; 2] = [0.105, 0.13];
-    pub const COMPOSER_IDLE_EDGE: [f32; 2] = [0.09, 0.13];
-    pub const COMPOSER_FOCUS_EDGE: [f32; 2] = [0.24, 0.24];
     pub const COMPOSER_ACTION_FILL: [f32; 2] = [0.067, 0.08];
-    pub const COMPOSER_ACTION_EDGE: [f32; 2] = [0.10, 0.13];
-    pub const COMPOSER_INACTIVE_INK: f32 = 0.55;
     pub const INSPECTOR_ACCENT_FILL: f32 = 0.16;
     pub const TREE_GUIDE: [f32; 2] = [0.09, 0.12];
 
@@ -744,13 +694,8 @@ pub mod surface {
     pub const ACTION_HOVER: [f32; 2] = [0.09, 0.12];
     pub const ACTIVE_TAB: [f32; 2] = [0.095, 0.12];
     pub const BADGE: [f32; 2] = [0.055, 0.06];
-    pub const TOOL_HOVER: [f32; 2] = [0.055, 0.06];
     pub const MEDIA_EDGE: [f32; 2] = [0.10, 0.13];
     pub const PREVIEW_EDGE: [f32; 2] = [0.12, 0.14];
-    pub const REMOVE_EDGE: [f32; 2] = [0.15, 0.15];
-    pub const STOP_FILL: [f32; 2] = [0.067, 0.08];
-    pub const STOP_EDGE: [f32; 2] = [0.09, 0.13];
-    pub const STOP_HOVER: [f32; 2] = [0.095, 0.13];
     pub const RING_TRACK: [f32; 2] = [0.12, 0.15];
     pub const DANGER_FILL: f32 = 0.16;
     pub const DANGER_HOVER: f32 = 0.24;
@@ -758,9 +703,6 @@ pub mod surface {
     pub const DANGER_GHOST: f32 = 0.14;
     pub const ACCENT_SELECTED: f32 = 0.14;
     pub const FIELD_FOCUS: f32 = 0.70;
-    pub const DIFF_ADD_FILL_ALPHA: f32 = 0.11;
-    pub const DIFF_HEADER_FILL_ALPHA: f32 = 0.12;
-    pub const DIFF_INLINE_HIGHLIGHT_ALPHA: f32 = 0.24;
     pub const SELECTION_FILL_ALPHA: f32 = 0.14;
     pub const DRAG_SHADOW_LIGHT: u32 = 0x06101a;
     pub const DRAG_SHADOW_DARK: u32 = 0x02060c;
@@ -801,18 +743,16 @@ pub mod space {
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 24.0;
     /// Unified mobile spacing & rhythm tokens (4pt/2pt base grid).
-    pub const MOBILE_PAGE_X: f32 = 16.0;
-    pub const MOBILE_COMPOSER_X: f32 = 12.0;
-    pub const MOBILE_COMPOSER_BOTTOM: f32 = 10.0;
-    pub const MOBILE_SECTION_GAP: f32 = 12.0;
-    pub const MOBILE_GROUP_GAP: f32 = 16.0;
-    pub const MOBILE_LIST_GAP: f32 = 4.0;
-    pub const MOBILE_ROW_INSET_X: f32 = 14.0;
-    pub const MOBILE_ROW_INSET_Y: f32 = 10.0;
-    pub const MOBILE_ROW_TEXT_GAP: f32 = 6.0;
-    pub const MOBILE_INLINE_GAP: f32 = 6.0;
-    pub const MOBILE_META_GAP: f32 = 12.0;
-    pub const MOBILE_TOOLBAR_GAP: f32 = 8.0;
+    pub const MOBILE_PAGE_X: f32 = 14.0;
+    pub const MOBILE_SECTION_GAP: f32 = 10.0;
+    pub const MOBILE_GROUP_GAP: f32 = 12.0;
+    pub const MOBILE_LIST_GAP: f32 = 2.0;
+    pub const MOBILE_ROW_INSET_X: f32 = 12.0;
+    pub const MOBILE_ROW_INSET_Y: f32 = 8.0;
+    pub const MOBILE_ROW_TEXT_GAP: f32 = 4.0;
+    pub const MOBILE_INLINE_GAP: f32 = 4.0;
+    pub const MOBILE_META_GAP: f32 = 8.0;
+    pub const MOBILE_TOOLBAR_GAP: f32 = 6.0;
     pub const MOBILE_ACTION_GAP: f32 = 4.0;
 }
 
@@ -822,7 +762,6 @@ pub mod shape {
     pub const CARD: f32 = 12.0;
     pub const DIALOG: f32 = 15.0;
     pub const TAB: f32 = CONTROL;
-    pub const COMPOSER: f32 = 19.0;
     pub const MOBILE_CONTROL: f32 = 10.0;
     pub const MOBILE_DIALOG_ACTION: f32 = 12.0;
     pub const MOBILE_INPUT: f32 = 12.0;
@@ -831,24 +770,16 @@ pub mod shape {
     pub const MOBILE_HEADER_BADGE: f32 = 4.0;
     pub const MOBILE_CARD: f32 = 16.0;
     pub const MOBILE_MEDIA: f32 = 12.0;
-    pub const MOBILE_TOOL_GROUP: f32 = 12.0;
     pub const MOBILE_SEGMENTED_TRACK: f32 = 13.0;
     pub const MOBILE_SEGMENTED: f32 = 10.0;
-    pub const MOBILE_COMPOSER: f32 = 22.0;
     pub const MOBILE_DIALOG: f32 = 22.0;
     pub const COMPOSER_CONTROL: f32 = 8.0;
     pub const INLINE: f32 = 4.5;
-    pub const BRANCH: f32 = 6.0;
     pub const WORKSPACE_ROW: f32 = 8.0;
     pub const KEYCAP: f32 = 5.0;
     pub const FULL: f32 = 999.0;
-    pub const MESSAGE: f32 = 24.0;
-    pub const MOBILE_MESSAGE: f32 = 18.0;
     /// The trailing corner that gives a right-aligned user bubble its direction.
-    pub const MESSAGE_TAIL: f32 = 6.0;
-    pub const TOOL_GROUP: f32 = 8.0;
     pub const MEDIA: f32 = 8.0;
-    pub const STOP_MARK: f32 = 2.0;
     pub const PANE: f32 = CARD;
     pub const MOBILE_PANE: f32 = 20.0;
     pub const MOBILE_TABS_TRACK: f32 = 14.0;
@@ -861,7 +792,6 @@ pub mod shape {
     pub const SEGMENTED_TRACK: f32 = 11.0;
     pub const DRAWER_GROUP: f32 = 12.0;
     pub const COMPLETION: f32 = 14.0;
-    pub const COMPLETION_OPTION: f32 = 8.0;
     pub const PICKER_SEARCH: f32 = 9.0;
     pub const SHELF_CARD: f32 = 13.0;
     pub const DRAG_GHOST: f32 = 16.0;
@@ -875,7 +805,6 @@ pub mod weight {
     use nsh_core::element::FontWeight;
 
     pub const REGULAR: FontWeight = FontWeight::NORMAL;
-    pub const USER_MESSAGE: FontWeight = FontWeight(480);
     pub const MEDIUM: FontWeight = FontWeight::MEDIUM;
     pub const SELECTED_ROW: FontWeight = FontWeight(520);
     pub const EMPHASIS: FontWeight = FontWeight(550);
@@ -891,32 +820,21 @@ pub struct TypeRole {
     pub line_height: f32,
 }
 
+impl TypeRole {
+    pub const fn new(size: f32, line_height: f32) -> Self {
+        Self { size, line_height }
+    }
+}
+
 pub mod typography {
     use super::TypeRole;
-
-    pub const BRANCH: TypeRole = TypeRole {
-        size: 11.5,
-        line_height: 15.0,
-    };
 
     pub const PICKER_OPTION: TypeRole = TypeRole {
         size: 12.9,
         line_height: 15.0,
     };
-    pub const PICKER_DETAIL: TypeRole = TypeRole {
-        size: 11.1,
-        line_height: 15.0,
-    };
     pub const PICKER_SEARCH: TypeRole = TypeRole {
         size: 12.6,
-        line_height: 15.0,
-    };
-    pub const PICKER_HINT: TypeRole = TypeRole {
-        size: 10.5,
-        line_height: 15.0,
-    };
-    pub const PICKER_GROUP: TypeRole = TypeRole {
-        size: 10.8,
         line_height: 15.0,
     };
     pub const UI: TypeRole = TypeRole {
@@ -938,14 +856,6 @@ pub mod typography {
     pub const MOBILE_BODY: TypeRole = TypeRole {
         size: 15.5,
         line_height: 25.575,
-    };
-    pub const USER_MESSAGE: TypeRole = TypeRole {
-        size: 13.5,
-        line_height: 21.6,
-    };
-    pub const MOBILE_USER_MESSAGE: TypeRole = TypeRole {
-        size: 15.0,
-        line_height: 23.0,
     };
     pub const MOBILE_UI: TypeRole = TypeRole {
         size: 15.0,
@@ -1008,14 +918,6 @@ pub mod typography {
         size: 13.05,
         line_height: 17.6175,
     };
-    pub const COMPOSER: TypeRole = TypeRole {
-        size: 14.0,
-        line_height: 22.0,
-    };
-    pub const MOBILE_COMPOSER: TypeRole = TypeRole {
-        size: 16.0,
-        line_height: 24.0,
-    };
     pub const MOBILE_BAR_TITLE: TypeRole = TypeRole {
         size: 16.0,
         line_height: 21.0,
@@ -1027,14 +929,6 @@ pub mod typography {
     pub const MOBILE_HOST: TypeRole = TypeRole {
         size: 18.0,
         line_height: 24.0,
-    };
-    pub const COMPOSER_HINT: TypeRole = TypeRole {
-        size: 11.5,
-        line_height: 17.0,
-    };
-    pub const COMPOSER_PICKER: TypeRole = TypeRole {
-        size: 12.5,
-        line_height: 18.0,
     };
     pub const READING_H1: TypeRole = TypeRole {
         size: 22.5,
@@ -1052,10 +946,6 @@ pub mod typography {
         size: 11.8,
         line_height: BODY.line_height,
     };
-    pub const REPLY_ACTION: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 16.0,
-    };
     pub const PROJECT: TypeRole = TAB;
     pub const WORKSPACE_METADATA: TypeRole = TypeRole {
         size: 11.5,
@@ -1065,27 +955,18 @@ pub mod typography {
         size: 13.2,
         line_height: 18.0,
     };
-    pub const TOOL: TypeRole = TypeRole {
-        size: 12.75,
-        line_height: 19.7625,
-    };
-    pub const TOOL_COMMAND: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 18.6,
-    };
-    pub const TOOL_META: TypeRole = TypeRole {
-        size: 10.95,
-        line_height: 16.9725,
-    };
-    pub const SETTINGS_SEARCH: TypeRole = TypeRole {
+    pub const SEARCH_FIELD: TypeRole = TypeRole {
         size: 12.3,
+        line_height: 18.0,
+    };
+    pub const VALUE_FIELD: TypeRole = TypeRole {
+        size: 12.0,
         line_height: 18.0,
     };
     pub const COMPLETION: TypeRole = TypeRole {
         size: 12.3,
         line_height: 18.45,
     };
-    pub const FILE_ROW: TypeRole = TAB;
     /// Compact source-navigation labels, distinct from inspector chrome.
     pub const FILE_TREE_FAMILY: &str = "system-ui";
     pub const FILE_TREE_LABEL: TypeRole = TypeRole {
@@ -1096,12 +977,6 @@ pub mod typography {
         size: 11.25,
         line_height: 18.0,
     };
-    pub const AGENT_TITLE: TypeRole = SEGMENTED;
-    pub const AGENT_META: TypeRole = FILE_FOOTER;
-    pub const AGENT_DETAIL: TypeRole = TypeRole {
-        size: 12.3,
-        line_height: 22.14,
-    };
     pub const AGENT_DETAIL_HEADING: TypeRole = TypeRole {
         size: 13.5,
         line_height: 24.3,
@@ -1110,37 +985,13 @@ pub mod typography {
         size: 11.7,
         line_height: 18.0,
     };
-    pub const AGENT_STEP: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 18.0,
-    };
     pub const SETTINGS_TITLE: TypeRole = TypeRole {
         size: 14.0,
         line_height: 21.0,
     };
-    pub const SETTINGS_NAV: TypeRole = TypeRole {
-        size: 13.5,
-        line_height: 20.0,
-    };
-    pub const SETTINGS_NAV_LABEL: TypeRole = TypeRole {
-        size: 10.95,
-        line_height: 16.0,
-    };
-    pub const SETTINGS_INTRO: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 19.8,
-    };
-    pub const SETTINGS_ROW: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 18.0,
-    };
     pub const SETTINGS_NOTE: TypeRole = TypeRole {
         size: 11.0,
         line_height: 18.7,
-    };
-    pub const SETTINGS_SWATCH_LABEL: TypeRole = TypeRole {
-        size: 10.0,
-        line_height: 16.0,
     };
     pub const SIDEBAR_HEADING_TRACKING: f32 = 0.945;
     pub const READING_H1_TRACKING: f32 = -0.495;
@@ -1149,6 +1000,11 @@ pub mod typography {
 }
 
 pub mod dimension {
+    use super::{
+        breakpoint::DENSE,
+        shape::WORKSPACE_ROW,
+        space::{LG, MD, SM},
+    };
     pub const BORDER: f32 = 1.0;
     /// The native window buttons' visible diameter. Every titlebar element
     /// centres on the axis their inset defines.
@@ -1176,15 +1032,11 @@ pub mod dimension {
     pub const MOBILE_HEADER_BADGE: f32 = 16.0;
     pub const MOBILE_HEADER_BADGE_BORDER: f32 = 1.5;
     pub const MOBILE_CLOSE_CIRCLE: f32 = 36.0;
-    pub const MOBILE_COMPOSER_CONTEXT_METER: f32 = 20.0;
-    pub const MOBILE_COMPOSER_STOP_MARK: f32 = 10.0;
     pub const MOBILE_SEGMENT_HEIGHT: f32 = 38.0;
     pub const MOBILE_ROW_HEIGHT: f32 = 48.0;
     pub const MOBILE_ROW_TALL_HEIGHT: f32 = 60.0;
     pub const MOBILE_TREE_DEPTH: f32 = 18.0;
-    pub const MOBILE_REMOVE_TARGET: f32 = 24.0;
     /// User message bubble max width ratio on mobile phones.
-    pub const MOBILE_USER_MESSAGE_FRACTION: f32 = 0.84;
     pub const MOBILE_HEADER: f32 = 60.0;
     pub const MOBILE_HEADER_TYPING: f32 = 56.0;
     pub const MOBILE_HEADER_SHORT: f32 = 50.0;
@@ -1207,7 +1059,6 @@ pub mod dimension {
     pub const MOBILE_INSET_BOTTOM: f32 = 6.0;
     pub const MOBILE_PROJECT_ROW: f32 = 48.0;
     pub const MOBILE_WORKSPACE_ROW: f32 = 60.0;
-    pub const MOBILE_SESSION_ROW: f32 = 46.0;
     pub const MOBILE_SHEET_MAX_HEIGHT: f32 = 690.0;
     pub const MOBILE_SHEET_HEIGHT_RATIO: f32 = 0.80;
     pub const MOBILE_SHEET_INSET: f32 = 5.0;
@@ -1216,10 +1067,6 @@ pub mod dimension {
     pub const MOBILE_SHEET_DISMISS_THRESHOLD: f32 = 55.0;
     pub const MOBILE_SWIPE_EDGE_GUARD: f32 = 24.0;
     pub const MOBILE_SWIPE_DISTANCE: f32 = 64.0;
-    pub const MOBILE_COMPOSER_MAX_HEIGHT: f32 = 154.0;
-    pub const MOBILE_COMPOSER_TYPING_MAX: f32 = 104.0;
-    pub const MOBILE_SHELF_TYPING_MAX: f32 = 58.0;
-    pub const MOBILE_SHELF_MAX: f32 = 170.0;
     /// Height of an action in a dense metadata toolbar.
     pub const COMPACT_CONTROL_HEIGHT: f32 = 24.0;
     /// A product icon drawn inside controls and rows.
@@ -1242,7 +1089,6 @@ pub mod dimension {
     pub const READING: f32 = 620.0;
     /// Outer composer column limit (`632.0` inner width + `2 * READING_INSET_X`),
     /// sharing the same reading center axis.
-    pub const COMPOSER_MAX: f32 = 656.0;
     /// Horizontal inset of the reading measure: transcript text and the
     /// composer surface share one left/right boundary.
     pub const READING_INSET_X: f32 = 12.0;
@@ -1257,7 +1103,6 @@ pub mod dimension {
     pub const INSPECTOR_MAX: f32 = 480.0;
     pub const WORKSPACE_MIN: f32 = 320.0;
     pub const PANE_MIN_HEIGHT: f32 = 180.0;
-    pub const COMPOSER_TEXTAREA_HEIGHT_FRACTION: f32 = 0.30;
     pub const RESIZE_HANDLE: f32 = 5.0;
     pub const DRAWER_RESIZE_TARGET: f32 = 9.0;
     pub const SPLITTER_HANDLE_THICKNESS: f32 = 3.0;
@@ -1275,26 +1120,10 @@ pub mod dimension {
     /// BSP boundary keyboard/accessibility step in proportional units.
     pub const TILE_RATIO_STEP: f32 = 0.05;
     pub const SPLIT_PANE_MIN: f32 = 360.0;
-    pub const GIT_ANCHOR_SHARE: f32 = 0.55;
     /// Git history needs more room for the subject, metadata and SHA together.
-    pub const GIT_INSPECTOR_IDEAL_MIN: f32 = 280.0;
-    pub const GIT_INSPECTOR_IDEAL_MAX: f32 = 380.0;
-    pub const GIT_INSPECTOR_SHARE: f32 = 0.26;
-    pub const GIT_DETAIL_STACK_AT: f32 = 460.0;
     /// Dense Git filtering fields sit between 24pt icon actions and pane tabs.
-    pub const GIT_FIELD_HEIGHT: f32 = 28.0;
-    pub const GIT_TOOLBAR_ICON: f32 = 14.0;
     /// Keep at least this much room for the file identity before wrapping actions.
-    pub const GIT_PATCH_IDENTITY_MIN: f32 = 132.0;
-    pub const GIT_FILES_RAIL_MIN: f32 = 144.0;
-    pub const GIT_FILES_RAIL_MAX: f32 = 210.0;
-    pub const GIT_FILES_STACK_HEIGHT: f32 = 128.0;
     /// The view selector is a compact control, not a full-width navigation bar.
-    pub const GIT_VIEW_SELECTOR_WIDTH: f32 = 336.0;
-    pub const GIT_SIDEBAR_SELECTOR_WIDTH: f32 = 216.0;
-    pub const GIT_GRAPH_FILTER_MAX: f32 = 152.0;
-    pub const GIT_GRAPH_FILTER_POPUP: f32 = 204.0;
-    pub const GIT_GRAPH_SEARCH_MAX: f32 = 224.0;
     pub const TAB_MIN: f32 = 120.0;
     pub const TAB_MAX: f32 = 290.0;
     pub const TAB_INSET_X: f32 = 8.0;
@@ -1334,73 +1163,32 @@ pub mod dimension {
     pub const STATUS_DOT: f32 = 6.0;
     pub const TAB_STATUS_DOT: f32 = 4.0;
     pub const COMPOSER_ACTION: f32 = 30.0;
-    pub const COMPOSER_ACTION_GAP: f32 = 4.0;
-    pub const COMPOSER_ACTION_ICON: f32 = 16.0;
     pub const COMPOSER_AGENT_MARK: f32 = 16.0;
-    pub const COMPOSER_CONTEXT_METER: f32 = 17.0;
-    pub const COMPOSER_STOP_MARK: f32 = 8.0;
-    pub const COMPOSER_REMOVE_TARGET: f32 = 18.0;
-    pub const COMPOSER_REMOVE_ICON: f32 = 10.0;
-    pub const COMPOSER_ACCESSORY: f32 = 26.0;
-    pub const COMPOSER_ATTACHMENT_GAP: f32 = 10.0;
     pub const DIALOG_INSET: f32 = 20.0;
     pub const DIALOG_FIELD: f32 = 34.0;
     pub const DIALOG_ACTION: f32 = 32.0;
     pub const DIALOG_CLOSE: f32 = 26.0;
-    pub const TOOL_GROUP_HEIGHT: f32 = 35.0;
-    pub const TOOL_GROUP_LABEL_GAP: f32 = 14.0;
-    pub const TURN_GAP: f32 = 19.0;
-    pub const REPLY_GAP: f32 = 11.0;
     pub const DETAIL_GAP: f32 = 6.0;
-    pub const FILE_TREE_HIDDEN_OPACITY: f32 = 0.50;
     /// Context tooltip content width, inside the stock tooltip frame.
-    pub const COMPOSER_CONTEXT_TOOLTIP: f32 = 216.0;
     pub const COMPOSER_CONTEXT_BAR: f32 = 4.0;
-    pub const STOP_ICON: f32 = 13.5;
-    pub const COMPOSER_TEXTAREA: f32 = COMPOSER_LINE_MIN;
     /// Content-driven native textarea ceiling, further limited by pane height.
-    pub const COMPOSER_TEXTAREA_MAX: f32 = 240.0;
     /// Compact pending media tile; the tray adds its own focus/scroll inset.
-    pub const COMPOSER_ATTACHMENT_TILE: f32 = 52.0;
     /// Sent transcript media: fixed square preview, wrapped by its message.
-    pub const TRANSCRIPT_MEDIA_TILE: f32 = 64.0;
-    pub const TRANSCRIPT_MEDIA_POPUP_WIDTH: f32 = 260.0;
-    pub const TRANSCRIPT_MEDIA_POPUP_HEIGHT: f32 = 320.0;
     // Safety budget for real, arbitrarily long backend failures (not a
     // screenshot-specific fixed height). Text remains readable by scrolling.
-    pub const COMPOSER_INSET_TOP: f32 = 12.0;
-    pub const COMPOSER_INSET_X: f32 = 14.0;
-    pub const COMPOSER_INSET_BOTTOM: f32 = 11.0;
     /// Native NSTextView has symmetric y insets. A retained NSH wrapper
     /// supplies only this difference, keeping the total textarea budget.
-    pub const COMPOSER_NATIVE_TOP: f32 = COMPOSER_INSET_TOP - COMPOSER_INSET_BOTTOM;
     /// The composer surface sits on the reading measure's inset, so the
     /// messages above it keep the same left/right boundary.
-    pub const COMPOSER_WRAP_INSET_X: f32 = READING_INSET_X;
-    pub const COMPOSER_WRAP_INSET_TOP: f32 = 10.5;
-    pub const COMPOSER_WRAP_INSET_BOTTOM: f32 = 8.25;
-    pub const COMPOSER_TOOLBAR_GAP: f32 = 4.5;
-    pub const COMPOSER_TOOLBAR_INSET_TOP: f32 = 4.5;
-    pub const COMPOSER_TOOLBAR_INSET_X: f32 = 8.0;
-    pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 8.0;
-    pub const USER_MESSAGE_INSET_X: f32 = MESSAGE_BUBBLE_X;
-    pub const USER_MESSAGE_INSET_Y: f32 = MESSAGE_BUBBLE_Y;
-    pub const USER_MESSAGE_METADATA_HEIGHT: f32 = COMPACT_CONTROL_HEIGHT;
-    pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
     pub const SIDEBAR_GROUP_GAP: f32 = 10.0;
     pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
     /// Fixed leading slot so a workspace title never shifts when its light appears.
     pub const SIDEBAR_STATUS_SLOT: f32 = 10.0;
     pub const SIDEBAR_FOOTER_BUTTON: f32 = 30.0;
-    pub const MESSAGE_COPY_TOP: f32 = 8.0;
-    pub const MESSAGE_BUBBLE_X: f32 = 20.0;
-    pub const MESSAGE_BUBBLE_Y: f32 = 12.0;
-    pub const USER_PREVIEW_LINES: usize = 8;
     pub const INLINE_CODE_X: f32 = 5.0;
     pub const INLINE_CODE_Y: f32 = 1.0;
     pub const READING_HEADING_TOP: f32 = 19.0;
     pub const READING_HEADING_BOTTOM: f32 = 7.0;
-    pub const GIT_STAT_GAP: f32 = 6.0;
     pub const PROJECT_ROW_MIN: f32 = 35.0;
     pub const WORKSPACE_ROW_MIN: f32 = 39.0;
     pub const SIDEBAR_WORKSPACE_ROW: f32 = 55.0;
@@ -1413,15 +1201,15 @@ pub mod dimension {
     pub const SELECTED_MARK: f32 = 2.0;
     pub const SIDEBAR_HEADING_INSET_LEFT: f32 = 15.75;
     pub const SIDEBAR_HEADING_INSET_RIGHT: f32 = 8.25;
-    pub const TITLE_ACTION_GAP: f32 = super::space::SM;
-    pub const TITLE_ACTION_INSET: f32 = super::space::LG;
+    pub const TITLE_ACTION_GAP: f32 = SM;
+    pub const TITLE_ACTION_INSET: f32 = LG;
     // Page-local geometry from the Modern CSS. Consumers choose the relevant
     // named role instead of adding another raw rem/point value in a feature.
-    pub const BRAND_INSET_X: f32 = super::space::SM;
-    pub const BREADCRUMB_INSET_LEFT: f32 = super::space::MD;
-    pub const BREADCRUMB_GAP: f32 = super::space::SM;
+    pub const BRAND_INSET_X: f32 = SM;
+    pub const BREADCRUMB_INSET_LEFT: f32 = MD;
+    pub const BREADCRUMB_GAP: f32 = SM;
     pub const TITLEBAR_LABEL_MAX: f32 = 320.0;
-    pub const BRANCH_INSET_X: f32 = super::space::SM;
+    pub const BRANCH_INSET_X: f32 = SM;
     pub const PROJECT_LIST_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_Y: f32 = 6.75;
@@ -1443,175 +1231,63 @@ pub mod dimension {
     pub const READING_QUOTE_INSET_Y: f32 = 2.25;
     pub const READING_QUOTE_INSET_X: f32 = 15.0;
     pub const READING_H3_AFTER: f32 = 9.0;
-    pub const TOOL_ROW_INSET_X: f32 = 7.5;
-    pub const TOOL_ROW_INSET_Y: f32 = 6.3;
-    pub const TOOL_ROW_GAP: f32 = 8.25;
-    pub const TOOL_ICON: f32 = 13.5;
     /// Reserves a stable trailing elapsed-time column (including minute values).
-    pub const TOOL_DURATION_MIN: f32 = 54.0;
-    pub const ACTIVITY_ICON: f32 = 15.0;
-    pub const TOOL_ROW_MIN: f32 = TOOL_GROUP_HEIGHT;
     /// A single expanded tool detail grows to this ceiling, then scrolls.
     /// Groups aggregate several children and get the taller ceiling below.
-    pub const TOOL_GROUP_MAX: f32 = 480.0;
-    pub const AGENT_STEP_ICON: f32 = 13.5;
-    pub const SETTINGS_MODE_PREVIEW: f32 = 48.0;
     pub const COMPOSER_POPUP_MAX: f32 = 225.0;
     /// The most the Agent and Model pickers' row lists grow before they scroll
     /// under Model's pinned search field and key hint.
-    pub const COMPOSER_POPUP_MAX_HEIGHT: f32 = 400.0;
     /// Share of the window height those row lists may take, so a short window
     /// shortens a list before the overlay has to.
-    pub const COMPOSER_POPUP_HEIGHT_FRACTION: f32 = 0.5;
     pub const COMPOSER_POPUP_VIEWPORT_INSET: f32 = 22.5;
-    pub const COMPOSER_THINKING_POPUP: f32 = 165.0;
     /// Agent and Model picker width: wide enough for advertised names and ids.
-    pub const COMPOSER_PICKER_POPUP: f32 = 320.0;
     /// The Agent picker's own width: its rows are a short product name plus a
     /// mark, so a third less room still fits every advertised name.
-    pub const COMPOSER_AGENT_PICKER_POPUP: f32 = 213.0;
     pub const COMPOSER_POPUP_INSET: f32 = 5.25;
     pub const MENU_ICON: f32 = 14.0;
     pub const MENU_MIN_WIDTH: f32 = 216.0;
     /// Session chooser width: enough for a readable title without letting a
     /// long prompt expand the popup across the window.
-    pub const SESSION_CHOOSER_POPUP: f32 = 360.0;
     /// The smallest window extent that can bound a popup or dialog at all.
     ///
     /// A host that draws the app inside a window of its own reports *that*
     /// window as the viewport, so a report below this is not the window the app
     /// draws in and must not shrink anything that is placed against it.
     pub const VIEWPORT_BOUNDING_FLOOR: f32 = 120.0;
-    pub const PICKER_SEARCH_MARGIN_X: f32 = 2.25;
-    pub const PICKER_SEARCH_MARGIN_TOP: f32 = 2.25;
-    pub const PICKER_SEARCH_MARGIN_BOTTOM: f32 = 3.75;
-    pub const PICKER_SEARCH_INSET_X: f32 = 9.0;
-    pub const PICKER_SEARCH_INSET_Y: f32 = 8.25;
-    pub const PICKER_SEARCH_GAP: f32 = 7.5;
-    pub const PICKER_SEARCH_ICON: f32 = 14.25;
-    pub const PICKER_HINT_MARGIN_TOP: f32 = 3.0;
-    pub const PICKER_HINT_INSET_TOP: f32 = 6.75;
-    pub const PICKER_HINT_INSET_X: f32 = 9.75;
-    pub const PICKER_HINT_INSET_BOTTOM: f32 = 3.0;
-    pub const PICKER_GROUP_INSET_TOP: f32 = 8.25;
-    pub const PICKER_GROUP_INSET_X: f32 = 9.75;
-    pub const PICKER_GROUP_INSET_BOTTOM: f32 = 3.0;
-    pub const COMPLETION_BOTTOM: f32 = 9.75;
-    pub const COMPLETION_OPTION_INSET: f32 = 8.0;
-    pub const COMPLETION_OPTION_GAP: f32 = 8.0;
-    pub const COMPLETION_ROW_HEIGHT: f32 = 32.0;
-    pub const COMPLETION_MAX_HEIGHT: f32 = 320.0;
-    pub const QUEUE_MAX: f32 = 150.0;
-    pub const QUEUE_INSET_TOP: f32 = 2.25;
-    pub const QUEUE_INSET_X: f32 = 9.0;
-    pub const QUEUE_INSET_BOTTOM: f32 = 8.25;
-    pub const COMPOSER_PICKER_INSET_X: f32 = 6.75;
-    pub const COMPOSER_PICKER_COMPACT_INSET_X: f32 = 3.0;
-    pub const COMPOSER_PICKER_INSET_Y: f32 = 5.25;
     pub const COMPOSER_PICKER_GAP: f32 = 5.0;
-    pub const COMPOSER_PICKER_ICON: f32 = COMPACT_ICON;
-    pub const COMPOSER_NARROW_COMPACT: f32 = 450.0;
-    pub const COMPOSER_NARROW_TIGHT: f32 = 349.0;
-    pub const COMPOSER_HINT_INSET_TOP: f32 = 5.25;
-    pub const COMPOSER_HINT_INSET_X: f32 = COMPOSER_INSET_X;
-    pub const COMPOSER_THINKING_ICON: f32 = 14.25;
     pub const INSPECTOR_HEADER_INSET_X: f32 = 10.5;
     pub const SEGMENTED_GROUP_GAP: f32 = 2.25;
     pub const SEGMENTED_TRACK_INSET: f32 = 3.0;
     pub const SEGMENTED_ICON: f32 = 15.0;
-    pub const INSPECTOR_TOOLBAR_GAP: f32 = 4.5;
-    pub const INSPECTOR_TOOLBAR_INSET_TOP: f32 = 8.25;
-    pub const INSPECTOR_TOOLBAR_INSET_X: f32 = 10.5;
-    pub const INSPECTOR_TOOLBAR_INSET_BOTTOM: f32 = 5.25;
     pub const FILE_TREE_INSET_X: f32 = 12.75;
     /// Compact Files-content geometry; the inspector shell stays Modern.
     pub const FILE_TREE_ROW_HEIGHT: f32 = 26.0;
     pub const FILE_TREE_ROW_INSET_X: f32 = 7.0;
-    pub const FILE_TREE_ROW_RADIUS: f32 = super::shape::WORKSPACE_ROW;
+    pub const FILE_TREE_ROW_RADIUS: f32 = WORKSPACE_ROW;
     pub const FILE_TREE_ICON: f32 = 14.0;
     /// Room for a sign and common three- to four-digit change counts.
-    pub const GIT_STAT_COLUMN: f32 = 42.0;
     pub const FILE_TREE_DEPTH: f32 = 14.0;
-    pub const GIT_TREE_DEPTH: f32 = FILE_TREE_DEPTH;
-    pub const GIT_TREE_GUIDE_X: f32 = GIT_TREE_DEPTH - BORDER;
     pub const FILE_TREE_GUIDE_WIDTH: f32 = 0.5;
-    pub const DIFF_ROW_HEIGHT: f32 = 22.0;
-    pub const DIFF_LINE_NUMBER_WIDTH: f32 = 40.0;
-    pub const DIFF_PREVIEW_HEIGHT: f32 = 200.0;
-    pub const DIFF_INSPECTOR_HEIGHT: f32 = 420.0;
-    pub const FILE_ROW_INSET: f32 = 9.0;
-    pub const FILE_ROW_GAP: f32 = 7.5;
-    pub const FILE_MODE_INSET_X: f32 = 15.0;
-    pub const FILE_MODE_INSET_Y: f32 = 3.0;
-    pub const FILE_MODE_GAP: f32 = 4.5;
-    pub const FILE_SOURCE_INSET_Y: f32 = 22.5;
-    pub const FILE_SOURCE_END: f32 = 30.0;
-    pub const FILE_FOOTER_INSET_X: f32 = 18.0;
-    pub const FILE_FOOTER_INSET_Y: f32 = 9.75;
-    pub const AGENT_LIST_INSET_X: f32 = 12.75;
-    pub const AGENT_ROW_INSET_X: f32 = 9.75;
-    pub const AGENT_ROW_INSET_Y: f32 = 13.5;
-    pub const AGENT_TITLE_GAP: f32 = 5.25;
-    pub const AGENT_DETAIL_GAP: f32 = 15.0;
-    pub const AGENT_DETAIL_INSET_X: f32 = 9.75;
-    pub const AGENT_DETAIL_INSET_Y: f32 = 15.0;
+    pub const BANNER_INSET_X: f32 = 15.0;
+    pub const SEARCH_FIELD_INSET: f32 = 8.0;
+    pub const VALUE_FIELD_HEIGHT: f32 = 38.0;
+    pub const VALUE_FIELD_INSET_X: f32 = 12.0;
+    pub const VALUE_FIELD_INSET_Y: f32 = 8.0;
+    pub const SELECT_LIST_MAX: f32 = 240.0;
     pub const AGENT_FACT_GAP: f32 = 12.0;
     pub const AGENT_FACT_INSET_Y: f32 = 6.0;
-    pub const AGENT_STEP_GAP: f32 = 9.75;
-    pub const AGENT_STEP_INSET_Y: f32 = 6.75;
     /// Settings is a form, not a prose reading column. The wider measure keeps
     /// labels and controls aligned while compact windows stack the same nodes.
-    pub const SETTINGS_READING: f32 = 864.0;
-    pub const SETTINGS_INSET_X: f32 = 40.0;
-    pub const SETTINGS_INSET_Y: f32 = 24.0;
-    pub const SETTINGS_INSET_DENSE_X: f32 = 24.0;
-    pub const SETTINGS_INSET_DENSE_Y: f32 = 24.0;
-    pub const SETTINGS_INSET_COMPACT_X: f32 = 18.0;
-    pub const SETTINGS_INSET_COMPACT_Y: f32 = 20.0;
-    pub const SETTINGS_NAV_INSET_X: f32 = 10.5;
-    pub const SETTINGS_NAV_INSET_Y: f32 = 7.5;
-    pub const SETTINGS_NAV_ROW_INSET_X: f32 = 12.0;
-    pub const SETTINGS_NAV_ROW_INSET_Y: f32 = 8.0;
-    pub const SETTINGS_NAV_ROW_GAP: f32 = 3.75;
-    pub const SETTINGS_NAV_CHILD_INSET: f32 = 17.0;
-    pub const SETTINGS_SEARCH_MARGIN_TOP: f32 = 5.25;
-    pub const SETTINGS_SEARCH_MARGIN_X: f32 = 13.5;
-    pub const SETTINGS_SEARCH_MARGIN_BOTTOM: f32 = 7.5;
-    pub const SETTINGS_SEARCH_INSET: f32 = 8.0;
-    pub const SETTINGS_SEARCH_GAP: f32 = 7.5;
-    pub const SETTINGS_GROUP_GAP: f32 = 24.0;
-    pub const SETTINGS_SECTION_GAP: f32 = 12.0;
-    pub const SETTINGS_PARAGRAPH_GAP: f32 = 20.0;
-    pub const SETTINGS_ROW_INSET_Y: f32 = 16.0;
-    pub const SETTINGS_ROW_GAP: f32 = 24.0;
-    pub const SETTINGS_SHORTCUT_DIALOG_WIDTH: f32 = 420.0;
-    pub const SETTINGS_FONT_ROW_INSET_Y: f32 = 16.0;
-    pub const SETTINGS_FONT_SELECT: f32 = 244.0;
-    pub const SETTINGS_FONT_STEPPER: f32 = 104.0;
-    pub const SETTINGS_VALUE_HEIGHT: f32 = 38.0;
-    pub const SETTINGS_FONT_SELECT_INSET_Y: f32 = 8.0;
-    pub const SETTINGS_FONT_SELECT_INSET_X: f32 = 12.0;
-    pub const SETTINGS_PICKER_POPUP: f32 = 280.0;
-    pub const SETTINGS_PICKER_LIST_MAX: f32 = 240.0;
-    pub const SETTINGS_SWATCH: f32 = 27.0;
-    pub const SETTINGS_SWATCH_OPTION: f32 = 40.0;
-    pub const SETTINGS_CHOICES: f32 = 440.0;
-    pub const SETTINGS_LABEL_MIN: f32 = 180.0;
     /// Includes the sidebar and form insets; below this budget use stacked rows.
-    pub const SETTINGS_STACK_WINDOW: f32 = 900.0;
-    pub const SETTINGS_RESET_INSET_TOP: f32 = 16.0;
     pub const NAVIGATION: f32 = 240.0;
-    /// A readable native line plus the textarea's vertical inset. Long content
-    /// remains scrollable rather than collapsing the input to zero height.
-    /// Bootstrap only, until the retained editor reports its font's native line.
-    pub const COMPOSER_LINE_MIN: f32 =
-        super::typography::COMPOSER.line_height + COMPOSER_INSET_TOP + COMPOSER_INSET_BOTTOM;
-    pub const USER_MESSAGE_FRACTION: f32 = 0.70;
+    // A readable native line plus the textarea's vertical inset. Long content
+    // remains scrollable rather than collapsing the input to zero height.
+    // Bootstrap only, until the retained editor reports its font's native line.
 
     /// Preview `clamp(12rem, 12.7vw, 17.5rem)` at the 15-point root;
     /// the dense media query is inclusive. Unknown widths use its safe value.
     pub fn navigation_width(window_width: f32) -> f32 {
-        if window_width > super::breakpoint::DENSE {
+        if window_width > DENSE {
             (window_width * 0.127).clamp(180.0, 262.5)
         } else {
             195.0
@@ -1620,7 +1296,7 @@ pub mod dimension {
 
     /// Preview `clamp(14rem, 16.4vw, 21rem)`, overridden at <=1250.
     pub fn inspector_width(window_width: f32) -> f32 {
-        if window_width > super::breakpoint::DENSE {
+        if window_width > DENSE {
             (window_width * 0.164).clamp(210.0, 315.0)
         } else {
             225.0
@@ -1629,7 +1305,7 @@ pub mod dimension {
 
     /// Preview `clamp(1rem, 1.5vw, 1.9rem)`, overridden at <=1250.
     pub fn pane_inset(window_width: f32) -> f32 {
-        if window_width > super::breakpoint::DENSE {
+        if window_width > DENSE {
             (window_width * 0.015).clamp(15.0, 28.5)
         } else {
             15.0
@@ -1657,9 +1333,7 @@ pub mod breakpoint {
 pub mod state {
     pub const DISABLED_OPACITY: f32 = 0.45;
     pub const TAB_CLOSE_OPACITY: f32 = 0.6;
-    pub const REPLY_COPY_OPACITY: f32 = 0.42;
     pub const DIALOG_PRESSED_OPACITY: f32 = 0.85;
-    pub const REPLY_COPY_HOVER: f32 = 0.9;
     pub const SEND_PRESSED_BRIGHTNESS: f32 = 0.94;
 }
 
@@ -1684,10 +1358,6 @@ pub mod motion {
     pub const TAB_INDICATOR_MS: f32 = 240.0;
     pub const TAB_INDICATOR_DAMPING: f32 = 0.88;
     pub const TAB_CONTENT_SLIDE: f32 = 10.0;
-    pub const MESSAGE_ENTER_MS: f32 = 320.0;
-    pub const MESSAGE_EMERGE_MS: f32 = 250.0;
-    pub const DISCLOSURE_COLLAPSE_MS: f32 = 220.0;
-    pub const STREAM_FADE_MS: f32 = 280.0;
     pub const DRAG_FOLLOW_STIFFNESS: f32 = 540.0;
     pub const DRAG_FOLLOW_DAMPING: f32 = 44.0;
     pub const DRAG_SCALE_STIFFNESS: f32 = 380.0;
@@ -1799,8 +1469,11 @@ mod tests {
 
     #[test]
     fn quiet_ink_and_modal_edges_are_calibrated_in_both_materials() {
-        use super::surfaces::{SurfaceMode, SurfaceRole, palette};
-        use super::{ColorRole::*, opacity};
+        use super::{
+            ColorRole::*,
+            opacity,
+            surfaces::{SurfaceMode, SurfaceRole, palette},
+        };
         assert_eq!(
             [Text, Body, Muted, Quiet].map(|role| opacity(role)[1]),
             [1.0, 0.94, 1.0, 0.80]
@@ -1880,32 +1553,16 @@ mod tests {
         assert_eq!(dimension::READING_FADE_BOTTOM, 18.0);
         assert_eq!(dimension::CARD_GAP, 6.0);
         assert_eq!(dimension::READING, 620.0);
-        assert_eq!(dimension::COMPOSER_MAX, 656.0);
         assert_eq!(dimension::INSPECTOR_OVERLAY_WIDTH, 285.0);
         assert_eq!(dimension::COMPACT_NAVIGATION_WIDTH, 1.0);
         assert_eq!(dimension::COMPOSER_POPUP_MAX, 225.0);
-        assert_eq!(dimension::COMPOSER_POPUP_MAX_HEIGHT, 400.0);
-        assert_eq!(dimension::COMPOSER_POPUP_HEIGHT_FRACTION, 0.5);
-        assert_eq!(dimension::COMPOSER_THINKING_POPUP, 165.0);
-        assert_eq!(dimension::SETTINGS_READING, 864.0);
-        assert_eq!(dimension::SETTINGS_MODE_PREVIEW, 48.0);
-        assert_eq!(dimension::SETTINGS_FONT_SELECT, 244.0);
-        assert_eq!(dimension::SETTINGS_PICKER_POPUP, 280.0);
-        assert_eq!(dimension::SETTINGS_SWATCH, 27.0);
-        assert_eq!(dimension::SETTINGS_SWATCH_OPTION, 40.0);
-        assert_eq!(dimension::SETTINGS_ROW_INSET_Y, 16.0);
-        assert_eq!(dimension::SETTINGS_NAV_ROW_INSET_Y, 8.0);
         assert_eq!(shape::CONTROL, 8.0);
         assert_eq!(shape::CARD, 12.0);
         assert_eq!(shape::TAB, 8.0);
         assert_eq!(shape::SEGMENTED_TRACK, 11.0);
-        assert_eq!(shape::COMPOSER, 19.0);
         assert_eq!(shape::COMPOSER_CONTROL, 8.0);
-        assert_eq!(shape::MESSAGE, 24.0);
         assert_eq!(shape::PICKER_SEARCH, 9.0);
         assert_eq!(shape::SHELF_CARD, 13.0);
-        assert_eq!(dimension::COMPOSER_NARROW_COMPACT, 450.0);
-        assert_eq!(dimension::COMPOSER_NARROW_TIGHT, 349.0);
         assert_eq!(shape::PANE, shape::CARD);
         assert_eq!(super::motion::FEEDBACK_MS, 130.0);
         assert_eq!(super::motion::INSTANT_MS, super::motion::FEEDBACK_MS);
@@ -1914,7 +1571,6 @@ mod tests {
         assert_ne!(color(ColorRole::Link), color(ColorRole::Text));
         assert_eq!(dimension::WORKSPACE_MIN, 320.0);
         assert_eq!(dimension::PANE_MIN_HEIGHT, 180.0);
-        assert_eq!(dimension::COMPOSER_TEXTAREA_HEIGHT_FRACTION, 0.30);
         assert_eq!(
             [
                 breakpoint::COMPACT,
@@ -1994,14 +1650,6 @@ mod tests {
                 line_height: 23.2
             }
         );
-        assert_eq!(
-            typography::COMPOSER,
-            TypeRole {
-                size: 14.0,
-                line_height: 22.0
-            }
-        );
-        assert_eq!(dimension::COMPOSER_TEXTAREA, 45.0);
         assert_eq!(dimension::DENSE_CONTROL_HEIGHT, 28.0);
         assert_eq!(dimension::COMPOSER_ACTION, 30.0);
         assert_eq!(dimension::MOBILE_ADD_CIRCLE, 32.0);
@@ -2035,7 +1683,6 @@ mod tests {
         assert!(dimension::MOBILE_SEGMENT_HEIGHT < dimension::MOBILE_ROW_HEIGHT);
         assert!(dimension::MOBILE_ROW_HEIGHT < dimension::MOBILE_ROW_TALL_HEIGHT);
         assert!(dimension::MOBILE_TREE_DEPTH > dimension::FILE_TREE_DEPTH);
-        assert!(dimension::MOBILE_REMOVE_TARGET > dimension::COMPOSER_REMOVE_TARGET);
         assert!(typography::MOBILE_META.size < typography::MOBILE_INLINE_CODE.size);
         assert!(typography::MOBILE_INLINE_CODE.size < typography::MOBILE_UI.size);
         assert!(typography::MOBILE_UI.size <= typography::MOBILE_BODY.size);
@@ -2048,8 +1695,6 @@ mod tests {
     fn mobile_spacing_tokens_follow_grid_and_hierarchy() {
         for step in [
             space::MOBILE_PAGE_X,
-            space::MOBILE_COMPOSER_X,
-            space::MOBILE_COMPOSER_BOTTOM,
             space::MOBILE_SECTION_GAP,
             space::MOBILE_GROUP_GAP,
             space::MOBILE_LIST_GAP,
@@ -2068,7 +1713,6 @@ mod tests {
         assert!(space::MOBILE_TOOLBAR_GAP < space::MOBILE_SECTION_GAP);
         assert!(space::MOBILE_SECTION_GAP < space::MOBILE_GROUP_GAP);
         assert!(space::MOBILE_INLINE_GAP < space::MOBILE_META_GAP);
-        assert!(space::MOBILE_COMPOSER_X < space::MOBILE_PAGE_X);
         assert!(space::MOBILE_ROW_INSET_Y < space::MOBILE_ROW_INSET_X);
         assert_eq!(space::MOBILE_ACTION_GAP, space::XS);
     }
@@ -2138,8 +1782,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_tree_metrics_are_unified_across_files_and_git() {
-        assert_eq!(dimension::GIT_TREE_DEPTH, dimension::FILE_TREE_DEPTH);
+    fn tree_row_metrics_are_unified() {
         assert_eq!(dimension::FILE_TREE_DEPTH, 14.0);
         assert_eq!(dimension::FILE_TREE_ROW_RADIUS, shape::WORKSPACE_ROW);
         assert_eq!(dimension::FILE_TREE_ROW_RADIUS, 8.0);

@@ -2,17 +2,47 @@
 //! are captured for history and immutable first-parent file reads.
 use std::{
     cell::RefCell,
+    collections::BTreeSet,
     hash::{Hash, Hasher},
     rc::Rc,
 };
 
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
-use octarium_api::git::{GitCommitFile, GitCommitTarget};
+use octarium_api::git::{GitCommitChanges, GitCommitFile, GitCommitTarget, GitLineStats};
 use octarium_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_kit::design::FeedbackLevel;
+use octarium_ui_kit::{
+    design::FeedbackLevel,
+    file_icons,
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        motion::ICON_PRESS_SCALE,
+        shape::{CONTROL, DRAWER_GROUP, MOBILE_CONTROL, PICKER_SEARCH},
+        space,
+        typography::{self, SECONDARY, UI},
+        weight::{EMPHASIS, SELECTED_ROW},
+    },
+};
+use octarium_ui_surface::{
+    frame::SplitterLayout,
+    plugin::{FailureDisposition, LinkPhase},
+};
+
+use crate::{
+    reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
+    setup::SetupStep,
+    style::{
+        dimension::{
+            GIT_DETAIL_STACK_AT, GIT_FILES_RAIL_MAX, GIT_FILES_RAIL_MIN, GIT_FILES_STACK_HEIGHT,
+            GIT_SIDEBAR_SELECTOR_WIDTH, GIT_TOOLBAR_ICON,
+        },
+        shape::BRANCH,
+    },
+    view::{GitFeedback, GitLinkState, GitReconnect},
+};
 
 mod changes;
 mod dock;
@@ -42,15 +72,11 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
             .tr(id, &[("count", UiValue::Unsigned(value as u64))])
     })
 }
-use octarium_ui_kit::{
-    file_icons,
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
-};
 
-fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
+fn compact_git_segment(icon: &str) -> ButtonElement {
     style::equal_segment(icon)
         .modern_type(typography::TAB)
-        .min_h(px(dimension::GIT_FIELD_HEIGHT))
+        .min_h(px(dimension::DENSE_CONTROL_HEIGHT))
         .px(px(space::XS))
         .py(px(space::XXS))
         .gap(px(space::XS))
@@ -95,7 +121,7 @@ fn folder_icon_for(
 fn git_field_height() -> impl Fn() -> f32 + Copy {
     let type_role = style::ui_type(typography::TAB);
     move || {
-        dimension::GIT_FIELD_HEIGHT
+        dimension::DENSE_CONTROL_HEIGHT
             .max(type_role().line_height + (space::XS + dimension::BORDER) * 2.0)
     }
 }
@@ -108,7 +134,7 @@ fn git_field_frame<T: ModernStyled>(element: T) -> T {
         .modern_type(typography::TAB)
         .text_color(style::color(ColorRole::Body))
         .bg(style::wash_surface())
-        .rounded(px(style::shape::PICKER_SEARCH))
+        .rounded(px(PICKER_SEARCH))
         .px(px(space::SM))
 }
 
@@ -144,22 +170,15 @@ fn git_search_field(input: impl ModernStyled + IntoElement) -> View {
         )
 }
 
-use crate::{
-    reader::{GitAction, GitIntent, GitLogPage, GitPresence, GitScope, GitView, LOG_PAGE},
-    setup::SetupStep,
-};
-
 /// Opens a linked worktree the pane just created as an application workspace.
 /// Registration and navigation belong to the host; the pane knows only the
 /// exact path it asked Git to create.
-pub use octarium_ui_surface::plugin::WorkspaceOpen as GitWorkspaceOpen;
+pub use octarium_ui_surface::plugin::WorkspaceOpen;
 
 /// Opens Git beside the current same-workspace source pane. An error is a
 /// localizable refusal shown by the drawer without changing the layout.
 #[derive(Clone)]
-pub struct OpenGitBeside(
-    pub Rc<dyn Fn(crate::reader::GitScope, Option<GitCommitTarget>) -> Result<(), UiText>>,
-);
+pub struct OpenGitBeside(pub Rc<dyn Fn(GitScope, Option<GitCommitTarget>) -> Result<(), UiText>>);
 
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
@@ -262,7 +281,7 @@ pub fn git_panel_localized(
 ) -> impl IntoElement {
     let tile = use_context::<tiled::OpenGitTile>();
     let open_beside = use_context::<OpenGitBeside>();
-    let beside_feedback = use_context::<crate::view::GitFeedback>();
+    let beside_feedback = use_context::<GitFeedback>();
     let has_tile = tile.is_some();
     // A form the reader asked for, not a step the repository derived. It is
     // cleared as soon as the fact it writes becomes true.
@@ -294,7 +313,7 @@ pub fn git_panel_localized(
         } else {
             available
         };
-        octarium_ui_surface::frame::SplitterLayout {
+        SplitterLayout {
             bounds: [0.0, height, size.width.0, seam],
             ratio: if available > 0.0 {
                 height / available
@@ -304,30 +323,30 @@ pub fn git_panel_localized(
             available,
         }
     });
-    let feedback = use_context::<crate::view::GitFeedback>();
-    let link_state = use_context::<crate::view::GitLinkState>();
-    let reconnect = use_context::<crate::view::GitReconnect>();
+    let feedback = use_context::<GitFeedback>();
+    let link_state = use_context::<GitLinkState>();
+    let reconnect = use_context::<GitReconnect>();
     let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
         let request_kind = intent.action.request_kind();
         let result = admit(intent);
         if let (Some(feedback), Err(error)) = (&feedback, &result) {
             let phase = link_state
                 .map(|state| state.0.get_untracked())
-                .unwrap_or(octarium_ui_surface::plugin::LinkPhase::Connected);
+                .unwrap_or(LinkPhase::Connected);
             match octarium_ui_surface::plugin::evaluate_error_text(request_kind, error, phase) {
-                octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                FailureDisposition::Silent => {}
+                FailureDisposition::WakeSilently => {
                     if let Some(reconnect) = &reconnect {
                         (reconnect.0)();
                     }
                 }
-                octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                FailureDisposition::WakeAndNotify(text) => {
                     if let Some(reconnect) = &reconnect {
                         (reconnect.0)();
                     }
                     (feedback.0)(text, FeedbackLevel::Error);
                 }
-                octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                FailureDisposition::Notify(text) => {
                     (feedback.0)(text, FeedbackLevel::Error);
                 }
             }
@@ -368,7 +387,7 @@ pub fn git_panel_localized(
             requested.set(None);
         }
     });
-    let open = use_context::<GitWorkspaceOpen>();
+    let open = use_context::<WorkspaceOpen>();
     let drafts = start::Drafts::new();
     // Probe facts seed the drafts once; typed input always wins.
     let seeded = drafts.clone();
@@ -392,7 +411,7 @@ pub fn git_panel_localized(
         }
         // The worktree card derives a sibling destination from the repository
         // the pane already resolved.
-        if model.with(|m| m.setup_step() == Some(crate::setup::SetupStep::Worktree))
+        if model.with(|m| m.setup_step() == Some(SetupStep::Worktree))
             && let Some(root) = model.with(|m| {
                 m.snapshot
                     .as_ref()
@@ -794,9 +813,9 @@ pub fn git_panel_localized(
                                 })
                                 .text_color(move || {
                                     style::color(if row_unavailable.get() {
-                                        style::ColorRole::Quiet
+                                        ColorRole::Quiet
                                     } else {
-                                        style::ColorRole::Text
+                                        ColorRole::Text
                                     })
                                 })
                             })
@@ -807,7 +826,7 @@ pub fn git_panel_localized(
                             .px(px(0.0))
                             .selected(selected)
                             .selected_style(|s| s.bg(AdaptiveColor::TRANSPARENT))
-                            .focus_visible(|s| s.bg(style::tint(style::ColorRole::Focus, 0.15)))
+                            .focus_visible(|s| s.bg(style::tint(ColorRole::Focus, 0.15)))
                             .on_press(move || {
                                 let row = commit.get_untracked();
                                 let current = model.with_untracked(|m| m.clone());
@@ -863,9 +882,9 @@ pub fn git_panel_localized(
                                                     .rounded(px(RAIL_DOT / 2.0))
                                                     .bg(move || {
                                                         if head_commit() {
-                                                            style::color(style::ColorRole::Accent)
+                                                            style::color(ColorRole::Accent)
                                                         } else {
-                                                            style::color(style::ColorRole::Quiet)
+                                                            style::color(ColorRole::Quiet)
                                                         }
                                                     }),
                                             ),
@@ -884,10 +903,10 @@ pub fn git_panel_localized(
                                                     .py(px(space::SM))
                                                     .gap(px(space::XS))
                                             })
-                                            .rounded(px(style::shape::CONTROL))
+                                            .rounded(px(CONTROL))
                                             .bg(style::wash_surface())
                                             .style_when(selected, |s| {
-                                                s.bg(style::color(style::ColorRole::SelectedRow))
+                                                s.bg(style::color(ColorRole::SelectedRow))
                                                     .shadow(style::selected_row_shadows())
                                                     .style_when(dark, |s| {
                                                         s.shadow(style::selected_row_shadows_for(
@@ -916,13 +935,11 @@ pub fn git_panel_localized(
                                                         text(move || {
                                                             tr(copy, MessageId::GitHeadTag)
                                                         })
-                                                        .modern_type(style::typography::SECONDARY)
-                                                        .font_weight(style::weight::SELECTED_ROW)
-                                                        .text_color(style::color(
-                                                            style::ColorRole::Link,
-                                                        ))
+                                                        .modern_type(SECONDARY)
+                                                        .font_weight(SELECTED_ROW)
+                                                        .text_color(style::color(ColorRole::Link))
                                                         .px(px(space::XS))
-                                                        .rounded(px(style::shape::BRANCH))
+                                                        .rounded(px(BRANCH))
                                                         .bg(style::tile_surface())
                                                         .flex_none()
                                                     })),
@@ -962,11 +979,9 @@ pub fn git_panel_localized(
                                                                 &commit.get().2.commit.oid,
                                                             )
                                                         })
-                                                        .modern_type(style::typography::SECONDARY)
+                                                        .modern_type(SECONDARY)
                                                         .font_family("monospace")
-                                                        .text_color(style::color(
-                                                            style::ColorRole::Link,
-                                                        ))
+                                                        .text_color(style::color(ColorRole::Link))
                                                         .tabular_nums()
                                                         .flex_none(),
                                                     ),
@@ -1165,9 +1180,8 @@ pub fn git_panel_localized(
                                     if disabled.get_untracked() {
                                         return;
                                     }
-                                    if let Some((open, scope)) = tile
-                                        .as_ref()
-                                        .zip(model.with_untracked(|m| m.scope.clone()))
+                                    if let Some((open, scope)) =
+                                        tile.as_ref().zip(model.with_untracked(|m| m.scope.clone()))
                                     {
                                         (open.0)(scope, None);
                                     }
@@ -1205,11 +1219,11 @@ pub fn git_panel_localized(
                         .style_when(style::is_touch_layout, |s| {
                             s.w(|| px(style::mobile_touch_target()))
                                 .h(|| px(style::mobile_touch_target()))
-                                .rounded(px(style::shape::MOBILE_CONTROL))
+                                .rounded(px(MOBILE_CONTROL))
                         })
                         .items_center()
                         .justify_center()
-                        .rounded(px(style::shape::CONTROL))
+                        .rounded(px(CONTROL))
                         .text_color(style::color(ColorRole::Muted))
                         .hover(|s| {
                             s.bg(style::wash_surface())
@@ -1249,7 +1263,7 @@ pub fn git_panel_localized(
                         .child(
                             style::adaptive_icon(
                                 "refresh-cw",
-                                dimension::GIT_TOOLBAR_ICON,
+                                GIT_TOOLBAR_ICON,
                                 dimension::MOBILE_ICON_MD,
                             )
                             .style_when(
@@ -1261,7 +1275,7 @@ pub fn git_panel_localized(
                             )
                             .accessibility_elements_hidden(true),
                         ),
-                    style::motion::ICON_PRESS_SCALE,
+                    ICON_PRESS_SCALE,
                 ))
                 .child(when(
                     move || has_tile && displayed_repository(&model),
@@ -1319,7 +1333,7 @@ pub fn git_panel_localized(
                                     dimension::ICON,
                                     dimension::MOBILE_ICON_MD,
                                 )
-                                .text_color(style::color(style::ColorRole::Link))
+                                .text_color(style::color(ColorRole::Link))
                             },
                         ))
                         .child(
@@ -1330,12 +1344,12 @@ pub fn git_panel_localized(
                                     tr(copy, MessageId::GitLocalOnly)
                                 }
                             })
-                            .modern_type(style::typography::UI)
+                            .modern_type(UI)
                             .style_when(style::is_mobile_layout, |s| {
                                 s.modern_type(typography::MOBILE_UI)
                             })
-                            .font_weight(style::weight::EMPHASIS)
-                            .text_color(style::color(style::ColorRole::Text))
+                            .font_weight(EMPHASIS)
+                            .text_color(style::color(ColorRole::Text))
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate(),
@@ -1358,7 +1372,7 @@ pub fn git_panel_localized(
                                         + space::SM))
                                     .pb(px(space::SM))
                             })
-                            .text_color(style::color(style::ColorRole::Quiet))
+                            .text_color(style::color(ColorRole::Quiet))
                             .truncate()
                             .min_w(px(0.0))
                             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
@@ -1405,8 +1419,7 @@ pub fn git_panel_localized(
                                         move || !style::is_mobile_layout(),
                                         |s| {
                                             s.max_w(move || {
-                                                px(dimension::GIT_SIDEBAR_SELECTOR_WIDTH
-                                                    * tab_type().size
+                                                px(GIT_SIDEBAR_SELECTOR_WIDTH * tab_type().size
                                                     / typography::TAB.size)
                                             })
                                         },
@@ -1713,7 +1726,7 @@ fn commit_detail(
     let show_files = signal(true);
     let flat = signal(false);
     let file_query = signal(String::new());
-    let folded = signal(std::collections::BTreeSet::<String>::new());
+    let folded = signal(BTreeSet::<String>::new());
     let commit_file_rows = computed(move || {
         if ready.is_some_and(|ready| !ready.get()) {
             return Vec::new();
@@ -1806,7 +1819,9 @@ fn commit_detail(
                                 dimension::FILE_TREE_ROW_HEIGHT
                             })
                         })
-                        .child(dynamic(move || style::git_tree_guides(row.get().3.depth)))
+                        .child(dynamic(move || {
+                            crate::style::git_tree_guides(row.get().3.depth)
+                        }))
                         .child(
                             style::files_tree_row()
                                 .flex_1()
@@ -1816,7 +1831,7 @@ fn commit_detail(
                                     |s| {
                                         s.bg(style::color(ColorRole::Selection))
                                             .text_color(style::color(ColorRole::Text))
-                                            .font_weight(style::weight::SELECTED_ROW)
+                                            .font_weight(SELECTED_ROW)
                                     },
                                 )
                                 .hover(move |s| {
@@ -1973,7 +1988,7 @@ fn commit_detail(
         patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header, None);
     let diff = octarium_ui_kit::surface::code_box()
         .bg(style::wash_surface())
-        .rounded(px(style::shape::DRAWER_GROUP))
+        .rounded(px(DRAWER_GROUP))
         .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
     let diff = if preview {
         diff.flex_1()
@@ -2000,7 +2015,7 @@ fn commit_detail(
     if maximized.is_some() {
         let body_width = signal(0.0_f32);
         let field_height = git_field_height();
-        let stacked = computed(move || body_width.get() < dimension::GIT_DETAIL_STACK_AT);
+        let stacked = computed(move || body_width.get() < GIT_DETAIL_STACK_AT);
         let filter = git_search_field(
             nsh_base::input()
                 .focus(|s| s.bg(style::focus_surface()))
@@ -2036,10 +2051,8 @@ fn commit_detail(
                         } else if preview {
                             px((body_width.get() * 0.36).clamp(160.0, 300.0))
                         } else {
-                            px((body_width.get() * 0.28).clamp(
-                                dimension::GIT_FILES_RAIL_MIN,
-                                dimension::GIT_FILES_RAIL_MAX,
-                            ))
+                            px((body_width.get() * 0.28)
+                                .clamp(GIT_FILES_RAIL_MIN, GIT_FILES_RAIL_MAX))
                         }
                     })
                     .style_when(
@@ -2050,14 +2063,14 @@ fn commit_detail(
                                 px((field_height()
                                     + (space::SM + dimension::BORDER) * 2.0
                                     + dimension::FILE_TREE_ROW_HEIGHT * rows as f32)
-                                    .min(dimension::GIT_FILES_STACK_HEIGHT)
+                                    .min(GIT_FILES_STACK_HEIGHT)
                                     + if preview { 76.0 } else { 0.0 })
                             })
                         },
                     )
                     .style_when(move || !preview && !show_files.get(), |s| s.hidden())
                     .bg(style::wash_surface())
-                    .rounded(px(style::shape::DRAWER_GROUP))
+                    .rounded(px(DRAWER_GROUP))
                     .p(px(space::SM))
                     .style_when(move || preview, |s| s.rounded(px(0.0)))
                     .child(
@@ -2115,26 +2128,24 @@ fn commit_detail(
     }
 }
 
-fn commit_line_totals(
-    changes: &octarium_api::git::GitCommitChanges,
-) -> Option<octarium_api::git::GitLineStats> {
+fn commit_line_totals(changes: &GitCommitChanges) -> Option<GitLineStats> {
     changes
         .lines
         .iter()
         .flatten()
         .copied()
-        .reduce(|a, b| octarium_api::git::GitLineStats {
+        .reduce(|a, b| GitLineStats {
             added: a.added.saturating_add(b.added),
             removed: a.removed.saturating_add(b.removed),
         })
 }
 
-fn line_counts(lines: octarium_api::git::GitLineStats) -> impl IntoElement {
+fn line_counts(lines: GitLineStats) -> impl IntoElement {
     reactive_line_counts(move || Some(lines))
 }
 
 fn reactive_line_counts(
-    lines: impl Fn() -> Option<octarium_api::git::GitLineStats> + Copy + 'static,
+    lines: impl Fn() -> Option<GitLineStats> + Copy + 'static,
 ) -> impl IntoElement {
     // Line totals sit beside names and secondary metadata, so they carry that
     // same type role instead of inheriting whatever the row happens to use.
@@ -2145,15 +2156,15 @@ fn reactive_line_counts(
         .flex_none()
         .child(
             text(move || format!("+{}", value().added))
-                .modern_type(style::typography::SECONDARY)
+                .modern_type(SECONDARY)
                 .tabular_nums()
-                .text_color(style::color(style::ColorRole::GitAdded)),
+                .text_color(style::color(ColorRole::GitAdded)),
         )
         .child(
             text(move || format!("−{}", value().removed))
-                .modern_type(style::typography::SECONDARY)
+                .modern_type(SECONDARY)
                 .tabular_nums()
-                .text_color(style::color(style::ColorRole::GitDeleted)),
+                .text_color(style::color(ColorRole::GitDeleted)),
         )
 }
 
@@ -2182,14 +2193,14 @@ fn rail_segment(lower: bool) -> impl IntoElement {
         .bg(style::line_border())
 }
 
-fn read_button() -> nsh_base::ButtonElement {
+fn read_button() -> ButtonElement {
     use octarium_ui_kit::button::{ButtonSize, ButtonTone, button};
 
     button(ButtonTone::Ghost, ButtonSize::Default)
         .w_full()
         .min_w(px(0.0))
         .modern_type(style::typography::TAB)
-        .text_color(style::color(style::ColorRole::Text))
-        .disabled_style(|s| s.text_color(style::color(style::ColorRole::Quiet)))
-        .selected_style(|s| s.bg(style::color(style::ColorRole::Selection)))
+        .text_color(style::color(ColorRole::Text))
+        .disabled_style(|s| s.text_color(style::color(ColorRole::Quiet)))
+        .selected_style(|s| s.bg(style::color(ColorRole::Selection)))
 }

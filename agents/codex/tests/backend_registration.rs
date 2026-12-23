@@ -1,18 +1,27 @@
 #![cfg(unix)]
 //! Actual public Backend composition using a test-only Codex registration.
-use octarium_domain::session::projection::StreamingBlock;
-#[path = "support/registration.rs"]
-mod registration;
 use std::{
+    fs::Permissions,
     os::unix::fs::PermissionsExt as _,
+    panic::AssertUnwindSafe,
+    path::Path,
     time::{Duration, Instant},
 };
 
+use octarium_agent_protocol::{AgentKey, AgentRegistry};
 use octarium_api::{
-    Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
+    BackendError, Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey,
+    commands::PromptMode,
 };
+use octarium_domain::{
+    ConversationPhase,
+    session::projection::StreamingBlock,
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
+};
+#[path = "support/registration.rs"]
+mod registration;
+
 use octarium_codex::CodexConfig;
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
 use octarium_store::{
     persistence::{ActivationV1, SplitStorePaths, read_generation},
@@ -74,24 +83,20 @@ fn assert_backend_first_send(mode: &str) {
         workspace,
     };
     let launcher = directory.path().join("codex");
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
     std::fs::write(
         &launcher,
         format!("#!/bin/sh\nexec node '{}' {mode}\n", script.display()),
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&launcher, Permissions::from_mode(0o700)).unwrap();
     let registration = registration::registration(CodexConfig::new(launcher));
     assert_eq!(registration.profile.identity().key.as_str(), "codex");
-    let mut registry = octarium_agent_protocol::AgentRegistry::new();
+    let mut registry = AgentRegistry::new();
     registry.register(registration).unwrap();
     assert_eq!(registry.len(), 1, "no Pi implementation is composed");
-    let dependencies = RuntimeDependencies::from_registry(
-        registry,
-        octarium_agent_protocol::AgentKey::new("codex"),
-    )
-    .unwrap();
+    let dependencies =
+        RuntimeDependencies::from_registry(registry, AgentKey::new("codex")).unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
         &paths,
         Some(workspace.clone()),
@@ -99,7 +104,7 @@ fn assert_backend_first_send(mode: &str) {
         dependencies,
     )
     .unwrap();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         let create = retry(|| {
             handle.command(Command::CreateSession {
@@ -224,7 +229,7 @@ fn assert_backend_first_send(mode: &str) {
                 });
                 let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
                 if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
-                    && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+                    && snapshot.conversation.phase == ConversationPhase::Settled
                     && snapshot.conversation.timeline.iter().any(|row| matches!(row,
                         octarium_domain::TimelineItem::Message(message) | octarium_domain::TimelineItem::HistoryMessage(message)
                             if message.was_aborted() && message.plain_text() == "Codex fixture reply"))
@@ -376,7 +381,7 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
                 && snapshot.settings.operation.is_none()
-                && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+                && snapshot.conversation.phase == ConversationPhase::Settled
                 && let Some(lease) = snapshot.settings.confirmed_lease.clone()
             {
                 assert!(
@@ -482,7 +487,7 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
                 && snapshot.settings.operation.is_none()
-                && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+                && snapshot.conversation.phase == ConversationPhase::Settled
                 && let Some(resumed) = snapshot.settings.confirmed_lease.clone()
             {
                 assert!(resumed.generation > lease.generation);
@@ -538,7 +543,7 @@ fn assert_backend_first_send(mode: &str) {
     shutdown.unwrap();
 }
 
-fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match operation() {

@@ -1,20 +1,29 @@
 //! Workspace-scoped Git pane. Host code owns tile geometry and focus; this
 //! module coordinates the shared read demands and lays out the three views.
 
-use std::{rc::Rc, time::Duration};
+use std::{
+    hash::{Hash, Hasher},
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
 
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_api::git::{
-    GitChange, GitCommitFile, GitCommitTarget, GitDiffSide, GitGraphFilter, GitGraphQuery,
-    GitRepository, GitWorktreeDiffRequest,
+    GitChange, GitCommitFile, GitCommitTarget, GitDiffSide, GitGraphCursor, GitGraphFilter,
+    GitGraphQuery, GitPath, GitRepository, GitWorktreeDiffRequest,
 };
-use octarium_ui_kit::design::FeedbackLevel;
-use octarium_ui_kit::style::{self, dimension};
+use octarium_i18n::message::MessageId;
+use octarium_ui_kit::{design::FeedbackLevel, style};
+use octarium_ui_surface::plugin::{FailureDisposition, LinkPhase};
 
 use super::{GitCopy, Submit, head, labels, read_button, tr};
 use crate::{
-    pane::{GitHistoryFile, GitPaneBinding, GitPaneView},
+    pane::{GitChangeSide, GitHistoryFile, GitPaneBinding, GitPaneView},
     reader::{GitAction, GitIntent, GitScope, GitView},
+    style::dimension::GIT_TOOLBAR_ICON,
+    view::{GitFeedback, GitLinkState, GitReconnect, git::GitDockProps},
 };
 
 fn branch_name(full_ref: &str) -> String {
@@ -41,8 +50,8 @@ pub struct GitTile {
 /// Tab identity: the scope plus the exact commit (or graph) it shows. Hashing
 /// the commit id and comparison base is enough because an equal target has an
 /// equal commit.
-impl std::hash::Hash for GitTile {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+impl Hash for GitTile {
+    fn hash<H: Hasher>(&self, state: &mut H) {
         self.scope.hash(state);
         if let Some(target) = &self.target {
             target.commit.oid.hash(state);
@@ -55,18 +64,14 @@ pub type Open = Rc<dyn Fn(GitScope, Option<GitCommitTarget>)>;
 #[derive(Clone)]
 pub struct OpenGitTile(pub Open);
 
-pub fn icon_action(
-    icon: &str,
-    copy: GitCopy,
-    label: octarium_i18n::message::MessageId,
-) -> nsh_base::ButtonElement {
-    style::toolbar_icon_action(icon, dimension::GIT_TOOLBAR_ICON, move || tr(copy, label))
+pub fn icon_action(icon: &str, copy: GitCopy, label: MessageId) -> ButtonElement {
+    style::toolbar_icon_action(icon, GIT_TOOLBAR_ICON, move || tr(copy, label))
 }
 
 #[derive(Clone)]
 pub struct TileControls {
     pub open: Open,
-    pub open_worktree: Rc<dyn Fn(&std::path::Path)>,
+    pub open_worktree: Rc<dyn Fn(&Path)>,
     pub toggle_maximized: Rc<dyn Fn()>,
 }
 
@@ -88,18 +93,15 @@ pub(super) struct TileContext {
     pub controls: TileControls,
 }
 
-pub(super) fn diff_side(side: crate::pane::GitChangeSide) -> GitDiffSide {
+pub(super) fn diff_side(side: GitChangeSide) -> GitDiffSide {
     match side {
-        crate::pane::GitChangeSide::Staged => GitDiffSide::Staged,
-        crate::pane::GitChangeSide::Unstaged => GitDiffSide::Unstaged,
-        crate::pane::GitChangeSide::Untracked => GitDiffSide::Untracked,
+        GitChangeSide::Staged => GitDiffSide::Staged,
+        GitChangeSide::Unstaged => GitDiffSide::Unstaged,
+        GitChangeSide::Untracked => GitDiffSide::Untracked,
     }
 }
 
-pub(super) fn graph_query(
-    filter: GitGraphFilter,
-    cursor: Option<octarium_api::git::GitGraphCursor>,
-) -> GitAction {
+pub(super) fn graph_query(filter: GitGraphFilter, cursor: Option<GitGraphCursor>) -> GitAction {
     GitAction::Graph(GitGraphQuery {
         filter,
         cursor,
@@ -116,8 +118,8 @@ pub(super) fn repository_of(snapshot: &GitView) -> Option<GitRepository> {
         .cloned()
 }
 
-pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
-    let crate::view::git::GitDockProps {
+pub(super) fn pane(pane: GitDockProps) -> impl IntoElement {
+    let GitDockProps {
         model,
         composing,
         blocked,
@@ -134,9 +136,9 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
         let tile = tile.get()?;
         model.with(|m| (m.scope.as_ref() == Some(&tile.scope)).then_some(tile))
     });
-    let feedback = use_context::<crate::view::GitFeedback>();
-    let link_state = use_context::<crate::view::GitLinkState>();
-    let reconnect = use_context::<crate::view::GitReconnect>();
+    let feedback = use_context::<GitFeedback>();
+    let link_state = use_context::<GitLinkState>();
+    let reconnect = use_context::<GitReconnect>();
     let read: Rc<dyn Fn(GitAction)> = {
         let submit = submit.clone();
         Rc::new(move |action| {
@@ -153,22 +155,22 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
             {
                 let phase = link_state
                     .map(|state| state.0.get_untracked())
-                    .unwrap_or(octarium_ui_surface::plugin::LinkPhase::Connected);
+                    .unwrap_or(LinkPhase::Connected);
                 match octarium_ui_surface::plugin::evaluate_error_text(request_kind, &error, phase)
                 {
-                    octarium_ui_surface::plugin::FailureDisposition::Silent => {}
-                    octarium_ui_surface::plugin::FailureDisposition::WakeSilently => {
+                    FailureDisposition::Silent => {}
+                    FailureDisposition::WakeSilently => {
                         if let Some(reconnect) = &reconnect {
                             (reconnect.0)();
                         }
                     }
-                    octarium_ui_surface::plugin::FailureDisposition::WakeAndNotify(text) => {
+                    FailureDisposition::WakeAndNotify(text) => {
                         if let Some(reconnect) = &reconnect {
                             (reconnect.0)();
                         }
                         (feedback.0)(text, FeedbackLevel::Error);
                     }
-                    octarium_ui_surface::plugin::FailureDisposition::Notify(text) => {
+                    FailureDisposition::Notify(text) => {
                         (feedback.0)(text, FeedbackLevel::Error);
                     }
                 }
@@ -240,16 +242,7 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
     let topology_asked = signal(None::<(GitScope, GitRepository, u64)>);
     let changes_asked = signal(None::<(GitScope, GitCommitTarget, u64)>);
     let diff_asked = signal(None::<(GitScope, GitCommitTarget, GitCommitFile, bool, u64)>);
-    let worktree_asked = signal(
-        None::<(
-            GitScope,
-            octarium_api::git::GitPath,
-            GitDiffSide,
-            u64,
-            bool,
-            u64,
-        )>,
-    );
+    let worktree_asked = signal(None::<(GitScope, GitPath, GitDiffSide, u64, bool, u64)>);
 
     // One coordinating effect decides the next visible read. The reader keeps
     // only one job in flight; publishing a result re-runs this effect, which
@@ -330,13 +323,9 @@ pub(super) fn pane(pane: crate::view::git::GitDockProps) -> impl IntoElement {
                             || entry.worktree == GitChange::Unmerged;
                         conflicted
                             || match selected.side {
-                                crate::pane::GitChangeSide::Staged => {
-                                    entry.index != GitChange::Unchanged
-                                }
-                                crate::pane::GitChangeSide::Unstaged => {
-                                    entry.worktree != GitChange::Unchanged
-                                }
-                                crate::pane::GitChangeSide::Untracked => {
+                                GitChangeSide::Staged => entry.index != GitChange::Unchanged,
+                                GitChangeSide::Unstaged => entry.worktree != GitChange::Unchanged,
+                                GitChangeSide::Untracked => {
                                     entry.worktree == GitChange::Untracked
                                         && entry.index == GitChange::Unchanged
                                 }

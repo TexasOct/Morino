@@ -1,4 +1,13 @@
 //! The same registration seam used by Desktop, through the production Backend.
+use std::{
+    panic::AssertUnwindSafe,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    BackendError, BackendHandle, Command, CommandResult, Query, QueryResult, RequestPoll,
+    SessionKey, WorkspaceKey, commands::PromptMode, snapshots::SettingsSnapshot,
+};
 #[path = "backend_registration/exit_window.rs"]
 mod exit_window;
 #[path = "backend_registration/history.rs"]
@@ -9,18 +18,14 @@ mod installed_config;
 mod queue;
 #[path = "backend_registration/settings.rs"]
 mod settings;
-use std::time::{Duration, Instant};
 
 #[path = "support/registration.rs"]
 mod agent;
 use agent_client_protocol::AcpAgentConfig;
 use octarium_agent_protocol::{AgentKey, AgentRegistration, AgentRegistry};
-use octarium_api::{
-    Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
-};
 use octarium_domain::{
     ActivityKind, ActivityState, ConversationPhase,
-    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
 use octarium_host::{LocalBackendHost, RuntimeDependencies, activate};
 use octarium_store::{persistence::SplitStorePaths, workspaces::WorkspaceRegistryAdapter};
@@ -252,16 +257,13 @@ fn installed_codex_acp_registration_delivers_the_first_backend_prompt() {
     );
 }
 
-fn with_workspace(
-    config: AcpAgentConfig,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
-) {
+fn with_workspace(config: AcpAgentConfig, test: impl FnOnce(&BackendHandle, &WorkspaceKey)) {
     with_workspace_registration(agent::registration(config), test);
 }
 
 fn with_workspace_registration(
     registration: AgentRegistration,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
+    test: impl FnOnce(&BackendHandle, &WorkspaceKey),
 ) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
@@ -304,7 +306,7 @@ fn with_workspace_registration(
         dependencies,
     )
     .unwrap();
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         test(&handle, &workspace);
     }));
@@ -315,16 +317,13 @@ fn with_workspace_registration(
     shutdown.unwrap();
 }
 
-fn with_session(
-    config: AcpAgentConfig,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
-) {
+fn with_session(config: AcpAgentConfig, test: impl FnOnce(&BackendHandle, &SessionKey)) {
     with_session_registration(agent::registration(config), test);
 }
 
 fn with_session_registration(
     registration: AgentRegistration,
-    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
+    test: impl FnOnce(&BackendHandle, &SessionKey),
 ) {
     with_workspace_registration(registration, |handle, workspace| {
         let created = retry(|| {
@@ -400,10 +399,7 @@ fn assert_first_prompt(config: AcpAgentConfig, prompt: &str, marker: Option<&str
     });
 }
 
-fn read_settings(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-) -> octarium_api::snapshots::SettingsSnapshot {
+fn read_settings(handle: &BackendHandle, session: &SessionKey) -> SettingsSnapshot {
     let query = retry(|| {
         handle.query(Query::Settings {
             session: session.clone(),
@@ -418,10 +414,10 @@ fn read_settings(
 }
 
 fn await_settings(
-    handle: &octarium_api::BackendHandle,
-    session: &octarium_api::SessionKey,
-    ready: impl Fn(&octarium_api::snapshots::SettingsSnapshot) -> bool,
-) -> octarium_api::snapshots::SettingsSnapshot {
+    handle: &BackendHandle,
+    session: &SessionKey,
+    ready: impl Fn(&SettingsSnapshot) -> bool,
+) -> SettingsSnapshot {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let settings = read_settings(handle, session);
@@ -679,7 +675,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
     }
 }
 
-fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+fn retry<T>(mut operation: impl FnMut() -> Result<T, BackendError>) -> T {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match operation() {

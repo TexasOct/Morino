@@ -1,20 +1,35 @@
 //! Compact authoritative queue stack. Keys/receipts and commands stay worker-owned.
+use std::cell::RefCell;
+
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
-use octarium_api::{commands::QueueItemAction, identity::QueueItemId};
+use octarium_api::{SessionKey, commands::QueueItemAction, identity::QueueItemId};
 use octarium_domain::session::queue::QueuePauseReason;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button},
     design::FeedbackLevel,
     input::{text_field, yield_keyboard_on_focus},
-    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
+    style::{
+        self, ColorRole, ModernStyled, dimension,
+        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        space, typography, weight,
+    },
     surface::spinner,
 };
+use octarium_ui_message::style::dimension::USER_MESSAGE_METADATA_HEIGHT;
 
-use super::{Translations, tr};
+use super::{ComposerFeedback, Translations, tr};
 use crate::{
     composer::state::Composer,
     controller::{QueueCard, StopTarget},
+    reading::row::SessionRow,
+    style::{
+        dimension::{
+            COMPOSER_NARROW_COMPACT, COMPOSER_PICKER_ICON, COMPOSER_TOOLBAR_INSET_X, QUEUE_MAX,
+        },
+        typography::{COMPOSER_HINT, COMPOSER_PICKER},
+    },
 };
 
 #[derive(Clone, PartialEq)]
@@ -45,12 +60,12 @@ fn viewport_height(available: f32) -> f32 {
     // Three natural bars on a roomy pane, internal scroll beyond that. Short
     // panes spend at most 18% on queue previews, not a fourth large card.
     (available * 0.18)
-        .min(dimension::QUEUE_MAX)
+        .min(QUEUE_MAX)
         .min((dimension::CONTROL_HEIGHT + space::XS) * 3.0)
 }
 type Notice = (UiText, FeedbackLevel);
 
-fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
+fn diagnostics(row: &SessionRow) -> Vec<Notice> {
     let mut result = Vec::new();
     // Pending/applied receipts are ordinary delivery progress, not feedback.
     // Pause state is rendered inline inside the queue card with actionable
@@ -136,9 +151,8 @@ pub(super) fn status(
             Some((target, head))
         })
     });
-    let notify = use_context::<super::ComposerFeedback>();
-    let last: std::cell::RefCell<Option<(octarium_api::SessionKey, Vec<Notice>)>> =
-        std::cell::RefCell::new(None);
+    let notify = use_context::<ComposerFeedback>();
+    let last: RefCell<Option<(SessionKey, Vec<Notice>)>> = RefCell::new(None);
     effect(move || {
         let next = current
             .get()
@@ -221,7 +235,7 @@ pub(super) fn status(
             )
             .child(
                 text(move || tr(copy, MessageId::SessionQueueClear, &[]))
-                    .modern_type(typography::COMPOSER_HINT)
+                    .modern_type(COMPOSER_HINT)
                     .style_when(style::is_touch_layout, |s| {
                         s.modern_type(typography::MOBILE_META)
                     })
@@ -240,7 +254,7 @@ pub(super) fn status(
         .style_when(style::is_touch_layout, |s| {
             s.py(px(space::XXS)).gap(px(0.0))
         })
-        .adaptive_rounded(style::shape::SHELF_CARD, style::shape::MOBILE_CARD)
+        .adaptive_rounded(SHELF_CARD, MOBILE_CARD)
 
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
@@ -258,7 +272,7 @@ pub(super) fn status(
                 .w_full()
                 .min_w(px(0.0))
                 .pl(px(space::SM))
-                .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
+                .pr(px(COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
                 .child(
                     view()
                         .flex_row()
@@ -267,7 +281,7 @@ pub(super) fn status(
                         .min_w(px(0.0))
                         .child(
                             text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
-                                .modern_type(typography::COMPOSER_HINT)
+                                .modern_type(COMPOSER_HINT)
                                 .style_when(style::is_touch_layout, |s| {
                                     s.modern_type(typography::MOBILE_META)
                                 })
@@ -276,7 +290,7 @@ pub(super) fn status(
                         )
                         .child(
                             text(move || rows.with(Vec::len).to_string())
-                                .modern_type(typography::COMPOSER_HINT)
+                                .modern_type(COMPOSER_HINT)
                                 .tabular_nums()
                                 .text_color(style::color(ColorRole::Quiet)),
                         ),
@@ -299,9 +313,9 @@ pub(super) fn status(
                     .justify_between()
                     .gap(px(space::SM))
                     .pl(px(space::SM))
-                    .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
+                    .pr(px(COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
                     .py(px(space::XS))
-                    .rounded(px(style::shape::CONTROL))
+                    .rounded(px(CONTROL))
                     .bg(style::tint(ColorRole::Warning, 0.12))
                     .child(
                         view()
@@ -322,7 +336,7 @@ pub(super) fn status(
                             )
                             .child(
                                 text(move || tr(copy, pause_message(pause_reason.get()), &[]))
-                                    .modern_type(typography::COMPOSER_HINT)
+                                    .modern_type(COMPOSER_HINT)
                                     .style_when(style::is_touch_layout, |s| {
                                         s.modern_type(typography::MOBILE_META)
                                     })
@@ -405,7 +419,7 @@ pub(super) fn status(
                                             text(move || {
                                                 tr(copy, MessageId::SessionQueueResume, &[])
                                             })
-                                            .modern_type(typography::COMPOSER_HINT)
+                                            .modern_type(COMPOSER_HINT)
                                             .style_when(style::is_touch_layout, |s| {
                                                 s.modern_type(typography::MOBILE_META)
                                             })
@@ -498,8 +512,8 @@ pub(super) fn status(
                                     // Keep the last action aligned with the composer's
                                     // toolbar trailing edge.
                                     .pl(px(space::SM))
-                                    .pr(px(dimension::COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
-                                    .rounded(px(style::shape::CONTROL))
+                                    .pr(px(COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
+                                    .rounded(px(CONTROL))
                                     .bg(AdaptiveColor::TRANSPARENT)
                                     .hover(|s| s.bg(style::color(ColorRole::Hover)))
                                     .test_id("session-queue-row")
@@ -520,7 +534,7 @@ pub(super) fn status(
                                     .child(
                                         text(move || capture.get().ordinal.to_string())
                                             .style_when(move || single.get(), |s| s.hidden())
-                                            .modern_type(typography::COMPOSER_HINT)
+                                            .modern_type(COMPOSER_HINT)
                                             .tabular_nums()
                                             .text_color(style::color(ColorRole::Quiet))
                                             .text_center()
@@ -547,7 +561,7 @@ pub(super) fn status(
                                                     text(move || {
                                                         tr(copy, MessageId::SessionSteer, &[])
                                                     })
-                                                    .modern_type(typography::COMPOSER_HINT)
+                                                    .modern_type(COMPOSER_HINT)
                                                     .text_color(style::color(ColorRole::Accent)),
                                                 )
                                         },
@@ -573,7 +587,7 @@ pub(super) fn status(
                                             let stacked = move || {
                                                 style::is_touch_layout()
                                                     && !single.get()
-                                                    && window().width.0 <= dimension::COMPOSER_NARROW_COMPACT
+                                                    && window().width.0 <= COMPOSER_NARROW_COMPACT
                                             };
                                             let summary = view()
                                                 .flex_row()
@@ -618,7 +632,7 @@ pub(super) fn status(
                                                         .child(
                                                             text(move || capture.get().card.text)
                                                                 .modern_type(
-                                                                    typography::COMPOSER_PICKER,
+                                                                    COMPOSER_PICKER,
                                                                 )
                                                                 .text_color(style::color(
                                                                     ColorRole::Body,
@@ -646,10 +660,10 @@ pub(super) fn status(
                                                             .child(
                                                                 style::icon("image")
                                                                     .w(px(
-                                                                        dimension::COMPOSER_PICKER_ICON,
+                                                                        COMPOSER_PICKER_ICON,
                                                                     ))
                                                                     .h(px(
-                                                                        dimension::COMPOSER_PICKER_ICON,
+                                                                        COMPOSER_PICKER_ICON,
                                                                     )),
                                                             )
                                                             .child(
@@ -881,7 +895,7 @@ pub(super) fn status(
                                                             .flex_1()
                                                             .min_w(px(0.0))
                                                             .min_h(px(
-                                                                dimension::USER_MESSAGE_METADATA_HEIGHT,
+                                                                USER_MESSAGE_METADATA_HEIGHT,
                                                             ))
                                                             .style_when(style::is_touch_layout, |s| {
                                                                 s.min_h(|| px(style::mobile_touch_target()))
@@ -1020,7 +1034,7 @@ pub(super) fn status(
         .style_when(move || rows.with(Vec::is_empty), |s| s.hidden())
 }
 
-fn queue_icon(name: &'static str, role: ColorRole) -> nsh_base::ButtonElement {
+fn queue_icon(name: &'static str, role: ColorRole) -> ButtonElement {
     button(ButtonTone::Ghost, ButtonSize::Compact)
         .px(px(0.0))
         .w(px(dimension::COMPACT_CONTROL_HEIGHT))
@@ -1104,7 +1118,13 @@ fn action(
 #[cfg(test)]
 mod tests {
     //! Production queue controls in the locked NSH Core; not native AppKit acceptance.
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::RefCell,
+        collections::{HashMap, HashSet},
+        num::NonZeroU64,
+        rc::Rc,
+        sync::Arc,
+    };
 
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
@@ -1115,18 +1135,24 @@ mod tests {
         identity::{QueueItemId, RuntimeLease},
     };
     use octarium_domain::{RuntimeState, SessionId, session::DraftMode, workspace::WorkspaceId};
+    use octarium_i18n::I18n;
 
-    use super::*;
+    use super::{
+        super::{ComposerFeedback, ComposerOptions},
+        *,
+    };
     use crate::{
         composer::{
+            NATIVE_COMPONENT,
             edits::EditAck,
             port::SessionPort,
-            protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
+            protocol::{self, EditorEvent, EditorSnapshot, Selection},
             state::ComposerModel,
         },
         controller::{
-            AgentIntent, DecisionIntent, DiscoveryIntent, QueueIntent, QueueView, RemoveAttachment,
-            SendIntent, SettingsSubmission, StopIntent,
+            AgentIntent, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent,
+            QueueView, RemoveAttachment, SendIntent, SettingsSubmission, StopIntent,
+            mailbox::Watermarks,
         },
         reading::row::{RowRecord, SessionRow},
     };
@@ -1134,7 +1160,7 @@ mod tests {
     #[derive(Default)]
     struct Port(
         RefCell<Vec<QueueIntent>>,
-        RefCell<Vec<crate::controller::ImportAttachments>>,
+        RefCell<Vec<ImportAttachments>>,
         RefCell<Option<Vec<(EditAck, String)>>>,
         RefCell<Option<Vec<SendIntent>>>,
         RefCell<Option<Vec<DecisionIntent>>>,
@@ -1186,10 +1212,7 @@ mod tests {
         fn stop_work(&self, _: u64, _: StopIntent) -> Result<(), String> {
             panic!("priority must not abort")
         }
-        fn import_attachments(
-            &self,
-            intent: crate::controller::ImportAttachments,
-        ) -> Result<(), String> {
+        fn import_attachments(&self, intent: ImportAttachments) -> Result<(), String> {
             self.1.borrow_mut().push(intent);
             Ok(())
         }
@@ -1218,7 +1241,10 @@ mod tests {
         //! Count production property callbacks and assert live control behavior together.
         use std::collections::HashMap;
 
+        use octarium_i18n::{I18n, message::UiText};
+
         use super::*;
+        use crate::composer::NATIVE_COMPONENT;
 
         struct Panel {
             core: Core<ApproxTextEngine>,
@@ -1248,7 +1274,7 @@ mod tests {
                     for item in batch.items {
                         match item {
                             MountItem::Component { id, name }
-                                if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
+                                if name.as_ref() == NATIVE_COMPONENT =>
                             {
                                 self.native = id
                             }
@@ -1283,7 +1309,7 @@ mod tests {
             fn editor(
                 &mut self,
                 c: &Composer,
-                kind: EditorKind,
+                kind: protocol::EventKind,
                 text: &str,
                 marked: bool,
                 head: usize,
@@ -1318,7 +1344,7 @@ mod tests {
                 &self,
                 label: MessageId,
             ) -> Option<(nsh_core::NodeId, &nsh_core::ViewProps)> {
-                let label = octarium_i18n::I18n::new(Default::default()).tr(label, &[]);
+                let label = I18n::new(Default::default()).tr(label, &[]);
                 self.props
                     .iter()
                     .find(|(_, props)| props.accessibility.label.as_deref() == Some(label.as_str()))
@@ -1347,14 +1373,20 @@ mod tests {
                     draft.send_context_ready = true;
                 })
             });
-            panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
-            panel.editor(&composer, EditorKind::Changed, "", false, 0);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Adopted,
+                "unsent draft",
+                false,
+                12,
+            );
+            panel.editor(&composer, protocol::EventKind::Changed, "", false, 0);
             assert!(panel.disabled(label));
-            panel.editor(&composer, EditorKind::Changed, " \n", false, 2);
+            panel.editor(&composer, protocol::EventKind::Changed, " \n", false, 2);
             assert!(panel.disabled(label));
-            panel.editor(&composer, EditorKind::Changed, "中文", true, 2);
+            panel.editor(&composer, protocol::EventKind::Changed, "中文", true, 2);
             assert!(!panel.disabled(label));
-            panel.editor(&composer, EditorKind::Changed, "中文", false, 2);
+            panel.editor(&composer, protocol::EventKind::Changed, "中文", false, 2);
             assert!(!panel.disabled(label));
             let c = composer.clone();
             panel.action(move || {
@@ -1400,12 +1432,24 @@ mod tests {
                     m.sessions[0].composer.sendable = true;
                 })
             });
-            panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Adopted,
+                "unsent draft",
+                false,
+                12,
+            );
             let send = panel.control(MessageId::SessionSendAccessibility).0;
             let add = panel.control(MessageId::ComposerAttachmentAdd).0;
             assert!(!panel.disabled(MessageId::SessionSendAccessibility));
             assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
-            panel.editor(&composer, EditorKind::Changed, "unsent draft候", true, 13);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Changed,
+                "unsent draft候",
+                true,
+                13,
+            );
             assert!(!panel.disabled(MessageId::SessionSendAccessibility));
             assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
             super::super::super::probes::take();
@@ -1415,7 +1459,7 @@ mod tests {
                 ("unsent draft候選", 13),
                 ("unsent draft候選", 14),
             ] {
-                panel.editor(&composer, EditorKind::Changed, text, true, head);
+                panel.editor(&composer, protocol::EventKind::Changed, text, true, head);
             }
             let counts = super::super::super::probes::take();
             assert_eq!(
@@ -1425,7 +1469,13 @@ mod tests {
             );
             assert!(!panel.disabled(MessageId::SessionSendAccessibility));
             assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
-            panel.editor(&composer, EditorKind::Changed, "unsent draft", false, 12);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Changed,
+                "unsent draft",
+                false,
+                12,
+            );
             assert!(
                 !panel.disabled(MessageId::SessionSendAccessibility),
                 "committed text can be submitted before its worker ACK"
@@ -1441,7 +1491,7 @@ mod tests {
                         m.sessions[0].composer.edit_version = ack.version;
                         m.sessions[0].composer.sendable = false;
                         m.sessions[0].composer.status =
-                            octarium_i18n::message::UiText::message(MessageId::ComposerSavingDraft);
+                            UiText::message(MessageId::ComposerSavingDraft);
                     });
                     c.retire_applied_edits(vec![ack]);
                 })
@@ -1450,7 +1500,13 @@ mod tests {
                 !panel.disabled(MessageId::SessionSendAccessibility),
                 "edit ACK must not withdraw Send while the draft is still saving"
             );
-            panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Adopted,
+                "unsent draft",
+                false,
+                12,
+            );
             panel.action(move || {
                 model.update(|m| {
                     m.sessions[0].composer.sendable = true;
@@ -1467,7 +1523,13 @@ mod tests {
             assert_eq!(panel.control(MessageId::ComposerAttachmentAdd).0, add);
             super::super::super::probes::take();
             for head in [11, 12, 11, 12] {
-                panel.editor(&composer, EditorKind::Changed, "unsent draft", false, head);
+                panel.editor(
+                    &composer,
+                    protocol::EventKind::Changed,
+                    "unsent draft",
+                    false,
+                    head,
+                );
             }
             assert_eq!(
                 super::super::super::probes::take(),
@@ -1519,9 +1581,21 @@ mod tests {
             assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
             // Complete the real revocation before asking the native host to adopt the
             // selected source again; selection alone never acknowledges a proposal.
-            panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Adopted,
+                "unsent draft",
+                false,
+                12,
+            );
             panel.action(move || selected.set(Some(model.with(|m| m.sessions[0].key.clone()))));
-            panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
+            panel.editor(
+                &composer,
+                protocol::EventKind::Adopted,
+                "unsent draft",
+                false,
+                12,
+            );
             assert!(!panel.disabled(MessageId::SessionSendAccessibility));
             assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
         }
@@ -1586,10 +1660,7 @@ mod tests {
         row.queue.target = Some(target.clone());
         row.queue.cards = (1..=2)
             .map(|sequence| QueueCard {
-                item: QueueItemId::new(
-                    target.lease.clone(),
-                    std::num::NonZeroU64::new(sequence).unwrap(),
-                ),
+                item: QueueItemId::new(target.lease.clone(), NonZeroU64::new(sequence).unwrap()),
                 mode: PromptMode::FollowUp,
                 text: "equal caption 中文".into(),
                 image_count: 2,
@@ -1608,7 +1679,7 @@ mod tests {
                     let mut card = template.clone();
                     card.item = QueueItemId::new(
                         card.item.lease().clone(),
-                        std::num::NonZeroU64::new(i as u64).unwrap(),
+                        NonZeroU64::new(i as u64).unwrap(),
                     );
                     card.resume = false;
                     card.can_move_up = i > 1;
@@ -1641,12 +1712,12 @@ mod tests {
         let composer = Composer::new(model, selected, Some(port.clone()), Rc::new(|| {}));
         composer.start();
         let copy = signal_with(
-            Rc::new(RefCell::new(octarium_i18n::I18n::new(Default::default()))),
+            Rc::new(RefCell::new(I18n::new(Default::default()))),
             SignalEquals::Never,
         )
         .read_only();
         FIXTURE.set(Some((composer.clone(), model, port)));
-        provide_context(super::super::ComposerFeedback(Rc::new(|message, level| {
+        provide_context(ComposerFeedback(Rc::new(|message, level| {
             TOASTS.with(|toasts| toasts.borrow_mut().push((message, level)))
         })));
         let root = view().label("engine action").on_press(|| {
@@ -1661,7 +1732,7 @@ mod tests {
                 signal(600.0),
                 computed(|| false),
                 copy,
-                super::super::ComposerOptions {
+                ComposerOptions {
                     ui_font_family: computed(|| None),
                     focus: None,
                 },
@@ -1723,7 +1794,7 @@ mod tests {
         ACTION.set(Some(Box::new(move || {
             let proposal = composer.editor_proposal().unwrap();
             composer.editor_event(&EditorEvent {
-                kind: EditorKind::Adopted,
+                kind: protocol::EventKind::Adopted,
                 request_id: Some(proposal.request.request_id),
                 source: Some(proposal.source),
                 authority_request: Some(proposal.authority_request),
@@ -1768,7 +1839,7 @@ mod tests {
             });
         })));
         core.component_event(host, EventKind::Press, &EventPayload::None);
-        let mut buttons = std::collections::HashMap::new();
+        let mut buttons = HashMap::new();
         let mut texts = Vec::new();
         for item in core.commit().unwrap().items {
             match item {
@@ -1849,8 +1920,7 @@ mod tests {
                 action(&mut core, mount.host, move || {
                     model.update(|m| {
                         let session = m.sessions[0].key.clone();
-                        let settings =
-                            std::sync::Arc::make_mut(&mut m.sessions[0].session_settings);
+                        let settings = Arc::make_mut(&mut m.sessions[0].session_settings);
                         settings.model = Some(SettingControl::new("model", enabled, vec![]));
                         settings.thinking = Some(SettingControl::new("thinking", enabled, vec![]));
                         settings.connect = Some(SettingConnection::new(
@@ -1872,7 +1942,7 @@ mod tests {
         );
         action(&mut core, mount.host, move || {
             model.update(|m| {
-                let settings = std::sync::Arc::make_mut(&mut m.sessions[0].session_settings);
+                let settings = Arc::make_mut(&mut m.sessions[0].session_settings);
                 settings.model.as_mut().unwrap().error = Some("explicit model error".into());
             })
         });
@@ -1885,7 +1955,7 @@ mod tests {
         }));
         action(&mut core, mount.host, move || {
             model.update(|m| {
-                let settings = std::sync::Arc::make_mut(&mut m.sessions[0].session_settings);
+                let settings = Arc::make_mut(&mut m.sessions[0].session_settings);
                 settings.model.as_mut().unwrap().error = None;
                 settings.thinking.as_mut().unwrap().loading = true;
                 settings.connect.as_mut().unwrap().error = Some("explicit connection error".into());
@@ -1900,7 +1970,7 @@ mod tests {
         }));
         action(&mut core, mount.host, move || {
             model.update(|m| {
-                std::sync::Arc::make_mut(&mut m.sessions[0].session_settings).status =
+                Arc::make_mut(&mut m.sessions[0].session_settings).status =
                     "authored receipt".into();
             })
         });
@@ -1962,7 +2032,7 @@ mod tests {
         action(&mut core, host.unwrap(), move || {
             let proposal = adopted.editor_proposal().unwrap();
             adopted.editor_event(&EditorEvent {
-                kind: EditorKind::Adopted,
+                kind: protocol::EventKind::Adopted,
                 request_id: Some(proposal.request.request_id),
                 source: Some(proposal.source),
                 authority_request: Some(proposal.authority_request),
@@ -2001,7 +2071,7 @@ mod tests {
         let observed_port = port.clone();
         action(&mut core, host.unwrap(), move || {
             let submission = port.0.borrow()[0].submission;
-            next.observe_watermarks(crate::controller::mailbox::Watermarks {
+            next.observe_watermarks(Watermarks {
                 queue: submission,
                 ..Default::default()
             });
@@ -2031,7 +2101,7 @@ mod tests {
         ACTION.set(Some(Box::new(move || {
             let proposal = composer.editor_proposal().unwrap();
             composer.editor_event(&EditorEvent {
-                kind: EditorKind::Adopted,
+                kind: protocol::EventKind::Adopted,
                 request_id: Some(proposal.request.request_id),
                 source: Some(proposal.source),
                 authority_request: Some(proposal.authority_request),
@@ -2088,7 +2158,7 @@ mod tests {
         action(&mut core, mount.host, move || {
             let proposal = composer.editor_proposal().unwrap();
             composer.editor_event(&EditorEvent {
-                kind: EditorKind::Adopted,
+                kind: protocol::EventKind::Adopted,
                 request_id: Some(proposal.request.request_id),
                 source: Some(proposal.source),
                 authority_request: Some(proposal.authority_request),
@@ -2139,17 +2209,17 @@ mod tests {
 
     #[derive(Default)]
     struct StackMount {
-        texts: std::collections::HashMap<nsh_core::NodeId, String>,
+        texts: HashMap<nsh_core::NodeId, String>,
         edits: Vec<nsh_core::NodeId>,
-        parents: std::collections::HashMap<nsh_core::NodeId, nsh_core::NodeId>,
+        parents: HashMap<nsh_core::NodeId, nsh_core::NodeId>,
         viewport: Option<nsh_core::NodeId>,
         host: nsh_core::NodeId,
-        labels: std::collections::HashMap<nsh_core::NodeId, String>,
-        test_ids: std::collections::HashMap<nsh_core::NodeId, String>,
-        indicators: std::collections::HashMap<nsh_core::NodeId, bool>,
-        scrolling: std::collections::HashMap<nsh_core::NodeId, bool>,
-        content: std::collections::HashMap<nsh_core::NodeId, Size<Points>>,
-        keyboard_actions: std::collections::HashSet<nsh_core::NodeId>,
+        labels: HashMap<nsh_core::NodeId, String>,
+        test_ids: HashMap<nsh_core::NodeId, String>,
+        indicators: HashMap<nsh_core::NodeId, bool>,
+        scrolling: HashMap<nsh_core::NodeId, bool>,
+        content: HashMap<nsh_core::NodeId, Size<Points>>,
+        keyboard_actions: HashSet<nsh_core::NodeId>,
     }
     impl StackMount {
         fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -2286,8 +2356,10 @@ mod tests {
 
     #[test]
     fn queue_preserves_summary_and_separate_touch_targets() {
-        use nsh_core::element::Environment;
-        use nsh_core::platform::{Idiom, Os};
+        use nsh_core::{
+            element::Environment,
+            platform::{Idiom, Os},
+        };
         for (width, os, idiom, target) in [
             (296.0, Os::Ios, Idiom::Phone, dimension::MOBILE_TOUCH),
             (320.0, Os::Android, Idiom::Phone, dimension::ANDROID_TOUCH),
@@ -2387,7 +2459,7 @@ mod tests {
             ACTION.set(Some(Box::new(move || {
                 let proposal = composer.editor_proposal().unwrap();
                 composer.editor_event(&EditorEvent {
-                    kind: EditorKind::Adopted,
+                    kind: protocol::EventKind::Adopted,
                     request_id: Some(proposal.request.request_id),
                     source: Some(proposal.source),
                     authority_request: Some(proposal.authority_request),
@@ -2435,7 +2507,10 @@ mod tests {
                         let button = core.measure(*id).unwrap();
                         let inset = right - (button.page.x.0 + button.frame.size.width.0);
                         assert!(
-                            (inset - dimension::COMPOSER_TOOLBAR_INSET_X - dimension::BORDER).abs()
+                            (inset
+                                - crate::style::dimension::COMPOSER_TOOLBAR_INSET_X
+                                - dimension::BORDER)
+                                .abs()
                                 <= 1.0,
                             "the trailing action aligns with the composer toolbar: {inset}"
                         );
@@ -2753,7 +2828,7 @@ mod tests {
                 editable: true,
             };
             composer.editor_event(&EditorEvent {
-                kind: EditorKind::Adopted,
+                kind: protocol::EventKind::Adopted,
                 request_id: Some(proposal.request.request_id),
                 source: Some(proposal.source.clone()),
                 authority_request: Some(proposal.authority_request),
@@ -2813,9 +2888,7 @@ mod tests {
         let mut text = vec![];
         for item in core.commit().unwrap().items {
             match item {
-                MountItem::Component { id, name }
-                    if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
-                {
+                MountItem::Component { id, name } if name.as_ref() == NATIVE_COMPONENT => {
                     native = Some(id)
                 }
                 MountItem::ViewProps { id, props } => {
@@ -2830,8 +2903,7 @@ mod tests {
                 _ => {}
             }
         }
-        let add =
-            octarium_i18n::I18n::new(Default::default()).tr(MessageId::ComposerAttachmentAdd, &[]);
+        let add = I18n::new(Default::default()).tr(MessageId::ComposerAttachmentAdd, &[]);
         assert_eq!(
             labels.iter().filter(|label| *label == &add).count(),
             1,
@@ -2852,7 +2924,7 @@ mod tests {
                 editable: true,
             };
             composer.editor_event(&EditorEvent {
-                kind: EditorKind::Adopted,
+                kind: protocol::EventKind::Adopted,
                 request_id: Some(proposal.request.request_id),
                 source: Some(proposal.source.clone()),
                 authority_request: Some(proposal.authority_request),
@@ -2947,9 +3019,7 @@ mod tests {
                         {
                             tiles.push(id)
                         }
-                        MountItem::Component { name, .. }
-                            if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
-                        {
+                        MountItem::Component { name, .. } if name.as_ref() == NATIVE_COMPONENT => {
                             new_native = true
                         }
                         _ => {}
@@ -2970,10 +3040,13 @@ mod tests {
         let first_y = core.measure(tiles[0]).unwrap().page.y.0;
         for tile in tiles {
             let tile = core.measure(tile).unwrap();
-            assert_eq!(tile.frame.size.width.0, dimension::COMPOSER_ATTACHMENT_TILE);
+            assert_eq!(
+                tile.frame.size.width.0,
+                crate::style::dimension::COMPOSER_ATTACHMENT_TILE
+            );
             assert_eq!(
                 tile.frame.size.height.0,
-                dimension::COMPOSER_ATTACHMENT_TILE
+                crate::style::dimension::COMPOSER_ATTACHMENT_TILE
             );
             assert!(
                 (tile.page.y.0 - first_y).abs() < 0.2,

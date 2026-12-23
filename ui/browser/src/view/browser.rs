@@ -1,7 +1,11 @@
 //! A client-owned browser tab. Only its logical ID and last loaded address are saved.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
+use nsh_base::ButtonElement;
 use nsh_core::{
     element::{Composition, WebNavigation},
     prelude::*,
@@ -14,12 +18,14 @@ use octarium_ui_kit::{
     dialog,
     input::text_field,
     occlusion::Occlusion,
-    style::{self, ColorRole, ModernStyled, dimension, space},
+    style::{
+        self, ColorRole, ModernStyled, dimension, shape::PICKER_SEARCH, space,
+        typography::MOBILE_UI,
+    },
 };
 
+use super::{BrowserFeedback, links, surface::Surface, tr};
 use crate::{tab::TabCopy, window::BrowserApi};
-
-use super::{BrowserFeedback, links, tr};
 
 const ADDRESS_PREFERRED_WIDTH: f32 = 176.0;
 const INLINE_HEADER_BREAKPOINT: f32 = 480.0;
@@ -30,7 +36,7 @@ const HEADER_URL_DEFAULT: f32 = 260.0;
 const HEADER_URL_MIN: f32 = 140.0;
 const HEADER_URL_MAX: f32 = 620.0;
 
-fn tool_button(icon: &str) -> nsh_base::ButtonElement {
+fn tool_button(icon: &str) -> ButtonElement {
     button(ButtonTone::Ghost, ButtonSize::Compact)
         .size(px(ButtonSize::Compact.height()))
         .p(px(0.0))
@@ -40,8 +46,8 @@ fn tool_button(icon: &str) -> nsh_base::ButtonElement {
         .child(tool_icon(icon))
 }
 
-fn header_tool_button(icon: &str) -> nsh_base::ButtonElement {
-    icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon).h(px(dimension::GIT_FIELD_HEIGHT))
+fn header_tool_button(icon: &str) -> ButtonElement {
+    icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon).h(px(dimension::DENSE_CONTROL_HEIGHT))
 }
 
 fn tool_icon(icon: &str) -> impl IntoElement {
@@ -65,7 +71,7 @@ pub(crate) struct BrowserChrome {
     stopped: Signal<bool>,
     pane_width: Signal<f32>,
     has_dev_tools: Signal<bool>,
-    surface: Rc<RefCell<Option<super::surface::Surface>>>,
+    surface: Rc<RefCell<Option<Surface>>>,
     initial_source: Rc<String>,
 }
 
@@ -139,7 +145,7 @@ impl BrowserChrome {
         (self.feedback)(UiText::message(id), FeedbackLevel::Error);
     }
 
-    fn with_surface(&self, f: impl FnOnce(super::surface::Surface)) {
+    fn with_surface(&self, f: impl FnOnce(Surface)) {
         if let Some(surface) = *self.surface.borrow() {
             f(surface);
         }
@@ -160,17 +166,17 @@ impl BrowserChrome {
                 || occlusion.is_some_and(Occlusion::modal)
         };
         let field = text_field()
-            .h(px(dimension::GIT_FIELD_HEIGHT))
-            .min_h(px(dimension::GIT_FIELD_HEIGHT))
+            .h(px(dimension::DENSE_CONTROL_HEIGHT))
+            .min_h(px(dimension::DENSE_CONTROL_HEIGHT))
             .style_when(
                 move || !in_header && style::is_touch_layout(),
                 |s| {
                     s.h(|| px(style::mobile_touch_target()))
                         .min_h(|| px(style::mobile_touch_target()))
-                        .modern_type(style::typography::MOBILE_UI)
+                        .modern_type(MOBILE_UI)
                 },
             )
-            .rounded(px(style::shape::PICKER_SEARCH))
+            .rounded(px(PICKER_SEARCH))
             .bg(style::wash_surface())
             .hover(|s| s.bg(style::wash_surface()))
             .focus(|s| s.bg(style::focus_surface()))
@@ -212,7 +218,7 @@ impl BrowserChrome {
         }
     }
 
-    fn reload_button(&self, in_header: bool) -> nsh_base::ButtonElement {
+    fn reload_button(&self, in_header: bool) -> ButtonElement {
         let copy = self.copy;
         let nav = self.nav;
         let stopped = self.stopped;
@@ -225,7 +231,7 @@ impl BrowserChrome {
                 || occlusion.is_some_and(Occlusion::modal)
         };
         let height = if in_header {
-            dimension::GIT_FIELD_HEIGHT
+            dimension::DENSE_CONTROL_HEIGHT
         } else {
             ButtonSize::Compact.height()
         };
@@ -428,7 +434,7 @@ impl BrowserChrome {
         let urls = self.host.browser_window().urls;
         let titles = self.host.browser_window().titles;
         let remote_loads = self.host.browser_window().remote_loads;
-        let web = super::surface::Surface::new();
+        let web = Surface::new();
         *self.surface.borrow_mut() = Some(web);
         self.has_dev_tools.set(web.has_dev_tools());
         let available = self.available;
@@ -438,7 +444,7 @@ impl BrowserChrome {
         let suppress_echo_url: Rc<RefCell<Option<BrowserUrl>>> = Rc::new(RefCell::new(None));
         {
             let remote_key = key.clone();
-            let last_remote_seq = std::cell::Cell::new(
+            let last_remote_seq = Cell::new(
                 remote_loads
                     .with_untracked(|loads| loads.get(&remote_key).map_or(0, |(seq, _)| *seq)),
             );

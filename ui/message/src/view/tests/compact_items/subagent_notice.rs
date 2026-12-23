@@ -1,6 +1,11 @@
 //! Native saved/live messages use the same quiet disclosure in Session and Child.
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+
+use octarium_domain::{ConversationState, HistoryApplyMode, settings::locale::SupportedLocale};
+use octarium_pi::protocol::DecodedRecord;
+
 use super::*;
-use crate::domain::settings::locale::SupportedLocale;
+use crate::style::typography::TOOL_COMMAND;
 
 fn fixtures() -> Vec<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(include_str!(concat!(
@@ -146,14 +151,12 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
         let mut raw = entry.clone();
         raw["role"] = "custom".into();
         raw["futureEnvelope"] = serde_json::json!({"opaque":true});
-        let octarium_pi::protocol::DecodedRecord::Event(event) =
-            octarium_pi::protocol::decode_record(
-                serde_json::json!({"type":"message_start", "message":raw}),
-            )
-        else {
+        let DecodedRecord::Event(event) = octarium_pi::protocol::decode_record(
+            serde_json::json!({"type":"message_start", "message":raw}),
+        ) else {
             panic!("native message_start")
         };
-        let mut state = crate::domain::ConversationState::default();
+        let mut state = ConversationState::default();
         state.apply(*event);
         state.streaming = Some(super::supervisor_notice::wire_stream(
             state.streaming.as_ref().unwrap(),
@@ -165,7 +168,7 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
             Some(&entry["details"])
         );
         let mut p = Presentation::default();
-        let activities = std::collections::BTreeMap::new();
+        let activities = BTreeMap::new();
         p.update_read(
             TranscriptRead::new(
                 &state.timeline,
@@ -223,15 +226,15 @@ fn adjacent_native_notices_share_work_group_but_remain_individual_zero_operation
         input::{TranscriptRead, TranscriptRevision},
         presentation::Presentation,
     };
-    let mut state = crate::domain::ConversationState::default();
+    let mut state = ConversationState::default();
     state.apply_history_batch(
         octarium_pi::history::entry::decode_history_batch(
             serde_json::json!({"entries": fixtures()}),
         ),
-        crate::domain::HistoryApplyMode::Full,
+        HistoryApplyMode::Full,
     );
     let mut p = Presentation::default();
-    let activities = std::collections::BTreeMap::new();
+    let activities = BTreeMap::new();
     p.update_read(
         TranscriptRead::new(
             &state.timeline,
@@ -291,7 +294,7 @@ fn Subagent(props: SubagentProps, _: Scope<NoEvent>) -> impl IntoElement {
         rows
     });
     let copy = signal_with(
-        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        Rc::new(RefCell::new(I18n::new(Default::default()))),
         SignalEquals::Never,
     );
     let disclosures = signal(HashMap::new());
@@ -341,7 +344,7 @@ fn subagent_notice_mounted_compact_keyboard_focus_and_exact_copy_in_both_themes_
         } else {
             nsh_core::platform::Appearance::Light
         });
-        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        let clipboard = Arc::new(nsh_core::clipboard::MemoryClipboard::default());
         core.set_clipboard(Some(clipboard.clone()));
         core.mount_root(&Root::new::<Subagent>(move || SubagentProps { child }));
         let mut m = Mounted::default();
@@ -372,11 +375,7 @@ fn subagent_notice_mounted_compact_keyboard_focus_and_exact_copy_in_both_themes_
             color(ColorRole::Inset, dark)
         );
         assert!(m.origin(surface).0 + m.frames[&surface].size.width.0 <= width + 0.2);
-        let body = assert_type(
-            &m,
-            "Subagent needs attention: scout",
-            typography::TOOL_COMMAND,
-        );
+        let body = assert_type(&m, "Subagent needs attention: scout", TOOL_COMMAND);
         assert_eq!(
             m.texts[&body].text.as_str(),
             fixtures()[0]["content"].as_str().unwrap()

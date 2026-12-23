@@ -1,21 +1,31 @@
 //! Consolidated mobile Agent / Model / Thinking / Mode sheet triggered from
 //! the composer toolbar's unified model control.
+use std::rc::Rc;
+
+use nsh_base::{SheetEvent, SliderThumbContext, SliderValue};
 use nsh_core::{element::input, prelude::*};
-use octarium_api::snapshots::SettingControl;
+use octarium_api::snapshots::{SettingChoice, SettingControl};
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     brand::AgentMark,
     style::{
-        self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
-        weight,
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, motion,
+        shape::{self, MOBILE_COMPOSER_CONTROL, MOBILE_SHEET},
+        space, typography,
+        weight::{self, SELECTED_ROW},
     },
 };
+use octarium_ui_message::style::typography::TOOL_META;
 
 use super::{
     super::{Translations, tr},
     MenuScope, Slot, choice_mark, model_trigger_display, submission,
 };
-use crate::{composer::state::Composer, controller::AgentTarget};
+use crate::{
+    composer::state::Composer,
+    controller::AgentTarget,
+    style::typography::{PICKER_DETAIL, PICKER_GROUP},
+};
 
 #[derive(Clone, PartialEq, Eq)]
 enum ChoiceSlot {
@@ -100,7 +110,7 @@ fn thinking_is_active(thinking: Option<&SettingControl>) -> bool {
     })
 }
 
-fn matches_choice_query(query: &str, choice: &octarium_api::snapshots::SettingChoice) -> bool {
+fn matches_choice_query(query: &str, choice: &SettingChoice) -> bool {
     let query = query.trim().to_lowercase();
     query.is_empty()
         || [&choice.id, &choice.label]
@@ -125,7 +135,7 @@ fn count_pill(count: usize) -> impl IntoElement {
         .bg(style::wash_surface())
         .child(
             text(count.to_string())
-                .modern_type(typography::TOOL_META)
+                .modern_type(TOOL_META)
                 .text_color(style::color(ColorRole::Muted)),
         )
 }
@@ -233,7 +243,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .h(px(style::mobile_touch_target()))
                 .px(px(space::XS))
                 .gap(px(5.0))
-                .rounded(px(style::shape::MOBILE_COMPOSER_CONTROL))
+                .rounded(px(MOBILE_COMPOSER_CONTROL))
                 .border_curve(style::mobile_border_curve())
                 .bg(AdaptiveColor::TRANSPARENT)
                 .hover(|s| s.bg(style::wash_surface()))
@@ -265,7 +275,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .number_of_lines(1u32)
                 .truncate()
                 .modern_type(typography::MOBILE_SEGMENT)
-                .font_weight(style::weight::SELECTED_ROW)
+                .font_weight(SELECTED_ROW)
                 .text_color(style::color(ColorRole::Text)),
         );
         if has_thinking && !is_loading {
@@ -333,7 +343,7 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                         0.85
                     })
                 })
-                .rounded_t(px(style::shape::MOBILE_SHEET))
+                .rounded_t(px(MOBILE_SHEET))
                 .rounded_b(px(0.0))
                 .border_curve(style::mobile_border_curve())
                 .bg(style::surface_fill(SurfaceRole::Modal))
@@ -341,8 +351,8 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .overflow_hidden()
         })
         .accessibility_label(move || Some(tr(copy, MessageId::ComposerAgentSettings, &[]).into()))
-        .on_open_change(move |event: &nsh_base::SheetEvent| {
-            if let nsh_base::SheetEvent::OpenChange(next, _) = event {
+        .on_open_change(move |event: &SheetEvent| {
+            if let SheetEvent::OpenChange(next, _) = event {
                 open.set(*next);
                 if !*next {
                     reset();
@@ -818,7 +828,7 @@ fn thinking_card(
         let last_label = labels.last().cloned().unwrap_or_default();
         let commit_state = state.clone();
         let commit_scope = scope.clone();
-        let commit = std::rc::Rc::new(move |idx: usize| {
+        let commit = Rc::new(move |idx: usize| {
             if let Some(choice) = commit_scope.control.choices.get(idx)
                 && choice.enabled
                 && !choice.selected
@@ -880,7 +890,7 @@ fn thinking_card(
             .step(1.0)
             .value(move || {
                 let idx = active_idx();
-                Some(nsh_base::SliderValue::Single(idx as f64))
+                Some(SliderValue::Single(idx as f64))
             })
             .disabled(all_disabled)
             .accessibility_label(move || {
@@ -910,7 +920,7 @@ fn thinking_card(
                     .bg(style::color(ColorRole::ControlThumb))
                     .shadow(style::popover_shadows())
             })
-            .render_thumb(|_: &nsh_base::SliderThumbContext| {
+            .render_thumb(|_: &SliderThumbContext| {
                 view()
                     .test_id("mobile-thinking-thumb-content")
                     .size_full()
@@ -923,11 +933,11 @@ fn thinking_card(
                             .bg(style::color(ColorRole::Accent)),
                     )
             })
-            .on_change(move |val: &nsh_base::SliderValue| {
+            .on_change(move |val: &SliderValue| {
                 let idx = val.start().round().max(0.0) as usize;
                 drag.set(Some(idx));
             })
-            .on_change_end(move |val: &nsh_base::SliderValue| {
+            .on_change_end(move |val: &SliderValue| {
                 finish_drag(val.start().round().max(0.0) as usize);
             });
 
@@ -1040,7 +1050,7 @@ fn options_card(
         slot: Slot::Options,
     };
     let total_choices = control.choices.len();
-    let mut groups: Vec<(Option<String>, Vec<octarium_api::snapshots::SettingChoice>)> = Vec::new();
+    let mut groups: Vec<(Option<String>, Vec<SettingChoice>)> = Vec::new();
     for choice in control.choices.iter() {
         if let Some((_, rows)) = groups.iter_mut().find(|(group, _)| group == &choice.group) {
             rows.push(choice.clone());
@@ -1128,7 +1138,7 @@ fn options_card(
         let heading = group_label.unwrap_or_else(|| tr(copy, MessageId::SettingsTitle, &[]));
         let mut section = view().flex_col().gap(px(space::XS)).child(
             text(heading)
-                .modern_type(typography::PICKER_GROUP)
+                .modern_type(PICKER_GROUP)
                 .text_color(style::color(ColorRole::Muted))
                 .px(px(space::XS)),
         );
@@ -1309,8 +1319,7 @@ fn choice_list_body(
                 control: control.clone(),
                 slot,
             };
-            let mut groups: Vec<(Option<String>, Vec<octarium_api::snapshots::SettingChoice>)> =
-                Vec::new();
+            let mut groups: Vec<(Option<String>, Vec<SettingChoice>)> = Vec::new();
             for choice in control.choices.iter().filter(|choice| {
                 group_filter
                     .as_ref()
@@ -1330,7 +1339,7 @@ fn choice_list_body(
                     .py(px(space::MD))
                     .child(
                         text(move || tr(copy, MessageId::SessionModelsNoMatch, &[]))
-                            .modern_type(typography::PICKER_DETAIL)
+                            .modern_type(PICKER_DETAIL)
                             .text_color(style::color(ColorRole::Muted)),
                     )
                     .into_element();
@@ -1352,7 +1361,7 @@ fn choice_list_body(
                 if show_group_headers && let Some(label) = group_label {
                     section = section.child(
                         text(label)
-                            .modern_type(typography::PICKER_GROUP)
+                            .modern_type(PICKER_GROUP)
                             .text_color(style::color(ColorRole::Quiet))
                             .px(px(space::SM))
                             .pt(px(space::SM))
@@ -1388,7 +1397,7 @@ fn choice_list_body(
                     {
                         content = content.child(
                             text(description.clone())
-                                .modern_type(typography::PICKER_DETAIL)
+                                .modern_type(PICKER_DETAIL)
                                 .text_color(style::color(ColorRole::Muted))
                                 .number_of_lines(2u32),
                         );

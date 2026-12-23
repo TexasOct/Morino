@@ -9,21 +9,22 @@ use nsh_core::{
 use octarium_domain::settings::shortcuts::{
     Platform, Shortcut, ShortcutError, ShortcutOverride, ShortcutPatch, ShortcutPreferences,
 };
-use octarium_i18n::message::MessageId as T;
+use octarium_i18n::message::MessageId;
 use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     style::{self, ColorRole, ModernStyled, shape, space, typography, weight},
 };
 
-use super::{copy::Copy as CopyHandle, panel::SettingsPanel};
+use super::{copy::Copy, panel::SettingsPanel};
+use crate::style::typography::SETTINGS_ROW;
 
-fn caption(action: Shortcut) -> T {
+fn caption(action: Shortcut) -> MessageId {
     match action {
-        Shortcut::ComposerSend => T::SettingsShortcutSend,
-        Shortcut::ToggleSidebar => T::SettingsShortcutSidebar,
-        Shortcut::ToggleInspector => T::SettingsShortcutInspector,
-        Shortcut::OpenSettings => T::SettingsShortcutOpenSettings,
-        Shortcut::SaveActiveFile => T::SettingsShortcutSaveFile,
+        Shortcut::ComposerSend => MessageId::SettingsShortcutSend,
+        Shortcut::ToggleSidebar => MessageId::SettingsShortcutSidebar,
+        Shortcut::ToggleInspector => MessageId::SettingsShortcutInspector,
+        Shortcut::OpenSettings => MessageId::SettingsShortcutOpenSettings,
+        Shortcut::SaveActiveFile => MessageId::SettingsShortcutSaveFile,
         _ => unreachable!("only editable shortcuts are shown"),
     }
 }
@@ -111,7 +112,7 @@ fn row(
                         .gap(px(6.0))
                         .child(
                             text(move || copy.text(caption(action)))
-                                .modern_type(typography::SETTINGS_ROW)
+                                .modern_type(SETTINGS_ROW)
                                 .text_color(style::color(ColorRole::Text))
                                 .truncate(),
                         )
@@ -148,7 +149,7 @@ fn row(
                                             format!(
                                                 "{} — {}",
                                                 copy.text(caption(action)),
-                                                copy.text(T::SettingsShortcutReset)
+                                                copy.text(MessageId::SettingsShortcutReset)
                                             )
                                             .into(),
                                         )
@@ -187,7 +188,7 @@ fn row(
                                     .disabled(move || blocked.get())
                                     .accessibility_label(move || {
                                         let value = hint_text().unwrap_or_else(|| {
-                                            copy.text(T::SettingsShortcutUnbound)
+                                            copy.text(MessageId::SettingsShortcutUnbound)
                                         });
                                         Some(
                                             format!("{}: {value}", copy.text(caption(action)))
@@ -238,7 +239,9 @@ fn row(
                                     .focusable(true)
                                     .element_ref(&capture_ref)
                                     .label(move || {
-                                        SharedString::from(copy.text(T::SettingsShortcutPressKeys))
+                                        SharedString::from(
+                                            copy.text(MessageId::SettingsShortcutPressKeys),
+                                        )
                                     })
                                     .capture_keys(recording_keys(platform))
                                     .on_layout(move |_: &Bounds<Points>| {
@@ -332,18 +335,20 @@ fn row(
                                             preview.apply(&binding_patch(action, state.stroke));
                                             key_hint(copy, preview.hint(action, platform))
                                         } else {
-                                            text(move || copy.text(T::SettingsShortcutPressKeys))
-                                                .modern_type(typography::SETTINGS_NOTE)
-                                                .font_weight(weight::EMPHASIS)
-                                                .text_color(style::color(ColorRole::Accent))
-                                                .into_element()
+                                            text(move || {
+                                                copy.text(MessageId::SettingsShortcutPressKeys)
+                                            })
+                                            .modern_type(typography::SETTINGS_NOTE)
+                                            .font_weight(weight::EMPHASIS)
+                                            .text_color(style::color(ColorRole::Accent))
+                                            .into_element()
                                         }
                                     })),
                             )
                             .child(
                                 labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "close")
                                     .accessibility_label(move || {
-                                        Some(copy.text(T::SettingsShortcutClear).into())
+                                        Some(copy.text(MessageId::SettingsShortcutClear).into())
                                     })
                                     .disabled_style(|s| s.opacity(1.0))
                                     .disabled(move || blocked.get())
@@ -356,7 +361,9 @@ fn row(
                                         );
                                         stop_recording();
                                     })
-                                    .child(text(move || copy.text(T::SettingsShortcutClear))),
+                                    .child(text(move || {
+                                        copy.text(MessageId::SettingsShortcutClear)
+                                    })),
                             )
                             .child(
                                 labeled_button(
@@ -365,7 +372,7 @@ fn row(
                                     "undo-2",
                                 )
                                 .accessibility_label(move || {
-                                    Some(copy.text(T::SettingsShortcutCancel).into())
+                                    Some(copy.text(MessageId::SettingsShortcutCancel).into())
                                 })
                                 .disabled_style(|s| s.opacity(1.0))
                                 .disabled(move || blocked.get())
@@ -374,7 +381,7 @@ fn row(
                                         stop_recording();
                                     }
                                 })
-                                .child(text(move || copy.text(T::SettingsShortcutCancel))),
+                                .child(text(move || copy.text(MessageId::SettingsShortcutCancel))),
                             )
                     },
                 )),
@@ -382,7 +389,7 @@ fn row(
         .child(when(
             move || is_recording.get() && row_conflict.get().is_none() && error.get().is_none(),
             move || {
-                text(move || copy.text(T::SettingsShortcutHint))
+                text(move || copy.text(MessageId::SettingsShortcutHint))
                     .modern_type(typography::SETTINGS_NOTE)
                     .text_color(style::color(ColorRole::Quiet))
                     .text_right()
@@ -422,7 +429,7 @@ fn row(
                                 text(move || {
                                     row_conflict.get().map_or_else(String::new, |state| {
                                         copy.format(
-                                            T::SettingsShortcutConflict,
+                                            MessageId::SettingsShortcutConflict,
                                             &[("action", copy.text(caption(state.other)))],
                                         )
                                     })
@@ -443,7 +450,7 @@ fn row(
                                 labeled_button(ButtonTone::Primary, ButtonSize::Compact, "check")
                                     .test_id("settings-shortcut-replace")
                                     .accessibility_label(move || {
-                                        Some(copy.text(T::SettingsShortcutReplace).into())
+                                        Some(copy.text(MessageId::SettingsShortcutReplace).into())
                                     })
                                     .disabled_style(|s| s.opacity(1.0))
                                     .disabled(move || blocked.get())
@@ -468,7 +475,9 @@ fn row(
                                             Err(reason) => error.set(Some(reason)),
                                         }
                                     })
-                                    .child(text(move || copy.text(T::SettingsShortcutReplace))),
+                                    .child(text(move || {
+                                        copy.text(MessageId::SettingsShortcutReplace)
+                                    })),
                             )
                             .child(
                                 labeled_button(
@@ -477,7 +486,7 @@ fn row(
                                     "refresh-cw",
                                 )
                                 .accessibility_label(move || {
-                                    Some(copy.text(T::SettingsShortcutRecordAgain).into())
+                                    Some(copy.text(MessageId::SettingsShortcutRecordAgain).into())
                                 })
                                 .disabled_style(|s| s.opacity(1.0))
                                 .disabled(move || blocked.get())
@@ -488,14 +497,16 @@ fn row(
                                         capture_ref.focus();
                                     }
                                 })
-                                .child(text(move || copy.text(T::SettingsShortcutRecordAgain))),
+                                .child(text(move || {
+                                    copy.text(MessageId::SettingsShortcutRecordAgain)
+                                })),
                             ),
                     )
             },
         ))
 }
 
-fn key_hint(copy: CopyHandle, binding: Option<String>) -> AnyElement {
+fn key_hint(copy: Copy, binding: Option<String>) -> AnyElement {
     match binding {
         Some(binding) => view()
             .flex_row()
@@ -522,7 +533,7 @@ fn key_hint(copy: CopyHandle, binding: Option<String>) -> AnyElement {
                     .text_color(style::color(ColorRole::Quiet)),
             )
             .child(
-                text(move || copy.text(T::SettingsShortcutUnbound))
+                text(move || copy.text(MessageId::SettingsShortcutUnbound))
                     .modern_type(typography::SETTINGS_NOTE)
                     .text_color(style::color(ColorRole::Quiet)),
             )
@@ -530,14 +541,14 @@ fn key_hint(copy: CopyHandle, binding: Option<String>) -> AnyElement {
     }
 }
 
-fn error_label(copy: CopyHandle, error: Signal<Option<ShortcutError>>) -> impl IntoElement {
+fn error_label(copy: Copy, error: Signal<Option<ShortcutError>>) -> impl IntoElement {
     text(move || match error.get() {
         Some(ShortcutError::Conflict(other)) => copy.format(
-            T::SettingsShortcutConflict,
+            MessageId::SettingsShortcutConflict,
             &[("action", copy.text(caption(other)))],
         ),
-        Some(ShortcutError::Unsupported) => copy.text(T::SettingsShortcutNeedModifier),
-        Some(_) => copy.text(T::SettingsShortcutInvalid),
+        Some(ShortcutError::Unsupported) => copy.text(MessageId::SettingsShortcutNeedModifier),
+        Some(_) => copy.text(MessageId::SettingsShortcutInvalid),
         None => String::new(),
     })
     .modern_type(typography::SETTINGS_NOTE)

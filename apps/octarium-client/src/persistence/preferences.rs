@@ -1,27 +1,37 @@
 //! App-owned preference bootstrap and document decoding. Call only on a worker:
 //! remote import, registry validation and file identity resolution can block.
 //! IPC owns remote adaptation; this module chooses the local store and seed policy.
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{Arc, Mutex, Weak},
+    time::{Duration, Instant},
+};
 
-use octarium_api::BackendId;
+use octarium_api::{BackendId, DraftScope, ErrorCode, files::FilesClientPersistence};
 use octarium_client_store::{ClientPreferenceStore, ClientStateV4};
+use octarium_domain::settings::file_tree::FileTreePreferences;
+use octarium_paths::UserPaths;
+use octarium_ui_files::{
+    editor::source::CapturedSource,
+    runtime::{DraftPersistenceHost, FileTreePreferencesStore},
+};
+use octarium_ui_settings::{SettingsPreferences, preferences::LocalStateHandle};
 
-use crate::ClientControl;
+use crate::{ClientControl, RemoteError, RemoteWorkspace, management::LocalProfile};
 
-pub(crate) fn client_directory() -> std::path::PathBuf {
-    octarium_paths::UserPaths::discover().client().to_path_buf()
+pub(crate) fn client_directory() -> PathBuf {
+    UserPaths::discover().client().to_path_buf()
 }
 
 /// Read-only local settings bootstrap. No daemon identity, registry or live
 /// workspace authority is needed for these client-global fields.
-pub fn load_local_preferences(
-    directory: &Path,
-) -> Result<octarium_ui_settings::SettingsPreferences, String> {
+pub fn load_local_preferences(directory: &Path) -> Result<SettingsPreferences, String> {
     let document =
         ClientPreferenceStore::read_local_document(&directory.join("client-state-v4.json"))
             .map_err(|error| error.to_string())?;
-    Ok(document.map_or_else(Default::default, |document| {
-        octarium_ui_settings::SettingsPreferences {
+    Ok(
+        document.map_or_else(Default::default, |document| SettingsPreferences {
             appearance: document.appearance,
             theme_preset: document.theme_preset,
             locale_override: document.locale_override,
@@ -29,16 +39,16 @@ pub fn load_local_preferences(
             shortcuts: document.shortcuts,
             materials: document.materials,
             syntax: document.syntax_themes,
-        }
-    }))
+        }),
+    )
 }
 
 /// The opener Settings runs on the shared blocking executor: connect
 /// this profile, resolve its Backend and open the one remote preference store.
 /// Settings never connects by itself; it only receives this.
 pub fn open_profile_preferences(
-    profile: crate::management::LocalProfile,
-    directory: std::path::PathBuf,
+    profile: LocalProfile,
+    directory: PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
     move || {
         let control =
@@ -54,8 +64,12 @@ pub fn open_profile_preferences(
 
 /// Open a device-local preference store for clients without a local daemon
 /// (e.g. iOS/Android connecting only to paired remote hosts).
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android", test)),
+    allow(dead_code)
+)]
 pub fn open_device_local_preferences(
-    directory: std::path::PathBuf,
+    directory: PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
     let path = directory.join("client-state-v4.json");
     move || ClientPreferenceStore::device_local(&path).map_err(|e| e.to_string())
@@ -73,34 +87,31 @@ pub fn open_remote_preferences(
 pub(crate) fn open_remote_preferences_for_workspace(
     control: &ClientControl,
     directory: &Path,
-    workspace: &std::sync::Arc<crate::RemoteWorkspace>,
+    workspace: &Arc<RemoteWorkspace>,
 ) -> Result<ClientPreferenceStore, String> {
     let document_path = directory.join("client-state-v4.json");
     build_remote_preference_store(
         control,
         document_path,
         workspace.key().backend.clone(),
-        Some(std::sync::Arc::downgrade(workspace)),
+        Some(Arc::downgrade(workspace)),
     )
 }
 
 #[derive(Clone, Copy, Default)]
 pub struct ClientDraftPersistenceHost;
 
-impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
-    for ClientDraftPersistenceHost
-{
+impl DraftPersistenceHost<RemoteWorkspace> for ClientDraftPersistenceHost {
     type Control = ClientControl;
     type Seed = ClientStateV4;
 
     fn fetch_seed(
         &self,
         _control: Self::Control,
-        _client_directory: std::path::PathBuf,
+        _client_directory: PathBuf,
         _backend: BackendId,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Option<ClientStateV4>, String>> + Send>,
-    > {
+    ) -> Pin<Box<dyn std::future::Future<Output = Result<Option<ClientStateV4>, String>> + Send>>
+    {
         Box::pin(async { Ok(None) })
     }
 
@@ -108,19 +119,19 @@ impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
         &self,
         control: &Self::Control,
         client_directory: &Path,
-        workspace: &std::sync::Arc<crate::RemoteWorkspace>,
+        workspace: &Arc<RemoteWorkspace>,
         _seed: Option<ClientStateV4>,
-        draft_scope: octarium_api::DraftScope,
-    ) -> Result<std::sync::Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+        draft_scope: DraftScope,
+    ) -> Result<Arc<dyn FilesClientPersistence>, String> {
         let store = open_remote_preferences_for_workspace(control, client_directory, workspace)?;
-        Ok(std::sync::Arc::new(store.file_drafts(draft_scope)))
+        Ok(Arc::new(store.file_drafts(draft_scope)))
     }
 }
 
-pub struct LocalFileTreePreferences(pub octarium_ui_settings::preferences::LocalStateHandle);
+pub struct LocalFileTreePreferences(pub LocalStateHandle);
 
-impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePreferences {
-    fn file_tree(&self) -> Option<octarium_domain::settings::file_tree::FileTreePreferences> {
+impl FileTreePreferencesStore for LocalFileTreePreferences {
+    fn file_tree(&self) -> Option<FileTreePreferences> {
         self.0.file_tree()
     }
 
@@ -128,10 +139,7 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePrefe
         self.0.error()
     }
 
-    fn save_file_tree(
-        &self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
-    ) -> Result<(), String> {
+    fn save_file_tree(&self, preferences: FileTreePreferences) -> Result<(), String> {
         self.0.save_file_tree(preferences)
     }
 
@@ -143,8 +151,8 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePrefe
 /// Device-local file-tree preferences for clients without a local daemon
 /// preference store (e.g. iOS connecting to paired remote hosts).
 pub struct DeviceFileTreePreferences {
-    path: std::path::PathBuf,
-    state: std::sync::Mutex<octarium_domain::settings::file_tree::FileTreePreferences>,
+    path: PathBuf,
+    state: Mutex<FileTreePreferences>,
 }
 
 impl DeviceFileTreePreferences {
@@ -157,13 +165,13 @@ impl DeviceFileTreePreferences {
             .unwrap_or_default();
         Self {
             path,
-            state: std::sync::Mutex::new(initial),
+            state: Mutex::new(initial),
         }
     }
 }
 
-impl octarium_ui_files::runtime::FileTreePreferencesStore for DeviceFileTreePreferences {
-    fn file_tree(&self) -> Option<octarium_domain::settings::file_tree::FileTreePreferences> {
+impl FileTreePreferencesStore for DeviceFileTreePreferences {
+    fn file_tree(&self) -> Option<FileTreePreferences> {
         Some(*self.state.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
@@ -171,10 +179,7 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for DeviceFileTreePref
         None
     }
 
-    fn save_file_tree(
-        &self,
-        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
-    ) -> Result<(), String> {
+    fn save_file_tree(&self, preferences: FileTreePreferences) -> Result<(), String> {
         ClientPreferenceStore::save_local_file_tree(&self.path, preferences)
             .map_err(|e| e.to_string())?;
         *self.state.lock().unwrap_or_else(|p| p.into_inner()) = preferences;
@@ -184,9 +189,9 @@ impl octarium_ui_files::runtime::FileTreePreferencesStore for DeviceFileTreePref
 
 fn build_remote_preference_store(
     control: &ClientControl,
-    document_path: std::path::PathBuf,
+    document_path: PathBuf,
     backend_id: BackendId,
-    observation: Option<std::sync::Weak<crate::RemoteWorkspace>>,
+    observation: Option<Weak<RemoteWorkspace>>,
 ) -> Result<ClientPreferenceStore, String> {
     let registry_control = control.clone();
     let authority_control = control.clone();
@@ -196,15 +201,14 @@ fn build_remote_preference_store(
     let pinned = observation.is_some();
     let store =
         ClientPreferenceStore::remote_with_full_registry(document_path, backend_id, move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let deadline = Instant::now() + Duration::from_secs(2);
             loop {
                 match registry_control.preference_registry(&validation_backend, pinned) {
                     Ok(snapshot) => return Ok(snapshot),
-                    Err(crate::RemoteError::Operation(error))
-                        if error.code == octarium_api::ErrorCode::Busy
-                            && std::time::Instant::now() < deadline =>
+                    Err(RemoteError::Operation(error))
+                        if error.code == ErrorCode::Busy && Instant::now() < deadline =>
                     {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(error) => return Err(error.to_string()),
                 }
@@ -225,17 +229,16 @@ fn build_remote_preference_store(
                         .filter(|observation| observation.invalidation().is_none())
                         .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?
                 } else {
-                    std::sync::Arc::new(
+                    Arc::new(
                         file_control
                             .open_workspace_key(key.clone())
                             .map_err(|e| e.to_string())?,
                     )
                 };
-                Ok(octarium_ui_files::editor::source::CapturedSource::new(
-                    workspace.requests().clone(),
-                    workspace.key().clone(),
+                Ok(
+                    CapturedSource::new(workspace.requests().clone(), workspace.key().clone())
+                        .retain_workspace(workspace),
                 )
-                .retain_workspace(workspace))
             },
         ));
     Ok(store)
@@ -243,6 +246,13 @@ fn build_remote_preference_store(
 
 #[cfg(test)]
 mod tests {
+    use octarium_api::{WorkspaceKey, snapshots::RegistrySnapshot};
+    use octarium_wire::{
+        MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
+        catalog::{WireBootstrap, WireCapabilities},
+        ids::{WireBackendId, WireServiceId},
+    };
+
     use super::*;
     #[test]
     fn local_bootstrap_projects_every_global_setting_without_backend_validation_or_writes() {
@@ -275,7 +285,7 @@ mod tests {
         document.syntax_themes.dark = Some("local-dark".into());
         // A retained reference cannot be checked without this backend. It must
         // neither block global settings nor become live workspace authority.
-        document.active_workspace = Some(octarium_api::WorkspaceKey {
+        document.active_workspace = Some(WorkspaceKey {
             backend,
             workspace: WorkspaceId::new(),
         });
@@ -297,7 +307,7 @@ mod tests {
         let path = dir.path().join("client-state-v4.json");
         let backend = BackendId::parse("settings-import").unwrap();
         let registry = || {
-            Ok(octarium_api::snapshots::RegistrySnapshot {
+            Ok(RegistrySnapshot {
                 version: None,
                 archived_projects: Default::default(),
                 host_name: None,
@@ -325,10 +335,6 @@ mod tests {
         ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
     };
     use octarium_transport::{Transport, UnixTransport, accept_with};
-    use octarium_wire::{
-        catalog::{WireBootstrap, WireCapabilities},
-        ids::WireServiceId,
-    };
 
     use crate::ipc::fixtures::ScriptedControl;
     #[test]
@@ -381,10 +387,7 @@ mod tests {
                     hostname: None,
                 },
                 Limits::default(),
-                WireSchemaRange::new(
-                    octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-                    octarium_wire::WIRE_SCHEMA_VERSION,
-                ),
+                WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
                 |hello| hello.check(),
             )
             .unwrap();
@@ -399,9 +402,9 @@ mod tests {
                 id: request.id,
                 outcome: Outcome::Completed {
                     body: serde_json::to_value(WireBootstrap {
-                        schema: octarium_wire::WIRE_SCHEMA_VERSION,
+                        schema: WIRE_SCHEMA_VERSION,
                         service: WireServiceId {
-                            backend: octarium_wire::ids::WireBackendId {
+                            backend: WireBackendId {
                                 value: "foreign".into(),
                             },
                             epoch: 9,
@@ -494,7 +497,7 @@ mod tests {
         .unwrap();
 
         let next = |worker: &Preferences| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
             loop {
                 if let Some(update) = worker.take_next() {
                     return update;
@@ -503,7 +506,7 @@ mod tests {
                     std::time::Instant::now() < deadline,
                     "timed out waiting for preference update"
                 );
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(5));
             }
         };
 
@@ -520,7 +523,7 @@ mod tests {
         selection.select(AppearancePreference::Dark, Some(&worker));
         worker
             .local_state()
-            .flush_blocking(std::time::Duration::from_secs(2))
+            .flush_blocking(Duration::from_secs(2))
             .unwrap();
         drop(worker);
 

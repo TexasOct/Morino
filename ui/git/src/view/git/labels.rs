@@ -5,7 +5,10 @@
 //! The palette is the shared Git lane family, so branch marks read as part of
 //! the same product rather than a separate colour system.
 use nsh_core::prelude::*;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, typography};
+use octarium_ui_kit::{
+    badge::BadgeTone,
+    style::{self, ColorRole, ModernStyled, typography},
+};
 
 /// FNV-1a over the full ref: identity, never the row position in the graph.
 pub fn branch_role(reference: &str) -> ColorRole {
@@ -23,7 +26,7 @@ pub fn ref_pill(
     label: impl Fn() -> String + 'static,
     role: impl Fn() -> ColorRole + Copy + 'static,
 ) -> View {
-    octarium_ui_kit::badge::ref_pill(icon, label, role)
+    crate::style::ref_pill(icon, label, role)
 }
 
 /// Branch chip: semantic branch icon, tinted surface and the branch name.
@@ -35,10 +38,7 @@ pub fn branch_chip(
 }
 
 /// Status chip for a derivation state; the tone carries the meaning.
-pub fn status_chip(
-    label: impl Fn() -> String + 'static,
-    tone: octarium_ui_kit::badge::BadgeTone,
-) -> View {
+pub fn status_chip(label: impl Fn() -> String + 'static, tone: BadgeTone) -> View {
     octarium_ui_kit::badge::chip(tone)
         .child(text(label).modern_type(typography::SECONDARY).truncate())
 }

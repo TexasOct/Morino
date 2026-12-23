@@ -5,6 +5,26 @@
 //! reactive roles, NSH tokens and shared recipes without a second color table.
 //! App page geometry and window material stay with the application shell.
 
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use nsh_base::{ButtonElement, MenuItemElement, SelectElement, SelectEntry, Theme};
+use octarium_domain::settings::appearance::ThemePreset;
+
+use crate::{
+    design::{
+        breakpoint::COMPACT,
+        state::{DISABLED_OPACITY, SEND_PRESSED_BRIGHTNESS, TAB_CLOSE_OPACITY},
+        surface::{
+            BORDER_DARK_ALPHA, BORDER_LIGHT_ALPHA, DRAG_SHEEN_DARK_ALPHA, DRAG_SHEEN_LIGHT_ALPHA,
+            DRAWER_SCRIM_DARK_ALPHA, DRAWER_SCRIM_LIGHT_ALPHA, FOCUS_DARK_ALPHA, FOCUS_LIGHT_ALPHA,
+            GHOST_HOVER, HOVER_DARK_ALPHA, HOVER_LIGHT_ALPHA, INK_DARK, INK_LIGHT,
+            MODAL_SCRIM_ALPHA, RAISED_DARK_ALPHA, RAISED_LIGHT_ALPHA, REST_DARK_ALPHA,
+            REST_LIGHT_ALPHA, SCRIM_DARK, SCRIM_LIGHT, SELECTION_FILL_ALPHA,
+            VIEWER_SCRIM_DARK_ALPHA, VIEWER_SCRIM_LIGHT_ALPHA,
+        },
+    },
+    occlusion::{TooltipContent, TooltipWithDelay},
+};
 mod preset;
 mod progress;
 mod resize_edge;
@@ -26,9 +46,9 @@ pub use surfaces::{
     surface_fill, vibrancy_active,
 };
 
-pub use crate::design::surfaces::{SurfaceMode, SurfaceRole};
 pub use crate::design::{
     ColorPair, ColorRole, TypeRole, dimension, material, motion, shape, space, state, surface,
+    surfaces::{SurfaceMode, SurfaceRole},
     typography, weight,
 };
 
@@ -86,9 +106,8 @@ pub fn wave_dots(
 ) -> View {
     let phase = signal(255u8);
     let animate = computed(move || active() && animations_active());
-    let task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let cleanup_task = std::rc::Rc::clone(&task);
+    let task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::new(RefCell::new(None));
+    let cleanup_task = Rc::clone(&task);
     cleanup(move || {
         if let Some(handle) = cleanup_task.borrow_mut().take() {
             handle.cancel();
@@ -100,14 +119,11 @@ pub fn wave_dots(
         }
         if animate.get() {
             phase.set(0);
-            *task.borrow_mut() = Some(set_interval(
-                std::time::Duration::from_millis(180),
-                move || {
-                    phase.update(|step| {
-                        *step = if *step >= 8 { 0 } else { *step + 1 };
-                    });
-                },
-            ));
+            *task.borrow_mut() = Some(set_interval(Duration::from_millis(180), move || {
+                phase.update(|step| {
+                    *step = if *step >= 8 { 0 } else { *step + 1 };
+                });
+            }));
         } else {
             phase.set(255);
         }
@@ -156,18 +172,14 @@ pub fn wave_dots(
 /// Resting opacity for a control whose command may be temporarily gated
 /// without being intrinsically unavailable (for example during native IME).
 pub fn availability_opacity(unavailable: bool, ready: f32) -> f32 {
-    if unavailable {
-        crate::design::state::DISABLED_OPACITY
-    } else {
-        ready
-    }
+    if unavailable { DISABLED_OPACITY } else { ready }
 }
 
 // Keep the default declaration static. NSH applies reactive declarations after
 // static ones, so a reactive default would mask a caller's static override even
 // when the caller put it later in the same disabled variant.
 const fn disabled_opacity() -> f32 {
-    crate::design::state::DISABLED_OPACITY
+    DISABLED_OPACITY
 }
 
 /// One Modern role, reactively projected through the shell's accent preset.
@@ -204,12 +216,8 @@ pub fn tint(role: ColorRole, opacity: f32) -> RoleColor {
 
 fn translucent(light_alpha: f32, dark_alpha: f32) -> AdaptiveColor {
     AdaptiveColor::new(
-        nsh_core::color::rgb(crate::design::surface::INK_LIGHT)
-            .to_hsla()
-            .alpha(light_alpha),
-        nsh_core::color::rgb(crate::design::surface::INK_DARK)
-            .to_hsla()
-            .alpha(dark_alpha),
+        nsh_core::color::rgb(INK_LIGHT).to_hsla().alpha(light_alpha),
+        nsh_core::color::rgb(INK_DARK).to_hsla().alpha(dark_alpha),
     )
 }
 
@@ -233,38 +241,14 @@ pub fn divider() -> View {
     view().w_full().flex_none().h(px(dimension::BORDER))
 }
 
-fn reading_edge_fade(id: &'static str, height: f32, bottom: bool) -> View {
-    let base = view()
-        .test_id(id)
-        .absolute()
-        .left(px(0.0))
-        .right(px(space::SM))
-        .h(px(height))
-        .pointer_events(PointerEvents::None)
-        .accessibility_elements_hidden(true);
-    let anchored = if bottom {
-        base.bottom(px(0.0)).bg_linear_to_t()
-    } else {
-        base.top(px(0.0)).bg_linear_to_b()
-    };
-    anchored
-        .gradient_from(surfaces::canvas_fade_from())
-        .gradient_to(surfaces::canvas_fade_to())
-}
-
-/// Soft top and bottom gradient overlays for reading surfaces that omit the
-/// pane header hairline divider and dissolve scrolled content cleanly.
-///
-/// Uses static `PointerEvents::None` canvas-matched scrim overlays instead of
-/// NSH 0.10.0 `fading_edge_length`: on macOS AppKit `fading_edge_length`
-/// places a `CAGradientLayer` mask on the scroll container whose layer
-/// `sublayerTransform` shifts the mask during live scroll and blanks the
-/// viewport, while on GPUI Fast it repaints clipped opacity bands per frame.
-pub fn reading_edge_fades() -> [View; 2] {
-    [
-        reading_edge_fade("reading-fade-top", dimension::READING_FADE_TOP, false),
-        reading_edge_fade("reading-fade-bottom", dimension::READING_FADE_BOTTOM, true),
-    ]
+/// Soft scrolling edge fade for reading surfaces that omit the pane header
+/// hairline divider and dissolve scrolled content into the header and footer
+/// via true content alpha masking (seamless across Solid and Vibrancy modes).
+pub const fn reading_fading_edge() -> nsh_core::FadingEdge {
+    nsh_core::FadingEdge {
+        start: nsh_core::geometry::Points(dimension::READING_FADE_TOP),
+        end: nsh_core::geometry::Points(dimension::READING_FADE_BOTTOM),
+    }
 }
 
 /// Subtle translucent fill for pill controls and chips, blended over any surface.
@@ -273,26 +257,17 @@ pub fn neutral([light, dark]: [f32; 2]) -> AdaptiveColor {
 }
 
 pub fn surface_tint() -> AdaptiveColor {
-    translucent(
-        crate::design::surface::REST_LIGHT_ALPHA,
-        crate::design::surface::REST_DARK_ALPHA,
-    )
+    translucent(REST_LIGHT_ALPHA, REST_DARK_ALPHA)
 }
 
 /// Translucent hover fill blended over the underlying surface.
 pub fn hover_surface() -> AdaptiveColor {
-    translucent(
-        crate::design::surface::HOVER_LIGHT_ALPHA,
-        crate::design::surface::HOVER_DARK_ALPHA,
-    )
+    translucent(HOVER_LIGHT_ALPHA, HOVER_DARK_ALPHA)
 }
 
 /// Translucent pressed and neutral-selected fill.
 pub fn raised_surface() -> AdaptiveColor {
-    translucent(
-        crate::design::surface::RAISED_LIGHT_ALPHA,
-        crate::design::surface::RAISED_DARK_ALPHA,
-    )
+    translucent(RAISED_LIGHT_ALPHA, RAISED_DARK_ALPHA)
 }
 
 /// Moving specular band on a picked-up drag card.
@@ -300,62 +275,56 @@ pub fn drag_sheen() -> AdaptiveColor {
     AdaptiveColor::new(
         nsh_core::color::rgb(0xffffff)
             .to_hsla()
-            .alpha(crate::design::surface::DRAG_SHEEN_LIGHT_ALPHA),
+            .alpha(DRAG_SHEEN_LIGHT_ALPHA),
         nsh_core::color::rgb(0xffffff)
             .to_hsla()
-            .alpha(crate::design::surface::DRAG_SHEEN_DARK_ALPHA),
+            .alpha(DRAG_SHEEN_DARK_ALPHA),
     )
 }
 
 /// Subtle translucent hairline border for pill controls.
 pub fn surface_border() -> AdaptiveColor {
-    translucent(
-        crate::design::surface::BORDER_LIGHT_ALPHA,
-        crate::design::surface::BORDER_DARK_ALPHA,
-    )
+    translucent(BORDER_LIGHT_ALPHA, BORDER_DARK_ALPHA)
 }
 
 /// Input outline for the active pane, independent of the material mode.
 pub fn focus_border() -> AdaptiveColor {
-    translucent(
-        crate::design::surface::FOCUS_LIGHT_ALPHA,
-        crate::design::surface::FOCUS_DARK_ALPHA,
-    )
+    translucent(FOCUS_LIGHT_ALPHA, FOCUS_DARK_ALPHA)
 }
 
 /// Dimmed full-window scrim behind modal dialogs and archive overlays.
 pub fn modal_scrim() -> AdaptiveColor {
     AdaptiveColor::new(
-        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+        nsh_core::color::rgb(SCRIM_DARK)
             .to_hsla()
-            .alpha(crate::design::surface::MODAL_SCRIM_ALPHA),
-        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .alpha(MODAL_SCRIM_ALPHA),
+        nsh_core::color::rgb(SCRIM_DARK)
             .to_hsla()
-            .alpha(crate::design::surface::MODAL_SCRIM_ALPHA),
+            .alpha(MODAL_SCRIM_ALPHA),
     )
 }
 
 /// Deeper full-window scrim behind the media/image lightbox overlay.
 pub fn viewer_scrim() -> AdaptiveColor {
     AdaptiveColor::new(
-        nsh_core::color::rgb(crate::design::surface::SCRIM_LIGHT)
+        nsh_core::color::rgb(SCRIM_LIGHT)
             .to_hsla()
-            .alpha(crate::design::surface::VIEWER_SCRIM_LIGHT_ALPHA),
-        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .alpha(VIEWER_SCRIM_LIGHT_ALPHA),
+        nsh_core::color::rgb(SCRIM_DARK)
             .to_hsla()
-            .alpha(crate::design::surface::VIEWER_SCRIM_DARK_ALPHA),
+            .alpha(VIEWER_SCRIM_DARK_ALPHA),
     )
 }
 
 /// Light scrim behind overlay and bottom-sheet drawers.
 pub fn drawer_scrim() -> AdaptiveColor {
     AdaptiveColor::new(
-        nsh_core::color::rgb(crate::design::surface::SCRIM_LIGHT)
+        nsh_core::color::rgb(SCRIM_LIGHT)
             .to_hsla()
-            .alpha(crate::design::surface::DRAWER_SCRIM_LIGHT_ALPHA),
-        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .alpha(DRAWER_SCRIM_LIGHT_ALPHA),
+        nsh_core::color::rgb(SCRIM_DARK)
             .to_hsla()
-            .alpha(crate::design::surface::DRAWER_SCRIM_DARK_ALPHA),
+            .alpha(DRAWER_SCRIM_DARK_ALPHA),
     )
 }
 
@@ -365,10 +334,7 @@ pub fn focus_surface() -> RoleColor {
 }
 
 pub fn selection_surface() -> RoleColor {
-    tint(
-        ColorRole::Accent,
-        crate::design::surface::SELECTION_FILL_ALPHA,
-    )
+    tint(ColorRole::Accent, SELECTION_FILL_ALPHA)
 }
 
 /// Host indicator dot color by daemon index (`--h1`..`--h4`).
@@ -385,8 +351,8 @@ pub fn tokens() -> Tokens {
     tokens_for_preset(None)
 }
 
-fn tokens_for_preset(preset: Option<octarium_domain::settings::appearance::ThemePreset>) -> Tokens {
-    let mut theme = nsh_base::Theme::default();
+fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
+    let mut theme = Theme::default();
     for (name, role) in [
         ("background", ColorRole::Shell),
         ("foreground", ColorRole::Text),
@@ -543,11 +509,11 @@ pub trait ModernStyled: Styled + Sized {
     /// the same type, spacing and surface. Callers own focus and input state.
     fn modern_search_field(self) -> Self {
         self.min_w(px(0.0))
-            .min_h(px(typography::SETTINGS_SEARCH.line_height
-                + dimension::SETTINGS_SEARCH_INSET * 2.0
+            .min_h(px(typography::SEARCH_FIELD.line_height
+                + dimension::SEARCH_FIELD_INSET * 2.0
                 + dimension::BORDER * 2.0))
-            .p(px(dimension::SETTINGS_SEARCH_INSET))
-            .modern_type(typography::SETTINGS_SEARCH)
+            .p(px(dimension::SEARCH_FIELD_INSET))
+            .modern_type(typography::SEARCH_FIELD)
             .text_color(color(ColorRole::Body))
             .bg(color(ColorRole::Inset))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
@@ -562,10 +528,10 @@ pub trait ModernStyled: Styled + Sized {
     /// retained custom-family inputs. Focus/expanded state stays on the host.
     fn modern_value_field(self) -> Self {
         self.min_w(px(0.0))
-            .min_h(px(dimension::SETTINGS_VALUE_HEIGHT))
-            .px(px(dimension::SETTINGS_FONT_SELECT_INSET_X))
-            .py(px(dimension::SETTINGS_FONT_SELECT_INSET_Y))
-            .modern_type(typography::SETTINGS_ROW)
+            .min_h(px(dimension::VALUE_FIELD_HEIGHT))
+            .px(px(dimension::VALUE_FIELD_INSET_X))
+            .py(px(dimension::VALUE_FIELD_INSET_Y))
+            .modern_type(typography::VALUE_FIELD)
             .text_color(color(ColorRole::Body))
             .bg(color(ColorRole::Inset))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_INPUT)
@@ -624,19 +590,6 @@ pub trait ModernStyled: Styled + Sized {
             .bg(color(ColorRole::Inset))
             .adaptive_rounded(shape::INPUT, shape::MOBILE_CARD)
     }
-
-    /// Elevated floating composer card with bright input surface and soft drop shadow.
-    fn composer_card_surface(self) -> Self {
-        self.min_w(px(0.0))
-            .bg(surface_fill(SurfaceRole::InputActive))
-            .adaptive_rounded(shape::COMPOSER, shape::MOBILE_COMPOSER)
-            .shadow(composer_shadows())
-            .style_when(dark, |s| s.shadow(composer_shadows_for(true)))
-            .style_when(
-                || !reduce_motion(),
-                |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-            )
-    }
 }
 
 impl<E: Styled> ModernStyled for E {}
@@ -660,7 +613,7 @@ impl Pressable for View {
     }
 }
 
-impl Pressable for nsh_base::ButtonElement {
+impl Pressable for ButtonElement {
     fn on_active_style(
         self,
         f: impl FnOnce(nsh_core::element::StyleRefinement) -> nsh_core::element::StyleRefinement,
@@ -698,7 +651,7 @@ pub fn action() -> View {
 }
 
 /// Matched light-glass titlebar and sidebar toolbar controls.
-pub fn glass_icon(name: &str) -> nsh_base::ButtonElement {
+pub fn glass_icon(name: &str) -> ButtonElement {
     press_feedback(
         glass_control(neutral(surface::GLASS_FILL))
             .size(px(dimension::TITLEBAR_ACTION))
@@ -709,14 +662,14 @@ pub fn glass_icon(name: &str) -> nsh_base::ButtonElement {
 
 /// Quiet icon-only footer command. The caller supplies the tooltip,
 /// accessibility name, state and press target.
-pub fn sidebar_footer_button(name: &str) -> nsh_base::ButtonElement {
+pub fn sidebar_footer_button(name: &str) -> ButtonElement {
     press_feedback(
         quiet_button()
             .size(px(dimension::SIDEBAR_FOOTER_BUTTON))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
             .style_when(is_touch_layout, |s| s.size(|| px(mobile_touch_target())))
             .hover(|s| {
-                s.bg(neutral(crate::design::surface::GHOST_HOVER))
+                s.bg(neutral(GHOST_HOVER))
                     .text_color(color(ColorRole::Text))
             })
             .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
@@ -740,7 +693,7 @@ pub fn adaptive_icon(name: &str, desktop: f32, mobile: f32) -> Svg {
 
 /// Unified circular close button for mobile full-screen drawers (`36pt` circle + `18pt` icon
 /// inside a `MOBILE_TOUCH` hit target).
-pub fn mobile_close_button(test_id: &'static str) -> nsh_base::ButtonElement {
+pub fn mobile_close_button(test_id: &'static str) -> ButtonElement {
     press_feedback(
         nsh_base::button()
             .test_id(test_id)
@@ -774,7 +727,7 @@ pub fn mobile_close_button(test_id: &'static str) -> nsh_base::ButtonElement {
     )
 }
 
-fn glass_control(fill: AdaptiveColor) -> nsh_base::ButtonElement {
+fn glass_control(fill: AdaptiveColor) -> ButtonElement {
     quiet_button()
         .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
         .bg(fill)
@@ -791,7 +744,7 @@ fn glass_control(fill: AdaptiveColor) -> nsh_base::ButtonElement {
 }
 
 /// The standard quiet command with button semantics and visible keyboard focus.
-pub fn action_button() -> nsh_base::ButtonElement {
+pub fn action_button() -> ButtonElement {
     press_feedback(
         action_frame(
             nsh_base::button()
@@ -904,39 +857,6 @@ pub fn files_tree_row() -> View {
     )
 }
 
-/// Exactly one semantic indentation slot per ancestor. A slot's trailing
-/// hairline joins across adjacent rows, including an expanded empty row.
-/// This is decoration only: it owns neither focus nor business identity.
-pub fn git_tree_guides(depth: usize) -> View {
-    // Guide n runs under the icon in the ancestor at depth n. The guide
-    // sits inside the indent, without moving the current row's hit target.
-    view()
-        .flex_row()
-        .h_full()
-        .flex_none()
-        .children((0..depth).map(|_| {
-            view()
-                .relative()
-                .w(px(dimension::GIT_TREE_DEPTH))
-                .style_when(is_touch_layout, |s| s.w(px(dimension::MOBILE_TREE_DEPTH)))
-                .h_full()
-                .flex_none()
-                .child(
-                    view()
-                        .absolute()
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .left(px(dimension::GIT_TREE_GUIDE_X))
-                        .style_when(is_touch_layout, |s| {
-                            s.left(px(dimension::MOBILE_TREE_DEPTH - dimension::BORDER))
-                        })
-                        .w(px(dimension::BORDER))
-                        .bg(line_border())
-                        .pointer_events(PointerEvents::None),
-                )
-        }))
-}
-
 pub fn files_tree_guides(depth: usize) -> View {
     tree_guides(depth, dimension::FILE_TREE_DEPTH)
 }
@@ -986,61 +906,8 @@ fn tree_guides(depth: usize, step: f32) -> View {
         }))
 }
 
-/// Agent inventory command root: Hover and Selection follow the clean sidebar row palette.
-pub fn agent_row() -> View {
-    row()
-        .adaptive_rounded(shape::WORKSPACE_ROW, shape::MOBILE_ROW)
-        .hover(|style| {
-            style
-                .bg(hover_surface())
-                .selected(|style| style.bg(color(ColorRole::SelectedRow)))
-        })
-        .selected(|style| style.bg(color(ColorRole::SelectedRow)))
-}
-/// Settings category navigation reserves its filled state for the active
-/// section; hovering another entry only emphasizes its label.
-pub fn settings_nav() -> nsh_base::ButtonElement {
-    quiet_button()
-        .justify_start()
-        .w_full()
-        .h(auto())
-        .modern_type(typography::SETTINGS_NAV)
-        .gap(px(space::SM))
-        .rounded(px(shape::CONTROL))
-        .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-        .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
-        .hover(|style| {
-            style
-                .bg(AdaptiveColor::TRANSPARENT)
-                .text_color(color(ColorRole::Text))
-                .selected(|style| {
-                    style
-                        .bg(raised_surface())
-                        .text_color(color(ColorRole::Text))
-                })
-        })
-        .selected_style(|style| {
-            style
-                .bg(raised_surface())
-                .text_color(color(ColorRole::Text))
-                .font_weight(weight::EMPHASIS)
-        })
-}
-/// Settings selectors use the shared menu with settings-specific field geometry.
-pub fn settings_select() -> nsh_base::SelectElement {
-    menu_select(dimension::SETTINGS_PICKER_POPUP)
-        .w(px(dimension::SETTINGS_FONT_SELECT))
-        .max_w(percentage(1.0))
-        .min_w(px(0.0))
-        .margin(px(space::MD))
-        .style_when(
-            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-            |s| s.w_full(),
-        )
-}
-
 /// Shared select popup and option treatment; callers own the trigger and field geometry.
-pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
+pub fn menu_select(popup_width: f32) -> SelectElement {
     crate::occlusion::animated_select()
         .align(Align::End)
         .placement(Placement::Bottom)
@@ -1074,14 +941,14 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
                     px((crate::viewport::size().height.0 * 0.55).clamp(240.0, 440.0))
                 });
             }
-            s.max_h(px(dimension::SETTINGS_PICKER_LIST_MAX))
+            s.max_h(px(dimension::SELECT_LIST_MAX))
         })
         .item_style(move |s| {
             let base = s
                 .px(px(space::MD))
                 .py(px(space::SM))
                 .rounded(px(shape::PICKER_OPTION))
-                .modern_type(typography::SETTINGS_ROW)
+                .modern_type(typography::VALUE_FIELD)
                 .text_color(color(ColorRole::Body));
             if is_sheet_menu() {
                 return base
@@ -1097,7 +964,7 @@ pub fn menu_select(popup_width: f32) -> nsh_base::SelectElement {
         .item_class(
             "group focus:bg-[var(--secondary)] selected:bg-[var(--accent)] selected:font-medium",
         )
-        .render_item(|entry: &nsh_base::SelectEntry| {
+        .render_item(|entry: &SelectEntry| {
             view()
                 .flex_row()
                 .items_center()
@@ -1133,21 +1000,16 @@ pub fn icon(name: &str) -> Svg {
 /// transparent at rest, a hover fill, a pressed and a selected fill, a focus
 /// ring and the shared disabled opacity. The caller supplies the label,
 /// state and press.
-pub fn icon_action(name: &str) -> nsh_base::ButtonElement {
+pub fn icon_action(name: &str) -> ButtonElement {
     icon_action_size(name, dimension::ICON)
 }
 
 /// Secondary reading/queue commands: smaller ink, unchanged keyboard/press
 /// recipe. Features may bound the target, never shrink it to the glyph alone.
-pub fn icon_action_with_hint(
-    name: &str,
-    hint: impl Fn() -> String + 'static,
-) -> nsh_base::ButtonElement {
+pub fn icon_action_with_hint(name: &str, hint: impl Fn() -> String + 'static) -> ButtonElement {
     icon_action_base().child(
         view()
-            .tooltip(crate::occlusion::TooltipContent(
-                text(hint).modern_secondary().into_element(),
-            ))
+            .tooltip(TooltipContent(text(hint).modern_secondary().into_element()))
             .child(icon(name).size(px(dimension::ICON))),
     )
 }
@@ -1157,7 +1019,7 @@ pub fn toolbar_icon_action(
     name: &str,
     icon_size: f32,
     hint: impl Fn() -> String + Clone + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     let label = hint.clone();
     let mobile_icon = icon_size.max(dimension::MOBILE_ICON_MD);
     icon_action_base()
@@ -1182,7 +1044,7 @@ pub fn toolbar_icon_action(
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .tooltip(crate::occlusion::TooltipWithDelay(
+                .tooltip(TooltipWithDelay(
                     text(hint).modern_secondary().into_element(),
                     350.0,
                 ))
@@ -1199,7 +1061,7 @@ pub fn toolbar_filter_trigger(
         .flex_row()
         .items_center()
         .flex_none()
-        .h(px(dimension::GIT_FIELD_HEIGHT))
+        .h(px(dimension::DENSE_CONTROL_HEIGHT))
         .px(px(space::SM))
         .gap(px(space::XS))
         .rounded(px(shape::CONTROL))
@@ -1223,7 +1085,7 @@ pub fn toolbar_filter_trigger(
                 .accessibility_elements_hidden(true),
         )
 }
-fn icon_action_base() -> nsh_base::ButtonElement {
+fn icon_action_base() -> ButtonElement {
     nsh_base::button()
         .flex_row()
         .items_center()
@@ -1243,16 +1105,13 @@ fn icon_action_base() -> nsh_base::ButtonElement {
         .disabled_style(|style| style.opacity(disabled_opacity()))
 }
 
-fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
+fn icon_action_size(name: &str, icon_size: f32) -> ButtonElement {
     icon_action_base().child(icon(name).w(px(icon_size)).h(px(icon_size)))
 }
 
 /// Shared copy icon button that briefly morphs to a green checkmark after a
 /// confirmed copy, then transitions back to the copy icon.
-pub fn copy_action_button(
-    compact: bool,
-    on_copy: impl Fn() -> bool + 'static,
-) -> nsh_base::ButtonElement {
+pub fn copy_action_button(compact: bool, on_copy: impl Fn() -> bool + 'static) -> ButtonElement {
     let icon_size = if compact {
         dimension::COMPACT_ICON
     } else {
@@ -1282,7 +1141,7 @@ pub fn toolbar_copy_action(
     icon_size: f32,
     hint: impl Fn() -> String + Clone + 'static,
     on_copy: impl Fn() -> bool + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
     let label = hint.clone();
     let mobile_icon = icon_size.max(dimension::MOBILE_ICON_MD);
     let base = icon_action_base()
@@ -1297,52 +1156,36 @@ pub fn toolbar_copy_action(
     copy_feedback_adaptive(base, icon_size, mobile_icon, Some(Box::new(hint)), on_copy)
 }
 
-pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> nsh_base::ButtonElement {
-    copy_feedback_adaptive(
-        quiet_button()
-            .justify_start()
-            .h(px(typography::REPLY_ACTION.line_height))
-            .gap(px(space::XS))
-            .modern_type(typography::REPLY_ACTION)
-            .text_color(color(ColorRole::ReplyAction))
-            .hover(|s| {
-                s.bg(AdaptiveColor::TRANSPARENT)
-                    .text_color(color(ColorRole::ReplyActionHover))
-            })
-            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
-            .style_when(is_touch_layout, |s| {
-                s.min_w(|| px(mobile_touch_target()))
-                    .min_h(|| px(mobile_touch_target()))
-                    .modern_type(typography::MOBILE_META)
-                    .gap(px(space::XS + 2.0))
-            }),
-        dimension::COMPACT_ICON,
-        dimension::MOBILE_ICON_SM,
-        None,
-        on_copy,
-    )
-}
-
-fn copy_feedback(
-    base: nsh_base::ButtonElement,
-    icon_size: f32,
-    hint: Option<Box<dyn Fn() -> String>>,
-    on_copy: impl Fn() -> bool + 'static,
-) -> nsh_base::ButtonElement {
-    copy_feedback_adaptive(base, icon_size, icon_size, hint, on_copy)
-}
-
-fn copy_feedback_adaptive(
-    base: nsh_base::ButtonElement,
+pub fn copy_feedback_button(
+    base: ButtonElement,
     icon_size: f32,
     mobile_icon_size: f32,
     hint: Option<Box<dyn Fn() -> String>>,
     on_copy: impl Fn() -> bool + 'static,
-) -> nsh_base::ButtonElement {
+) -> ButtonElement {
+    copy_feedback_adaptive(base, icon_size, mobile_icon_size, hint, on_copy)
+}
+
+fn copy_feedback(
+    base: ButtonElement,
+    icon_size: f32,
+    hint: Option<Box<dyn Fn() -> String>>,
+    on_copy: impl Fn() -> bool + 'static,
+) -> ButtonElement {
+    copy_feedback_adaptive(base, icon_size, icon_size, hint, on_copy)
+}
+
+fn copy_feedback_adaptive(
+    base: ButtonElement,
+    icon_size: f32,
+    mobile_icon_size: f32,
+    hint: Option<Box<dyn Fn() -> String>>,
+    on_copy: impl Fn() -> bool + 'static,
+) -> ButtonElement {
     let copied = signal(false);
-    let reset_task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let cleanup_task = std::rc::Rc::clone(&reset_task);
+    let reset_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        Rc::new(RefCell::new(None));
+    let cleanup_task = Rc::clone(&reset_task);
     cleanup(move || {
         if let Some(handle) = cleanup_task.borrow_mut().take() {
             handle.cancel();
@@ -1385,7 +1228,7 @@ fn copy_feedback_adaptive(
             .flex_row()
             .items_center()
             .justify_center()
-            .tooltip(crate::occlusion::TooltipWithDelay(
+            .tooltip(TooltipWithDelay(
                 text(hint).modern_secondary().into_element(),
                 350.0,
             ))
@@ -1401,7 +1244,7 @@ fn copy_feedback_adaptive(
                     handle.cancel();
                 }
                 *reset_task.borrow_mut() = Some(spawn(async move {
-                    nsh_core::element::timer(std::time::Duration::from_millis(1400)).await;
+                    nsh_core::element::timer(Duration::from_millis(1400)).await;
                     copied.set(false);
                 }));
             }
@@ -1455,7 +1298,7 @@ pub fn resize_grip() -> View {
 /// One semantic menu-item host, with the preview's trailing check slot.
 /// Fill-based focus stays inside the menu viewport; an outward ring is clipped.
 /// The caller owns checked state, commands and authority guards.
-pub fn picker_option() -> nsh_base::MenuItemElement {
+pub fn picker_option() -> MenuItemElement {
     // The native mark is the first child; reverse it visually without moving
     // checked semantics or click custody away from this same native host.
     state_transition(
@@ -1506,7 +1349,7 @@ pub fn picker_option() -> nsh_base::MenuItemElement {
 
 /// Vertical selectable card, not an icon action with a full-width sibling.
 /// Children occupy the card's content width on the same native Button host.
-pub fn selectable_card() -> nsh_base::ButtonElement {
+pub fn selectable_card() -> ButtonElement {
     press_feedback(
         nsh_base::button()
             .flex_col()
@@ -1530,11 +1373,11 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
 }
 
 /// A quiet labelled command with a leading icon and state-complete feedback.
-pub fn label_action(name: &str) -> nsh_base::ButtonElement {
+pub fn label_action(name: &str) -> ButtonElement {
     label_action_style(typography::UI, dimension::CONTROL_HEIGHT, space::SM).child(icon(name))
 }
 
-fn label_action_style(role: TypeRole, height: f32, gap: f32) -> nsh_base::ButtonElement {
+fn label_action_style(role: TypeRole, height: f32, gap: f32) -> ButtonElement {
     press_feedback(
         nsh_base::button()
             .flex_row()
@@ -1607,7 +1450,7 @@ fn feedback(base: View) -> View {
 }
 
 /// State-complete native press target; callers own names, values and commands.
-fn quiet_button() -> nsh_base::ButtonElement {
+pub fn quiet_button() -> ButtonElement {
     press_feedback(
         nsh_base::button()
             .flex_row()
@@ -1626,7 +1469,7 @@ fn quiet_button() -> nsh_base::ButtonElement {
 
 /// A pane tab (C12). Supply the real label, stable identity, selected state and
 /// press. A close command is a sibling target, never a button nested in this.
-pub fn tab() -> nsh_base::ButtonElement {
+pub fn tab() -> ButtonElement {
     let metrics = ui_type(typography::TAB);
     let tab_type = move || {
         let mut role = metrics();
@@ -1677,13 +1520,13 @@ pub fn tab() -> nsh_base::ButtonElement {
 
 /// The compact sibling close target for pane tabs. Caller provides a localized
 /// accessible name and the real close/confirmation command.
-pub fn tab_close() -> nsh_base::ButtonElement {
+pub fn tab_close() -> ButtonElement {
     press_feedback(
         quiet_button()
             .w(px(dimension::TAB_CLOSE_TARGET))
             .h(px(dimension::TAB_CLOSE_TARGET))
             .rounded(px(shape::TAB_CLOSE))
-            .opacity(crate::design::state::TAB_CLOSE_OPACITY)
+            .opacity(TAB_CLOSE_OPACITY)
             .hover(|style| style.bg(hover_surface()).opacity(1.0))
             .child(
                 icon("close")
@@ -1695,7 +1538,7 @@ pub fn tab_close() -> nsh_base::ButtonElement {
 }
 
 /// One inspector segment (C10). Caller supplies localized content and selection.
-pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
+pub fn segmented_option(icon: &str) -> ButtonElement {
     quiet_button()
         .role(AccessibilityRole::Tab)
         .px(px(dimension::SEGMENTED_INSET_X))
@@ -1796,52 +1639,7 @@ pub fn status_glyph(status: Memo<StatusLight>, icon_name: &'static str) -> impl 
         )
 }
 
-/// The real send command's circular appearance (C22). Caller supplies its
-/// localized accessibility label, disabled state and press; this sends nothing.
-pub fn send_action() -> nsh_base::ButtonElement {
-    press_feedback(
-        quiet_button()
-            .w(px(dimension::COMPOSER_ACTION))
-            .h(px(dimension::COMPOSER_ACTION))
-            .rounded_full()
-            .bg(color(ColorRole::Accent))
-            .text_color(color(ColorRole::OnAccent))
-            .hover(|style| {
-                style
-                    .bg(color(ColorRole::AccentHover))
-                    .text_color(color(ColorRole::OnAccent))
-            })
-            .active(|style| {
-                style
-                    .bg(color(ColorRole::Accent))
-                    .text_color(color(ColorRole::OnAccent))
-                    .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
-            })
-            .disabled_style(|style| {
-                style
-                    .bg(color(ColorRole::Hover))
-                    .text_color(color(ColorRole::Muted))
-                    .opacity(disabled_opacity())
-            })
-            .child(
-                icon("arrow-up")
-                    .w(px(dimension::COMPOSER_ACTION_ICON))
-                    .h(px(dimension::COMPOSER_ACTION_ICON)),
-            ),
-        motion::ICON_PRESS_SCALE,
-    )
-}
-
-/// Send button that distinguishes temporary unavailability from an active
-/// asynchronous send (keeping Accent fill and showing a spinning loader).
-pub fn send_action_with_status(
-    unavailable: Memo<bool>,
-    sending: Memo<bool>,
-) -> nsh_base::ButtonElement {
-    composer_send_action(unavailable, sending, computed(|| true))
-}
-
-fn composer_action_target() -> nsh_base::ButtonElement {
+pub fn round_action_target() -> ButtonElement {
     press_feedback(
         nsh_base::button()
             .flex_row()
@@ -1859,14 +1657,14 @@ fn composer_action_target() -> nsh_base::ButtonElement {
             .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
             .active(|s| {
                 s.bg(AdaptiveColor::TRANSPARENT)
-                    .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
+                    .brightness(SEND_PRESSED_BRIGHTNESS)
             })
             .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text))),
         motion::ICON_PRESS_SCALE,
     )
 }
 
-fn composer_action_cap() -> nsh_core::element::View {
+pub fn round_action_cap() -> nsh_core::element::View {
     view()
         .flex_row()
         .items_center()
@@ -1881,162 +1679,6 @@ fn composer_action_cap() -> nsh_core::element::View {
         .rounded_full()
 }
 
-pub fn composer_send_action(
-    unavailable: Memo<bool>,
-    sending: Memo<bool>,
-    focused: Memo<bool>,
-) -> nsh_base::ButtonElement {
-    let ready = move || sending.get() || !unavailable.get();
-    let emphasis = move || {
-        if focused.get() {
-            1.0
-        } else {
-            surface::COMPOSER_INACTIVE_INK
-        }
-    };
-    let background = move || {
-        if ready() {
-            tint(ColorRole::Accent, emphasis()).into()
-        } else {
-            neutral(surface::COMPOSER_ACTION_FILL)
-        }
-    };
-    let foreground = move || {
-        if ready() {
-            color(ColorRole::OnAccent)
-        } else {
-            tint(ColorRole::Muted, emphasis())
-        }
-    };
-    composer_action_target()
-        .disabled_style(|style| style.bg(AdaptiveColor::TRANSPARENT).opacity(1.0))
-        .child(
-            composer_action_cap()
-                .test_id("composer-send-cap")
-                .bg(background)
-                .text_color(foreground)
-                .hover(move |style| {
-                    style
-                        .bg(move || {
-                            if ready() {
-                                color(ColorRole::AccentHover).into()
-                            } else {
-                                background()
-                            }
-                        })
-                        .text_color(move || {
-                            if ready() {
-                                color(ColorRole::OnAccent)
-                            } else {
-                                foreground()
-                            }
-                        })
-                })
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
-                .child(
-                    view()
-                        .relative()
-                        .w(px(dimension::COMPOSER_ACTION_ICON))
-                        .h(px(dimension::COMPOSER_ACTION_ICON))
-                        .style_when(is_touch_layout, |s| {
-                            s.w(px(dimension::MOBILE_ICON_MD))
-                                .h(px(dimension::MOBILE_ICON_MD))
-                        })
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            adaptive_icon(
-                                "arrow-up",
-                                dimension::COMPOSER_ACTION_ICON,
-                                dimension::MOBILE_ICON_MD,
-                            )
-                            .opacity(move || if sending.get() { 0.0_f32 } else { 1.0_f32 })
-                            .scale(move || if sending.get() { 0.6_f32 } else { 1.0_f32 })
-                            .style_when(
-                                || !reduce_motion(),
-                                |s| s.transition().duration(motion::FAST_MS).ease_out(),
-                            ),
-                        )
-                        .child(
-                            adaptive_icon(
-                                "loader-circle",
-                                dimension::COMPOSER_ACTION_ICON,
-                                dimension::MOBILE_ICON_MD,
-                            )
-                            .absolute()
-                            .inset(px(0.0))
-                            .opacity(move || if sending.get() { 1.0_f32 } else { 0.0_f32 })
-                            .scale(move || if sending.get() { 1.0_f32 } else { 0.6_f32 })
-                            .style_when(
-                                || !reduce_motion(),
-                                |s| s.transition().duration(motion::FAST_MS).ease_out(),
-                            )
-                            .style_when(
-                                move || sending.get() && animations_active(),
-                                |s| s.animate_spin(),
-                            ),
-                        ),
-                ),
-        )
-}
-
-/// The running session's stop command (C22). Caller owns whether it is shown,
-/// its accessible name and cancellation callback; no running state is created.
-pub fn stop_action() -> nsh_base::ButtonElement {
-    composer_action_target()
-        .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
-        .child(
-            composer_action_cap()
-                .test_id("composer-stop-cap")
-                .bg(neutral(surface::COMPOSER_ACTION_FILL))
-                .text_color(color(ColorRole::StopMark))
-                .hover(|s| {
-                    s.bg(neutral(surface::ACTION_HOVER))
-                        .text_color(color(ColorRole::Text))
-                })
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
-                .child(
-                    view()
-                        .size(px(dimension::COMPOSER_STOP_MARK))
-                        .style_when(is_touch_layout, |s| {
-                            s.size(px(dimension::MOBILE_COMPOSER_STOP_MARK))
-                        })
-                        .rounded(px(shape::STOP_MARK))
-                        .bg(color(ColorRole::StopMark)),
-                ),
-        )
-}
-
-/// Circular composer attachment trigger sharing the same hit-target and cap geometry.
-pub fn composer_attach_action() -> nsh_base::ButtonElement {
-    composer_action_target()
-        .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
-        .child(
-            composer_action_cap()
-                .bg(wash_surface())
-                .text_color(color(ColorRole::Muted))
-                .hover(|s| s.bg(tile_surface()).text_color(color(ColorRole::Text)))
-                .style_when(
-                    || !reduce_motion(),
-                    |s| s.transition().duration(motion::FEEDBACK_MS).ease_out(),
-                )
-                .child(
-                    adaptive_icon(
-                        "paperclip",
-                        dimension::COMPACT_ICON,
-                        dimension::MOBILE_ICON_MD,
-                    )
-                    .accessibility_elements_hidden(true),
-                ),
-        )
-}
-
 /// Localized sidebar section copy, not a new hard-coded product string.
 pub fn sidebar_heading_text(text: impl Into<SharedString>) -> impl IntoElement {
     self::text(text.into())
@@ -2045,13 +1687,13 @@ pub fn sidebar_heading_text(text: impl Into<SharedString>) -> impl IntoElement {
         .text_color(color(ColorRole::SidebarGroup))
 }
 
-pub fn ghost_icon(name: &str) -> nsh_base::ButtonElement {
+pub fn ghost_icon(name: &str) -> ButtonElement {
     press_feedback(
         quiet_button()
             .size(px(dimension::COMPOSER_ACTION))
             .adaptive_rounded(shape::CONTROL, shape::MOBILE_CONTROL)
             .hover(|s| {
-                s.bg(neutral(crate::design::surface::GHOST_HOVER))
+                s.bg(neutral(GHOST_HOVER))
                     .text_color(color(ColorRole::Text))
             })
             .selected_style(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
@@ -2061,53 +1703,11 @@ pub fn ghost_icon(name: &str) -> nsh_base::ButtonElement {
     )
 }
 
-pub fn attachment_remove() -> nsh_base::ButtonElement {
-    press_feedback(
-        quiet_button()
-            .size(px(dimension::COMPOSER_REMOVE_TARGET))
-            .style_when(is_touch_layout, |s| {
-                s.size(px(dimension::MOBILE_REMOVE_TARGET))
-            })
-            .rounded_full()
-            .bg(color(ColorRole::AttachmentRemove))
-            .text_color(color(ColorRole::AttachmentRemoveInk))
-            .hover(|s| {
-                s.bg(color(ColorRole::AttachmentRemoveHover))
-                    .text_color(color(ColorRole::AttachmentRemoveInk))
-            })
-            .child(adaptive_icon(
-                "close",
-                dimension::COMPOSER_REMOVE_ICON,
-                dimension::MOBILE_ICON_XS,
-            )),
-        motion::ICON_PRESS_SCALE,
-    )
-}
-
-pub fn round_icon_button() -> nsh_base::ButtonElement {
-    press_feedback(
-        quiet_button()
-            .w(px(dimension::COMPOSER_ACTION))
-            .h(px(dimension::COMPOSER_ACTION))
-            .style_when(is_touch_layout, |s| {
-                s.w(|| px(mobile_touch_target()))
-                    .h(|| px(mobile_touch_target()))
-            })
-            .rounded_full()
-            .bg(neutral(surface::COMPOSER_ACTION_FILL))
-            .hover(|s| {
-                s.bg(neutral(surface::ACTION_HOVER))
-                    .text_color(color(ColorRole::Text))
-            }),
-        motion::ICON_PRESS_SCALE,
-    )
-}
-
-pub fn round_icon_button_with(content: impl IntoElement) -> nsh_base::ButtonElement {
-    composer_action_target()
+pub fn round_icon_button_with(content: impl IntoElement) -> ButtonElement {
+    round_action_target()
         .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
         .child(
-            composer_action_cap()
+            round_action_cap()
                 .bg(neutral(surface::COMPOSER_ACTION_FILL))
                 .text_color(color(ColorRole::Muted))
                 .hover(|s| {
@@ -2124,11 +1724,11 @@ pub fn round_icon_button_with(content: impl IntoElement) -> nsh_base::ButtonElem
 
 /// Elevated floating circular icon button (e.g. jump-to-latest) keeping a
 /// refined visual circle centered inside a `MOBILE_TOUCH` hit target.
-pub fn elevated_round_icon_button(icon_name: &str) -> nsh_base::ButtonElement {
-    composer_action_target()
+pub fn elevated_round_icon_button(icon_name: &str) -> ButtonElement {
+    round_action_target()
         .disabled_style(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(disabled_opacity()))
         .child(
-            composer_action_cap()
+            round_action_cap()
                 .modern_popover()
                 .adaptive_rounded_full()
                 .text_color(color(ColorRole::Accent))
@@ -2148,7 +1748,7 @@ pub fn elevated_round_icon_button(icon_name: &str) -> nsh_base::ButtonElement {
         )
 }
 
-pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
+pub fn equal_segment(icon: &str) -> ButtonElement {
     segmented_option(icon)
         .flex_1()
         .min_w(px(0.0))
@@ -2156,7 +1756,7 @@ pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
 }
 
 /// Equal-width segment whose selection surface is painted by a shared moving indicator.
-pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
+pub fn sliding_segment(icon: &str) -> ButtonElement {
     segmented_option(icon)
         .flex_1()
         .min_w(px(0.0))
@@ -2233,7 +1833,7 @@ pub fn is_mobile_layout() -> bool {
         return surface.0.get();
     }
     let w = window().width.0;
-    w >= dimension::VIEWPORT_BOUNDING_FLOOR && w <= crate::design::breakpoint::COMPACT
+    (dimension::VIEWPORT_BOUNDING_FLOOR..=COMPACT).contains(&w)
 }
 
 pub fn is_touch_layout() -> bool {
@@ -2241,7 +1841,7 @@ pub fn is_touch_layout() -> bool {
         return surface.0.get() || is_touch_device();
     }
     let w = window().width.0;
-    w >= dimension::VIEWPORT_BOUNDING_FLOOR && w <= crate::design::breakpoint::COMPACT
+    (dimension::VIEWPORT_BOUNDING_FLOOR..=COMPACT).contains(&w)
 }
 
 /// Whether NSH presents `Menu` as a bottom sheet on the current surface.
@@ -2249,12 +1849,6 @@ pub fn is_sheet_menu() -> bool {
     idiom() == nsh_core::platform::Idiom::Phone
         || (idiom() == nsh_core::platform::Idiom::Pad
             && horizontal_size_class() == nsh_core::platform::SizeClass::Compact)
-}
-
-/// Whether the composer uses mobile phone consolidation (bottom-sheet
-/// agent/model/thinking/mode controls and a single adaptive Send/Stop slot).
-pub fn is_mobile_composer() -> bool {
-    use_context::<MobileSurface>().is_some_and(|surface| surface.0.get()) && is_sheet_menu()
 }
 
 /// A real, already-bound shortcut hint. This recipe invents no key binding.

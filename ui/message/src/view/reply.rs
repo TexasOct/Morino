@@ -1,9 +1,10 @@
 //! UI-only readable reply copy. A footer owns only its bounded user segment.
 //! No available row evidence proves steering belongs to the same work interval;
 //! user boundaries conservatively fence Copy rather than fabricate a TurnId.
+use std::{collections::HashMap, sync::Arc};
+
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_kit::style;
 use octarium_ui_text::TextDocument;
 
 use super::ViewCopy;
@@ -12,13 +13,13 @@ use crate::rows::{RowId, RowPresentation, SectionKey, TranscriptRow};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Reply {
     pub owner: RowId,
-    pub sections: Vec<(SectionKey, std::sync::Arc<str>)>,
+    pub sections: Vec<(SectionKey, Arc<str>)>,
 }
 
 /// One pass per reading revision. User and footer fences close the preceding
 /// segment; only its footer (or last assistant fallback) receives Copy.
-pub(super) fn project(rows: &[TranscriptRow]) -> std::collections::HashMap<RowId, Reply> {
-    let mut replies = std::collections::HashMap::new();
+pub(super) fn project(rows: &[TranscriptRow]) -> HashMap<RowId, Reply> {
+    let mut replies = HashMap::new();
     let mut sections = Vec::new();
     let mut fallback = None;
     for row in rows {
@@ -113,16 +114,19 @@ pub(super) fn for_owner(rows: &[TranscriptRow], owner: RowId) -> Option<Reply> {
 #[cfg(test)]
 mod tests {
     //! Exercise the actual canonical projector, not fabricated turn identities.
-    use std::{collections::BTreeMap, time::Instant};
+    use std::{
+        collections::BTreeMap,
+        time::{Duration, Instant},
+    };
 
-    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_domain::{
+        ConversationPhase, TimelineItem,
+        session::message::{ContentBlock, MessageRole, NormalizedMessage},
+        settings::locale::SupportedLocale,
+    };
 
     use super::*;
     use crate::{
-        domain::{
-            ConversationPhase, TimelineItem,
-            session::message::{ContentBlock, MessageRole, NormalizedMessage},
-        },
         groups::ActivityGroups,
         input::{TranscriptRead, TranscriptRevision},
         locale::SessionLocale,
@@ -143,7 +147,7 @@ mod tests {
         }
     }
     fn duration() -> TimelineItem {
-        TimelineItem::WorkDuration(std::time::Duration::from_secs(2))
+        TimelineItem::WorkDuration(Duration::from_secs(2))
     }
     fn project(
         timeline: &[TimelineItem],
@@ -458,7 +462,7 @@ pub(super) struct SelectedReply {
 
 pub(super) fn selection(
     row: ReadSignal<TranscriptRow>,
-    replies: Memo<std::collections::HashMap<RowId, Reply>>,
+    replies: Memo<HashMap<RowId, Reply>>,
     enabled: bool,
 ) -> Memo<Option<SelectedReply>> {
     computed(move || {
@@ -479,7 +483,7 @@ pub(super) fn selection(
 #[cfg(test)]
 fn selected_reply(
     row: ReadSignal<TranscriptRow>,
-    replies: Memo<std::collections::HashMap<RowId, Reply>>,
+    replies: Memo<HashMap<RowId, Reply>>,
     footer: bool,
     enabled: bool,
 ) -> Memo<Option<Reply>> {
@@ -494,7 +498,7 @@ fn selected_reply(
 
 pub(super) fn render_copy(
     selection: Memo<Option<SelectedReply>>,
-    current: Memo<std::sync::Arc<Vec<TranscriptRow>>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     copy: ViewCopy,
     footer: bool,
 ) -> impl IntoElement {
@@ -512,7 +516,7 @@ pub(super) fn render_copy(
         |reply| reply.owner,
         move |reply, _| {
             let owner = reply.get_untracked().owner;
-            style::reply_copy_button(move || {
+            crate::style::reply_copy_button(move || {
                 let captured = reply.get_untracked();
                 if current
                     .with_untracked(|rows| for_owner(rows, owner))

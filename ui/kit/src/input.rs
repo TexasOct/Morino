@@ -1,9 +1,13 @@
 //! Unified text input, search field, form field, and select trigger primitives.
 
-use crate::style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography};
 use nsh_core::{
     element::{Hsla, Input, input},
     prelude::*,
+};
+
+use crate::{
+    occlusion::KeyboardYield,
+    style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography},
 };
 
 /// Resolved `ColorRole::Quiet` placeholder tint matching the active light/dark appearance.
@@ -43,7 +47,7 @@ pub fn text_field() -> Input {
 
 /// Yield keyboard focus away from a native AppKit editor when a standard field focuses.
 pub fn yield_keyboard_on_focus(field: Input) -> Input {
-    let yield_keyboard = use_context::<crate::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<KeyboardYield>();
     field.on_focus(move || {
         if let Some(yield_keyboard) = &yield_keyboard {
             (yield_keyboard.0)();
@@ -72,7 +76,7 @@ pub fn search_inner_input() -> Input {
         .flex_1()
         .min_w(px(0.0))
         .p(px(0.0))
-        .modern_type(typography::SETTINGS_SEARCH)
+        .modern_type(typography::SEARCH_FIELD)
         .style_when(style::is_touch_layout, |s| {
             s.modern_type(typography::MOBILE_UI)
         })

@@ -19,7 +19,7 @@ use octarium_ui_message::{
 
 use crate::style::{
     dimension::{COMPOSER_MAX, COMPOSER_WRAP_INSET_TOP},
-    space::MOBILE_COMPOSER_X,
+    space::MOBILE_TRANSCRIPT_X,
 };
 mod paging;
 mod preview;
@@ -42,7 +42,7 @@ use self::{
 
 fn transcript_column() -> View {
     crate::style::reading_column().style_when(style::is_mobile_layout, |s| {
-        s.max_w(px(COMPOSER_MAX)).px(px(MOBILE_COMPOSER_X))
+        s.max_w(px(COMPOSER_MAX)).px(px(MOBILE_TRANSCRIPT_X))
     })
 }
 

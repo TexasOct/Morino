@@ -60,7 +60,7 @@ fn upward_user_move_pauses_follow_only_outside_programmatic_scrolls() {
 }
 
 #[test]
-fn mobile_transcript_and_composer_share_the_same_content_width() {
+fn mobile_transcript_adds_4pt_horizontal_padding_inside_composer_column() {
     use std::collections::HashMap;
 
     use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root, prelude::*};
@@ -107,12 +107,12 @@ fn mobile_transcript_and_composer_share_the_same_content_width() {
         }
         let stream = frames[&ids["stream"]];
         let composer = frames[&ids["composer"]];
-        assert_eq!(stream.size.width, composer.size.width);
-        assert_eq!(stream.origin.x, composer.origin.x);
+        assert_eq!(stream.origin.x.0, composer.origin.x.0 + 4.0);
+        assert_eq!(stream.size.width.0, composer.size.width.0 - 8.0);
         assert_eq!(
             stream.size.width.0,
             width.min(crate::style::dimension::COMPOSER_MAX)
-                - 2.0 * crate::style::space::MOBILE_COMPOSER_X
+                - 2.0 * crate::style::space::MOBILE_TRANSCRIPT_X
         );
     }
 }

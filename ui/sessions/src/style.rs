@@ -25,6 +25,7 @@ pub mod surface {
 
 pub mod space {
     pub const MOBILE_COMPOSER_X: f32 = 10.0;
+    pub const MOBILE_TRANSCRIPT_X: f32 = MOBILE_COMPOSER_X + 4.0;
     pub const MOBILE_COMPOSER_BOTTOM: f32 = 8.0;
 }
 
@@ -443,6 +444,8 @@ mod tests {
         assert_eq!(dimension::COMPOSER_LINE_MIN, 45.0);
         assert!(dimension::MOBILE_REMOVE_TARGET > dimension::COMPOSER_REMOVE_TARGET);
         assert_eq!(space::MOBILE_COMPOSER_X % 2.0, 0.0);
+        assert_eq!(space::MOBILE_TRANSCRIPT_X, space::MOBILE_COMPOSER_X + 4.0);
+        assert_eq!(space::MOBILE_TRANSCRIPT_X % 2.0, 0.0);
         assert_eq!(space::MOBILE_COMPOSER_BOTTOM % 2.0, 0.0);
         assert!(space::MOBILE_COMPOSER_X < octarium_ui_kit::style::space::MOBILE_PAGE_X);
     }
